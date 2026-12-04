@@ -14,6 +14,10 @@ export async function POST(req: Request) {
 
     const body = await req.json().catch(() => ({}));
     const { priceId } = body;
+    // GA client id from the browser's _ga cookie, stored on the subscription so the webhook can
+    // credit the later payment to the same GA user. Anything that isn't digits.digits is dropped.
+    const gaClientId =
+      typeof body?.gaClientId === "string" && /^\d+\.\d+$/.test(body.gaClientId) ? body.gaClientId : null;
 
     if (!priceId) {
       return NextResponse.json({ error: "Missing priceId" }, { status: 400 });
@@ -63,7 +67,10 @@ export async function POST(req: Request) {
       customer: customerId,
       mode: "subscription",
       line_items: [{ price: priceId, quantity: 1 }],
-      subscription_data: hadPriorSubscription ? {} : { trial_period_days: 7 },
+      subscription_data: {
+        ...(hadPriorSubscription ? {} : { trial_period_days: 7 }),
+        metadata: { team_id: teamId, ...(gaClientId ? { ga_client_id: gaClientId } : {}) },
+      },
       allow_promotion_codes: true,
       success_url: `${siteUrl}/welcome`,
       cancel_url: `${siteUrl}/settings?checkout=canceled`,

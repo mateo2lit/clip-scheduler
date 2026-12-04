@@ -100,6 +100,22 @@ export async function POST(req: Request) {
       }
     }
 
+    // Analytics only (GA4 first_post_scheduled): is this the team's first non-draft post? A failed
+    // count just means no flag; it never blocks scheduling.
+    let firstPost = false;
+    if (!isDraft) {
+      try {
+        const { count, error: countError } = await supabaseAdmin
+          .from("scheduled_posts")
+          .select("id", { count: "exact", head: true })
+          .eq("team_id", teamId)
+          .neq("status", "draft");
+        firstPost = !countError && count === 0;
+      } catch {
+        firstPost = false;
+      }
+    }
+
     // Insert scheduled post via admin client (bypass RLS)
     const insertRow: any = {
       user_id: userId,
@@ -149,7 +165,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ scheduledPost: data });
+    return NextResponse.json({ scheduledPost: data, ...(firstPost ? { first_post: true } : {}) });
   } catch (err: any) {
     console.error("API create scheduled_posts failed:", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/app/login/supabaseClient";
 import { useTeam } from "@/lib/useTeam";
+import { trackOnce } from "@/lib/analytics";
 
 function proxiedAvatar(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -1955,6 +1956,7 @@ export default function UploadsPage() {
 
       // Create a separate scheduled post for each selected platform × selected account
       const errors: string[] = [];
+      let firstPost = false;
       const groupId = crypto.randomUUID();
       const platformsToSchedule = selectedPlatforms.filter((p) => {
         if (isTextPost && !TEXT_POST_PLATFORMS.has(p)) return false;
@@ -2175,6 +2177,8 @@ export default function UploadsPage() {
         const out = await res.json().catch(() => null);
         if (!res.ok || !out?.scheduledPost?.id) {
           errors.push(`${platform}: ${out?.error || "Scheduling failed"}`);
+        } else if (out.first_post) {
+          firstPost = true;
         }
         } // end accountId loop
       } // end platform loop
@@ -2193,6 +2197,14 @@ export default function UploadsPage() {
 
       if (errors.length > 0) {
         alert(`Some platforms failed to schedule:\n${errors.join("\n")}`);
+      }
+
+      // GA4 first_post_scheduled. The create route flags the team's first non-draft post.
+      if (firstPost && teamId) {
+        trackOnce(`first_post_scheduled:${teamId}`, "first_post_scheduled", {
+          platform_count: platformsToSchedule.length,
+          publish_mode: scheduleType === "now" ? "now" : "scheduled",
+        });
       }
 
       window.location.href = asDraft ? "/drafts" : "/scheduled";
