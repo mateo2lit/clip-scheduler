@@ -13,6 +13,7 @@ export default function LoginClient() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [mode, setMode] = useState<Mode>("login");
   const [msg, setMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -49,6 +50,8 @@ export default function LoginClient() {
         password,
         options: {
           emailRedirectTo: `${origin}/auth/callback`,
+          // Saved to notification_preferences by /api/auth/after-signup.
+          data: { marketing_opt_in: marketingOptIn },
         },
       });
       if (error) {
@@ -167,6 +170,18 @@ export default function LoginClient() {
                 placeholder="Password"
                 className="w-full rounded-full border border-white/10 bg-white/5 px-5 py-3 text-sm text-white placeholder:text-white/30 outline-none focus:border-white/20 transition-colors"
               />
+            )}
+
+            {mode === "signup" && (
+              <label className="flex items-start gap-3 px-2 text-sm text-white/50 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={marketingOptIn}
+                  onChange={(e) => setMarketingOptIn(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-white/20 bg-white/5 accent-white"
+                />
+                <span>Email me product updates and tips. Unsubscribe anytime.</span>
+              </label>
             )}
 
             <button
