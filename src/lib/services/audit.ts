@@ -1,7 +1,7 @@
 // Audit log for the API and the key/approval pages (table api_audit_log, kept 90 days).
 // Never stores or logs a key, a key hash or a token.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { keysetPage } from "@/lib/apiV1/cursor";
+import { MAX_PAGE_LIMIT, keysetPage } from "@/lib/apiV1/cursor";
 import type { Page } from "@/lib/apiV1/responses";
 import type { Actor, WebActor } from "@/lib/auth/actor";
 
@@ -114,10 +114,12 @@ const AUDIT_COLUMNS = "id, created_at, key_id, action, outcome, target_type, tar
 
 /**
  * The team's activity, newest first: owners and admins see every event, members only their own.
- * `before` is the opaque next_cursor of the previous page; limit defaults to 50, at most 100.
+ * `before` is the opaque next_cursor of the previous page. limit: missing or not a number = 50,
+ * below 1 = 1, above 100 = 100, fractions are truncated.
  */
 export async function listAudit(web: WebActor, query: { before?: string; limit?: number }): Promise<Page<AuditView, "events">> {
-  const limit = Math.min(Math.max(Math.trunc(query.limit ?? 50) || 50, 1), 100);
+  const asked = query.limit !== undefined && Number.isFinite(query.limit) ? Math.trunc(query.limit) : 50;
+  const limit = Math.min(Math.max(asked, 1), MAX_PAGE_LIMIT);
   const teamWide = web.role === "owner" || web.role === "admin";
   const base = () => {
     const q = supabaseAdmin.from("api_audit_log").select(AUDIT_COLUMNS).eq("team_id", web.teamId);

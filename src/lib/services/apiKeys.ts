@@ -5,6 +5,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { apiError } from "@/lib/apiV1/errors";
+import { validationError } from "@/lib/apiV1/parse";
 import { isApiEnabledForTeam, publishModeFor, type PublishMode } from "@/lib/apiV1/rollout";
 import {
   PLATFORMS,
@@ -88,13 +89,18 @@ async function activeKeyCount(teamId: string): Promise<number> {
   return (data ?? []).filter((k: { expires_at: string | null }) => k.expires_at === null || Date.parse(k.expires_at) > now).length;
 }
 
-/** An allow-list may only name accounts this user connected in this team. */
+/**
+ * An allow-list may only name accounts this user connected in this team. null = every account;
+ * an empty list is refused (a key that can reach nothing is almost certainly a mistake).
+ */
 async function checkAllowedAccounts(web: WebActor, ids: string[] | null | undefined): Promise<string[] | null> {
   if (ids == null) return null;
+  if (ids.length === 0) {
+    throw validationError("allowed_account_ids", "must not be empty; pass null to allow every account you connected, or list at least one account id", "too_small");
+  }
   const unique = [...new Set(ids)];
   const malformed = unique.find((id) => !isUuid(id));
   if (malformed !== undefined) throw apiError("account_not_allowed", { account_id: malformed });
-  if (unique.length === 0) return [];
   const { data, error } = await supabaseAdmin
     .from("platform_accounts")
     .select("id")
@@ -151,9 +157,9 @@ export async function listApiKeys(web: WebActor): Promise<{
 export async function createApiKey(web: WebActor, input: CreateApiKeyInput): Promise<{ key: string; api_key: ApiKeyView }> {
   if (!isApiEnabledForTeam(web.teamId)) throw apiError("api_access_disabled");
 
+  const allowed = await checkAllowedAccounts(web, input.allowed_account_ids);
   const [limit, count] = await Promise.all([keyLimit(web.teamId), activeKeyCount(web.teamId)]);
   if (count >= limit) throw apiError("too_many_keys", { count });
-  const allowed = await checkAllowedAccounts(web, input.allowed_account_ids);
 
   const key = generateApiKey();
   const { data, error } = await supabaseAdmin
@@ -171,6 +177,15 @@ export async function createApiKey(web: WebActor, input: CreateApiKeyInput): Pro
     .select(KEY_COLUMNS)
     .single();
   if (error || !data) throw dbFailure("key insert", error ?? {});
+
+  // Two creates at once can both pass the check above. Count again; if this one went over the
+  // limit, delete it (it was never shown to anyone) and refuse. If both racers roll back, that fails safe.
+  const after = await activeKeyCount(web.teamId);
+  if (after > limit) {
+    const removed = await supabaseAdmin.from("api_keys").delete().eq("id", data.id).eq("team_id", web.teamId);
+    if (removed.error) throw dbFailure("key rollback", removed.error);
+    throw apiError("too_many_keys", { count: after - 1 });
+  }
 
   await keyAudit(web, "key_created", data.id, `mode ${input.mode}`);
   return { key, api_key: toView(data, web) };

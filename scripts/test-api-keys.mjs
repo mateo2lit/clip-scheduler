@@ -83,3 +83,36 @@ test("a member can't revoke or edit someone else's key; an owner can revoke it",
   assert.equal(out.revoked_at, iso(NOW));
   assert.equal(db.tables.api_audit_log.at(-1).action, "key_revoked");
 });
+
+test("a create that loses the race for the last slot is deleted and refused, with no audit row", async () => {
+  const db = makeDb({ api_keys: [key({ key_hash: "h1" })] });
+  // Another request inserts its key between this request's count and its insert.
+  const from = (table) => {
+    const builder = db.client.from(table);
+    if (table !== "api_keys") return builder;
+    return new Proxy(builder, {
+      get: (target, prop) => prop === "insert"
+        ? (values) => { db.tables.api_keys.push(key({ key_hash: "racer" })); return target.insert(values); }
+        : target[prop],
+    });
+  };
+  const s = loadService("src/lib/services/apiKeys.ts", { ...db, client: { ...db.client, from } });
+  await assert.rejects(s.createApiKey(webActor(), { name: "late", mode: "prepare", allowed_account_ids: null, expires_in_days: null }),
+    (e) => e.code === "too_many_keys");
+  assert.deepEqual(db.tables.api_keys.map((k) => k.key_hash).sort(), ["h1", "racer"]);
+  assert.equal(db.tables.api_audit_log.length, 0);
+});
+
+test("an empty allow-list is refused on create and on update; null means every account", async () => {
+  const isEmptyListError = (e) => e.code === "validation_failed" && e.details.issues[0].path === "allowed_account_ids"
+    && /null/.test(e.message) && /at least one account/.test(e.message);
+  const db = makeDb();
+  await assert.rejects(svc(db).createApiKey(webActor(), { name: "k", mode: "prepare", allowed_account_ids: [], expires_in_days: null }), isEmptyListError);
+  assert.equal(db.tables.api_keys.length, 0);
+  const k = key({ key_hash: "h1", allowed_account_ids: [A.bsky] });
+  db.tables.api_keys.push(k);
+  await assert.rejects(svc(db).updateApiKey(webActor(), k.id, { allowed_account_ids: [] }), isEmptyListError);
+  assert.deepEqual([...db.tables.api_keys[0].allowed_account_ids], [A.bsky]);
+  const out = plain(await svc(db).updateApiKey(webActor(), k.id, { allowed_account_ids: null }));
+  assert.equal(out.allowed_account_ids, null);
+});

@@ -46,10 +46,23 @@ test("more rows sharing one timestamp than fit on a page still page fully", asyn
 
 test("the cursor keeps the stored timestamp text exactly and round-trips", () => {
   const { encodeCursor, decodeCursor } = helper(makeDb());
-  const stored = "2026-12-09T12:00:00.123456+00:00";
-  const c = encodeCursor({ created_at: stored, id: id(701) });
-  assert.match(c, /^[A-Za-z0-9_-]+$/);
-  assert.deepEqual(plain(decodeCursor(c)), { created_at: stored, id: id(701) });
+  for (const stored of ["2026-12-09T12:00:00.123456+00:00", "2026-12-09 12:00:00.5+00", "2026-12-09T12:00:00+0000", "2026-12-09T12:00:00.000Z"]) {
+    const c = encodeCursor({ created_at: stored, id: id(701) });
+    assert.match(c, /^[A-Za-z0-9_-]+$/);
+    assert.deepEqual(plain(decodeCursor(c)), { created_at: stored, id: id(701) });
+  }
+});
+
+test("keysetPage refuses a limit that is not a positive integer and caps it at 100", async () => {
+  const db = makeDb({ api_audit_log: Array.from({ length: 105 }, (_, i) => row(i + 1, iso(NOW - i * 1000))) });
+  const { keysetPage } = helper(db);
+  const base = () => db.client.from("api_audit_log").select("id, created_at").eq("team_id", T.team);
+  for (const limit of [0, -1, 1.5, Number.NaN, Infinity]) {
+    await assert.rejects(keysetPage(base, { limit }), (e) => e.code === "validation_failed" && e.details.issues[0].path === "limit", String(limit));
+  }
+  const page = await keysetPage(base, { limit: 500 });
+  assert.equal(page.rows.length, 100);
+  assert.ok(page.next_cursor);
 });
 
 test("a cursor that was not made by encodeCursor is validation_failed on the named field", () => {
@@ -57,6 +70,10 @@ test("a cursor that was not made by encodeCursor is validation_failed on the nam
   const bad = [
     "", "not a cursor", "2026-12-09T12:00:00Z", Buffer.from("[1,2]").toString("base64url"),
     encodeCursor({ created_at: "yesterday", id: id(701) }), encodeCursor({ created_at: iso(NOW), id: "abc" }), "A".repeat(500),
+    // Date.parse accepts these, but they are not timestamps the database returned.
+    encodeCursor({ created_at: "1", id: id(701) }), encodeCursor({ created_at: "2026", id: id(701) }),
+    encodeCursor({ created_at: "2026-12-09", id: id(701) }), encodeCursor({ created_at: "Dec 9 2026 12:00", id: id(701) }),
+    encodeCursor({ created_at: "2026-12-09T12:00:00.1234567Z", id: id(701) }),
   ];
   for (const raw of bad) {
     assert.throws(() => decodeCursor(raw, "before"), (e) => e.code === "validation_failed" && e.details.issues[0].path === "before", raw);

@@ -16,9 +16,9 @@ test("auditEntryFor maps an API actor and a web actor", () => {
 test("audit writes one row and never throws", async () => {
   const db = makeDb();
   const s = loadService("src/lib/services/audit.ts", db);
-  await s.audit(s.auditEntryFor(testActor(), "request_denied", "denied", null, "plan_inactive"));
+  await s.audit(s.auditEntryFor(testActor(), "request_denied", "denied", null, "access_paused"));
   assert.deepEqual([db.tables.api_audit_log[0].action, db.tables.api_audit_log[0].detail, db.tables.api_audit_log[0].key_id, db.tables.api_audit_log[0].channel],
-    ["request_denied", "plan_inactive", KEY.mine, "rest"]);
+    ["request_denied", "access_paused", KEY.mine, "rest"]);
   const broken = { ...db.client, from: () => { throw new Error("db down"); } };
   const s2 = loadService("src/lib/services/audit.ts", { ...db, client: broken });
   await s2.audit(s2.auditEntryFor(testActor(), "post_created", "ok")); // resolves
@@ -54,6 +54,15 @@ test("listAudit pages through events that share a timestamp without skipping or 
     before = page.next_cursor;
   }
   assert.deepEqual(seen, [id(606), id(604), id(603), id(602), id(601), id(605)]);
+});
+
+test("listAudit: limit 0 or less means 1, a missing or unusable limit means 50, above 100 means 100", async () => {
+  const row = (n) => ({ id: id(800 + n), team_id: T.team, user_id: U.me, actor_kind: "web", key_id: null, action: "key_created",
+    target_type: "api_key", target_id: "k", outcome: "ok", detail: null, channel: null, created_at: iso(NOW - n * 1000) });
+  const db = makeDb({ api_audit_log: Array.from({ length: 120 }, (_, i) => row(i + 1)) });
+  const s = loadService("src/lib/services/audit.ts", db);
+  const count = async (limit) => plain(await s.listAudit(webActor(), { limit })).events.length;
+  assert.deepEqual([await count(0), await count(-3), await count(undefined), await count(Number.NaN), await count(500), await count(7)], [1, 1, 50, 50, 100, 7]);
 });
 
 test("listAudit refuses a cursor it did not make", async () => {

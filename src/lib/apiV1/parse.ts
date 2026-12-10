@@ -17,6 +17,11 @@ function validationFailed(issues: Issue[]): ApiError {
   return new ApiError("validation_failed", { first_issue: `${first.path}: ${first.message}`, issues });
 }
 
+/** A validation_failed error for one problem found outside a zod schema (services, cursors). */
+export function validationError(path: string, message: string, code = "custom"): ApiError {
+  return validationFailed([{ code, message, path }]);
+}
+
 /** Validates a plain value (request bodies, query objects, MCP tool arguments); throws validation_failed. */
 export function parseValue<S extends z.ZodType>(schema: S, value: unknown): z.infer<S> {
   const result = schema.safeParse(value);
