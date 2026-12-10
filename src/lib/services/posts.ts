@@ -5,21 +5,23 @@
 // Identity (user, team, key) comes only from the actor. Views never carry tokens, storage paths
 // or signed URLs.
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { ONE_ACCOUNT_PER_POST } from "@/lib/accountLimits";
 import { getPostUrl } from "@/lib/postLinks";
 import { humanizePostError } from "@/lib/postErrorMessages";
 import { PLATFORM_SETTINGS_COLUMNS } from "@/lib/scheduledPostSettings";
+import { decodeCursor, keysetPage } from "@/lib/apiV1/cursor";
 import { ApiError, apiError, isApiError, type Issue } from "@/lib/apiV1/errors";
 import { validationError } from "@/lib/apiV1/parse";
 import { checkTargetSettings } from "@/lib/apiV1/platformSettings";
 import { publishModeFor } from "@/lib/apiV1/rollout";
 import { resolveScheduleTime } from "@/lib/apiV1/schedule";
-import { PLATFORM_LABELS, type CreatePostInput, type Platform } from "@/lib/apiV1/schemas";
-import { GROUP_STATUSES, type PostGroupView, type PostValidation, type PostView } from "@/lib/apiV1/responses";
+import { PLATFORM_LABELS, type CreatePostInput, type ListPostsInput, type Platform } from "@/lib/apiV1/schemas";
+import { GROUP_STATUSES, type Page, type PostGroupView, type PostValidation, type PostView } from "@/lib/apiV1/responses";
 import { approvalUrl } from "@/lib/apiV1/urls";
 import { actorKey, requireMode, type Actor } from "@/lib/auth/actor";
-import { requireActorAccounts, type AccountRow } from "./accounts";
+import { loadActorAccounts, requireActorAccounts, type AccountRow } from "./accounts";
 import { notifyApprovalNeeded } from "./approvals";
 import { audit, auditEntryFor } from "./audit";
 import { withIdempotency } from "./idempotency";
@@ -78,17 +80,27 @@ function rowSettings(row: PostRow): Settings | null {
   return isObject(value) ? value : null;
 }
 
+/**
+ * The title and caption as a caller sends them: the reverse of rowText. A LinkedIn row whose
+ * caption is stored in `title` (empty description) reads back as that caption with no title.
+ */
+function callerText(row: PostRow): { title: string | null; caption: string } {
+  if (row.provider === "linkedin" && !row.description && row.title) return { title: null, caption: row.title };
+  return { title: row.title ?? null, caption: row.description ?? "" };
+}
+
 /** A stored row as the API shows it. `warnings` are only known when the post is created. */
 export function toPostView(row: PostRow, warnings: string[] = []): PostView {
   const provider = row.provider as Platform;
+  const supplied = callerText(row);
   return {
     id: row.id,
     group_id: row.group_id ?? null,
     platform: provider,
     account_id: row.platform_account_id ?? null,
     status: (row.status === "ig_processing" ? "processing" : row.status) as PostView["status"],
-    title: row.title ?? null,
-    caption: row.description ?? "",
+    title: supplied.title,
+    caption: supplied.caption,
     published_text: publishedText({ provider, title: row.title ?? null, description: row.description ?? null, settings: rowSettings(row) }),
     scheduled_for: toIso(row.scheduled_for),
     posted_at: toIso(row.posted_at),
@@ -534,4 +546,72 @@ export async function createPost(
     return toGroupView(groupId, stored, warnings);
   });
   return { group: result, replayed };
+}
+
+// ---- Reading ----
+// A row is visible when it is in the actor's team and on an account in the actor's set (its own
+// user's accounts, narrowed by the key's allow-list), whoever created it. Anything else, including
+// a malformed id, is post_not_found / group_not_found, so nothing reveals that a row exists.
+
+const isUuid = (v: string) => z.uuid().safeParse(v).success;
+
+/** Ids of the accounts whose posts the actor can see (every platform, even ones that are off). */
+async function visibleAccountIds(actor: Actor): Promise<string[]> {
+  return (await loadActorAccounts(actor)).map((a) => a.id);
+}
+
+/** The actor's posts, newest first, filtered by status (API names), platform and created_at >= since. */
+export async function listPosts(actor: Actor, query: ListPostsInput): Promise<Page<PostView, "posts">> {
+  const accountIds = await visibleAccountIds(actor);
+  if (accountIds.length === 0) {
+    if (query.cursor) decodeCursor(query.cursor);
+    return { posts: [], next_cursor: null };
+  }
+  const base = () => {
+    let q = supabaseAdmin.from("scheduled_posts").select(POST_COLUMNS).eq("team_id", actor.teamId).in("platform_account_id", accountIds);
+    if (query.status) q = q.eq("status", query.status === "processing" ? "ig_processing" : query.status);
+    if (query.platform) q = q.eq("provider", query.platform);
+    // The caller's instant in UTC (any offset was accepted), so it compares as a time.
+    if (query.since) q = q.gte("created_at", new Date(query.since).toISOString());
+    return q;
+  };
+  const { rows, next_cursor } = await keysetPage<PostRow>(base, { limit: query.limit ?? 25, cursor: query.cursor ?? null });
+  return { posts: rows.map((r) => toPostView(r)), next_cursor };
+}
+
+/** The stored row and its account, if the actor can see it; else post_not_found. */
+async function loadVisiblePost(actor: Actor, postId: string): Promise<{ row: PostRow; account: AccountRow }> {
+  if (!isUuid(postId)) throw apiError("post_not_found", { post_id: postId });
+  const [found, accounts] = await Promise.all([
+    supabaseAdmin.from("scheduled_posts").select(POST_COLUMNS).eq("id", postId).eq("team_id", actor.teamId).maybeSingle<PostRow>(),
+    loadActorAccounts(actor),
+  ]);
+  if (found.error) throw new Error(`post lookup failed: ${found.error.code ?? ""}`.trim());
+  const row = found.data;
+  const account = row ? accounts.find((a) => a.id === row.platform_account_id) : undefined;
+  if (!row || !account) throw apiError("post_not_found", { post_id: postId });
+  return { row, account };
+}
+
+export async function getPost(actor: Actor, postId: string): Promise<PostView> {
+  return toPostView((await loadVisiblePost(actor, postId)).row);
+}
+
+/** The group's posts the actor can see (oldest first), with one status for them. */
+export async function getPostGroup(actor: Actor, groupId: string): Promise<PostGroupView> {
+  if (!isUuid(groupId)) throw apiError("group_not_found", { group_id: groupId });
+  const accountIds = await visibleAccountIds(actor);
+  if (accountIds.length === 0) throw apiError("group_not_found", { group_id: groupId });
+  const { data, error } = await supabaseAdmin
+    .from("scheduled_posts")
+    .select(POST_COLUMNS)
+    .eq("group_id", groupId)
+    .eq("team_id", actor.teamId)
+    .in("platform_account_id", accountIds)
+    .order("created_at", { ascending: true })
+    .order("id", { ascending: true });
+  if (error) throw new Error(`post group lookup failed: ${error.code ?? ""}`.trim());
+  const rows = (data ?? []) as PostRow[];
+  if (rows.length === 0) throw apiError("group_not_found", { group_id: groupId });
+  return toGroupView(groupId, rows);
 }

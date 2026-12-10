@@ -1,10 +1,12 @@
 import { apiRoute } from "@/lib/apiV1/handler";
-import { parseJson } from "@/lib/apiV1/parse";
-import { CreatePostBody } from "@/lib/apiV1/schemas";
-import { createPost } from "@/lib/services/posts";
+import { parseJson, parseQuery } from "@/lib/apiV1/parse";
+import { CreatePostBody, ListPostsQuery } from "@/lib/apiV1/schemas";
+import { createPost, listPosts } from "@/lib/services/posts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+export const GET = apiRoute({}, async ({ req, actor }) => ({ data: await listPosts(actor, parseQuery(req, ListPostsQuery)) }));
 
 // Idempotency-Key is optional; when sent it is trimmed and must be 1-255 characters (else validation_failed).
 export const POST = apiRoute({ write: true }, async ({ req, actor }) => {
