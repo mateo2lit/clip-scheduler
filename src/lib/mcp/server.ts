@@ -9,6 +9,10 @@ import { ApiError } from "@/lib/apiV1/errors";
 import { toolSuccess, jsonSchemaOf, jsonBytes, MCP_MAX_RESULT_BYTES } from "./result";
 import { toolError } from "./errors";
 import type { AnyMcpTool, ToolAnnotations, ToolCallResult } from "./types";
+import { getWorkspaceTool, listAccountsTool } from "./tools/workspace";
+import { listUploadsTool, createUploadTool, completeUploadTool, getUploadTool } from "./tools/uploads";
+import { listPostsTool, getPostTool, validatePostTool } from "./tools/postsRead";
+import { createPostTool, updatePostTool, cancelPostTool, retryPostTool } from "./tools/postsWrite";
 
 export const SERVER_INFO: { name: "clipdash"; title: "Clip Dash"; version: "1.0.0-preview" } = {
   name: "clipdash",
@@ -18,6 +22,23 @@ export const SERVER_INFO: { name: "clipdash"; title: "Clip Dash"; version: "1.0.
 
 export const SERVER_INSTRUCTIONS =
   "Clip Dash schedules and publishes videos to the social media accounts its user connected. A post starts from an upload: create_upload returns a signed URL and a browser link for the file, and complete_upload or get_upload confirms it. On most platforms a new post waits in pending_approval until the person who connected the account approves it at its approval_url; nothing is published before that.";
+
+/** Every tool, in the fixed order tools/list shows them (the "Tool contract" table). */
+export const TOOLS: readonly AnyMcpTool[] = [
+  getWorkspaceTool,
+  listAccountsTool,
+  listUploadsTool,
+  createUploadTool,
+  completeUploadTool,
+  getUploadTool,
+  listPostsTool,
+  getPostTool,
+  validatePostTool,
+  createPostTool,
+  updatePostTool,
+  cancelPostTool,
+  retryPostTool,
+];
 
 export type ToolListing = {
   name: string;
