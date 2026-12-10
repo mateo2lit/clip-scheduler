@@ -1,4 +1,4 @@
-// Nightly cleanup for the API (called by the refresh-tokens worker after its own cleanups).
+// Nightly cleanup for the API (called by the refresh-tokens worker before its token refresh).
 // Team-agnostic, idempotent, at most 500 candidates per step per run. Every write is conditional
 // on the state it was read in, and every time comparison happens in the database. A failing step
 // is logged with a short tag (no paths, ids or messages) and the next step still runs.
@@ -12,9 +12,9 @@ export type ApiCleanupReport = {
   groups_expired: number;
   posts_expired: number;
   tickets_expired: number;
-  /** Uploaded tickets whose uploads row was already written (a run that crashed before finishing). */
+  /** Stale tickets whose uploads row was already written (a run that crashed or let go before finishing). */
   tickets_completed: number;
-  /** Expired or failed tickets whose leftover file was removed (or found to belong to an upload). */
+  /** Expired or failed tickets whose leftover file was removed (or found to belong to an uploads row). */
   tickets_swept: number;
   uploads_deleted: number;
   rate_rows_pruned: number;
@@ -37,6 +37,10 @@ const TICKET_STALE_MS = DAY_MS;
 const DEAD_CLAIM_MS = 10 * 60_000;
 /** A completed API upload with no post at all for this long is deleted. */
 const UNUSED_UPLOAD_MS = 7 * DAY_MS;
+/** A finished conversion or overlay-burn job keeps its source upload this long. */
+const JOB_KEEP_MS = 7 * DAY_MS;
+/** PostgREST's row cap for one select. */
+const ROW_CAP = 1000;
 const RATE_WINDOW_KEEP_MS = 2 * DAY_MS;
 const AUDIT_KEEP_MS = 90 * DAY_MS;
 
@@ -52,27 +56,87 @@ function dbFailure(what: string, error: { code?: string }): Error {
   return new Error(`${what} failed: ${error.code ?? ""}`.trim());
 }
 
-/** Storage answers "not found" for a missing object; that is not an error here. */
-function isNotFound(error: { message?: string; statusCode?: string | number } | null): boolean {
-  return !!error && (String(error.statusCode ?? "") === "404" || /not.?found/i.test(error.message ?? ""));
+/**
+ * Storage's answer for an object that is not there. Anything else (a missing bucket, a permission
+ * or network error) is a real failure. remove() normally reports no error at all for missing paths.
+ */
+function isObjectNotFound(error: { message?: string } | null): boolean {
+  return !!error && /^object not found$/i.test((error.message ?? "").trim());
 }
 
 /** Removes objects from a bucket; true when they are gone (or were never there). */
 async function removeObjects(bucket: string, paths: string[]): Promise<boolean> {
   if (paths.length === 0) return true;
   const { error } = await supabaseAdmin.storage.from(bucket).remove(paths);
-  return !error || isNotFound(error);
+  return !error || isObjectNotFound(error);
 }
 
-/** The ids among `ids` that have an uploads row. */
-async function uploadIdsThatExist(ids: string[]): Promise<Set<string>> {
+// Any filter added to a select builder (status, time) before the row limit.
+type Narrow = (q: any) => any;
+
+/**
+ * The values among `ids` that appear in `table.column` (rows narrowed by `narrow`). One request per
+ * 100 ids; when a request hits the row cap, the ids it did not show are asked one by one, so a
+ * capped answer never makes a referenced id look unreferenced.
+ */
+async function idsReferenced(table: string, column: string, ids: string[], narrow: Narrow = (q) => q): Promise<Set<string>> {
   const found = new Set<string>();
+  const read = async (values: string[], limit: number) => {
+    const { data, error } = await narrow(supabaseAdmin.from(table).select(column).in(column, values)).limit(limit);
+    if (error) throw dbFailure(`${table} lookup`, error);
+    return (data ?? []) as Record<string, string>[];
+  };
   for (const part of chunks(ids)) {
-    const { data, error } = await supabaseAdmin.from("uploads").select("id").in("id", part);
-    if (error) throw dbFailure("uploads lookup", error);
-    for (const r of (data ?? []) as { id: string }[]) found.add(r.id);
+    const rows = await read(part, ROW_CAP);
+    for (const r of rows) found.add(r[column]);
+    if (rows.length < ROW_CAP) continue;
+    for (const one of part.filter((v) => !found.has(v))) if ((await read([one], 1)).length > 0) found.add(one);
   }
   return found;
+}
+
+/** Ids of the uploads rows among `ids`. */
+const uploadIdsThatExist = (ids: string[]) => idsReferenced("uploads", "id", ids);
+
+/** Ids among `ids` that have any scheduled_posts row (any status). */
+const uploadIdsWithPosts = (ids: string[]) => idsReferenced("scheduled_posts", "upload_id", ids);
+
+/**
+ * Ids among `ids` that a vertical conversion or an overlay burn uses as its source, unless that job
+ * is finished (done or failed) and was last updated more than 7 days ago.
+ */
+async function uploadIdsInJobs(ids: string[]): Promise<Set<string>> {
+  const recent = ago(JOB_KEEP_MS);
+  const found = new Set<string>();
+  const unfinishedOrRecent: Narrow[] = [(q) => q.not("status", "in", "(done,failed)"), (q) => q.gte("updated_at", recent)];
+  for (const table of ["vertical_conversions", "overlay_burn_jobs"]) {
+    for (const narrow of unfinishedOrRecent) {
+      for (const id of await idsReferenced(table, "source_upload_id", ids, narrow)) found.add(id);
+    }
+  }
+  return found;
+}
+
+/**
+ * The owners (ids) among `items` whose file another live uploads row (a different id, not
+ * storage_deleted) also points at. Matched on file_path alone, in any bucket: stricter than
+ * bucket + path, and paths include the team folder. Fails closed past the row cap.
+ */
+async function sharedFiles(items: { id: string; path: string }[]): Promise<Set<string>> {
+  const shared = new Set<string>();
+  for (const part of chunks(items.filter((i) => i.path))) {
+    const { data, error } = await supabaseAdmin
+      .from("uploads")
+      .select("id, file_path")
+      .in("file_path", part.map((i) => i.path))
+      .not("storage_deleted", "is", true)
+      .limit(ROW_CAP);
+    if (error) throw dbFailure("shared file lookup", error);
+    const rows = (data ?? []) as { id: string; file_path: string }[];
+    if (rows.length >= ROW_CAP) throw new Error("shared file lookup hit the row cap");
+    for (const i of part) if (rows.some((r) => r.file_path === i.path && r.id !== i.id)) shared.add(i.id);
+  }
+  return shared;
 }
 
 // ---- 1. Approvals not given within 7 days ----
@@ -137,11 +201,12 @@ async function expireApprovals(report: ApiCleanupReport): Promise<void> {
 
 /**
  * Tickets still pending or uploaded 24 hours after creation can no longer be completed.
- * - uploaded, and its uploads row exists: a run wrote the row and died before marking the ticket.
- *   The file was already checked and is a real upload now, so the ticket is marked completed (it
- *   then follows the unused-upload rule) and its file is never deleted here.
+ * - its uploads row exists: a run wrote the row and then died (uploaded) or let its claim go
+ *   (pending) before marking the ticket. The file was already checked and is a real upload now, so
+ *   the ticket is marked completed (it then follows the unused-upload rule) and its file is kept.
  * - otherwise: marked expired; the sweep below removes its file.
- * An uploaded ticket is only touched once its claim is dead (older than 10 minutes).
+ * An uploaded ticket is only touched once its claim is dead (older than 10 minutes). Every update
+ * is conditional on the status that was read.
  */
 async function expireStaleTickets(report: ApiCleanupReport): Promise<void> {
   const cutoff = ago(TICKET_STALE_MS);
@@ -155,17 +220,16 @@ async function expireStaleTickets(report: ApiCleanupReport): Promise<void> {
     .limit(BATCH);
   if (error) throw dbFailure("stale ticket read", error);
   const tickets = (data ?? []) as { id: string; status: "pending" | "uploaded" }[];
-  const uploaded = tickets.filter((t) => t.status === "uploaded").map((t) => t.id);
-  const stored = await uploadIdsThatExist(uploaded);
+  const stored = await uploadIdsThatExist(tickets.map((t) => t.id));
 
-  for (const ticketId of uploaded.filter((i) => stored.has(i))) {
-    const done = await supabaseAdmin
+  for (const t of tickets.filter((x) => stored.has(x.id))) {
+    let q = supabaseAdmin
       .from("upload_tickets")
-      .update({ status: "completed", upload_id: ticketId, completed_at: new Date().toISOString() })
-      .eq("id", ticketId)
-      .eq("status", "uploaded")
-      .lt("claimed_at", deadClaim)
-      .select("id");
+      .update({ status: "completed", upload_id: t.id, completed_at: new Date().toISOString() })
+      .eq("id", t.id)
+      .eq("status", t.status);
+    if (t.status === "uploaded") q = q.lt("claimed_at", deadClaim);
+    const done = await q.select("id");
     if (done.error) throw dbFailure("ticket completion", done.error);
     report.tickets_completed += (done.data ?? []).length;
   }
@@ -179,14 +243,16 @@ async function expireStaleTickets(report: ApiCleanupReport): Promise<void> {
       report.tickets_expired += (changed ?? []).length;
     }
   };
-  await expire(tickets.filter((t) => t.status === "pending").map((t) => t.id), "pending");
-  await expire(uploaded.filter((i) => !stored.has(i)), "uploaded");
+  const unstored = tickets.filter((t) => !stored.has(t.id));
+  await expire(unstored.filter((t) => t.status === "pending").map((t) => t.id), "pending");
+  await expire(unstored.filter((t) => t.status === "uploaded").map((t) => t.id), "uploaded");
 }
 
 /**
  * Removes any file left behind by an expired ticket (unfinished, or its key was revoked) or a
  * failed one (the file was rejected), once its upload window has closed (24 hours after creation,
- * so no signed URL can put a file back). A ticket whose uploads row exists keeps its file.
+ * so no signed URL can put a file back). A ticket whose uploads row exists, or whose file another
+ * live uploads row points at, keeps its file (and is still marked swept).
  * completed_at, which these statuses never use otherwise, records the sweep so a ticket is swept once.
  */
 async function sweepTickets(report: ApiCleanupReport): Promise<void> {
@@ -204,7 +270,9 @@ async function sweepTickets(report: ApiCleanupReport): Promise<void> {
   let failed = false;
   for (const part of chunks(tickets)) {
     const stored = await uploadIdsThatExist(part.map((t) => t.id));
-    const paths = part.filter((t) => !stored.has(t.id) && t.object_path).map((t) => t.object_path);
+    const candidates = part.filter((t) => !stored.has(t.id) && t.object_path);
+    const shared = await sharedFiles(candidates.map((t) => ({ id: t.id, path: t.object_path })));
+    const paths = candidates.filter((t) => !shared.has(t.id)).map((t) => t.object_path);
     if (!(await removeObjects(bucket, paths))) {
       failed = true; // left unmarked: the next run tries again
       continue;
@@ -226,18 +294,14 @@ async function sweepTickets(report: ApiCleanupReport): Promise<void> {
 
 type UploadRow = { id: string; bucket: string | null; file_path: string | null };
 
-async function hasAnyPost(uploadId: string): Promise<boolean> {
-  const { data, error } = await supabaseAdmin.from("scheduled_posts").select("id").eq("upload_id", uploadId).limit(1);
-  if (error) throw dbFailure("post lookup", error);
-  return (data ?? []).length > 0;
-}
-
 /**
  * An upload made through a ticket (uploads.id = the completed ticket's id) that still has its file
  * and has had no scheduled_posts row at all for 7 days after completion is deleted from storage.
  * Any row (draft, pending, scheduled, posting, processing, failed or posted) leaves it to the
- * existing rule. It is marked storage_deleted first (so no new post can use it) and checked again;
- * a post that appeared in between puts the mark back. Website uploads (no ticket) are never read.
+ * existing rule; so does a vertical conversion or overlay burn using it (unless finished more than
+ * 7 days ago), or another live uploads row on the same file. It is marked storage_deleted first (so
+ * no new post can use it) and checked again; a post or job that appeared in between, a failed
+ * removal, or any error after the mark puts the mark back. Website uploads are never read.
  * Candidates: the 500 most recently completed tickets past the 7 days.
  */
 async function deleteUnusedUploads(report: ApiCleanupReport): Promise<void> {
@@ -256,26 +320,44 @@ async function deleteUnusedUploads(report: ApiCleanupReport): Promise<void> {
   for (const part of chunks(ids)) {
     const live = await supabaseAdmin.from("uploads").select("id, bucket, file_path").in("id", part).eq("storage_deleted", false);
     if (live.error) throw dbFailure("upload read", live.error);
-    for (const upload of (live.data ?? []) as UploadRow[]) {
+    const uploads = ((live.data ?? []) as UploadRow[]).filter((u) => u.file_path);
+    const liveIds = uploads.map((u) => u.id);
+    const [posted, busy, shared] = await Promise.all([
+      uploadIdsWithPosts(liveIds),
+      uploadIdsInJobs(liveIds),
+      sharedFiles(uploads.map((u) => ({ id: u.id, path: u.file_path! }))),
+    ]);
+    for (const upload of uploads.filter((u) => !posted.has(u.id) && !busy.has(u.id) && !shared.has(u.id))) {
+      const mark = (deleted: boolean) =>
+        supabaseAdmin.from("uploads").update({ storage_deleted: deleted }).eq("id", upload.id).eq("storage_deleted", !deleted).select("id");
+      let marked = false;
       try {
-        if (!upload.file_path || (await hasAnyPost(upload.id))) continue;
-        const mark = (deleted: boolean) =>
-          supabaseAdmin.from("uploads").update({ storage_deleted: deleted }).eq("id", upload.id).eq("storage_deleted", !deleted).select("id");
-        const marked = await mark(true);
-        if (marked.error) throw dbFailure("upload mark", marked.error);
-        if ((marked.data ?? []).length === 0) continue;
-        if (await hasAnyPost(upload.id)) {
-          if ((await mark(false)).error) failed = true;
+        const m = await mark(true);
+        if (m.error) throw dbFailure("upload mark", m.error);
+        if ((m.data ?? []).length === 0) continue;
+        marked = true;
+        const [postsNow, jobsNow] = await Promise.all([uploadIdsWithPosts([upload.id]), uploadIdsInJobs([upload.id])]);
+        if (postsNow.size > 0 || jobsNow.size > 0) {
+          const undo = await mark(false);
+          if (undo.error) throw dbFailure("upload unmark", undo.error);
+          marked = false;
           continue;
         }
-        if (!(await removeObjects(upload.bucket?.trim() || getUploadsBucket(), [upload.file_path]))) {
-          await mark(false); // the file is still there: try again next run
-          failed = true;
-          continue;
+        if (!(await removeObjects(upload.bucket?.trim() || getUploadsBucket(), [upload.file_path!]))) {
+          throw new Error("upload remove failed"); // the file is still there: unmarked below, tried again next run
         }
+        marked = false;
         report.uploads_deleted += 1;
       } catch {
         failed = true;
+        if (marked) {
+          try {
+            const undo = await mark(false);
+            if (undo.error) console.error("[api-cleanup] unmark failed", undo.error.code ?? "");
+          } catch {
+            console.error("[api-cleanup] unmark failed");
+          }
+        }
       }
     }
   }

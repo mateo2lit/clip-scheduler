@@ -37,7 +37,11 @@ export async function POST(req: Request) {
     }
 
     const file_path = body.file_path;
-    if (!isOwnStoragePath(file_path, { teamId, userId })) {
+    // `<team>/api/...` is where API upload tickets put their files; each of those already has (or
+    // will get) its own uploads row, and a second row on the same object could outlive its file.
+    // The composer and AI Clips never write there.
+    const inApiFolder = typeof file_path === "string" && file_path.split("/")[1] === "api";
+    if (!isOwnStoragePath(file_path, { teamId, userId }) || inApiFolder) {
       return NextResponse.json({ ok: false, error: FOREIGN_PATH_MESSAGE }, { status: 403 });
     }
 

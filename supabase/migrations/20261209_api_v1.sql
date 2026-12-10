@@ -79,7 +79,7 @@ create table if not exists upload_tickets (
   human_token_hash text not null unique,
   expires_at       timestamptz not null,
   claimed_at       timestamptz,
-  completed_at     timestamptz,
+  completed_at     timestamptz,  -- completed: when it finished; expired/failed: when the nightly cleanup swept its file (null = not yet)
   created_at       timestamptz not null default now()
 );
 create index if not exists idx_upload_tickets_team_created on upload_tickets (team_id, created_at desc);

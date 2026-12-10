@@ -136,30 +136,147 @@ test("unused API uploads: any post keeps the file; website uploads and deleted f
   assert.equal(report.uploads_deleted, 1);
 });
 
+/**
+ * A client whose `table` builder runs `before(...args)` when `method` is called on it, so a test can
+ * change the database between a read and the conditional write that follows it.
+ */
+function intercept(db, table, method, before) {
+  const client = db.client;
+  return {
+    ...client,
+    from(t) {
+      const q = client.from(t);
+      if (t !== table) return q;
+      return new Proxy(q, { get: (target, prop) => (prop !== method ? target[prop] : (...args) => (before(...args), target[method](...args))) });
+    },
+  };
+}
+const runWith = async (db, client) =>
+  plain(await loadService("src/lib/services/apiCleanup.ts", { ...db, client }, { mocks: { "@/lib/supabaseAdmin": { supabaseAdmin: client } } }).runApiCleanup());
+
 test("an unused API upload is kept when a post appears while it is being deleted", async () => {
   const db = makeDb({ upload_tickets: [ticket(2901)], uploads: [upload(2901)] });
   // A post lands on the upload right after it is marked deleted (between the two post checks).
-  const client = db.client;
-  const raced = {
-    ...client,
-    from(table) {
-      const q = client.from(table);
-      if (table !== "uploads") return q;
-      return new Proxy(q, {
-        get(target, prop) {
-          if (prop !== "update") return target[prop];
-          return (values) => {
-            if (values.storage_deleted === true) db.tables.scheduled_posts.push(post(2902, { status: "draft", upload_id: id(2901) }));
-            return target.update(values);
-          };
-        },
-      });
-    },
-  };
-  const report = plain(await loadService("src/lib/services/apiCleanup.ts", { ...db, client: raced }, { mocks: { "@/lib/supabaseAdmin": { supabaseAdmin: raced } } }).runApiCleanup());
+  const raced = intercept(db, "uploads", "update", (values) => {
+    if (values.storage_deleted === true) db.tables.scheduled_posts.push(post(2902, { status: "draft", upload_id: id(2901) }));
+  });
+  const report = await runWith(db, raced);
   assert.deepEqual(db.storage.removed, []);
   assert.equal(db.tables.uploads[db.tables.uploads.length - 1].storage_deleted, false);
   assert.equal(report.uploads_deleted, 0);
+});
+
+test("expired approvals: the delete re-checks status and age, and the audit counts only rows really deleted", async () => {
+  const db = makeDb({
+    scheduled_posts: [
+      post(3301, { group_id: id(3390), pending_since: iso(NOW - 8 * DAY) }), // approved in between
+      post(3302, { group_id: id(3390), pending_since: iso(NOW - 8 * DAY) }), // edited in between
+      post(3303, { group_id: id(3390), pending_since: iso(NOW - 8 * DAY) }), // really expires
+      post(3304, { group_id: id(3391), pending_since: null, created_at: iso(NOW - 8 * DAY) }), // edited in between
+    ],
+  });
+  let raced = false;
+  const client = intercept(db, "scheduled_posts", "delete", () => {
+    if (raced) return;
+    raced = true;
+    const row = (n) => db.tables.scheduled_posts.find((x) => x.id === id(n));
+    row(3301).status = "scheduled";
+    row(3302).pending_since = iso(NOW);
+    row(3304).pending_since = iso(NOW);
+  });
+  const report = await runWith(db, client);
+  assert.deepEqual(db.tables.scheduled_posts.map((x) => x.id).sort(), [id(3301), id(3302), id(3304)]);
+  const rows = db.tables.api_audit_log.filter((x) => x.action === "group_expired");
+  assert.deepEqual(rows.map((x) => [x.target_id, x.detail]), [[id(3390), "1 post not approved within 7 days"]]);
+  assert.deepEqual([report.posts_expired, report.groups_expired], [1, 1]);
+});
+
+test("stale tickets: a pending ticket whose uploads row exists (claim released after the insert) is completed", async () => {
+  const db = makeDb({
+    upload_tickets: [ticket(3401, { status: "pending", upload_id: null, completed_at: null, created_at: iso(NOW - 30 * HOUR), claimed_at: iso(NOW - 29 * HOUR) })],
+    uploads: [upload(3401, { created_at: iso(NOW - 29 * HOUR) })],
+  }, { objects: objects(3401) });
+  const report = await run(db);
+  const t = db.tables.upload_tickets.find((x) => x.id === id(3401));
+  assert.deepEqual([t.status, t.upload_id, t.completed_at], ["completed", id(3401), iso(NOW)]);
+  assert.deepEqual(db.storage.removed, []);
+  assert.deepEqual([report.tickets_completed, report.tickets_expired], [1, 0]);
+});
+
+test("a file another live uploads row points at is never removed, by the sweep or the unused-upload rule", async () => {
+  const db = makeDb({
+    upload_tickets: [ticket(3501, { status: "failed", upload_id: null, completed_at: null, created_at: iso(NOW - 2 * DAY) }), ticket(3502)],
+    uploads: [
+      upload(3502),
+      upload(3510, { file_path: path_(3501) }), // a website row registered on the failed ticket's object
+      upload(3511, { file_path: path_(3502) }), // a second row on the unused upload's object
+    ],
+    scheduled_posts: [post(3520, { status: "scheduled", upload_id: id(3510) }), post(3521, { status: "scheduled", upload_id: id(3511) })],
+  }, { objects: objects(3501, 3502) });
+  const report = await run(db);
+  assert.deepEqual(db.storage.removed, []);
+  assert.equal(db.tables.upload_tickets.find((x) => x.id === id(3501)).completed_at, iso(NOW), "swept without deleting the shared file");
+  assert.equal(db.tables.uploads.find((x) => x.id === id(3502)).storage_deleted, false);
+  assert.deepEqual(report.errors, []);
+});
+
+test("unused API uploads: a conversion or overlay-burn job that is running or recent keeps the file", async () => {
+  const job = (n, upId, over) => ({ id: id(n), source_upload_id: id(upId), status: "done", updated_at: iso(NOW - 10 * DAY), ...over });
+  const db = makeDb({
+    upload_tickets: [3601, 3602, 3603, 3604].map((n) => ticket(n)),
+    uploads: [3601, 3602, 3603, 3604].map((n) => upload(n)),
+    vertical_conversions: [job(3651, 3601, { status: "processing" }), job(3652, 3604)],
+    overlay_burn_jobs: [job(3653, 3602, { status: "failed", updated_at: iso(NOW - 2 * DAY) })],
+  });
+  const report = await run(db);
+  // 3601: conversion still running; 3602: burn finished 2 days ago; 3603: no job; 3604: conversion finished long ago.
+  assert.deepEqual(db.storage.removed.sort(), [`clips/${path_(3603)}`, `clips/${path_(3604)}`].sort());
+  assert.equal(report.uploads_deleted, 2);
+});
+
+test("an error after an upload was marked deleted undoes the mark", async () => {
+  const db = makeDb({ upload_tickets: [ticket(3701)], uploads: [upload(3701)] });
+  let marked = false;
+  const failing = {
+    ...db.client,
+    from(t) {
+      // The second post check (after the mark) fails.
+      if (t === "scheduled_posts" && marked) throw new Error("read failed");
+      return db.client.from(t);
+    },
+  };
+  const client = intercept({ client: failing }, "uploads", "update", (values) => { if (values.storage_deleted === true) marked = true; });
+  const report = await runWith(db, client);
+  assert.ok(marked);
+  assert.equal(db.tables.uploads.find((x) => x.id === id(3701)).storage_deleted, false);
+  assert.deepEqual(db.storage.removed, []);
+  assert.ok(report.errors.includes("unused_uploads"));
+});
+
+test("only an object-not-found answer counts as removed; a missing bucket is an error", async () => {
+  const db = makeDb({
+    upload_tickets: [ticket(3801, { status: "expired", upload_id: null, completed_at: null, created_at: iso(NOW - 2 * DAY) }), ticket(3802)],
+    uploads: [upload(3802)],
+  });
+  const storage = { from: () => ({ remove: async () => ({ data: null, error: { message: "Bucket not found", statusCode: "404" } }) }) };
+  const report = await runWith(db, { ...db.client, storage });
+  assert.equal(db.tables.upload_tickets.find((x) => x.id === id(3801)).completed_at, null, "left for the next run");
+  assert.equal(db.tables.uploads.find((x) => x.id === id(3802)).storage_deleted, false);
+  assert.deepEqual([...report.errors].sort(), ["sweep_tickets", "unused_uploads"]);
+
+  const gone = makeDb({ upload_tickets: [ticket(3803, { status: "expired", upload_id: null, completed_at: null, created_at: iso(NOW - 2 * DAY) })] });
+  const missing = { from: () => ({ remove: async () => ({ data: null, error: { message: "Object not found", statusCode: "404" } }) }) };
+  const ok = await runWith(gone, { ...gone.client, storage: missing });
+  assert.deepEqual([ok.tickets_swept, ok.errors], [1, []]);
+});
+
+test("the post check is one request per batch of uploads, not one per upload", async () => {
+  const ns = [3901, 3902, 3903, 3904, 3905];
+  const db = makeDb({ upload_tickets: ns.map((n) => ticket(n)), uploads: ns.map((n) => upload(n)) });
+  await run(db);
+  const postReads = db.calls.filter((q) => q.table === "scheduled_posts" && q.op === "select" && q.args.some(([op, col]) => op === "in" && col === "upload_id"));
+  // One batch read before marking, then one re-check per upload after its mark.
+  assert.equal(postReads.length, 1 + ns.length);
 });
 
 test("idempotency rows: older than 24 h, and unfinished ones abandoned for 10 minutes, are pruned", async () => {
@@ -201,7 +318,7 @@ test("the nightly route runs it and reports it", () => {
   const src = fs.readFileSync(path.join(root, "src/app/api/worker/refresh-tokens/route.ts"), "utf8");
   assert.match(src, /import \{ runApiCleanup \} from "@\/lib\/services\/apiCleanup";/);
   assert.match(src, /api_cleanup/);
-  assert.ok(src.indexOf("runApiCleanup()") > src.indexOf("ai_clip_audio_chunks"), "runs after the existing cleanups");
+  assert.ok(src.indexOf("runApiCleanup()") > 0 && src.indexOf("runApiCleanup()") < src.indexOf("for (const acct of due)"), "runs before the token refresh loop");
   assert.match(src, /process\.env\.UPLOADS_BUCKET \|\| "uploads"/, "the existing cleanup's bucket fallback is unchanged");
 });
 
@@ -211,10 +328,18 @@ const routeMocks = (db, extra = {}) => ({
   "@/lib/pinterest": {}, "@/lib/email": { sendReconnectEmail: async () => {} }, ...extra,
 });
 // One account whose token is far from expiry, so the refresh loop makes no network call.
-const routeDb = () => {
+// Plus a website upload whose only post was published 8 days ago, for the existing 7-day storage cleanup.
+const routeDb = (accounts = [{ id: id(3101), provider: "facebook", team_id: T.team, expiry: "2099-01-01T00:00:00.000Z" }]) => {
   const db = seed();
-  db.tables.platform_accounts = [{ id: id(3101), provider: "facebook", team_id: T.team, expiry: "2099-01-01T00:00:00.000Z" }];
+  db.tables.platform_accounts = accounts;
+  db.tables.uploads.push(upload(3150, { file_path: `${T.team}/website.mp4` }));
+  db.tables.scheduled_posts.push(post(3151, { status: "posted", upload_id: id(3150), scheduled_for: iso(NOW - 8 * DAY) }));
   return db;
+};
+const cleanedBoth = (db, res) => {
+  assert.deepEqual([res.body.api_cleanup.posts_expired, res.body.api_cleanup.uploads_deleted, res.body.api_cleanup.errors], [2, 1, []]);
+  assert.ok(db.storage.removed.includes(`clips/${path_(2403)}`), "API cleanup ran");
+  assert.ok(db.storage.removed.includes(`clips/${T.team}/website.mp4`), "the existing storage cleanup ran");
 };
 const callNightly = (db, extra) => {
   const route = loadTs("src/app/api/worker/refresh-tokens/route.ts", { mocks: routeMocks(db, extra), env: { ...ENV, WORKER_SECRET: "s" }, now: NOW });
@@ -226,9 +351,26 @@ test("through the route: the cleanup runs and its report is in the response", as
   const res = await callNightly(db);
   assert.equal(res.status, 200);
   assert.equal(res.body.ok, true);
-  assert.deepEqual([res.body.refreshed, res.body.failed], [0, 0]);
-  assert.deepEqual([res.body.api_cleanup.posts_expired, res.body.api_cleanup.uploads_deleted, res.body.api_cleanup.errors], [2, 1, []]);
-  assert.ok(db.storage.removed.includes(`clips/${path_(2403)}`));
+  assert.deepEqual([res.body.refreshed, res.body.failed, res.body.results], [0, 0, []]);
+  cleanedBoth(db, res);
+});
+
+test("through the route: with no platform accounts both cleanups still run, and the answer keeps its fields", async () => {
+  const db = routeDb([]);
+  const res = await callNightly(db);
+  assert.equal(res.status, 200);
+  assert.deepEqual([res.body.ok, res.body.message, res.body.refreshed, res.body.results], [true, "No accounts to refresh", 0, []]);
+  cleanedBoth(db, res);
+});
+
+test("through the route: when the accounts read fails both cleanups still run, and the 500 keeps its fields", async () => {
+  const db = routeDb();
+  const failed = () => new Proxy({}, { get: (_, p) => (p === "then" ? (resolve) => resolve({ data: null, error: { message: "read failed" } }) : () => failed()) });
+  const client = { ...db.client, from: (t) => (t === "platform_accounts" ? failed() : db.client.from(t)) };
+  const res = await callNightly({ ...db, client });
+  assert.equal(res.status, 500);
+  assert.deepEqual([res.body.ok, res.body.error], [false, "read failed"]);
+  cleanedBoth(db, res);
 });
 
 test("through the route: a cleanup that throws never changes the token refresh answer", async () => {
@@ -245,5 +387,5 @@ test("through the route: refused without the worker secret, and nothing is clean
   const res = await callRoute(route.GET, { url: "https://clipdash.test/api/worker/refresh-tokens", headers: { authorization: "Bearer wrong" } });
   assert.equal(res.status, 500);
   assert.deepEqual(db.storage.removed, []);
-  assert.equal(db.tables.scheduled_posts.length, 5);
+  assert.equal(db.tables.scheduled_posts.length, 6);
 });

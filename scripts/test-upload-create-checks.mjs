@@ -84,3 +84,16 @@ test("the bucket follows the composer's env variables", async () => {
   assert.equal((await register({ bucket: "media", file_path: "t/1-a.mp4" }, { env })).status, 200);
   assert.equal((await register({ bucket: "clips", file_path: "t/1-a.mp4" }, { env })).status, 400);
 });
+
+test("the API upload-ticket folder (<team or user>/api/...) is refused, so one object never gets two uploads rows", async () => {
+  const objects = { "t/api/x.mp4": 9, "u/api/x.mp4": 9, "t/apix/1.mp4": 9, "t/sub/api/1.mp4": 9 };
+  for (const file_path of ["t/api/x.mp4", "u/api/x.mp4"]) {
+    const out = await register({ bucket: "clips", file_path }, { objects });
+    assert.equal(out.status, 403, file_path);
+    assert.equal(out.body.error, "That file isn't in your team's storage.");
+    assert.equal(out.storageCalls.length, 0);
+    assert.equal(out.insert, undefined);
+  }
+  // Only the second segment is reserved.
+  for (const file_path of ["t/apix/1.mp4", "t/sub/api/1.mp4"]) assert.equal((await register({ bucket: "clips", file_path }, { objects })).status, 200, file_path);
+});

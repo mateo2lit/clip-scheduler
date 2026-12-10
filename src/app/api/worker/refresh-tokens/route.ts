@@ -87,6 +87,96 @@ function requireWorkerAuth(req: Request) {
 }
 
 /**
+ * The existing storage cleanups, unchanged: the 7-day safety net for uploads whose posts are all
+ * finished, and orphaned AI Clips audio chunks. Never throws.
+ */
+async function runStorageCleanup(): Promise<void> {
+  // ── 7-day storage cleanup safety net ────────────────────────────────────────
+  // Deletes files for uploads where every scheduled_post is in a terminal state
+  // and a post's scheduled_for is older than 7 days.
+  // This catches files that were never cleaned up (e.g., a post that permanently failed).
+  // Newest candidates first, so rows whose files are long gone can't crowd out new ones.
+  try {
+    const DEFAULT_BUCKET = process.env.UPLOADS_BUCKET || "uploads";
+    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+
+    const { data: oldPosts } = await supabaseAdmin
+      .from("scheduled_posts")
+      .select("upload_id")
+      .in("status", ["posted", "failed"])
+      .lt("scheduled_for", sevenDaysAgo)
+      .not("upload_id", "is", null)
+      .order("scheduled_for", { ascending: false })
+      .limit(1000);
+
+    if (oldPosts && oldPosts.length > 0) {
+      const uploadIds = [...new Set(oldPosts.map((p: any) => p.upload_id))];
+
+      for (const uploadId of uploadIds) {
+        // Only delete if ALL posts for this upload are in terminal states
+        const { data: allPosts } = await supabaseAdmin
+          .from("scheduled_posts")
+          .select("status")
+          .eq("upload_id", uploadId);
+
+        if (!allPosts || !allPosts.every((p: any) => ["posted", "failed"].includes(p.status))) {
+          continue;
+        }
+
+        const { data: upload } = await supabaseAdmin
+          .from("uploads")
+          .select("bucket, file_path, storage_path, path, object_path, storage_deleted")
+          .eq("id", uploadId)
+          .maybeSingle();
+
+        if (!upload || (upload as any).storage_deleted === true) continue;
+
+        const pathCol = ["file_path", "storage_path", "path", "object_path"].find(
+          (k) => typeof (upload as any)[k] === "string" && (upload as any)[k].trim()
+        );
+        if (!pathCol) continue;
+
+        const storagePath = (upload as any)[pathCol];
+        const bucket = (upload as any).bucket?.trim() || DEFAULT_BUCKET;
+
+        try {
+          await supabaseAdmin.storage.from(bucket).remove([storagePath]);
+          await supabaseAdmin.from("uploads").update({ storage_deleted: true }).eq("id", uploadId);
+        } catch {
+          // Non-fatal
+        }
+      }
+    }
+  } catch {
+    // Non-fatal — don't let cleanup failure affect the token refresh response
+  }
+
+  // Cleanup orphaned ai_audio_chunks/* (large-path audio chunks from failed/abandoned jobs)
+  try {
+    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+    // Find chunk rows older than 24h whose parent job is in a terminal state
+    const { data: orphans } = await supabaseAdmin
+      .from("ai_clip_audio_chunks")
+      .select("id, job_id, storage_path, ai_clip_jobs!inner(status)")
+      .lt("created_at", cutoff)
+      .in("ai_clip_jobs.status", ["failed", "done"])
+      .limit(500);
+
+    if (orphans?.length) {
+      const paths = orphans.map((r) => r.storage_path);
+      await supabaseAdmin.storage.from("clips").remove(paths);
+      await supabaseAdmin
+        .from("ai_clip_audio_chunks")
+        .delete()
+        .in("id", orphans.map((r) => r.id));
+    }
+  } catch {
+    // Non-fatal — don't let cleanup failure affect the token refresh response
+  }
+}
+
+/**
  * Refresh Facebook, Instagram, X, LinkedIn, and Bluesky tokens.
  * Facebook/Instagram/X/LinkedIn refresh when expiry is within 7 days OR null/missing.
  * Bluesky refreshes on every run (atproto access JWTs expire in ~2 hours; refreshJwt
@@ -95,6 +185,17 @@ function requireWorkerAuth(req: Request) {
  */
 async function runRefresh(req: Request) {
   requireWorkerAuth(req);
+
+  // API cleanup first (expired approvals, unfinished upload tickets, unused API uploads, old rate/
+  // idempotency/audit rows), so a long token refresh can't crowd it out. Each of its steps catches
+  // its own failure; this guard is for anything else.
+  let apiCleanup: unknown;
+  try {
+    apiCleanup = await runApiCleanup();
+  } catch {
+    console.error("[api-cleanup] failed");
+    apiCleanup = { errors: ["api_cleanup"] };
+  }
 
   const results: any[] = [];
 
@@ -108,12 +209,15 @@ async function runRefresh(req: Request) {
     .in("provider", ["facebook", "instagram", "x", "linkedin", "bluesky", "pinterest"])
     .order("expiry", { ascending: true, nullsFirst: true });
 
+  // The storage cleanup does not depend on the accounts, so these early answers still run it.
   if (error) {
-    return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    await runStorageCleanup();
+    return NextResponse.json({ ok: false, error: error.message, api_cleanup: apiCleanup }, { status: 500 });
   }
 
   if (!accounts || accounts.length === 0) {
-    return NextResponse.json({ ok: true, message: "No accounts to refresh", refreshed: 0, results: [] });
+    await runStorageCleanup();
+    return NextResponse.json({ ok: true, message: "No accounts to refresh", refreshed: 0, results: [], api_cleanup: apiCleanup });
   }
 
   // Filter: Bluesky always refreshes; everyone else only when expiring soon or missing expiry.
@@ -290,99 +394,7 @@ async function runRefresh(req: Request) {
     }
   }
 
-  // ── 7-day storage cleanup safety net ────────────────────────────────────────
-  // Deletes files for uploads where every scheduled_post is in a terminal state
-  // and a post's scheduled_for is older than 7 days.
-  // This catches files that were never cleaned up (e.g., a post that permanently failed).
-  // Newest candidates first, so rows whose files are long gone can't crowd out new ones.
-  try {
-    const DEFAULT_BUCKET = process.env.UPLOADS_BUCKET || "uploads";
-    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-
-    const { data: oldPosts } = await supabaseAdmin
-      .from("scheduled_posts")
-      .select("upload_id")
-      .in("status", ["posted", "failed"])
-      .lt("scheduled_for", sevenDaysAgo)
-      .not("upload_id", "is", null)
-      .order("scheduled_for", { ascending: false })
-      .limit(1000);
-
-    if (oldPosts && oldPosts.length > 0) {
-      const uploadIds = [...new Set(oldPosts.map((p: any) => p.upload_id))];
-
-      for (const uploadId of uploadIds) {
-        // Only delete if ALL posts for this upload are in terminal states
-        const { data: allPosts } = await supabaseAdmin
-          .from("scheduled_posts")
-          .select("status")
-          .eq("upload_id", uploadId);
-
-        if (!allPosts || !allPosts.every((p: any) => ["posted", "failed"].includes(p.status))) {
-          continue;
-        }
-
-        const { data: upload } = await supabaseAdmin
-          .from("uploads")
-          .select("bucket, file_path, storage_path, path, object_path, storage_deleted")
-          .eq("id", uploadId)
-          .maybeSingle();
-
-        if (!upload || (upload as any).storage_deleted === true) continue;
-
-        const pathCol = ["file_path", "storage_path", "path", "object_path"].find(
-          (k) => typeof (upload as any)[k] === "string" && (upload as any)[k].trim()
-        );
-        if (!pathCol) continue;
-
-        const storagePath = (upload as any)[pathCol];
-        const bucket = (upload as any).bucket?.trim() || DEFAULT_BUCKET;
-
-        try {
-          await supabaseAdmin.storage.from(bucket).remove([storagePath]);
-          await supabaseAdmin.from("uploads").update({ storage_deleted: true }).eq("id", uploadId);
-        } catch {
-          // Non-fatal
-        }
-      }
-    }
-  } catch {
-    // Non-fatal — don't let cleanup failure affect the token refresh response
-  }
-
-  // Cleanup orphaned ai_audio_chunks/* (large-path audio chunks from failed/abandoned jobs)
-  try {
-    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-
-    // Find chunk rows older than 24h whose parent job is in a terminal state
-    const { data: orphans } = await supabaseAdmin
-      .from("ai_clip_audio_chunks")
-      .select("id, job_id, storage_path, ai_clip_jobs!inner(status)")
-      .lt("created_at", cutoff)
-      .in("ai_clip_jobs.status", ["failed", "done"])
-      .limit(500);
-
-    if (orphans?.length) {
-      const paths = orphans.map((r) => r.storage_path);
-      await supabaseAdmin.storage.from("clips").remove(paths);
-      await supabaseAdmin
-        .from("ai_clip_audio_chunks")
-        .delete()
-        .in("id", orphans.map((r) => r.id));
-    }
-  } catch {
-    // Non-fatal — don't let cleanup failure affect the token refresh response
-  }
-
-  // API cleanup (expired approvals, unfinished upload tickets, unused API uploads, old rate/
-  // idempotency/audit rows). Each of its steps catches its own failure; this guard is for anything else.
-  let apiCleanup: unknown;
-  try {
-    apiCleanup = await runApiCleanup();
-  } catch {
-    console.error("[api-cleanup] failed");
-    apiCleanup = { errors: ["api_cleanup"] };
-  }
+  await runStorageCleanup();
 
   return NextResponse.json({
     ok: true,

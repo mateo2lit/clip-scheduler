@@ -32,6 +32,7 @@ export type TicketRow = {
   upload_id: string | null;
   expires_at: string;
   claimed_at: string | null;
+  /** completed: when it finished. expired/failed: when the nightly cleanup swept its leftover file (null = not yet). */
   completed_at: string | null;
   created_at: string;
 };
