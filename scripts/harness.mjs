@@ -146,8 +146,9 @@ const ownershipModule = await import("../src/lib/ownership.ts");
  * The stubs record what they were asked to do in `calls`; `overrides[specifier]` replaces a stub.
  * The claim-time approval check (src/lib/services/claimApproval.ts) is the real module on the same
  * `db`, with `env` (publish modes) and the approval email recorded in `calls.approvalEmails`.
+ * `Date` replaces the worker's clock.
  */
-export async function loadWorker(db, overrides = {}, { env = {} } = {}) {
+export async function loadWorker(db, overrides = {}, { env = {}, Date: DateImpl = Date } = {}) {
   const calls = { youtube: [], youtubeApi: [], tiktokToken: [], instagram: [], bluesky: [], summaries: [], approvalEmails: [] };
   const noop = async () => {};
   const none = () => ({});
@@ -209,7 +210,7 @@ export async function loadWorker(db, overrides = {}, { env = {} } = {}) {
     }),
     ...overrides,
   };
-  const { exports } = loadModule("src/app/api/worker/run-scheduled/route.ts", mocks, { env: { WORKER_SECRET: "s" } });
+  const { exports } = loadModule("src/app/api/worker/run-scheduled/route.ts", mocks, { env: { WORKER_SECRET: "s" }, Date: DateImpl });
   return { exports, calls };
 }
 
