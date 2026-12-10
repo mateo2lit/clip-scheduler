@@ -76,7 +76,7 @@ const isObject = (v: unknown): v is Settings => typeof v === "object" && v !== n
 const toIso = (t: string | null | undefined): string | null => (t && !Number.isNaN(Date.parse(t)) ? new Date(t).toISOString() : (t ?? null));
 
 /** The row's own platform settings (`<provider>_settings`), or null. */
-function rowSettings(row: PostRow): Settings | null {
+export function rowSettings(row: PostRow): Settings | null {
   const column = PLATFORM_SETTINGS_COLUMNS[row.provider];
   const value = column ? (row as unknown as Record<string, unknown>)[column] : null;
   return isObject(value) ? value : null;
@@ -173,7 +173,7 @@ function needsChoicesFor(provider: Platform, settings: Settings): string[] {
 }
 
 /** needsChoicesFor a stored row (going back to approval). A stored YouTube row keeps its privacy in its own column. */
-function rowNeedsChoices(row: PostRow): string[] {
+export function rowNeedsChoices(row: PostRow): string[] {
   const settings = rowSettings(row) ?? {};
   return needsChoicesFor(
     row.provider as Platform,

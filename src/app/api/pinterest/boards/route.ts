@@ -1,40 +1,21 @@
 import { NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { fetchPinterestBoards } from "@/lib/pinterestBoards";
 import { getTeamContext } from "@/lib/teamAuth";
 
 export const runtime = "nodejs";
 
+// ?accountId=<id> lists the boards of that Pinterest account, which must be the signed-in user's own
+// (the approval page); without it, the team's first Pinterest account (the composer).
 export async function GET(req: Request) {
   try {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;
-    const { teamId } = result.ctx;
+    const { teamId, userId } = result.ctx;
+    const accountId = new URL(req.url).searchParams.get("accountId");
 
-    const { data: account } = await supabaseAdmin
-      .from("platform_accounts")
-      .select("access_token")
-      .eq("team_id", teamId)
-      .eq("provider", "pinterest")
-      .limit(1)
-      .maybeSingle();
-
-    if (!account?.access_token) {
-      return NextResponse.json({ ok: false, error: "Pinterest not connected" }, { status: 404 });
-    }
-
-    const res = await fetch("https://api.pinterest.com/v5/boards?page_size=50", {
-      headers: { Authorization: `Bearer ${account.access_token}` },
-    });
-
-    if (!res.ok) {
-      const text = await res.text();
-      return NextResponse.json({ ok: false, error: `Pinterest boards fetch failed: ${res.status} ${text}` }, { status: 502 });
-    }
-
-    const data = await res.json();
-    const boards = (data.items ?? []).map((b: any) => ({ id: b.id, name: b.name }));
-
-    return NextResponse.json({ ok: true, boards });
+    const boards = await fetchPinterestBoards({ teamId, accountId, userId });
+    if (!boards.ok) return NextResponse.json({ ok: false, error: boards.error }, { status: boards.status });
+    return NextResponse.json({ ok: true, boards: boards.boards });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message }, { status: 500 });
   }
