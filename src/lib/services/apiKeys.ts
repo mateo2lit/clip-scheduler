@@ -1,0 +1,254 @@
+// API keys for the website's Settings → AI & API tab.
+// The full key is returned once, at creation. Only its SHA-256 hex (key_hash) is stored, plus the
+// first 12 characters ("cd_live_" + 4 random ones) for display. Nothing here logs a key or a hash.
+import { randomBytes, createHash } from "node:crypto";
+import { z } from "zod";
+import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { apiError } from "@/lib/apiV1/errors";
+import { isApiEnabledForTeam, publishModeFor, type PublishMode } from "@/lib/apiV1/rollout";
+import {
+  PLATFORMS,
+  accountDisplayName,
+  type CreateApiKeyInput,
+  type Platform,
+  type UpdateApiKeyInput,
+} from "@/lib/apiV1/schemas";
+import type { ActorMode, WebActor } from "@/lib/auth/actor";
+import { API_KEY_LIMITS } from "./limits";
+import { audit, type AuditAction, type AuditEntry } from "./audit";
+
+export type ApiKeyView = {
+  id: string;
+  name: string;
+  key_prefix: string;
+  mode: ActorMode;
+  allowed_account_ids: string[] | null;
+  expires_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  user_id: string;
+  is_mine: boolean;
+};
+
+type KeyRow = Omit<ApiKeyView, "is_mine"> & { team_id: string };
+
+// Never key_hash.
+const KEY_COLUMNS = "id, team_id, user_id, name, key_prefix, mode, allowed_account_ids, expires_at, last_used_at, revoked_at, created_at";
+const KEY_PREFIX_LENGTH = 12;
+const DAY_MS = 86_400_000;
+const isUuid = (v: string) => z.uuid().safeParse(v).success;
+
+export function generateApiKey(): string {
+  return `cd_live_${randomBytes(32).toString("base64url")}`; // 32 bytes → 43 base64url chars
+}
+
+export function hashApiKey(key: string): string {
+  return createHash("sha256").update(key).digest("hex");
+}
+
+function dbFailure(what: string, error: { code?: string; message?: string }): Error {
+  return new Error(`${what} failed: ${error.code ?? ""} ${error.message ?? ""}`.trim());
+}
+
+const isoOrNull = (v: string | null | undefined) => (v ? new Date(v).toISOString() : null);
+
+function toView(row: KeyRow, web: WebActor): ApiKeyView {
+  return {
+    id: row.id,
+    name: row.name,
+    key_prefix: row.key_prefix,
+    mode: row.mode,
+    allowed_account_ids: row.allowed_account_ids ?? null,
+    expires_at: isoOrNull(row.expires_at),
+    last_used_at: isoOrNull(row.last_used_at),
+    revoked_at: isoOrNull(row.revoked_at),
+    created_at: new Date(row.created_at).toISOString(),
+    user_id: row.user_id,
+    is_mine: row.user_id === web.userId,
+  };
+}
+
+function keyAudit(web: WebActor, action: AuditAction, keyId: string, detail: string | null = null): AuditEntry {
+  return {
+    teamId: web.teamId,
+    userId: web.userId,
+    actorKind: "web",
+    keyId,
+    clientId: null,
+    action,
+    targetType: "api_key",
+    targetId: keyId,
+    outcome: "ok",
+    detail,
+    ip: web.ip,
+    userAgent: web.userAgent,
+    channel: null,
+  };
+}
+
+const isOwnerOrAdmin = (web: WebActor) => web.role === "owner" || web.role === "admin";
+
+async function keyLimit(teamId: string): Promise<number> {
+  const { data, error } = await supabaseAdmin.from("teams").select("plan").eq("id", teamId).maybeSingle();
+  if (error) throw dbFailure("team lookup", error);
+  return data?.plan === "team" ? API_KEY_LIMITS.team : API_KEY_LIMITS.creator;
+}
+
+/** Keys of the team that are neither revoked nor expired. */
+async function activeKeyCount(teamId: string): Promise<number> {
+  const { data, error } = await supabaseAdmin.from("api_keys").select("id, expires_at").eq("team_id", teamId).is("revoked_at", null);
+  if (error) throw dbFailure("key count", error);
+  const now = Date.now();
+  return (data ?? []).filter((k: { expires_at: string | null }) => k.expires_at === null || Date.parse(k.expires_at) > now).length;
+}
+
+/** An allow-list may only name accounts this user connected in this team. */
+async function checkAllowedAccounts(web: WebActor, ids: string[] | null | undefined): Promise<string[] | null> {
+  if (ids == null) return null;
+  const unique = [...new Set(ids)];
+  const malformed = unique.find((id) => !isUuid(id));
+  if (malformed !== undefined) throw apiError("account_not_allowed", { account_id: malformed });
+  if (unique.length === 0) return [];
+  const { data, error } = await supabaseAdmin
+    .from("platform_accounts")
+    .select("id")
+    .eq("user_id", web.userId)
+    .eq("team_id", web.teamId)
+    .in("id", unique);
+  if (error) throw dbFailure("account lookup", error);
+  const owned = new Set((data ?? []).map((a: { id: string }) => a.id));
+  const missing = unique.find((id) => !owned.has(id));
+  if (missing !== undefined) throw apiError("account_not_allowed", { account_id: missing });
+  return unique;
+}
+
+export async function listApiKeys(web: WebActor): Promise<{
+  enabled: boolean;
+  limit: number;
+  active_count: number;
+  keys: ApiKeyView[];
+  accounts: Array<{ id: string; platform: Platform; display_name: string }>;
+  publish_modes: Record<Platform, PublishMode>;
+}> {
+  const publish_modes = Object.fromEntries(PLATFORMS.map((p) => [p, publishModeFor(p, web.teamId)])) as Record<Platform, PublishMode>;
+  if (!isApiEnabledForTeam(web.teamId)) {
+    return { enabled: false, limit: 0, active_count: 0, keys: [], accounts: [], publish_modes };
+  }
+
+  let keysQuery = supabaseAdmin.from("api_keys").select(KEY_COLUMNS).eq("team_id", web.teamId);
+  if (!isOwnerOrAdmin(web)) keysQuery = keysQuery.eq("user_id", web.userId);
+  const [limit, active_count, keys, accounts] = await Promise.all([
+    keyLimit(web.teamId),
+    activeKeyCount(web.teamId),
+    keysQuery.order("created_at", { ascending: false }),
+    supabaseAdmin.from("platform_accounts").select("id, provider, profile_name, label").eq("user_id", web.userId).eq("team_id", web.teamId),
+  ]);
+  if (keys.error) throw dbFailure("key list", keys.error);
+  if (accounts.error) throw dbFailure("account list", accounts.error);
+
+  return {
+    enabled: true,
+    limit,
+    active_count,
+    keys: (keys.data ?? []).map((row: KeyRow) => toView(row, web)),
+    accounts: (accounts.data ?? [])
+      .filter((a: { provider: string }) => (PLATFORMS as readonly string[]).includes(a.provider))
+      .map((a: { id: string; provider: Platform; profile_name: string | null; label: string | null }) => ({
+        id: a.id,
+        platform: a.provider,
+        display_name: accountDisplayName(a),
+      })),
+    publish_modes,
+  };
+}
+
+export async function createApiKey(web: WebActor, input: CreateApiKeyInput): Promise<{ key: string; api_key: ApiKeyView }> {
+  if (!isApiEnabledForTeam(web.teamId)) throw apiError("api_access_disabled");
+
+  const [limit, count] = await Promise.all([keyLimit(web.teamId), activeKeyCount(web.teamId)]);
+  if (count >= limit) throw apiError("too_many_keys", { count });
+  const allowed = await checkAllowedAccounts(web, input.allowed_account_ids);
+
+  const key = generateApiKey();
+  const { data, error } = await supabaseAdmin
+    .from("api_keys")
+    .insert({
+      team_id: web.teamId,
+      user_id: web.userId,
+      name: input.name,
+      key_prefix: key.slice(0, KEY_PREFIX_LENGTH),
+      key_hash: hashApiKey(key),
+      mode: input.mode,
+      allowed_account_ids: allowed,
+      expires_at: input.expires_in_days ? new Date(Date.now() + input.expires_in_days * DAY_MS).toISOString() : null,
+    })
+    .select(KEY_COLUMNS)
+    .single();
+  if (error || !data) throw dbFailure("key insert", error ?? {});
+
+  await audit(keyAudit(web, "key_created", data.id, `mode ${input.mode}`));
+  return { key, api_key: toView(data, web) };
+}
+
+/** Only the key's own creator can change it, and only while it is not revoked. */
+export async function updateApiKey(web: WebActor, id: string, input: UpdateApiKeyInput): Promise<ApiKeyView> {
+  if (!isUuid(id)) throw apiError("api_key_not_found");
+  const found = await supabaseAdmin
+    .from("api_keys")
+    .select(KEY_COLUMNS)
+    .eq("id", id)
+    .eq("team_id", web.teamId)
+    .eq("user_id", web.userId)
+    .is("revoked_at", null)
+    .maybeSingle();
+  if (found.error) throw dbFailure("key lookup", found.error);
+  if (!found.data) throw apiError("api_key_not_found");
+
+  const patch: Record<string, unknown> = {};
+  if (input.name !== undefined) patch.name = input.name;
+  if (input.mode !== undefined) patch.mode = input.mode;
+  if (input.allowed_account_ids !== undefined) patch.allowed_account_ids = await checkAllowedAccounts(web, input.allowed_account_ids);
+  if (Object.keys(patch).length === 0) return toView(found.data, web);
+
+  const { data, error } = await supabaseAdmin
+    .from("api_keys")
+    .update(patch)
+    .eq("id", id)
+    .eq("team_id", web.teamId)
+    .eq("user_id", web.userId)
+    .is("revoked_at", null)
+    .select(KEY_COLUMNS)
+    .maybeSingle();
+  if (error) throw dbFailure("key update", error);
+  if (!data) throw apiError("api_key_not_found");
+
+  await audit(keyAudit(web, "key_updated", id, Object.keys(patch).join(", ")));
+  return toView(data, web);
+}
+
+/** The creator can revoke their key; owners and admins can revoke any key in the team. Repeating is harmless. */
+export async function revokeApiKey(web: WebActor, id: string): Promise<{ id: string; revoked_at: string }> {
+  if (!isUuid(id)) throw apiError("api_key_not_found");
+  let revoke = supabaseAdmin
+    .from("api_keys")
+    .update({ revoked_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("team_id", web.teamId)
+    .is("revoked_at", null);
+  if (!isOwnerOrAdmin(web)) revoke = revoke.eq("user_id", web.userId);
+  const { data, error } = await revoke.select("id, revoked_at").maybeSingle();
+  if (error) throw dbFailure("key revoke", error);
+  if (data) {
+    await audit(keyAudit(web, "key_revoked", id));
+    return { id, revoked_at: new Date(data.revoked_at).toISOString() };
+  }
+
+  // Nothing changed: either the key is not this person's to revoke, or it was already revoked.
+  let lookup = supabaseAdmin.from("api_keys").select("revoked_at").eq("id", id).eq("team_id", web.teamId);
+  if (!isOwnerOrAdmin(web)) lookup = lookup.eq("user_id", web.userId);
+  const found = await lookup.maybeSingle();
+  if (found.error) throw dbFailure("key lookup", found.error);
+  if (!found.data?.revoked_at) throw apiError("api_key_not_found");
+  return { id, revoked_at: new Date(found.data.revoked_at).toISOString() };
+}

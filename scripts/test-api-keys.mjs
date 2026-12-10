@@ -1,0 +1,85 @@
+// Run: node --test scripts/test-api-keys.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { makeDb, loadService, webActor, plain, T, U, A, NOW, HOUR, iso, ENV, id } from "./apiFixtures.mjs";
+
+const svc = (db, env) => loadService("src/lib/services/apiKeys.ts", db, env ? { env } : {});
+let nextKey = 200;
+const key = (over) => ({ id: id(nextKey++), team_id: T.team, user_id: U.me, name: "k", key_prefix: "cd_live_abcd",
+  key_hash: crypto.randomUUID(), mode: "prepare", allowed_account_ids: null, expires_at: null, last_used_at: null, revoked_at: null,
+  created_at: iso(NOW - HOUR), ...over });
+
+test("generated keys are cd_live_ + 43 base64url chars and hashed with SHA-256", () => {
+  const s = svc(makeDb());
+  const a = s.generateApiKey(), b = s.generateApiKey();
+  assert.match(a, /^cd_live_[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(a, b);
+  assert.equal(s.hashApiKey(a), crypto.createHash("sha256").update(a).digest("hex"));
+});
+
+test("create stores only the hash and returns the key once", async () => {
+  const db = makeDb();
+  const out = plain(await svc(db).createApiKey(webActor(), { name: "My bot", mode: "auto", allowed_account_ids: [A.bsky], expires_in_days: 90 }));
+  assert.match(out.key, /^cd_live_/);
+  const row = db.tables.api_keys[0];
+  assert.equal(row.key_hash, crypto.createHash("sha256").update(out.key).digest("hex"));
+  assert.equal(row.key_prefix, out.key.slice(0, 12));
+  assert.ok(!JSON.stringify(row).includes(out.key));
+  assert.equal(row.expires_at, iso(NOW + 90 * 24 * HOUR));
+  assert.deepEqual([row.team_id, row.user_id, row.mode], [T.team, U.me, "auto"]);
+  assert.equal(out.api_key.key_hash, undefined);
+  assert.equal(db.tables.api_audit_log[0].action, "key_created");
+});
+
+test("Creator allows 2 active keys; revoked and expired keys don't count; Team allows 10", async () => {
+  const db = makeDb({ api_keys: [key({ key_hash: "h1" }), key({ key_hash: "h2" }), key({ key_hash: "h3", revoked_at: iso(NOW - HOUR) }), key({ key_hash: "h4", expires_at: iso(NOW - HOUR) })] });
+  await assert.rejects(svc(db).createApiKey(webActor(), { name: "third", mode: "prepare", allowed_account_ids: null, expires_in_days: null }),
+    (e) => e.code === "too_many_keys" && /2 active keys/.test(e.message));
+  db.tables.teams[0].plan = "team";
+  await svc(db).createApiKey(webActor(), { name: "third", mode: "prepare", allowed_account_ids: null, expires_in_days: null });
+});
+
+test("the allow-list may only name accounts this user connected in this team", async () => {
+  for (const other of [A.mateBsky, A.foreignBsky]) {
+    await assert.rejects(svc(makeDb()).createApiKey(webActor(), { name: "k", mode: "prepare", allowed_account_ids: [other], expires_in_days: 30 }),
+      (e) => e.code === "account_not_allowed");
+  }
+});
+
+test("creating a key needs the rollout flag", async () => {
+  await assert.rejects(svc(makeDb(), { ...ENV, API_ACCESS_TEAM_IDS: "" }).createApiKey(webActor(), { name: "k", mode: "prepare", allowed_account_ids: null, expires_in_days: 30 }),
+    (e) => e.code === "api_access_disabled");
+});
+
+test("keys never expire unless the user picks an expiry", async () => {
+  const { CreateApiKeyBody } = loadService("src/lib/apiV1/schemas.ts", makeDb());
+  const parsed = plain(CreateApiKeyBody.parse({ name: "Nightly bot" }));
+  assert.deepEqual([parsed.expires_in_days, parsed.mode, parsed.allowed_account_ids], [null, "prepare", null]);
+  const db = makeDb();
+  await svc(db).createApiKey(webActor(), parsed);
+  assert.equal(db.tables.api_keys[0].expires_at, null);
+});
+
+test("members list their own keys; owners and admins list the team's; no hashes ever", async () => {
+  const db = makeDb({ api_keys: [key({ key_hash: "h1", user_id: U.me }), key({ key_hash: "h2", user_id: U.mate })] });
+  const mine = plain(await svc(db).listApiKeys(webActor({ userId: U.mate, role: "member" })));
+  assert.deepEqual(mine.keys.map((k) => k.user_id), [U.mate]);
+  const all = plain(await svc(db).listApiKeys(webActor()));
+  assert.equal(all.keys.length, 2);
+  assert.ok(!JSON.stringify(all).includes("h1"));
+  assert.deepEqual(all.accounts.map((a) => a.id).includes(A.mateBsky), false);
+  assert.equal(all.limit, 2);
+});
+
+test("a member can't revoke or edit someone else's key; an owner can revoke it", async () => {
+  const k = key({ key_hash: "h1", user_id: U.me });
+  const db = makeDb({ api_keys: [k] });
+  await assert.rejects(svc(db).revokeApiKey(webActor({ userId: U.mate, role: "member" }), k.id), (e) => e.code === "api_key_not_found");
+  await assert.rejects(svc(db).updateApiKey(webActor({ userId: U.mate, role: "admin" }), k.id, { mode: "auto" }), (e) => e.code === "api_key_not_found");
+  const mateKey = key({ key_hash: "h2", user_id: U.mate });
+  db.tables.api_keys.push(mateKey);
+  const out = await svc(db).revokeApiKey(webActor(), mateKey.id);
+  assert.equal(out.revoked_at, iso(NOW));
+  assert.equal(db.tables.api_audit_log.at(-1).action, "key_revoked");
+});

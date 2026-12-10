@@ -4,6 +4,25 @@ export const PLATFORMS = ["youtube", "tiktok", "instagram", "facebook", "linkedi
 export const PlatformSchema = z.enum(PLATFORMS);
 export type Platform = z.infer<typeof PlatformSchema>;
 
+export const PLATFORM_LABELS: Readonly<Record<Platform, string>> = Object.freeze({
+  youtube: "YouTube",
+  tiktok: "TikTok",
+  instagram: "Instagram",
+  facebook: "Facebook",
+  linkedin: "LinkedIn",
+  bluesky: "Bluesky",
+  x: "X",
+  pinterest: "Pinterest",
+});
+
+/** How an account is named to people and agents: its label, else its profile name, else "<Platform> account". */
+export function accountDisplayName(account: { provider: string; label: string | null; profile_name: string | null }): string {
+  const platform = (PLATFORMS as readonly string[]).includes(account.provider)
+    ? PLATFORM_LABELS[account.provider as Platform]
+    : account.provider;
+  return account.label || account.profile_name || `${platform} account`;
+}
+
 export const VIDEO_EXTENSIONS = ["mp4", "mov", "m4v", "webm"] as const;
 export const VIDEO_CONTENT_TYPES = ["video/mp4", "video/quicktime", "video/x-m4v", "video/webm"] as const;
 export const POST_STATUSES = ["pending_approval", "scheduled", "posting", "processing", "posted", "failed", "draft"] as const;
