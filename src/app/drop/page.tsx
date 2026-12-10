@@ -9,12 +9,15 @@ import {
   INCOMPLETE_LINK,
   NETWORK_PROBLEM,
   ONE_FILE_ONLY,
-  UPLOAD_FAILED,
+  UPLOAD_TIMEOUT_MS,
   checkDropFile,
   dropProblem,
   dropReducer,
+  receivedAfterComplete,
   takeDropToken,
   uploadHeaders,
+  uploadProblem,
+  warnBeforeLeaving,
   type DropProblem,
   type DropSessionView,
 } from "@/lib/dropFile";
@@ -41,19 +44,22 @@ async function callDrop(path: "/api/drop/session" | "/api/drop/complete", token:
   return { ok: false, problem: dropProblem(res.status, body) };
 }
 
+type PutOutcome = "ok" | "network" | "timeout" | number;
+
 /** PUTs the file to the signed URL; XHR because fetch reports no upload progress. */
-function putFile(url: string, headers: Record<string, string>, file: File, onProgress: (loaded: number, total: number) => void): Promise<boolean> {
+function putFile(url: string, headers: Record<string, string>, file: File, onProgress: (loaded: number, total: number) => void): Promise<PutOutcome> {
   return new Promise((resolve) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url);
+    xhr.timeout = UPLOAD_TIMEOUT_MS;
     for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(e.loaded, e.total);
     };
-    xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);
-    xhr.onerror = () => resolve(false);
-    xhr.onabort = () => resolve(false);
-    xhr.ontimeout = () => resolve(false);
+    xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300 ? "ok" : xhr.status || "network");
+    xhr.onerror = () => resolve("network");
+    xhr.onabort = () => resolve("network");
+    xhr.ontimeout = () => resolve("timeout");
     xhr.send(file);
   });
 }
@@ -76,28 +82,55 @@ export default function DropPage() {
   // undefined = not read yet; the ref keeps it across React's double effect run in development.
   const token = useRef<string | null | undefined>(undefined);
   const input = useRef<HTMLInputElement>(null);
+  // Set once /api/drop/complete has been called: a later "link already used" then means received.
+  const completeAttempted = useRef(false);
+
+  const fail = useCallback((problem: DropProblem) => {
+    dispatch(receivedAfterComplete(problem, completeAttempted.current) ? { type: "done" } : { type: "failed", problem });
+  }, []);
 
   const openSession = useCallback(async () => {
     const t = token.current;
     if (!t) {
-      dispatch({ type: "failed", problem: INCOMPLETE_LINK });
+      fail(INCOMPLETE_LINK);
       return;
     }
     const answer = await callDrop("/api/drop/session", t);
-    dispatch(answer.ok ? { type: "session", session: answer.data as DropSessionView } : { type: "failed", problem: answer.problem });
-  }, []);
+    if (answer.ok) dispatch({ type: "session", session: answer.data as DropSessionView });
+    else fail(answer.problem);
+  }, [fail]);
 
   const finish = useCallback(async () => {
     dispatch({ type: "checking" });
+    completeAttempted.current = true;
     const answer = await callDrop("/api/drop/complete", token.current ?? "");
-    dispatch(answer.ok ? { type: "done" } : { type: "failed", problem: answer.problem });
-  }, []);
+    if (answer.ok) dispatch({ type: "done" });
+    else fail(answer.problem);
+  }, [fail]);
 
   useEffect(() => {
     if (token.current !== undefined) return;
     token.current = takeDropToken(window);
     void openSession();
   }, [openSession]);
+
+  const uploading = state.phase === "uploading";
+  useEffect(() => {
+    if (!uploading) return;
+    const timer = window.setInterval(() => dispatch({ type: "tick", now: Date.now() }), 5_000);
+    return () => window.clearInterval(timer);
+  }, [uploading]);
+
+  const warn = warnBeforeLeaving(state);
+  useEffect(() => {
+    if (!warn) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [warn]);
 
   async function sendFiles(files: FileList | null) {
     if (state.phase !== "ready" || !files || files.length === 0) return;
@@ -113,12 +146,12 @@ export default function DropPage() {
       return;
     }
     if (!upload) return; // "ready" always has an upload URL
-    dispatch({ type: "upload_started", fileName: file.name });
-    const sent = await putFile(upload.url, uploadHeaders(upload.headers, file), file, (loaded, total) =>
-      dispatch({ type: "progress", loaded, total }),
+    dispatch({ type: "upload_started", fileName: file.name, at: Date.now() });
+    const outcome = await putFile(upload.url, uploadHeaders(upload.headers, file), file, (loaded, total) =>
+      dispatch({ type: "progress", loaded, total, at: Date.now() }),
     );
-    if (!sent) {
-      dispatch({ type: "failed", problem: UPLOAD_FAILED });
+    if (outcome !== "ok") {
+      dispatch({ type: "failed", problem: uploadProblem(outcome) });
       return;
     }
     await finish();
@@ -216,7 +249,11 @@ export default function DropPage() {
             <div className="h-full rounded-full bg-white transition-[width]" style={{ width: `${state.percent}%` }} />
           </div>
           <p className="mt-3 text-sm text-white/60">{state.percent}%</p>
-          <p className="mt-4 text-xs text-white/35">Keep this tab open until the upload finishes.</p>
+          <p className="mt-4 text-xs text-white/35">
+            {state.stalled
+              ? "Still trying… the connection seems slow. Keep this tab open; the upload continues when it recovers."
+              : "Keep this tab open until the upload finishes."}
+          </p>
         </>
       );
       break;

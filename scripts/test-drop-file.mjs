@@ -86,7 +86,7 @@ test("without the capture script the page reads the fragment itself and clears i
 test("server errors become plain wording, with a retry only where one can help", () => {
   const { dropProblem } = d();
   const env = (code, details) => ({ ok: false, error: { code, message: "api wording", details } });
-  assert.deepEqual({ ...dropProblem(410, env("drop_link_expired")) }, { message: "This upload link has expired. Ask for a new link.", canRetry: false });
+  assert.deepEqual({ ...dropProblem(410, env("drop_link_expired")) }, { message: "This upload link has expired. Ask for a new link.", canRetry: false, code: "drop_link_expired" });
   assert.equal(dropProblem(401, env("drop_link_invalid")).canRetry, false);
   assert.match(dropProblem(410, env("drop_link_used")).message, /already been uploaded/);
   const rejected = dropProblem(422, env("upload_rejected", { reason: "it is not an MP4, MOV, M4V or WebM video" }));
@@ -120,13 +120,13 @@ test("the page's states move only along the upload flow", () => {
 
   s = dropReducer(s, { type: "file_refused", message: "nope" });
   assert.equal(s.fileError, "nope");
-  s = dropReducer(s, { type: "upload_started", fileName: "a.mp4" });
-  assert.deepEqual(plainOf(s), { phase: "uploading", fileName: "a.mp4", percent: 0 });
+  s = dropReducer(s, { type: "upload_started", fileName: "a.mp4", at: 5 });
+  assert.deepEqual(plainOf(s), { phase: "uploading", fileName: "a.mp4", percent: 0, lastProgressAt: 5, stalled: false });
   assert.equal(dropReducer(s, { type: "progress", loaded: 333, total: 1000 }).percent, 33);
   assert.equal(dropReducer(s, { type: "progress", loaded: 5, total: 0 }).percent, 0);
   assert.equal(dropReducer(s, { type: "progress", loaded: 2000, total: 1000 }).percent, 100);
   // A second file while one is uploading is ignored.
-  assert.equal(dropReducer(s, { type: "upload_started", fileName: "b.mp4" }).fileName, "a.mp4");
+  assert.equal(dropReducer(s, { type: "upload_started", fileName: "b.mp4", at: 6 }).fileName, "a.mp4");
   s = dropReducer(s, { type: "checking" });
   assert.equal(s.phase, "checking");
   assert.equal(dropReducer(s, { type: "done" }).phase, "done");
@@ -141,3 +141,53 @@ test("the page's states move only along the upload flow", () => {
 function plainOf(x) {
   return JSON.parse(JSON.stringify(x));
 }
+
+// ---- Fix round 1 ----
+
+test("drop_link_used after this page tried to complete means the video was received", () => {
+  const { dropProblem, receivedAfterComplete } = d();
+  const used = dropProblem(410, { ok: false, error: { code: "drop_link_used", message: "x" } });
+  assert.equal(used.code, "drop_link_used");
+  assert.equal(receivedAfterComplete(used, true), true);
+  assert.equal(receivedAfterComplete(used, false), false);
+  assert.equal(receivedAfterComplete(dropProblem(410, { ok: false, error: { code: "drop_link_expired" } }), true), false);
+  assert.equal(receivedAfterComplete(d().NETWORK_PROBLEM, true), false);
+});
+
+test("a refused PUT, a timeout and a lost connection each get their own wording", () => {
+  const { uploadProblem, UPLOAD_FAILED, UPLOAD_TIMEOUT_MS } = d();
+  assert.equal(UPLOAD_TIMEOUT_MS, 2 * 3_600_000);
+  assert.deepEqual({ ...uploadProblem("network") }, { ...UPLOAD_FAILED });
+  const refused = uploadProblem(403);
+  assert.match(refused.message, /^The upload was refused \(error 403\)/);
+  assert.equal(refused.canRetry, true);
+  assert.notEqual(refused.message, UPLOAD_FAILED.message);
+  assert.match(uploadProblem(500).message, /error 500/);
+  assert.match(uploadProblem("timeout").message, /took too long/);
+  assert.equal(uploadProblem("timeout").canRetry, true);
+});
+
+test("no progress for 60 seconds shows a still-trying hint until progress resumes", () => {
+  const { dropReducer, STALL_MS } = d();
+  assert.equal(STALL_MS, 60_000);
+  const ready = dropReducer({ phase: "loading" }, { type: "session", session: { filename: "a.mp4", max_bytes: 10, team_name: "", status: "pending", expires_at: "x", upload: { url: "u", method: "PUT", headers: {} } } });
+  let s = dropReducer(ready, { type: "upload_started", fileName: "a.mp4", at: 1_000 });
+  assert.equal(s.stalled, false);
+  s = dropReducer(s, { type: "tick", now: 60_999 });
+  assert.equal(s.stalled, false);
+  s = dropReducer(s, { type: "tick", now: 61_000 });
+  assert.equal(s.stalled, true);
+  s = dropReducer(s, { type: "progress", loaded: 1, total: 10, at: 62_000 });
+  assert.equal(s.stalled, false);
+  s = dropReducer(s, { type: "tick", now: 100_000 });
+  assert.equal(s.stalled, false);
+  // Ticks outside an upload change nothing.
+  assert.equal(dropReducer(ready, { type: "tick", now: 1e12 }), ready);
+});
+
+test("leaving the page warns only while a file is uploading", () => {
+  const { warnBeforeLeaving } = d();
+  assert.equal(warnBeforeLeaving({ phase: "uploading", fileName: "a", percent: 5, lastProgressAt: 0, stalled: false }), true);
+  for (const phase of ["loading", "checking", "done"]) assert.equal(warnBeforeLeaving({ phase }), false);
+  assert.equal(warnBeforeLeaving({ phase: "error", message: "m", canRetry: true }), false);
+});
