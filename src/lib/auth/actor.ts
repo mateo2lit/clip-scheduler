@@ -166,7 +166,8 @@ export async function resolveActor(req: Request, channel: "rest" | "mcp" = "rest
     keyName: key.name ?? null,
     keyExpiresAt: key.expires_at ? new Date(key.expires_at).toISOString() : null,
     mode: toMode(key.mode),
-    allowedAccountIds: key.allowed_account_ids ? [...key.allowed_account_ids] : null,
+    // null = all of this user's own accounts; [] = none. Never collapse the two.
+    allowedAccountIds: Array.isArray(key.allowed_account_ids) ? [...key.allowed_account_ids] : null,
     plan: team.plan === "team" ? "team" : "creator",
   };
 }

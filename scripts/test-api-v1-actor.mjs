@@ -23,6 +23,13 @@ test("a valid key resolves to its user, team, mode, allow-list and live role and
   assert.equal(db.tables.api_keys[0].last_used_at, iso(NOW));
 });
 
+test("an empty allow-list stays empty (no accounts); null means all of the user's accounts", async () => {
+  const none = plain(await resolve(makeDb({ api_keys: [keyRow({ allowed_account_ids: [] })] }), `Bearer ${RAW}`));
+  assert.deepEqual(none.allowedAccountIds, []);
+  const all = plain(await resolve(makeDb({ api_keys: [keyRow({ allowed_account_ids: null })] }), `Bearer ${RAW}`));
+  assert.equal(all.allowedAccountIds, null);
+});
+
 test("last_used_at is written at most once a minute", async () => {
   const db = makeDb({ api_keys: [keyRow({ last_used_at: iso(NOW - 30_000) })] });
   await resolve(db, `Bearer ${RAW}`);
