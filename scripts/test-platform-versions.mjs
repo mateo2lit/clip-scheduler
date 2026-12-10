@@ -78,13 +78,10 @@ test("no Graph version or LinkedIn-Version header is hard-coded outside platform
 // Goes red 45 days before a version stops working, so there is time to read the changelog,
 // bump, and post once on every surface before the deadline.
 const DAYS_BEFORE_RETIREMENT = 45;
-// Entries still on a version that retires inside the window; removed when that bump lands.
-const PENDING_BUMP = new Set(["meta", "instagram"]);
 
 test(`no pinned version retires (or leaves its guaranteed support window) within ${DAYS_BEFORE_RETIREMENT} days`, () => {
   const soon = [];
   for (const [name, v] of Object.entries(versions.PLATFORM_API_VERSIONS)) {
-    if (PENDING_BUMP.has(name)) continue;
     const deadline = v.retiresOn ?? v.supportedUntilAtLeast ?? null;
     if (!deadline) continue;
     const daysLeft = (Date.parse(`${deadline}T00:00:00Z`) - Date.now()) / 86_400_000;

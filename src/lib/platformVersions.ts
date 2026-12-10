@@ -22,17 +22,24 @@ export type PlatformApiVersion = {
 
 /** Facebook Login: graph.facebook.com and the www.facebook.com OAuth dialog. */
 export const META_GRAPH: PlatformApiVersion = {
-  version: "v21.0",
-  // "v21.0 ... Available until January 21, 2027"
-  retiresOn: "2027-01-21",
+  version: "v27.0",
+  // Newest version (released 2026-11-04), "Available Until: TBD". Meta guarantees "Each version is
+  // guaranteed to operate for at least two years" (graph-api/guides/versioning), so at least until
+  // 2028-11-04. Calls to a retired version are "defaulted to the next oldest, usable version".
+  // (v21.0, the previous pin, is removed on 2027-01-21.)
+  retiresOn: null,
+  supportedUntilAtLeast: "2028-11-04",
   source: "https://developers.facebook.com/docs/graph-api/changelog",
 };
 
 /** Instagram API with Instagram Login: graph.instagram.com. Versioned separately from Facebook. */
 export const INSTAGRAM_GRAPH: PlatformApiVersion = {
-  version: "v21.0",
-  retiresOn: "2027-01-21",
-  source: "https://developers.facebook.com/docs/graph-api/changelog",
+  // Follows the Graph API version list; the Instagram Login examples in the media insights
+  // reference use graph.instagram.com/v27.0.
+  version: "v27.0",
+  retiresOn: null,
+  supportedUntilAtLeast: "2028-11-04",
+  source: "https://developers.facebook.com/docs/instagram-platform/reference/instagram-media/insights/",
 };
 
 /** LinkedIn Marketing/Community Management APIs (/rest/*): the LinkedIn-Version header. */
