@@ -130,3 +130,104 @@ export function teamAuthAs(ctx) {
 
 /** The value passed to `.eq(col, value)` in a recorded query, or undefined. */
 export const eqArg = (q, col) => q.args.find(([op, c]) => op === "eq" && c === col)?.[2];
+
+// ── Posting worker ───────────────────────────────────────────────────────────
+
+const renderGateModule = await import("../src/lib/renderGate.ts");
+const groupSummaryModule = await import("../src/lib/groupSummary.ts");
+const ownershipModule = await import("../src/lib/ownership.ts");
+
+/**
+ * Loads the posting worker (run-scheduled) against `db` with every platform library stubbed.
+ * The stubs record what they were asked to do in `calls`; `overrides[specifier]` replaces a stub.
+ */
+export async function loadWorker(db, overrides = {}) {
+  const calls = { youtube: [], youtubeApi: [], tiktokToken: [], instagram: [], bluesky: [], summaries: [] };
+  const noop = async () => {};
+  const none = () => ({});
+  const mocks = {
+    "next/server": nextServer,
+    "@/lib/supabaseAdmin": { supabaseAdmin: db },
+    "@/lib/renderGate": renderGateModule,
+    "@/lib/groupSummary": groupSummaryModule,
+    "@/lib/ownership": ownershipModule,
+    "@/lib/youtubeUpload": {
+      CATEGORY_IDS: {},
+      uploadSupabaseVideoToYouTube: async (a) => (calls.youtube.push(a), { youtubeVideoId: "yt-1" }),
+    },
+    "@/lib/youtube": {
+      getYouTubeOAuthClient: async (a) => (calls.youtubeApi.push(a), {}),
+      getYouTubeApi: () => ({
+        videos: { list: async () => ({ data: { items: [{ processingDetails: { processingStatus: "succeeded" }, status: {} }] } }) },
+      }),
+    },
+    "@/lib/tiktok": {
+      getTikTokAccessToken: async (a) => (calls.tiktokToken.push(a), { accessToken: "a2", refreshToken: "r2", expiresAt: new Date() }),
+    },
+    "@/lib/tiktokUpload": { checkTikTokPublishStatus: async () => ({ status: "posted" }) },
+    "@/lib/instagramUpload": {
+      checkAndPublishInstagramContainer: async (a) => (calls.instagram.push(a), { status: "posted", instagramMediaId: "m1" }),
+    },
+    "@/lib/blueskyUpload": {
+      checkBlueskyVideoJob: async () => ({ status: "done", blob: {} }),
+      publishBlueskyVideoPost: async (a) => (calls.bluesky.push(a), { uri: "at://p", accessJwt: "a", refreshJwt: "r" }),
+    },
+    "@/lib/email": {
+      sendPostSuccessEmail: noop,
+      sendPostFailedEmail: noop,
+      sendReconnectEmail: noop,
+      sendGroupSummaryEmail: async (...a) => calls.summaries.push(a),
+    },
+    "@/lib/postOptions": {
+      tiktokPostInfoExtras: none,
+      youtubeExtras: none,
+      instagramContainerExtras: none,
+      blueskyExtras: none,
+      pinterestExtras: none,
+      xExtras: none,
+      linkedinExtras: none,
+      hasCoverFrame: () => false,
+    },
+    "@/lib/facebookUpload": {},
+    "@/lib/linkedinUpload": {},
+    "@/lib/xUpload": {},
+    "@/lib/pinterestUpload": {},
+    "@/lib/snapchatUpload": {},
+    ...overrides,
+  };
+  const { exports } = loadModule("src/app/api/worker/run-scheduled/route.ts", mocks, { env: { WORKER_SECRET: "s" } });
+  return { exports, calls };
+}
+
+export const workerReq = () => new Request("https://clipdash.test/api/worker/run-scheduled?token=s", { method: "POST" });
+
+/** A `fakeDb` shaped for the worker: due posts, processing posts, one account, one upload, sibling rows. */
+export function workerDb({ due = [], igProcessing = [], account = null, upload = {}, rowsForUpload = [], rowsForGroup = [] } = {}) {
+  return fakeDb({
+    scheduled_posts: (q) => {
+      if (q.payload) return q.payload.status === "posting" ? { data: [{ id: eqArg(q, "id") }] } : { data: [] };
+      if (eqArg(q, "status") === "ig_processing") return { data: igProcessing };
+      if (q.ops.includes("lte")) return { data: due };
+      if (eqArg(q, "upload_id")) return { data: rowsForUpload };
+      if (eqArg(q, "group_id")) return { data: rowsForGroup };
+      return { data: [] };
+    },
+    uploads: (q) => q.payload
+      ? { data: null }
+      : { data: { id: "up1", bucket: "clips", file_path: "t/x.mp4", file_size: 10, render_status: null, ...upload } },
+    platform_accounts: (q) => {
+      if (q.payload) return { data: null };
+      if (q.ops.includes("limit")) return { data: account ? [account] : [] };
+      return { data: account };
+    },
+    notification_preferences: () => ({ data: null }),
+  });
+}
+
+export const duePost = (over = {}) => ({
+  id: "p1", user_id: "u", team_id: "t", upload_id: "up1", provider: "youtube", status: "scheduled",
+  platform_account_id: "a1", title: "T", description: "", group_id: null, youtube_settings: {},
+  privacy_status: "private", ...over,
+});
+
+export const teamAccount = (over = {}) => ({ id: "a1", refresh_token: "r", access_token: "a", team_id: "t", user_id: "u", ...over });

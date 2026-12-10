@@ -31,7 +31,7 @@ import {
 } from "@/lib/postOptions";
 import { renderGate, RENDER_FAILED_MESSAGE } from "@/lib/renderGate";
 import { getWorkerSecret, getCronSecret } from "@/lib/workerSecret";
-import { splitByRound } from "@/lib/groupSummary";
+import { splitByRound, groupIsFinished } from "@/lib/groupSummary";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -99,11 +99,8 @@ async function checkAndNotifyGroup(groupId: string, userId: string, postTitle: s
 
     if (error || !groupPosts || groupPosts.length === 0) return;
 
-    // If any post is still in a non-terminal state, wait for it
-    const stillPending = groupPosts.some(
-      (p: any) => ["scheduled", "posting", "ig_processing"].includes(p.status)
-    );
-    if (stillPending) return;
+    // If any post is still in a non-terminal state (or awaiting approval), wait for it
+    if (!groupIsFinished(groupPosts)) return;
 
     const info = await getNotificationInfo(userId);
     if (!info) return;
