@@ -550,7 +550,7 @@ export async function validatePost(actor: Actor, input: CreatePostInput): Promis
 /** How long a create waits for the approval email before answering (the email never fails the request). */
 const NOTIFY_WAIT_MS = 5_000;
 
-async function notifyWithinLimit(groupId: string, userId: string, keyName: string | null): Promise<void> {
+export async function notifyWithinLimit(groupId: string, userId: string, keyName: string | null): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<void>((resolve) => { timer = setTimeout(resolve, NOTIFY_WAIT_MS); });
   try {
@@ -880,12 +880,20 @@ export function skippedApproval(row: Pick<PostRow, "source" | "approved_at">): b
 export const NOT_SKIPPED_APPROVAL_FILTER = "source.eq.web,approved_at.not.is.null";
 
 /**
+ * True for the error a query gets when it names a column the database does not have yet (Postgres
+ * 42703 on a read or filter, PostgREST PGRST204 on a write): the Phase 1a migration has not run.
+ */
+export function isMissingColumn(error: { code?: string | null } | null | undefined): boolean {
+  return error?.code === "42703" || error?.code === "PGRST204";
+}
+
+/**
  * A Retry on the website of failed posts that skipped approval: each goes to pending_approval at
  * now (as retryPost does when a key could not skip approval now; the website has no key to ask),
- * only while it is still failed, and the person who connected its account is emailed. Returns the
- * rows it moved.
+ * only while it is still failed, and the person who connected its account is emailed unless
+ * `notify` is false. Returns the rows it moved.
  */
-export async function retryForApproval(teamId: string, rows: PostRow[]): Promise<PostRow[]> {
+export async function retryForApproval(teamId: string, rows: PostRow[], { notify = true }: { notify?: boolean } = {}): Promise<PostRow[]> {
   const nowIso = new Date().toISOString();
   const moved: PostRow[] = [];
   for (const row of rows) {
@@ -899,6 +907,7 @@ export async function retryForApproval(teamId: string, rows: PostRow[]): Promise
     if (error) throw new Error(`post retry failed: ${error.code ?? ""}`.trim());
     moved.push(...((data ?? []) as PostRow[]));
   }
+  if (!notify) return moved;
   const approvers = new Map(moved.filter((r) => r.group_id && r.user_id).map((r) => [`${r.group_id} ${r.user_id}`, r]));
   for (const r of approvers.values()) await notifyWithinLimit(r.group_id!, r.user_id!, null);
   return moved;

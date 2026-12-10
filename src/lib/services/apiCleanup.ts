@@ -1,7 +1,9 @@
 // Nightly cleanup for the API (called by the refresh-tokens worker before its token refresh).
 // Team-agnostic, idempotent, at most 500 candidates per step per run. Every write is conditional
 // on the state it was read in, and every time comparison happens in the database. A failing step
-// is logged with a short tag (no paths, ids or messages) and the next step still runs.
+// is logged with a short tag (no paths, ids or messages) and the next step still runs. After about
+// 60 s no new step or batch starts (the token refresh still needs the rest of the route's 300 s);
+// the report lists what was skipped or stopped early, and the next night carries on.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getUploadsBucket } from "@/lib/uploadsBucket";
 import { audit } from "./audit";
@@ -22,7 +24,14 @@ export type ApiCleanupReport = {
   audit_rows_pruned: number;
   /** Tags of the steps that failed (in whole or for some items). */
   errors: string[];
+  /** Tags of the steps not started because the time was up. */
+  skipped: string[];
+  /** Tags of the steps that stopped between batches because the time was up. */
+  stopped_early: string[];
 };
+
+/** False once the run's time is up (and the step is then recorded as stopped early). */
+type More = () => boolean;
 
 type Tag = "expire_approvals" | "stale_tickets" | "sweep_tickets" | "unused_uploads" | "prune_rate" | "prune_idempotency" | "prune_audit";
 
@@ -43,6 +52,8 @@ const JOB_KEEP_MS = 7 * DAY_MS;
 const ROW_CAP = 1000;
 const RATE_WINDOW_KEEP_MS = 2 * DAY_MS;
 const AUDIT_KEEP_MS = 90 * DAY_MS;
+/** No step or batch starts after this long. */
+const CLEANUP_DEADLINE_MS = 60_000;
 
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
@@ -149,7 +160,7 @@ const PENDING_COLUMNS = "id, team_id, user_id, group_id";
  * pending_since, whose created_at is), conditional on that still being true at delete time, and
  * writes one group_expired audit row per group (no caption or title text).
  */
-async function expireApprovals(report: ApiCleanupReport): Promise<void> {
+async function expireApprovals(report: ApiCleanupReport, more: More): Promise<void> {
   const cutoff = ago(PENDING_APPROVAL_DAYS * DAY_MS);
   const pending = () => supabaseAdmin.from("scheduled_posts").select(PENDING_COLUMNS).eq("status", "pending_approval");
   const dated = await pending().lt("pending_since", cutoff).order("pending_since", { ascending: true }).limit(BATCH);
@@ -165,6 +176,7 @@ async function expireApprovals(report: ApiCleanupReport): Promise<void> {
   const deleted: PendingRow[] = [];
   const remove = async (rows: PendingRow[], undated: boolean) => {
     for (const part of chunks(rows.map((r) => r.id))) {
+      if (!more()) return;
       let q = supabaseAdmin.from("scheduled_posts").delete().in("id", part).eq("status", "pending_approval");
       q = undated ? q.is("pending_since", null).lt("created_at", cutoff) : q.lt("pending_since", cutoff);
       const { data, error } = await q.select(PENDING_COLUMNS);
@@ -208,7 +220,7 @@ async function expireApprovals(report: ApiCleanupReport): Promise<void> {
  * An uploaded ticket is only touched once its claim is dead (older than 10 minutes). Every update
  * is conditional on the status that was read.
  */
-async function expireStaleTickets(report: ApiCleanupReport): Promise<void> {
+async function expireStaleTickets(report: ApiCleanupReport, more: More): Promise<void> {
   const cutoff = ago(TICKET_STALE_MS);
   const deadClaim = ago(DEAD_CLAIM_MS);
   const { data, error } = await supabaseAdmin
@@ -223,6 +235,7 @@ async function expireStaleTickets(report: ApiCleanupReport): Promise<void> {
   const stored = await uploadIdsThatExist(tickets.map((t) => t.id));
 
   for (const t of tickets.filter((x) => stored.has(x.id))) {
+    if (!more()) return;
     let q = supabaseAdmin
       .from("upload_tickets")
       .update({ status: "completed", upload_id: t.id, completed_at: new Date().toISOString() })
@@ -236,6 +249,7 @@ async function expireStaleTickets(report: ApiCleanupReport): Promise<void> {
 
   const expire = async (ids: string[], status: "pending" | "uploaded") => {
     for (const part of chunks(ids)) {
+      if (!more()) return;
       let q = supabaseAdmin.from("upload_tickets").update({ status: "expired" }).in("id", part).eq("status", status).lt("created_at", cutoff);
       if (status === "uploaded") q = q.lt("claimed_at", deadClaim);
       const { data: changed, error: e } = await q.select("id");
@@ -255,7 +269,7 @@ async function expireStaleTickets(report: ApiCleanupReport): Promise<void> {
  * live uploads row points at, keeps its file (and is still marked swept).
  * completed_at, which these statuses never use otherwise, records the sweep so a ticket is swept once.
  */
-async function sweepTickets(report: ApiCleanupReport): Promise<void> {
+async function sweepTickets(report: ApiCleanupReport, more: More): Promise<void> {
   const { data, error } = await supabaseAdmin
     .from("upload_tickets")
     .select("id, object_path")
@@ -269,6 +283,7 @@ async function sweepTickets(report: ApiCleanupReport): Promise<void> {
   const bucket = getUploadsBucket();
   let failed = false;
   for (const part of chunks(tickets)) {
+    if (!more()) break;
     const stored = await uploadIdsThatExist(part.map((t) => t.id));
     const candidates = part.filter((t) => !stored.has(t.id) && t.object_path);
     const shared = await sharedFiles(candidates.map((t) => ({ id: t.id, path: t.object_path })));
@@ -304,7 +319,7 @@ type UploadRow = { id: string; bucket: string | null; file_path: string | null }
  * removal, or any error after the mark puts the mark back. Website uploads are never read.
  * Candidates: the 500 most recently completed tickets past the 7 days.
  */
-async function deleteUnusedUploads(report: ApiCleanupReport): Promise<void> {
+async function deleteUnusedUploads(report: ApiCleanupReport, more: More): Promise<void> {
   const { data, error } = await supabaseAdmin
     .from("upload_tickets")
     .select("id, upload_id")
@@ -318,6 +333,7 @@ async function deleteUnusedUploads(report: ApiCleanupReport): Promise<void> {
 
   let failed = false;
   for (const part of chunks(ids)) {
+    if (!more()) break;
     const live = await supabaseAdmin.from("uploads").select("id, bucket, file_path").in("id", part).eq("storage_deleted", false);
     if (live.error) throw dbFailure("upload read", live.error);
     const uploads = ((live.data ?? []) as UploadRow[]).filter((u) => u.file_path);
@@ -328,6 +344,7 @@ async function deleteUnusedUploads(report: ApiCleanupReport): Promise<void> {
       sharedFiles(uploads.map((u) => ({ id: u.id, path: u.file_path! }))),
     ]);
     for (const upload of uploads.filter((u) => !posted.has(u.id) && !busy.has(u.id) && !shared.has(u.id))) {
+      if (!more()) break;
       const mark = (deleted: boolean) =>
         supabaseAdmin.from("uploads").update({ storage_deleted: deleted }).eq("id", upload.id).eq("storage_deleted", !deleted).select("id");
       let marked = false;
@@ -391,7 +408,7 @@ async function pruneAudit(report: ApiCleanupReport): Promise<void> {
   report.audit_rows_pruned += count ?? 0;
 }
 
-const STEPS: [Tag, (r: ApiCleanupReport) => Promise<void>][] = [
+const STEPS: [Tag, (r: ApiCleanupReport, more: More) => Promise<void>][] = [
   ["expire_approvals", expireApprovals],
   ["stale_tickets", expireStaleTickets],
   ["sweep_tickets", sweepTickets],
@@ -401,8 +418,14 @@ const STEPS: [Tag, (r: ApiCleanupReport) => Promise<void>][] = [
   ["prune_audit", pruneAudit],
 ];
 
-/** Runs every step in order; never throws. */
-export async function runApiCleanup(): Promise<ApiCleanupReport> {
+/**
+ * Runs every step in order until `deadlineMs` has passed (then the rest are skipped); never throws.
+ * `now` is the clock (tests).
+ */
+export async function runApiCleanup(
+  { deadlineMs = CLEANUP_DEADLINE_MS, now = Date.now }: { deadlineMs?: number; now?: () => number } = {},
+): Promise<ApiCleanupReport> {
+  const deadline = now() + deadlineMs;
   const report: ApiCleanupReport = {
     groups_expired: 0,
     posts_expired: 0,
@@ -414,10 +437,21 @@ export async function runApiCleanup(): Promise<ApiCleanupReport> {
     idempotency_rows_pruned: 0,
     audit_rows_pruned: 0,
     errors: [],
+    skipped: [],
+    stopped_early: [],
   };
   for (const [tag, step] of STEPS) {
+    if (now() >= deadline) {
+      report.skipped.push(tag);
+      continue;
+    }
+    const more: More = () => {
+      if (now() < deadline) return true;
+      if (!report.stopped_early.includes(tag)) report.stopped_early.push(tag);
+      return false;
+    };
     try {
-      await step(report);
+      await step(report, more);
     } catch {
       report.errors.push(tag);
       console.error("[api-cleanup] step failed", tag);

@@ -483,9 +483,10 @@ export async function sendSupportTicketAdminEmail(
   }
 }
 
-export async function sendStuckPostsAlertEmail(stuckCount: number, oldestMinutes: number) {
-  if (!process.env.SUPPORT_EMAIL) return;
-  if (!resend) return;
+/** True only when the mailer accepted the alert. */
+export async function sendStuckPostsAlertEmail(stuckCount: number, oldestMinutes: number): Promise<boolean> {
+  if (!process.env.SUPPORT_EMAIL) return false;
+  if (!resend) return false;
 
   const oldest = oldestMinutes >= 120 ? `${Math.floor(oldestMinutes / 60)} hours` : `${oldestMinutes} minutes`;
   const posts = stuckCount === 1 ? "1 post is" : `${stuckCount} posts are`;
@@ -510,9 +511,10 @@ export async function sendStuckPostsAlertEmail(stuckCount: number, oldestMinutes
       footerNote: "This alert was sent to the support inbox by /api/health/stuck-posts.",
     });
 
-    await sendEmail(process.env.SUPPORT_EMAIL, `[Alert] ${posts} stuck, the post worker isn't running`, rendered);
+    return await sendEmail(process.env.SUPPORT_EMAIL, `[Alert] ${posts} stuck, the post worker isn't running`, rendered);
   } catch (e) {
     console.error("Failed to send stuck posts alert email:", e);
+    return false;
   }
 }
 

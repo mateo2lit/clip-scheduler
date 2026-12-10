@@ -143,9 +143,11 @@ const ownershipModule = await import("../src/lib/ownership.ts");
 /**
  * Loads the posting worker (run-scheduled) against `db` with every platform library stubbed.
  * The stubs record what they were asked to do in `calls`; `overrides[specifier]` replaces a stub.
+ * The claim-time approval check (src/lib/services/claimApproval.ts) is the real module on the same
+ * `db`, with `env` (publish modes) and the approval email recorded in `calls.approvalEmails`.
  */
-export async function loadWorker(db, overrides = {}) {
-  const calls = { youtube: [], youtubeApi: [], tiktokToken: [], instagram: [], bluesky: [], summaries: [] };
+export async function loadWorker(db, overrides = {}, { env = {} } = {}) {
+  const calls = { youtube: [], youtubeApi: [], tiktokToken: [], instagram: [], bluesky: [], summaries: [], approvalEmails: [] };
   const noop = async () => {};
   const none = () => ({});
   const mocks = {
@@ -196,6 +198,14 @@ export async function loadWorker(db, overrides = {}) {
     "@/lib/xUpload": {},
     "@/lib/pinterestUpload": {},
     "@/lib/snapchatUpload": {},
+    "@/lib/services/claimApproval": loadTs("src/lib/services/claimApproval.ts", {
+      env,
+      mocks: {
+        "@/lib/supabaseAdmin": { supabaseAdmin: db },
+        "next/server": nextServer,
+        "@/lib/email": { sendApprovalNeededEmail: async (...a) => (calls.approvalEmails.push(a), true) },
+      },
+    }),
     ...overrides,
   };
   const { exports } = loadModule("src/app/api/worker/run-scheduled/route.ts", mocks, { env: { WORKER_SECRET: "s" } });

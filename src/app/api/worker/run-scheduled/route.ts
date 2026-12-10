@@ -33,6 +33,7 @@ import { renderGate, RENDER_FAILED_MESSAGE } from "@/lib/renderGate";
 import { getWorkerSecret, getCronSecret } from "@/lib/workerSecret";
 import { splitByRound, groupIsFinished } from "@/lib/groupSummary";
 import { sameOwner, ACCOUNT_NOT_IN_TEAM_MESSAGE } from "@/lib/ownership";
+import { approvalAtClaim } from "@/lib/services/claimApproval";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -684,6 +685,15 @@ async function runWorker(req: Request) {
       // Publish what the row says now, not what the batch read saw: minutes can pass before a
       // late row is claimed, and an edit approved in that time must go out as approved.
       post = { ...post, ...claimedRows[0] };
+
+      // An API post that skipped approval goes out on its own only while that is still allowed;
+      // otherwise it waits for a person (or, on a retryFailed run, stays failed). Website rows and
+      // approved rows always continue (no query).
+      const atClaim = await approvalAtClaim(post, duePost, retryFailed);
+      if (atClaim !== "publish") {
+        results.push({ id: post.id, ok: true, skipped: true, reason: atClaim, ...(debugOut ? { debug: debugOut } : {}) });
+        continue;
+      }
 
       // A render that failed or hung fails the post, through the normal failure path below.
       if (post.upload_id && (post as any).post_type !== "text") {

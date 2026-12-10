@@ -389,3 +389,40 @@ test("through the route: refused without the worker secret, and nothing is clean
   assert.deepEqual(db.storage.removed, []);
   assert.equal(db.tables.scheduled_posts.length, 6);
 });
+
+// ── Time limit (the nightly route has 300 s in all, and the token refresh runs after this) ──
+
+const ALL_STEPS = ["expire_approvals", "stale_tickets", "sweep_tickets", "unused_uploads", "prune_rate", "prune_idempotency", "prune_audit"];
+
+test("past its deadline the cleanup starts no step, changes nothing and reports every step as skipped", async () => {
+  const db = seed();
+  const before = JSON.stringify(db.tables);
+  const report = plain(await loadService("src/lib/services/apiCleanup.ts", db).runApiCleanup({ deadlineMs: 0 }));
+  assert.deepEqual(report.skipped, ALL_STEPS);
+  assert.deepEqual([report.stopped_early, report.errors], [[], []]);
+  assert.equal(JSON.stringify(db.tables), before);
+  assert.deepEqual(db.storage.removed, []);
+});
+
+test("the deadline stops a step between batches and skips the steps after it; a normal run skips nothing", async () => {
+  const expired = Array.from({ length: 150 }, (_, i) => ticket(2700 + i, { status: "expired", upload_id: null, completed_at: null, created_at: iso(NOW - 25 * HOUR) }));
+  const make = () => makeDb({ upload_tickets: expired }, { objects: objects(...expired.map((_, i) => 2700 + i)) });
+  const db = make();
+  // The clock passes the deadline once the first batch of 100 files is removed.
+  const now = () => (db.storage.removed.length >= 100 ? NOW + 61_000 : NOW);
+  const report = plain(await loadService("src/lib/services/apiCleanup.ts", db).runApiCleanup({ now }));
+  assert.equal(db.storage.removed.length, 100);
+  assert.equal(report.tickets_swept, 100);
+  assert.deepEqual(report.stopped_early, ["sweep_tickets"]);
+  assert.deepEqual(report.skipped, ["unused_uploads", "prune_rate", "prune_idempotency", "prune_audit"]);
+  assert.deepEqual(report.errors, []);
+  // The next night picks up the rest.
+  const full = make();
+  const all = plain(await loadService("src/lib/services/apiCleanup.ts", full).runApiCleanup());
+  assert.deepEqual([full.storage.removed.length, all.skipped, all.stopped_early], [150, [], []]);
+});
+
+test("the nightly route has the full 300 s", () => {
+  const src = fs.readFileSync(path.join(root, "src/app/api/worker/refresh-tokens/route.ts"), "utf8");
+  assert.match(src, /^export const maxDuration = 300;$/m);
+});

@@ -56,8 +56,21 @@ export async function GET() {
     );
   }
 
-  const alerted = (claimed ?? []).length > 0;
-  if (alerted) await sendStuckPostsAlertEmail(count, oldestMinutes);
+  let alerted = false;
+  if ((claimed ?? []).length > 0) {
+    alerted = await sendStuckPostsAlertEmail(count, oldestMinutes);
+    if (!alerted) {
+      // Not accepted by the mailer: release this run's claim (only if it is still ours), so the
+      // throttle row records only alerts that went out and the next check tries again.
+      const released = new Date(now - ALERT_EVERY_HOURS * 60 * 60_000 - 1000).toISOString();
+      const { error: releaseError } = await supabaseAdmin
+        .from("system_alerts")
+        .update({ last_sent_at: released })
+        .eq("key", ALERT_KEY)
+        .eq("last_sent_at", new Date(now).toISOString());
+      if (releaseError) console.error("[stuck-posts] alert not sent and its window not released:", releaseError.message);
+    }
+  }
 
   return NextResponse.json({ ok: false, stuck: count, oldest_minutes: oldestMinutes, alerted }, { status: 503 });
 }

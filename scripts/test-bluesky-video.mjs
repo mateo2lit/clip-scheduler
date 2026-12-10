@@ -200,6 +200,9 @@ function loadWorker(db, network = []) {
     "@/lib/postOptions": { blueskyExtras: () => ({}), tiktokPostInfoExtras: () => ({}), youtubeExtras: () => ({}), instagramContainerExtras: () => ({}), pinterestExtras: () => ({}) },
     "@/lib/blueskyUpload": loadBlueskyLib(network, db).exports,
     "@/lib/renderGate": renderGateModule,
+    // These rows have no `source` (website rows), which the real check publishes without a query;
+    // it is tested in test-worker-claim-approval.mjs.
+    "@/lib/services/claimApproval": { approvalAtClaim: async () => "publish" },
   }, { env: { WORKER_SECRET: "s" } });
 }
 

@@ -71,6 +71,7 @@ async function maybeSendReconnectEmail(acct: {
 }
 
 export const runtime = "nodejs";
+export const maxDuration = 300;
 
 function requireWorkerAuth(req: Request) {
   const workerSecret = getWorkerSecret();

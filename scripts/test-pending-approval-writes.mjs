@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { callRoute, fakeDb, eqArg, nextServer, teamAuthAs } from "./harness.mjs";
-import { makeDb, loadService, emailMock, plain, T, U, A, UP, NOW, HOUR, iso, id } from "./apiFixtures.mjs";
+import { makeDb, loadService, emailMock, plain, COLUMNS, T, U, A, UP, NOW, HOUR, iso, id } from "./apiFixtures.mjs";
 import { RENDER_FAILED_MESSAGE } from "../src/lib/renderGate.ts";
 
 const P = id(2500), G = id(2501);
@@ -144,7 +144,7 @@ test("website retry: website posts and approved API posts go back to scheduled a
     const emails = emailMock();
     const res = await retry(db, emails);
     assert.deepEqual([res.status, res.body], [200, { ok: true, status: "scheduled" }], JSON.stringify(over));
-    assert.deepEqual([sp(db).status, sp(db).last_error, sp(db).pending_since, sp(db).scheduled_for], ["scheduled", null, null, iso(NOW - 3 * HOUR)]);
+    assert.deepEqual([sp(db).status, sp(db).last_error, sp(db).pending_since, sp(db).scheduled_for], ["scheduled", null, null, iso(NOW)], "scheduled_for = now, as the API retry");
     assert.equal(emails.sent.length, 0);
   }
 });
@@ -164,7 +164,7 @@ test("website retry: only while the post is still failed", async () => {
 // ── AI Clips caption-burn retry ───────────────────────────────────────────────
 
 const BJ = id(2600), BURNED = id(2601), SOURCE_UP = id(2602);
-function burnDb(rows) {
+function burnDb(rows, opts = {}) {
   const src = `${T.team}/src.mp4`;
   return makeDb({
     ai_clip_burn_jobs: [{ id: BJ, team_id: T.team, source_job_id: "j", clip_index: 0, source_clip_path: src, subtitle_data: [], subtitle_style: {},
@@ -172,7 +172,7 @@ function burnDb(rows) {
     uploads: [{ id: BURNED, team_id: T.team, bucket: "clips", file_path: `${T.team}/ai_burned.mp4`, render_job_id: BJ, render_status: "failed" },
       { id: SOURCE_UP, team_id: T.team, bucket: "clips", file_path: src }],
     scheduled_posts: rows,
-  }, { objects: { [`clips/${src}`]: { bytes: new Uint8Array([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70]), contentType: "video/mp4" } } });
+  }, { objects: { [`clips/${src}`]: { bytes: new Uint8Array([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70]), contentType: "video/mp4" } }, ...opts });
 }
 
 test("caption-burn retry: website and approved posts go back to scheduled; an API post no person approved goes to approval", async () => {
@@ -194,5 +194,86 @@ test("caption-burn retry: website and approved posts go back to scheduled; an AP
   assert.deepEqual([WEB, APPROVED, UNAPPROVED, OTHER_ERROR].map((x) => sp(db, x).status), ["scheduled", "scheduled", "pending_approval", "failed"]);
   assert.deepEqual([sp(db, UNAPPROVED).pending_since, sp(db, UNAPPROVED).last_error], [iso(NOW), null]);
   assert.equal(sp(db, WEB).pending_since, null);
-  assert.deepEqual(emails.sent.map((m) => m.name), ["sendApprovalNeededEmail"]);
+  // No email while the captions render (the approval page could not show the video yet); the
+  // posts wait on the Scheduled page.
+  assert.deepEqual(emails.sent, []);
+  assert.equal(sp(db, UNAPPROVED).approval_email_sent_at, null);
+});
+
+// ── Both retries on a database the Phase 1a migration has not reached ─────────
+
+/** scheduled_posts as it was before the migration: filters, updates and select lists naming a new column fail. */
+const LEGACY_POST_COLUMNS = ["id", "group_id", "team_id", "user_id", "upload_id", "provider", "platform_account_id", "status", "title", "description",
+  "privacy_status", "scheduled_for", "posted_at", "last_error", "platform_post_id", "created_at", "thumbnail_path", "ig_container_id",
+  "ig_container_created_at", "platform_media_id", "youtube_settings", "tiktok_settings", "instagram_settings", "facebook_settings",
+  "linkedin_settings", "bluesky_settings", "x_settings", "pinterest_settings"];
+const legacyRow = (r) => Object.fromEntries(Object.entries(r).filter(([k]) => LEGACY_POST_COLUMNS.includes(k)));
+const legacyOpts = { columns: { ...COLUMNS, scheduled_posts: LEGACY_POST_COLUMNS } };
+
+/** Every read of scheduled_posts fails with `code` (writes are left alone). */
+function failPostReads(db, code = "57014") {
+  const from = db.client.from;
+  db.client.from = (table) => {
+    const q = from(table);
+    if (table !== "scheduled_posts") return q;
+    let writes = false;
+    const proxy = new Proxy(q, { get(target, prop) {
+      if (prop === "update" || prop === "insert" || prop === "delete") writes = true;
+      if (prop === "then" && !writes) return (resolve) => resolve({ data: null, error: { code, message: "canceling statement due to statement timeout" }, count: null });
+      const v = target[prop];
+      return typeof v === "function" ? (...a) => (v(...a), proxy) : v;
+    } });
+    return proxy;
+  };
+}
+
+test("website retry without the new columns: retries as before (scheduled, no approval step)", async () => {
+  const db = makeDb({ scheduled_posts: [legacyRow(failed())] }, legacyOpts);
+  const emails = emailMock();
+  const res = await retry(db, emails);
+  assert.deepEqual([res.status, res.body], [200, { ok: true, status: "scheduled" }]);
+  assert.deepEqual([sp(db).status, sp(db).last_error, sp(db).scheduled_for], ["scheduled", null, iso(NOW)]);
+  assert.equal(emails.sent.length, 0);
+  // Not failed: still refused.
+  const notFailed = makeDb({ scheduled_posts: [legacyRow(row({ status: "scheduled" }))] }, legacyOpts);
+  assert.equal((await retry(notFailed)).status, 409);
+});
+
+test("website retry: a read error is a 500 in the website's error shape, not a 404; nothing changes", async () => {
+  const db = makeDb({ scheduled_posts: [failed()] });
+  failPostReads(db);
+  const res = await retry(db);
+  assert.equal(res.status, 500);
+  assert.equal(res.body.ok, false);
+  assert.equal(typeof res.body.error, "string");
+  assert.equal(sp(db).status, "failed");
+  // A malformed id is still "Not found".
+  const bad = makeDb({ scheduled_posts: [failed()] });
+  failPostReads(bad, "22P02");
+  assert.equal((await retry(bad, undefined, "not-a-uuid")).status, 404);
+});
+
+test("caption-burn retry without the new columns: posts waiting on the captions go back to scheduled as before", async () => {
+  const caption = { upload_id: BURNED, last_error: RENDER_FAILED_MESSAGE };
+  const WEB = id(2620), OTHER_ERROR = id(2621);
+  const db = burnDb([legacyRow(failed({ ...caption, id: WEB })), legacyRow(failed({ id: OTHER_ERROR, upload_id: BURNED, last_error: "Instagram said no" }))], legacyOpts);
+  const dispatched = [];
+  const r = loadService("src/app/api/ai-clips/burn/[id]/retry/route.ts", db, { mocks: {
+    "@/lib/teamAuth": owner, "@/lib/aiClipBurn": { dispatchBurnWorkflow: async (inputs) => { dispatched.push(inputs); } } } });
+  const res = await callRoute(r.POST, { method: "POST", params: { id: BJ } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(dispatched.length, 1);
+  assert.deepEqual([WEB, OTHER_ERROR].map((x) => sp(db, x).status), ["scheduled", "failed"]);
+});
+
+test("caption-burn retry: a read error of the waiting posts is a 500 before anything changes", async () => {
+  const db = burnDb([failed({ upload_id: BURNED, last_error: RENDER_FAILED_MESSAGE })]);
+  failPostReads(db);
+  const dispatched = [];
+  const r = loadService("src/app/api/ai-clips/burn/[id]/retry/route.ts", db, { mocks: {
+    "@/lib/teamAuth": owner, "@/lib/aiClipBurn": { dispatchBurnWorkflow: async (inputs) => { dispatched.push(inputs); } } } });
+  const res = await callRoute(r.POST, { method: "POST", params: { id: BJ } });
+  assert.equal(res.status, 500);
+  assert.deepEqual([res.body.ok, typeof res.body.error], [false, "string"]);
+  assert.deepEqual([dispatched.length, db.tables.ai_clip_burn_jobs.length, db.tables.uploads.find((u) => u.id === BURNED).render_status], [0, 1, "failed"]);
 });

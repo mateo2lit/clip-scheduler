@@ -197,6 +197,8 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns
           switch (prop) {
             case "select":
               if (q.op === "select") { q.count = !!a[1]?.count; q.head = !!a[1]?.head; } else q.returning = true;
+              // Plain column lists are checked on tables with a column list (as PostgREST answers 42703).
+              if (typeof a[0] === "string") q.filterCols.push(...a[0].split(",").map((c) => c.trim()).filter((c) => /^[a-z_][a-z0-9_]*$/.test(c)));
               break;
             case "insert": case "update": q.op = prop; q.values = a[0]; break;
             case "delete": q.op = "delete"; q.count = !!a[0]?.count; break; // .delete({ count: "exact" })
