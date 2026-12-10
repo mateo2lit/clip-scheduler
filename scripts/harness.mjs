@@ -141,8 +141,9 @@ const ownershipModule = await import("../src/lib/ownership.ts");
 /**
  * Loads the posting worker (run-scheduled) against `db` with every platform library stubbed.
  * The stubs record what they were asked to do in `calls`; `overrides[specifier]` replaces a stub.
+ * `Date` replaces the worker's clock.
  */
-export async function loadWorker(db, overrides = {}) {
+export async function loadWorker(db, overrides = {}, { Date: DateImpl = Date } = {}) {
   const calls = { youtube: [], youtubeApi: [], tiktokToken: [], instagram: [], bluesky: [], summaries: [] };
   const noop = async () => {};
   const none = () => ({});
@@ -196,7 +197,7 @@ export async function loadWorker(db, overrides = {}) {
     "@/lib/snapchatUpload": {},
     ...overrides,
   };
-  const { exports } = loadModule("src/app/api/worker/run-scheduled/route.ts", mocks, { env: { WORKER_SECRET: "s" } });
+  const { exports } = loadModule("src/app/api/worker/run-scheduled/route.ts", mocks, { env: { WORKER_SECRET: "s" }, Date: DateImpl });
   return { exports, calls };
 }
 

@@ -40,6 +40,11 @@ export const maxDuration = 300;
 const MAX_BATCH = 5;
 /** Comfortably past maxDuration (5 min), so only posts from a killed run match. */
 const STUCK_POSTING_MINUTES = 15;
+/**
+ * No post is claimed (and no processing row checked) after this long into a run, so a post is never
+ * still uploading when maxDuration (300 s) kills the run. What is left waits for the next run.
+ */
+const CLAIM_DEADLINE_MS = 200_000;
 
 function requireWorkerAuth(req: Request) {
   const workerSecret = getWorkerSecret();
@@ -221,6 +226,11 @@ async function savePosted(
 
 async function runWorker(req: Request) {
   requireWorkerAuth(req);
+  const startedAt = Date.now();
+  const timeUp = () => Date.now() - startedAt > CLAIM_DEADLINE_MS;
+  // Rows read but not looked at because the time was up.
+  let stoppedEarly = false;
+  let left = 0;
 
   const params = qs(req);
   const nowIso = new Date().toISOString();
@@ -283,7 +293,13 @@ async function runWorker(req: Request) {
       .limit(5);
 
     if (!igErr && igPosts && igPosts.length > 0) {
-      for (const igPost of igPosts) {
+      for (let igIndex = 0; igIndex < igPosts.length; igIndex++) {
+        if (timeUp()) {
+          stoppedEarly = true;
+          left += igPosts.length - igIndex;
+          break;
+        }
+        const igPost = igPosts[igIndex];
         try {
           const isTikTok = igPost.provider === "tiktok";
 
@@ -674,16 +690,25 @@ async function runWorker(req: Request) {
     );
   }
 
+  const budgetReport = () => (stoppedEarly ? { stopped_early: true, left } : {});
+
   if (!duePosts || duePosts.length === 0) {
-    return NextResponse.json({ ok: true, processed: 0, results: [] });
+    return NextResponse.json({ ok: true, processed: 0, results: [], ...budgetReport() });
   }
 
   const results: any[] = [];
 
   let claimedCount = 0;
 
-  for (const post of duePosts) {
+  for (let dueIndex = 0; dueIndex < duePosts.length; dueIndex++) {
     if (claimedCount >= MAX_BATCH) break;
+    // Before any claim: past the deadline, the rest stay as they are for the next run.
+    if (timeUp()) {
+      stoppedEarly = true;
+      left += duePosts.length - dueIndex;
+      break;
+    }
+    const post = duePosts[dueIndex];
     const debugOut: any = debug ? { post: { ...post } } : undefined;
 
     // AI Clips can schedule a post before its captioned video exists. Wait for the render;
@@ -1302,7 +1327,7 @@ async function runWorker(req: Request) {
   }
 
   const allResults = [...igProcessingResults, ...results];
-  return NextResponse.json({ ok: true, processed: allResults.length, results: allResults });
+  return NextResponse.json({ ok: true, processed: allResults.length, results: allResults, ...budgetReport() });
 }
 
 export async function POST(req: Request) {
