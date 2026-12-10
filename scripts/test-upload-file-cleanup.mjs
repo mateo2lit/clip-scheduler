@@ -1,0 +1,76 @@
+// Run: node --test scripts/test-upload-file-cleanup.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import { loadModule, fakeDb, nextServer, loadWorker, workerDb, workerReq, duePost, teamAccount, eqArg } from "./harness.mjs";
+
+// rowsForGroup defaults to "this post's group is all posted", which the old per-group rule would delete on.
+async function publishWith(rowsForUpload, { post = {}, upload = {}, rowsForGroup = [{ status: "posted" }] } = {}) {
+  const db = workerDb({ due: [duePost(post)], account: teamAccount(), rowsForUpload, rowsForGroup, upload });
+  const w = await loadWorker(db);
+  await w.exports.GET(workerReq());
+  return {
+    removed: db.storageCalls.filter((c) => c.op === "remove").map((c) => ({ bucket: c.bucket, paths: [...c.args[0]] })),
+    markedDeleted: db.queries.some((q) => q.table === "uploads" && q.payload?.storage_deleted === true && eqArg(q, "id") === "up1"),
+  };
+}
+
+test("the file stays while another group still has a scheduled post on the same upload", async () => {
+  const out = await publishWith([{ status: "posted" }, { status: "scheduled" }], { post: { group_id: "gA" } });
+  assert.deepEqual(out.removed, []);
+  assert.equal(out.markedDeleted, false);
+});
+
+test("the file stays when a row for the upload failed, so Retry can still publish it", async () => {
+  const rows = [{ status: "posted" }, { status: "failed" }];
+  assert.deepEqual((await publishWith(rows, { post: { group_id: "gA" }, rowsForGroup: rows })).removed, []);
+});
+
+test("the file stays while a draft or a post awaiting approval uses it", async () => {
+  for (const status of ["draft", "pending_approval", "posting", "ig_processing"]) {
+    assert.deepEqual((await publishWith([{ status: "posted" }, { status }])).removed, [], status);
+  }
+});
+
+test("a post with no group no longer deletes at once", async () => {
+  assert.deepEqual((await publishWith([{ status: "posted" }, { status: "scheduled" }], { post: { group_id: null } })).removed, []);
+});
+
+test("the file is deleted once every post of the upload, in every group, is posted", async () => {
+  const out = await publishWith([{ status: "posted" }, { status: "posted" }]);
+  assert.deepEqual(out.removed, [{ bucket: "clips", paths: ["t/x.mp4"] }]);
+  assert.equal(out.markedDeleted, true);
+});
+
+test("an upload with an empty bucket still uses the worker's old fallback", async () => {
+  const out = await publishWith([{ status: "posted" }], { upload: { bucket: "" } });
+  assert.deepEqual(out.removed, [{ bucket: "uploads", paths: ["t/x.mp4"] }]);
+});
+
+// ── Nightly cleanup (refresh-tokens): rule unchanged, pinned ────────────────
+
+async function nightly(statuses) {
+  const db = fakeDb({
+    platform_accounts: () => ({ data: [{ id: "a", provider: "facebook", team_id: "t", expiry: "2099-01-01T00:00:00Z" }], error: null }),
+    scheduled_posts: (q) => (q.ops.includes("in") ? { data: [{ upload_id: "up1" }], error: null }
+      : { data: statuses.map((status) => ({ status })), error: null }),
+    uploads: () => ({ data: { bucket: "", file_path: "t/x.mp4" }, error: null }),
+  });
+  const route = loadModule("src/app/api/worker/refresh-tokens/route.ts", {
+    "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db },
+    "@/lib/facebook": {}, "@/lib/instagram": {}, "@/lib/x": {}, "@/lib/linkedin": {}, "@/lib/blueskyUpload": {},
+    "@/lib/pinterest": {}, "@/lib/email": { sendReconnectEmail: async () => {} },
+  }, { env: { WORKER_SECRET: "s" } });
+  await route.exports.GET(new Request("https://clipdash.test/api/worker/refresh-tokens?token=s"));
+  return db.storageCalls.filter((c) => c.op === "remove");
+}
+
+test("nightly: never deletes while any row for the upload is unfinished", async () => {
+  for (const status of ["draft", "pending_approval", "scheduled", "posting", "ig_processing"]) {
+    assert.deepEqual(await nightly(["posted", status]), [], status);
+  }
+});
+
+test("nightly: still treats failed as finished after 7 days, with the same bucket fallback", async () => {
+  const removed = await nightly(["posted", "failed"]);
+  assert.deepEqual(removed.map((c) => [c.bucket, [...c.args[0]]]), [["uploads", ["t/x.mp4"]]]);
+});
