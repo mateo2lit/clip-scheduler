@@ -96,7 +96,7 @@ test("drop session: a fresh signed URL for a valid link; the right refusal other
   assert.equal(plain(await svc(db()).openDropSession(TOKEN, meta)).upload, null, "file already there: nothing to sign");
   await assert.rejects(svc(db()).openDropSession("x".repeat(43), meta), (e) => e.code === "drop_link_invalid");
   await assert.rejects(svc(db({ status: "completed" })).openDropSession(TOKEN, meta), (e) => e.code === "drop_link_used");
-  await assert.rejects(svc(db({ expires_at: iso(NOW - 1) }, null)).openDropSession(TOKEN, meta), (e) => e.code === "drop_link_expired");
+  await assert.rejects(svc(db({ expires_at: iso(NOW - 1) }, null)).openDropSession(TOKEN, meta), (e) => e.code === "drop_link_expired" && e.details.hours === 2 && /2 hours/.test(e.message));
 });
 
 test("drop links stop working when the ticket's team is not on the API access list", async () => {

@@ -3,7 +3,7 @@
 "info":
   "title": "Clip Dash API"
   "version": "1.0.0-preview"
-  "description": "Upload a video to Clip Dash and schedule it to the social accounts a person connected there (YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, Pinterest). Written for developers and for AI agents.\n\nKeys: send `Authorization: Bearer cd_live_...`. A person creates keys in Clip Dash under Settings > AI & API. A key acts for the person who created it and reaches only the accounts that person connected, narrowed by the key's account list. Modes: read (read and validate only), prepare (posts wait for approval), auto (posts skip approval only where the account's publish_mode is auto).\n\nApproval: created posts wait for the account owner's approval in Clip Dash unless the response says otherwise. While they wait, approval_required is true and approval_url is the page where that person approves or rejects them; posts not approved within 7 days are deleted. TikTok's privacy, comment, duet, stitch and branded-content choices are made by a person on the approval page, so the API does not accept them.\n\nSteps: 1. GET /me and GET /accounts. 2. POST /uploads, send the file to put.url (or give browser_upload_url to a person), then POST /uploads/{id}/complete. 3. POST /posts/validate (optional), then POST /posts with an Idempotency-Key. 4. GET /post-groups/{groupId} or GET /posts/{id} to follow the posts.\n\nResponses: success is `{ \"ok\": true, \"data\": ... }`; an error is `{ \"ok\": false, \"error\": { \"code\", \"message\", \"details\"? } }`. code is stable; message says what to do next. Every response has X-Request-Id; once the key is accepted, X-RateLimit-Limit, X-RateLimit-Remaining and X-RateLimit-Reset; 429 and 503 add Retry-After. A path that does not exist answers 404 not_found.\n\nLimits: per key, requests and write requests per minute, upload tickets per hour and posts per day; per account, posts per 24 hours. GET /me returns the numbers; GET /accounts returns what is left per account.\n\nLists return next_cursor; pass it back as ?cursor= for the next page (null means the last page)."
+  "description": "Upload a video to Clip Dash and schedule it to the social accounts a person connected there (YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, Pinterest). Written for developers and for AI agents.\n\nKeys: send `Authorization: Bearer cd_live_...`. A person creates keys in Clip Dash under Settings > AI & API. A key acts for the person who created it and reaches only the accounts that person connected, narrowed by the key's account list. Modes: read (read and validate only), prepare (posts wait for approval), auto (posts skip approval only where the account's publish_mode is auto).\n\nApproval: created posts wait for the account owner's approval in Clip Dash unless the response says otherwise. While they wait, approval_required is true and approval_url is the page where that person approves or rejects them; posts not approved within 7 days are deleted. TikTok's privacy, comment, duet, stitch and branded-content choices are made by a person on the approval page, so the API does not accept them.\n\nSteps: 1. GET /me and GET /accounts. 2. POST /uploads, send the file to put.url (or give browser_upload_url to a person), then POST /uploads/{id}/complete. 3. POST /posts/validate (optional), then POST /posts with an Idempotency-Key. 4. GET /post-groups/{group_id} or GET /posts/{id} to follow the posts.\n\nResponses: success is `{ \"ok\": true, \"data\": ... }`; an error is `{ \"ok\": false, \"error\": { \"code\", \"message\", \"details\"? } }`. code is stable; message says what to do next. Every response has X-Request-Id; once the key is accepted, X-RateLimit-Limit, X-RateLimit-Remaining and X-RateLimit-Reset; 429 and 503 add Retry-After. A path that does not exist answers 404 not_found; a method a path does not take answers 405 method_not_allowed.\n\nRequests: bodies are JSON of at most 1,000,000 characters.\n\nLimits: per key, requests and write requests per minute, upload tickets per hour and posts per day; per account, posts per 24 hours. GET /me returns the numbers; GET /accounts returns what is left per account.\n\nLists return next_cursor; pass it back as ?cursor= for the next page (null means the last page)."
 "servers":
   - "url": "https://clipdash.org/api/v1"
 "security":
@@ -1102,7 +1102,7 @@
                             "enum":
                               - "upload_not_found"
         "409":
-          "description": "Conflict: upload_not_ready, duplicate_post, x_duplicate_across_accounts, idempotency_conflict, idempotency_in_progress"
+          "description": "Conflict: upload_not_ready, duplicate_post, x_duplicate_across_accounts, cap_reached, idempotency_conflict, idempotency_in_progress"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
@@ -1125,6 +1125,7 @@
                               - "upload_not_ready"
                               - "duplicate_post"
                               - "x_duplicate_across_accounts"
+                              - "cap_reached"
                               - "idempotency_conflict"
                               - "idempotency_in_progress"
         "410":
@@ -1150,7 +1151,7 @@
                             "enum":
                               - "upload_deleted"
         "429":
-          "description": "Too many requests: rate_limited, cap_reached"
+          "description": "Too many requests: rate_limited"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
@@ -1173,7 +1174,6 @@
                           "code":
                             "enum":
                               - "rate_limited"
-                              - "cap_reached"
         "500":
           "description": "Server error: internal_error"
           "headers":
@@ -1411,7 +1411,7 @@
       "tags":
         - "Posts"
       "summary": "Check a post without creating it"
-      "description": "Runs every check POST /posts would run, with the same body, and creates nothing. Reports every problem (top level and per target), the text each platform will receive (published_text), warnings, the approval choices still to make, whether the group will need approval, and what is left of this key's posts per day. Problems with the post are reported in the 200 response (valid: false), not as errors. Read-only keys may call it, and it does not count as a write."
+      "description": "Runs every check POST /posts would run, with the same body, and creates nothing. Reports every problem (top level and per target), the text each platform will receive (published_text), warnings, the approval choices still to make, whether the group will need approval, and what is left of this key's posts per day. Problems with the post are reported in the 200 response (valid: false), not as errors. Read-only keys may call it, and it does not count as a write. For a read-only key, valid: true means the content would be accepted; the key itself cannot create posts, and each target's warnings say so."
       "requestBody":
         "required": true
         "content":
@@ -1811,7 +1811,7 @@
                             "enum":
                               - "post_not_found"
         "409":
-          "description": "Conflict: post_not_editable"
+          "description": "Conflict: post_not_editable, cap_reached"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
@@ -1832,8 +1832,9 @@
                           "code":
                             "enum":
                               - "post_not_editable"
+                              - "cap_reached"
         "429":
-          "description": "Too many requests: rate_limited, cap_reached"
+          "description": "Too many requests: rate_limited"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
@@ -1856,7 +1857,6 @@
                           "code":
                             "enum":
                               - "rate_limited"
-                              - "cap_reached"
         "500":
           "description": "Server error: internal_error"
           "headers":
@@ -2188,7 +2188,7 @@
                             "enum":
                               - "post_not_found"
         "409":
-          "description": "Conflict: post_not_retryable, upload_not_ready"
+          "description": "Conflict: post_not_retryable, upload_not_ready, cap_reached"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
@@ -2210,6 +2210,7 @@
                             "enum":
                               - "post_not_retryable"
                               - "upload_not_ready"
+                              - "cap_reached"
         "410":
           "description": "Gone: upload_deleted"
           "headers":
@@ -2233,7 +2234,7 @@
                             "enum":
                               - "upload_deleted"
         "429":
-          "description": "Too many requests: rate_limited, cap_reached"
+          "description": "Too many requests: rate_limited"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
@@ -2256,7 +2257,6 @@
                           "code":
                             "enum":
                               - "rate_limited"
-                              - "cap_reached"
         "500":
           "description": "Server error: internal_error"
           "headers":
@@ -2303,7 +2303,7 @@
                           "code":
                             "enum":
                               - "rate_limit_unavailable"
-  "/post-groups/{groupId}":
+  "/post-groups/{group_id}":
     "get":
       "operationId": "getPostGroup"
       "tags":
@@ -2311,7 +2311,7 @@
       "summary": "One post group"
       "description": "The posts of a group that are on accounts this key can see, with the group's overall status. Use it to follow a group from approval to publication."
       "parameters":
-        - "name": "groupId"
+        - "name": "group_id"
           "in": "path"
           "required": true
           "description": "A UUID. An id that is not a UUID, or not visible to this key, gets the not-found error."
@@ -3015,13 +3015,13 @@
       "type": "object"
       "properties":
         "valid":
-          "description": "true when POST /posts with this body would be accepted now."
+          "description": "true when POST /posts with this body would be accepted now. For a read-only key: true when the content would be accepted (the key itself cannot create posts)."
           "type": "boolean"
-        "will_need_approval":
+        "approval_required":
           "description": "true when the group would wait for approval."
           "type": "boolean"
-        "posts_remaining_today":
-          "description": "What is left of this key's posts per day (null when it could not be read)."
+        "key_posts_remaining_today":
+          "description": "What is left of this key's posts per day (null when it could not be read). Each target's posts_remaining is the account's own allowance."
           "anyOf":
             - "type": "integer"
               "minimum": -9007199254740991
@@ -3060,7 +3060,7 @@
                 "type": "array"
                 "items":
                   "type": "string"
-              "needs_approval_choices":
+              "needs_choices":
                 "type": "array"
                 "items":
                   "type": "string"
@@ -3079,13 +3079,13 @@
               - "platform"
               - "errors"
               - "warnings"
-              - "needs_approval_choices"
+              - "needs_choices"
               - "posts_remaining"
               - "published_text"
       "required":
         - "valid"
-        - "will_need_approval"
-        - "posts_remaining_today"
+        - "approval_required"
+        - "key_posts_remaining_today"
         - "errors"
         - "targets"
     "DeletedPost":
@@ -3449,18 +3449,18 @@
         - "rate_limit_unavailable"
         - "idempotency_conflict"
         - "idempotency_in_progress"
+        - "method_not_allowed"
         - "not_found"
         - "internal_error"
         - "drop_link_invalid"
         - "drop_link_expired"
         - "drop_link_used"
-        - "approval_forbidden"
         - "nothing_pending"
         - "content_changed"
         - "choices_missing"
         - "too_many_keys"
         - "api_key_not_found"
-      "description": "Every error code with its HTTP status: unauthorized (401), api_access_disabled (403), team_access_removed (403), access_paused (403), forbidden_mode (403), account_not_allowed (403), platform_disabled (403), validation_failed (400), tiktok_choices_made_at_approval (400), caption_too_long (400), upload_not_found (404), upload_not_ready (409), upload_deleted (410), unsupported_file_type (415), upload_too_large (413), storage_limit_reached (403), ticket_expired (410), upload_missing_file (409), upload_completing (409), upload_rejected (422), post_not_found (404), group_not_found (404), post_not_editable (409), post_not_retryable (409), duplicate_post (409), x_duplicate_across_accounts (409), cap_reached (429), rate_limited (429), rate_limit_unavailable (503), idempotency_conflict (409), idempotency_in_progress (409), not_found (404), internal_error (500), drop_link_invalid (401), drop_link_expired (410), drop_link_used (410), approval_forbidden (403), nothing_pending (409), content_changed (409), choices_missing (400), too_many_keys (409), api_key_not_found (404). Codes no operation lists (not_found, drop_link_invalid, drop_link_expired, drop_link_used, approval_forbidden, nothing_pending, content_changed, choices_missing, too_many_keys, api_key_not_found) come from Clip Dash's own pages or from paths that do not exist."
+      "description": "Every error code with its HTTP status: unauthorized (401), api_access_disabled (403), team_access_removed (403), access_paused (403), forbidden_mode (403), account_not_allowed (403), platform_disabled (403), validation_failed (400), tiktok_choices_made_at_approval (400), caption_too_long (400), upload_not_found (404), upload_not_ready (409), upload_deleted (410), unsupported_file_type (415), upload_too_large (413), storage_limit_reached (403), ticket_expired (410), upload_missing_file (409), upload_completing (409), upload_rejected (422), post_not_found (404), group_not_found (404), post_not_editable (409), post_not_retryable (409), duplicate_post (409), x_duplicate_across_accounts (409), cap_reached (409), rate_limited (429), rate_limit_unavailable (503), idempotency_conflict (409), idempotency_in_progress (409), method_not_allowed (405), not_found (404), internal_error (500), drop_link_invalid (401), drop_link_expired (410), drop_link_used (410), nothing_pending (409), content_changed (409), choices_missing (400), too_many_keys (409), api_key_not_found (404). Codes no operation lists (method_not_allowed, not_found, drop_link_invalid, drop_link_expired, drop_link_used, nothing_pending, content_changed, choices_missing, too_many_keys, api_key_not_found) come from Clip Dash's own pages or from paths that do not exist."
       "x-http-status":
         "unauthorized": 401
         "api_access_disabled": 403
@@ -3488,17 +3488,17 @@
         "post_not_retryable": 409
         "duplicate_post": 409
         "x_duplicate_across_accounts": 409
-        "cap_reached": 429
+        "cap_reached": 409
         "rate_limited": 429
         "rate_limit_unavailable": 503
         "idempotency_conflict": 409
         "idempotency_in_progress": 409
+        "method_not_allowed": 405
         "not_found": 404
         "internal_error": 500
         "drop_link_invalid": 401
         "drop_link_expired": 410
         "drop_link_used": 410
-        "approval_forbidden": 403
         "nothing_pending": 409
         "content_changed": 409
         "choices_missing": 400

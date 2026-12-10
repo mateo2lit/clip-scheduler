@@ -12,7 +12,7 @@ const SAMPLE = {
   upload_id: "u1", status: "posting", size_mb: 2048, limit_gb: 25, used_gb: 24.5, reason_text: "x", post_id: "p1",
   group_id: "g1", existing_post_id: "p0", existing_status: "scheduled", scope: "account", count: 15, at: "2026-12-10T15:00:00.000Z",
   cap: 15, bucket_label: "requests", window_label: "minute", retry_after: 12, method: "GET", path: "/api/v1/nope",
-  request_id: "req-1", account: "TikTok 25", plan: "creator",
+  request_id: "req-1", account: "TikTok 25", plan: "creator", max_mb: 1024, hours: 2, pending_days: 7, allowed: "GET",
 };
 
 test("every error code has an HTTP status and a complete message", () => {
@@ -35,7 +35,7 @@ test("unauthorized explains each reason differently", () => {
 
 test("the spec's status codes", () => {
   const { ApiError } = load("src/lib/apiV1/errors.ts");
-  const want = { unauthorized: 401, forbidden_mode: 403, account_not_allowed: 403, platform_disabled: 403, cap_reached: 429,
+  const want = { unauthorized: 401, forbidden_mode: 403, account_not_allowed: 403, platform_disabled: 403, cap_reached: 409,
     rate_limited: 429, duplicate_post: 409, x_duplicate_across_accounts: 409, tiktok_choices_made_at_approval: 400,
     content_changed: 409, idempotency_conflict: 409, validation_failed: 400, post_not_found: 404, not_found: 404 };
   for (const [code, status] of Object.entries(want)) assert.equal(new ApiError(code, SAMPLE).status, status, code);

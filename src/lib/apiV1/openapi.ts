@@ -3,6 +3,7 @@
 // or when a v1 route is missing here. Imports only pure schema modules (no database, no services).
 import { z } from "zod";
 import { API_ERRORS, type ApiErrorCode } from "./errors";
+import { MAX_JSON_BODY_CHARS } from "./parse";
 import { PLATFORM_SETTINGS } from "./platformSettings";
 import {
   ApiAccountSchema,
@@ -179,7 +180,8 @@ export const ROUTES: RouteDoc[] = [
     description:
       "Runs every check POST /posts would run, with the same body, and creates nothing. Reports every problem (top level and per target), the text each platform will receive (published_text), "
       + "warnings, the approval choices still to make, whether the group will need approval, and what is left of this key's posts per day. "
-      + "Problems with the post are reported in the 200 response (valid: false), not as errors. Read-only keys may call it, and it does not count as a write.",
+      + "Problems with the post are reported in the 200 response (valid: false), not as errors. Read-only keys may call it, and it does not count as a write. "
+      + "For a read-only key, valid: true means the content would be accepted; the key itself cannot create posts, and each target's warnings say so.",
     errors: [...KEY_ERRORS, "validation_failed"],
   },
   {
@@ -212,7 +214,7 @@ export const ROUTES: RouteDoc[] = [
     errors: [...WRITE_ERRORS, "forbidden_mode", "post_not_found", "post_not_retryable", "platform_disabled", "upload_deleted", "upload_not_ready", "cap_reached"],
   },
   {
-    method: "get", path: "/post-groups/{groupId}", operationId: "getPostGroup", tag: "Posts", response: "PostGroupView", status: 200,
+    method: "get", path: "/post-groups/{group_id}", operationId: "getPostGroup", tag: "Posts", response: "PostGroupView", status: 200,
     summary: "One post group",
     description: "The posts of a group that are on accounts this key can see, with the group's overall status. Use it to follow a group from approval to publication.",
     errors: [...KEY_ERRORS, "group_not_found"],
@@ -251,9 +253,9 @@ const FIELD_NOTES: Record<string, Record<string, string>> = {
     approval_url: "The page where the account owner approves or rejects the group (for a person, not for the API).",
   },
   PostValidation: {
-    valid: "true when POST /posts with this body would be accepted now.",
-    will_need_approval: "true when the group would wait for approval.",
-    posts_remaining_today: "What is left of this key's posts per day (null when it could not be read).",
+    valid: "true when POST /posts with this body would be accepted now. For a read-only key: true when the content would be accepted (the key itself cannot create posts).",
+    approval_required: "true when the group would wait for approval.",
+    key_posts_remaining_today: "What is left of this key's posts per day (null when it could not be read). Each target's posts_remaining is the account's own allowance.",
     errors: "Problems with the request as a whole.",
   },
   UploadView: {
@@ -305,7 +307,7 @@ function addNotes(schemas: Record<string, Json>): void {
 
 const STATUS_TEXT: Record<number, string> = {
   200: "OK", 201: "Created", 400: "Bad request", 401: "Unauthorized", 403: "Forbidden", 404: "Not found", 409: "Conflict",
-  410: "Gone", 413: "Too large", 415: "Unsupported file type", 422: "File rejected", 429: "Too many requests", 500: "Server error", 503: "Unavailable",
+  405: "Method not allowed", 410: "Gone", 413: "Too large", 415: "Unsupported file type", 422: "File rejected", 429: "Too many requests", 500: "Server error", 503: "Unavailable",
 };
 
 const HEADERS: Record<string, Json> = {
@@ -406,10 +408,12 @@ const INTRO = [
     + "posts not approved within 7 days are deleted. TikTok's privacy, comment, duet, stitch and branded-content choices are made by a person on the approval page, so the API does not accept them.",
   "",
   "Steps: 1. GET /me and GET /accounts. 2. POST /uploads, send the file to put.url (or give browser_upload_url to a person), then POST /uploads/{id}/complete. "
-    + "3. POST /posts/validate (optional), then POST /posts with an Idempotency-Key. 4. GET /post-groups/{groupId} or GET /posts/{id} to follow the posts.",
+    + "3. POST /posts/validate (optional), then POST /posts with an Idempotency-Key. 4. GET /post-groups/{group_id} or GET /posts/{id} to follow the posts.",
   "",
   "Responses: success is `{ \"ok\": true, \"data\": ... }`; an error is `{ \"ok\": false, \"error\": { \"code\", \"message\", \"details\"? } }`. code is stable; message says what to do next. "
-    + "Every response has X-Request-Id; once the key is accepted, X-RateLimit-Limit, X-RateLimit-Remaining and X-RateLimit-Reset; 429 and 503 add Retry-After. A path that does not exist answers 404 not_found.",
+    + "Every response has X-Request-Id; once the key is accepted, X-RateLimit-Limit, X-RateLimit-Remaining and X-RateLimit-Reset; 429 and 503 add Retry-After. A path that does not exist answers 404 not_found; a method a path does not take answers 405 method_not_allowed.",
+  "",
+  `Requests: bodies are JSON of at most ${MAX_JSON_BODY_CHARS.toLocaleString("en-US")} characters.`,
   "",
   "Limits: per key, requests and write requests per minute, upload tickets per hour and posts per day; per account, posts per 24 hours. GET /me returns the numbers; GET /accounts returns what is left per account.",
   "",

@@ -106,9 +106,9 @@ export const PostGroupViewSchema = z.object({
 
 export const PostValidationSchema = z.object({
   valid: z.boolean(),
-  will_need_approval: z.boolean(),
+  approval_required: z.boolean(),
   // What is left of this key's posts-per-day allowance (null when it could not be read).
-  posts_remaining_today: z.number().int().nullable(),
+  key_posts_remaining_today: z.number().int().nullable(),
   errors: z.array(IssueSchema),
   targets: z.array(
     z.object({
@@ -116,7 +116,7 @@ export const PostValidationSchema = z.object({
       platform: PlatformSchema.nullable(),
       errors: z.array(IssueSchema),
       warnings: z.array(z.string()),
-      needs_approval_choices: z.array(z.string()),
+      needs_choices: z.array(z.string()),
       posts_remaining: z.number().int().nullable(),
       published_text: PublishedTextSchema.nullable(),
     }),
@@ -128,15 +128,6 @@ export const ListPostsResponse = z.object({ posts: z.array(PostViewSchema), next
 export const ListAccountsResponse = z.object({ accounts: z.array(ApiAccountSchema) });
 export const DeletedPostSchema = z.object({ id: z.uuid(), deleted: z.literal(true) });
 
-export const DropSessionSchema = z.object({
-  ticket_id: z.uuid(),
-  filename: z.string(),
-  max_bytes: z.number(),
-  team_name: z.string(),
-  status: z.enum(UPLOAD_STATUSES),
-  expires_at: z.string(),
-  upload: z.object({ url: z.url(), method: z.literal("PUT"), headers: z.record(z.string(), z.string()) }).nullable(),
-});
 
 export type ApiAccount = z.infer<typeof ApiAccountSchema>;
 export type Workspace = z.infer<typeof WorkspaceSchema>;
@@ -145,7 +136,16 @@ export type UploadTicketCreated = z.infer<typeof UploadTicketCreatedSchema>;
 export type PostView = z.infer<typeof PostViewSchema>;
 export type PostGroupView = z.infer<typeof PostGroupViewSchema>;
 export type PostValidation = z.infer<typeof PostValidationSchema>;
-export type DropSession = z.infer<typeof DropSessionSchema>;
+/** What the drop page gets (website only, not part of /api/v1). */
+export type DropSession = {
+  ticket_id: string;
+  filename: string;
+  max_bytes: number;
+  team_name: string;
+  status: (typeof UPLOAD_STATUSES)[number];
+  expires_at: string;
+  upload: { url: string; method: "PUT"; headers: Record<string, string> } | null;
+};
 
 /** A list page: `{ <key>: T[], next_cursor }`. Pass next_cursor back to get the next page; null = last page. */
 export type Page<T, K extends string> = { [P in K]: T[] } & { next_cursor: string | null };

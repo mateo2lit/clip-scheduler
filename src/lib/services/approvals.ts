@@ -7,7 +7,6 @@
 // teammate's) are never shown, counted or touched, and a group with none of the approver's
 // pending rows is group_not_found, the same as an unknown or foreign group id.
 import { createHash } from "node:crypto";
-import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { ONE_ACCOUNT_PER_POST } from "@/lib/accountLimits";
 import { sendApprovalNeededEmail } from "@/lib/email";
@@ -24,7 +23,7 @@ import { fetchTikTokCreatorInfo } from "@/lib/tiktokCreatorInfo";
 import { isOwnStoragePath } from "@/lib/ownership";
 import { getUploadsBucket } from "@/lib/uploadsBucket";
 import { apiError, isApiError } from "@/lib/apiV1/errors";
-import { parseValue, validationError } from "@/lib/apiV1/parse";
+import { isUuid, parseValue, validationError } from "@/lib/apiV1/parse";
 import { publishModeFor } from "@/lib/apiV1/rollout";
 import { stableStringify } from "@/lib/apiV1/stableJson";
 import { approvalUrl } from "@/lib/apiV1/urls";
@@ -33,7 +32,7 @@ import type { WebActor } from "@/lib/auth/actor";
 import { audit, auditEntryFor } from "./audit";
 import { PENDING_APPROVAL_DAYS, checkAccountCap, checkProjectYouTubeGuard, rateLimit } from "./limits";
 import { publishedText, type PublishedText } from "./postPreview";
-import { POST_COLUMNS, checkDuplicate, checkXAcrossAccounts, rowNeedsChoices, rowSettings, usableUpload, type PostRow } from "./posts";
+import { POST_COLUMNS, checkDuplicate, checkXAcrossAccounts, groupNotFound as groupNotFoundError, rowNeedsChoices, rowSettings, usableUpload, type PostRow } from "./posts";
 import { numOrNull, rangeReader } from "./uploadTickets";
 import { probeMp4 } from "./videoProbe";
 
@@ -262,7 +261,6 @@ type Approvable = { rows: ApprovalRow[]; accounts: Map<string, ApproverAccount>;
 
 const APPROVAL_COLUMNS = `${POST_COLUMNS}, created_by_key_id, thumbnail_path`;
 const UPLOAD_INFO_COLUMNS = "id, bucket, file_path, file_size, storage_deleted, render_status, render_job_id, duration_seconds, width, height";
-const isUuid = (v: string) => z.uuid().safeParse(v).success;
 const isPlatform = (p: string): p is Platform => (PLATFORMS as readonly string[]).includes(p);
 const bucketOf = (u: UploadInfo | undefined) => u?.bucket || getUploadsBucket();
 
@@ -285,7 +283,7 @@ async function groupNotFound(web: WebActor, groupId: string, action: "view" | "a
     const target = isUuid(groupId) ? { type: "post_group" as const, id: groupId } : null;
     await audit(auditEntryFor(web, "approval_denied", "denied", target, `${action}: nothing waiting for this user's approval`));
   }
-  return apiError("group_not_found", { group_id: groupId });
+  return groupNotFoundError(groupId);
 }
 
 /** Still inside its approval window: pending_since set and at most PENDING_APPROVAL_DAYS old (the nightly expiry may not have run yet). */

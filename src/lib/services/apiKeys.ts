@@ -2,11 +2,10 @@
 // The full key is returned once, at creation. Only its SHA-256 hex (key_hash) is stored, plus the
 // first 12 characters ("cd_live_" + 4 random ones) for display. Nothing here logs a key or a hash.
 import { randomBytes, createHash } from "node:crypto";
-import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getUploadsBucket } from "@/lib/uploadsBucket";
 import { apiError } from "@/lib/apiV1/errors";
-import { validationError } from "@/lib/apiV1/parse";
+import { isUuid, validationError } from "@/lib/apiV1/parse";
 import { isApiEnabledForTeam, publishModeFor, type PublishMode } from "@/lib/apiV1/rollout";
 import {
   PLATFORMS,
@@ -41,7 +40,6 @@ const KEY_PREFIX_LENGTH = 12;
 const DAY_MS = 86_400_000;
 /** Revoked keys shown in the list: the most recently revoked ones. */
 const REVOKED_SHOWN = 20;
-const isUuid = (v: string) => z.uuid().safeParse(v).success;
 
 export function generateApiKey(): string {
   return `cd_live_${randomBytes(32).toString("base64url")}`; // 32 bytes → 43 base64url chars

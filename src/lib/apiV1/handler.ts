@@ -1,6 +1,7 @@
 // Route wrappers for /api/v1. Every response is the v1 envelope with X-Request-Id; authenticated
 // responses also carry X-RateLimit-*; 429 and 503 add Retry-After. 429s are not audit-logged.
-// Write every v1 route as `export const METHOD = apiRoute(...)` (the openapi route scan relies on it).
+// Write every v1 route as `export const METHOD = apiRoute(...)` (the openapi route scan relies on it),
+// and export every other method as `methodNotAllowed([...])`.
 import { randomUUID } from "node:crypto";
 import { resolveActor, actorKey, requestMeta, webActorFrom, type Actor, type RequestMeta, type WebActor } from "@/lib/auth/actor";
 import { getTeamContext } from "@/lib/teamAuth";
@@ -74,6 +75,23 @@ export function apiRoute<P extends Record<string, string> = Record<string, never
     } catch (err) {
       return errorResponse(err, requestId, rateHeaders(results));
     }
+  };
+}
+
+/** Every method a v1 route file answers (its own, or 405). */
+export const ROUTE_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
+
+/**
+ * A method the route does not serve: the v1 envelope with 405 method_not_allowed, an Allow header and
+ * X-Request-Id (Next.js would otherwise answer with an empty 405). Like the catch-all, it answers
+ * api_access_disabled while no team has API access.
+ */
+export function methodNotAllowed(allowed: ReadonlyArray<(typeof ROUTE_METHODS)[number]>): RouteFn<Record<string, string>> {
+  const allow = allowed.join(", ");
+  return async (req) => {
+    const requestId = randomUUID();
+    if (!isApiEnabledForAnyone()) return errorResponse(apiError("api_access_disabled"), requestId, {});
+    return errorResponse(apiError("method_not_allowed", { method: req.method.toUpperCase(), allowed: allow }), requestId, { Allow: allow });
   };
 }
 

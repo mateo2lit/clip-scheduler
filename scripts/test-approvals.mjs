@@ -350,7 +350,7 @@ test("caps are re-checked at the approved time, not counting a row against itsel
   await approve(db); // 49 + itself excluded → allowed
   // r1 at NOW+1h: [NOW−23h, NOW+1h] holds the 49 posted rows plus one scheduled at NOW+30min = 50 → over the cap.
   const db2 = db0([r(1, A.bsky, "bluesky"), ...full, { id: id(2199), team_id: T.team, platform_account_id: A.bsky, status: "scheduled", scheduled_for: iso(NOW + 30 * 60_000) }]);
-  await assert.rejects(approve(db2), code("cap_reached", 429));
+  await assert.rejects(approve(db2), code("cap_reached", 409));
   assert.equal(db2.tables.scheduled_posts[0].status, "pending_approval");
 });
 

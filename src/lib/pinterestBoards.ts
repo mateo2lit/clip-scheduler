@@ -3,13 +3,13 @@
 // account of the signed-in user, paging through the account's boards). The account's token is used
 // here and never returned.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { isUuid } from "@/lib/apiV1/parse";
 
 export type PinterestBoard = { id: string; name: string };
 export type PinterestBoardsResult = { ok: true; boards: PinterestBoard[] } | { ok: false; status: number; error: string };
 /** `board`: the board when the account has it, null when it does not (within the bound searched). */
 export type PinterestBoardLookup = { ok: true; board: PinterestBoard | null } | { ok: false; status: number; error: string };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PAGE_SIZE = 50;
 /** findPinterestBoard reads at most this many pages (250 boards). */
 const MAX_BOARD_PAGES = 5;
@@ -21,7 +21,7 @@ type Page = { ok: true; boards: PinterestBoard[]; bookmark: string | null } | { 
 
 /** The stored token of the scoped account, or null. */
 async function accountToken(scope: Scope): Promise<string | null> {
-  if (scope.accountId && (!UUID.test(scope.accountId) || !scope.userId)) return null;
+  if (scope.accountId && (!isUuid(scope.accountId) || !scope.userId)) return null;
   let query = supabaseAdmin.from("platform_accounts").select("access_token").eq("team_id", scope.teamId).eq("provider", "pinterest");
   if (scope.accountId) query = query.eq("id", scope.accountId).eq("user_id", scope.userId!);
   const { data: account } = await query.limit(1).maybeSingle<{ access_token: string | null }>();

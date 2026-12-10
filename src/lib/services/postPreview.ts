@@ -82,7 +82,11 @@ export function publishedText(row: RowText): PublishedText {
   const will_fail = row.provider === "youtube" && (composed.title ?? "").trim() === ""
     ? "YouTube needs a title, and this post has none, so publishing it would fail. Give it a title."
     : null;
-  return { title, caption, truncated: title !== composed.title || caption !== composed.caption, will_fail };
+  // A LinkedIn caption stored in the title (no description): the post text is the caption; the
+  // 200-character cut of the video's own title does not cut what people read.
+  const captionInTitle = row.provider === "linkedin" && !row.description && !!row.title;
+  const titleCut = !captionInTitle && title !== composed.title;
+  return { title, caption, truncated: titleCut || caption !== composed.caption, will_fail };
 }
 
 /**

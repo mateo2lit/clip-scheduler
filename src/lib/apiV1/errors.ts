@@ -33,12 +33,24 @@ function rateLabels(d: Details): { bucket: string; window: string } {
   return { bucket: String(bucket), window: String(window) };
 }
 
-/** Why an upload can't be used any more, by details.status (upload_deleted). */
+/** Why an upload can't be used any more, by details.status (upload_deleted). render_failed has its own message. */
 const UPLOAD_GONE_REASONS: Record<string, string> = {
   expired: "no video arrived before its upload link expired",
   failed: "its file was rejected",
-  render_failed: "its video could not be processed",
 };
+
+function uploadDeleted(d: Details): string {
+  if (d.upload_id == null) {
+    return "This post's video is no longer in Clip Dash. Upload it again with POST /api/v1/uploads and create a new post.";
+  }
+  if (d.status === "render_failed") {
+    return `The captions for upload ${d.upload_id} could not be added. They can be retried in Clip Dash (open the clip in AI Clips and use Retry); then try again, or create a new upload with POST /api/v1/uploads.`;
+  }
+  const reason = UPLOAD_GONE_REASONS[String(d.status)];
+  return reason
+    ? `Upload ${d.upload_id} is no longer available: ${reason}. Create a new upload with POST /api/v1/uploads.`
+    : `The video for upload ${d.upload_id} has been removed from storage. Upload it again with POST /api/v1/uploads.`;
+}
 
 const num = (v: unknown) => (typeof v === "number" ? v.toLocaleString("en-US") : String(v));
 
@@ -118,13 +130,7 @@ export const API_ERRORS = {
         ? `The video for upload ${d.upload_id} is still being processed. Try again in a minute.`
         : `Upload ${d.upload_id} has no finished video yet (status: ${d.status}). Upload the file and call POST /api/v1/uploads/${d.upload_id}/complete, then try again.`,
   },
-  upload_deleted: {
-    status: 410,
-    message: (d) =>
-      UPLOAD_GONE_REASONS[String(d.status)]
-        ? `Upload ${d.upload_id} is no longer available: ${UPLOAD_GONE_REASONS[String(d.status)]}. Create a new upload with POST /api/v1/uploads.`
-        : `The video for upload ${d.upload_id} has been removed from storage. Upload it again with POST /api/v1/uploads.`,
-  },
+  upload_deleted: { status: 410, message: (d) => uploadDeleted(d) },
   unsupported_file_type: {
     status: 415,
     message: () =>
@@ -132,7 +138,7 @@ export const API_ERRORS = {
   },
   upload_too_large: {
     status: 413,
-    message: (d) => `This video is ${d.size_mb} MB and the largest upload allowed is 1024 MB. Compress or trim it and try again.`,
+    message: (d) => `This video is ${d.size_mb} MB and the largest upload allowed is ${d.max_mb} MB. Compress or trim it and try again.`,
   },
   storage_limit_reached: {
     status: 403,
@@ -153,11 +159,11 @@ export const API_ERRORS = {
   post_not_found: {
     status: 404,
     message: (d) =>
-      `Post ${d.post_id} was not found. It may have been rejected, cancelled, or removed after 7 days without approval. GET /api/v1/posts lists current posts.`,
+      `Post ${d.post_id} was not found. It may have been rejected, cancelled, or removed after ${d.pending_days} days without approval. GET /api/v1/posts lists current posts.`,
   },
   group_not_found: {
     status: 404,
-    message: (d) => `Post group ${d.group_id} was not found. It may have been rejected, cancelled, or removed after 7 days without approval.`,
+    message: (d) => `Post group ${d.group_id} was not found. It may have been rejected, cancelled, or removed after ${d.pending_days} days without approval.`,
   },
   post_not_editable: {
     status: 409,
@@ -182,11 +188,12 @@ export const API_ERRORS = {
     message: () =>
       `This video already has a post on another X account. X does not allow the same content on more than one account, so it can go to one X account only; allow_duplicate does not change this.`,
   },
+  // 409, not 429: waiting a fixed time does not help, and generic clients retry 429s on their own.
   cap_reached: {
-    status: 429,
+    status: 409,
     message: (d) =>
       d.scope === "project_youtube"
-        ? "Clip Dash has reached today's limit of 80 YouTube posts made through the API. Try again tomorrow, or post this video from the Clip Dash website."
+        ? `Clip Dash has reached its limit of ${d.limit} YouTube posts made through the API in the last 24 hours. Try again later, or post this video from the Clip Dash website.`
         : `${d.platform} account ${d.account_id} already has ${d.count} posts within 24 hours of ${d.at}; the limit is ${d.cap} per 24 hours. Choose a time at least 24 hours away from those posts.`,
   },
   rate_limited: {
@@ -210,6 +217,10 @@ export const API_ERRORS = {
     status: 409,
     message: () => "A request with this Idempotency-Key is still being processed. Wait 5 seconds and send it again with the same key.",
   },
+  method_not_allowed: {
+    status: 405,
+    message: (d) => `${d.method} is not supported here. This endpoint accepts: ${d.allowed}.`,
+  },
   not_found: {
     status: 404,
     message: (d) => `There is no API endpoint at ${d.method} ${d.path}. Start with GET /api/v1/me; openapi.yaml lists every endpoint.`,
@@ -220,12 +231,11 @@ export const API_ERRORS = {
       `Something went wrong on Clip Dash's side (request ${d.request_id}). Try again in a minute; if it keeps failing, contact support and quote the request id.`,
   },
   drop_link_invalid: { status: 401, message: () => "This upload link is not valid. Ask for a new link." },
-  drop_link_expired: { status: 410, message: () => "This upload link has expired (links last 2 hours). Ask for a new link." },
+  drop_link_expired: { status: 410, message: (d) => `This upload link has expired (links last ${d.hours} hours). Ask for a new link.` },
   drop_link_used: {
     status: 410,
     message: () => "A video has already been uploaded with this link. Each link takes one video; ask for a new link to send another.",
   },
-  approval_forbidden: { status: 403, message: () => "Only the person who connected these accounts can approve or reject this post." },
   nothing_pending: {
     status: 409,
     message: () => "Nothing in this post is waiting for approval any more. It may already have been approved, rejected or expired.",

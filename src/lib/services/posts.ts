@@ -5,15 +5,15 @@
 // Identity (user, team, key) comes only from the actor. Views never carry tokens, storage paths
 // or signed URLs.
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { ONE_ACCOUNT_PER_POST } from "@/lib/accountLimits";
 import { getPostUrl } from "@/lib/postLinks";
 import { humanizePostError } from "@/lib/postErrorMessages";
+import { renderGate } from "@/lib/renderGate";
 import { PLATFORM_SETTINGS_COLUMNS } from "@/lib/scheduledPostSettings";
 import { decodeCursor, keysetPage } from "@/lib/apiV1/cursor";
 import { ApiError, apiError, isApiError, type Issue } from "@/lib/apiV1/errors";
-import { validationError } from "@/lib/apiV1/parse";
+import { isUuid, validationError } from "@/lib/apiV1/parse";
 import { checkTargetSettings } from "@/lib/apiV1/platformSettings";
 import { publishModeFor } from "@/lib/apiV1/rollout";
 import { checkScheduledFor, resolveScheduleTime } from "@/lib/apiV1/schedule";
@@ -25,7 +25,7 @@ import { loadActorAccounts, requireActorAccounts, requirePlatformOn, type Accoun
 import { notifyApprovalNeeded } from "./approvals";
 import { audit, auditEntryFor } from "./audit";
 import { withIdempotency } from "./idempotency";
-import { RATE_LIMITS, checkAccountCap, checkProjectYouTubeGuard, enforce, postsRemainingToday, rateLimit, rateRemaining } from "./limits";
+import { PENDING_APPROVAL_DAYS, RATE_LIMITS, checkAccountCap, checkProjectYouTubeGuard, enforce, postsRemainingToday, rateLimit, rateRemaining } from "./limits";
 import { captionProblem, composedText, publishedText, type ComposedText, type PublishedText } from "./postPreview";
 import { loadTicket, loadUpload, uploadView, type UploadRow } from "./uploadTickets";
 
@@ -266,7 +266,9 @@ export async function usableUpload(teamId: string, uploadId: string): Promise<Up
     throw apiError("upload_not_ready", { upload_id: uploadId, status });
   }
   if (upload.storage_deleted) throw apiError("upload_deleted", { upload_id: uploadId });
-  if (upload.render_status === "rendering") throw apiError("upload_not_ready", { upload_id: uploadId, status: "rendering" });
+  // A render still running within the worker's 20 minutes is "not ready"; one past them (the worker
+  // fails it, src/lib/renderGate.ts) or one that failed is gone until its captions are retried.
+  if (upload.render_status === "rendering" && renderGate(upload) === "wait") throw apiError("upload_not_ready", { upload_id: uploadId, status: "rendering" });
   if (upload.render_status) throw apiError("upload_deleted", { upload_id: uploadId, status: "render_failed" });
   return upload;
 }
@@ -531,16 +533,17 @@ export async function validatePost(actor: Actor, input: CreatePostInput): Promis
     await check(true, plan.errors, "targets", () => enforce(r, "posts"));
   }
   return {
+    // For a read-only key too: valid means the content would be accepted (each target says the key cannot create).
     valid: plan.errors.length === 0 && plan.targets.every((t) => t.errors.length === 0),
-    will_need_approval: !plan.autoEligible,
-    posts_remaining_today: left ? left.remaining : null,
+    approval_required: !plan.autoEligible,
+    key_posts_remaining_today: left ? left.remaining : null,
     errors: plan.errors,
     targets: plan.targets.map((t) => ({
       account_id: t.accountId,
       platform: t.account?.provider ?? null,
       errors: t.errors,
       warnings: t.warnings,
-      needs_approval_choices: t.needsChoices,
+      needs_choices: t.needsChoices,
       posts_remaining: t.postsRemaining,
       published_text: t.text,
     })),
@@ -603,7 +606,9 @@ export async function createPost(
 // user's accounts, narrowed by the key's allow-list), whoever created it. Anything else, including
 // a malformed id, is post_not_found / group_not_found, so nothing reveals that a row exists.
 
-const isUuid = (v: string) => z.uuid().safeParse(v).success;
+/** post_not_found / group_not_found, with the approval window their messages mention. */
+export const postNotFound = (postId: string) => apiError("post_not_found", { post_id: postId, pending_days: PENDING_APPROVAL_DAYS });
+export const groupNotFound = (groupId: string) => apiError("group_not_found", { group_id: groupId, pending_days: PENDING_APPROVAL_DAYS });
 
 /** Ids of the accounts whose posts the actor can see (every platform, even ones that are off). */
 async function visibleAccountIds(actor: Actor): Promise<string[]> {
@@ -631,7 +636,7 @@ export async function listPosts(actor: Actor, query: ListPostsInput): Promise<Pa
 
 /** The stored row and its account, if the actor can see it; else post_not_found. */
 async function loadVisiblePost(actor: Actor, postId: string): Promise<{ row: PostRow; account: AccountRow }> {
-  if (!isUuid(postId)) throw apiError("post_not_found", { post_id: postId });
+  if (!isUuid(postId)) throw postNotFound(postId);
   const [found, accounts] = await Promise.all([
     supabaseAdmin.from("scheduled_posts").select(POST_COLUMNS).eq("id", postId).eq("team_id", actor.teamId).maybeSingle<PostRow>(),
     loadActorAccounts(actor),
@@ -639,7 +644,7 @@ async function loadVisiblePost(actor: Actor, postId: string): Promise<{ row: Pos
   if (found.error) throw new Error(`post lookup failed: ${found.error.code ?? ""}`.trim());
   const row = found.data;
   const account = row ? accounts.find((a) => a.id === row.platform_account_id) : undefined;
-  if (!row || !account) throw apiError("post_not_found", { post_id: postId });
+  if (!row || !account) throw postNotFound(postId);
   return { row, account };
 }
 
@@ -649,9 +654,9 @@ export async function getPost(actor: Actor, postId: string): Promise<PostView> {
 
 /** The group's posts the actor can see (oldest first), with one status for them. */
 export async function getPostGroup(actor: Actor, groupId: string): Promise<PostGroupView> {
-  if (!isUuid(groupId)) throw apiError("group_not_found", { group_id: groupId });
+  if (!isUuid(groupId)) throw groupNotFound(groupId);
   const accountIds = await visibleAccountIds(actor);
-  if (accountIds.length === 0) throw apiError("group_not_found", { group_id: groupId });
+  if (accountIds.length === 0) throw groupNotFound(groupId);
   const { data, error } = await supabaseAdmin
     .from("scheduled_posts")
     .select(POST_COLUMNS)
@@ -662,7 +667,7 @@ export async function getPostGroup(actor: Actor, groupId: string): Promise<PostG
     .order("id", { ascending: true });
   if (error) throw new Error(`post group lookup failed: ${error.code ?? ""}`.trim());
   const rows = (data ?? []) as PostRow[];
-  if (rows.length === 0) throw apiError("group_not_found", { group_id: groupId });
+  if (rows.length === 0) throw groupNotFound(groupId);
   return toGroupView(groupId, rows);
 }
 
@@ -679,7 +684,7 @@ const CANCELLABLE_STATUSES: readonly string[] = ["pending_approval", "scheduled"
 async function conflictError(actor: Actor, postId: string, code: "post_not_editable" | "post_not_retryable"): Promise<ApiError> {
   const { data, error } = await supabaseAdmin.from("scheduled_posts").select("status").eq("id", postId).eq("team_id", actor.teamId).maybeSingle<{ status: string }>();
   if (error) throw new Error(`post lookup failed: ${error.code ?? ""}`.trim());
-  return data ? apiError(code, { post_id: postId, status: apiStatus(data.status) }) : apiError("post_not_found", { post_id: postId });
+  return data ? apiError(code, { post_id: postId, status: apiStatus(data.status) }) : postNotFound(postId);
 }
 
 /**

@@ -4,11 +4,11 @@
 // token is a bearer credential: only its SHA-256 hash is stored, and neither the token, its hash,
 // a signed URL nor a file path is ever logged or audited.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getUploadsBucket } from "@/lib/uploadsBucket";
 import { apiError, isApiError } from "@/lib/apiV1/errors";
 import { keysetPage } from "@/lib/apiV1/cursor";
+import { isUuid } from "@/lib/apiV1/parse";
 import { isApiEnabledForTeam } from "@/lib/apiV1/rollout";
 import { VIDEO_CONTENT_TYPES, VIDEO_EXTENSIONS, type CreateUploadInput, type ListUploadsQuery } from "@/lib/apiV1/schemas";
 import type { DropSession, Page, UploadTicketCreated, UploadView } from "@/lib/apiV1/responses";
@@ -45,6 +45,7 @@ export type UploadRow = {
   file_size: number | null;
   storage_deleted: boolean | null;
   render_status: string | null;
+  render_started_at?: string | null;
   duration_seconds: number | string | null;
   width: number | null;
   height: number | null;
@@ -54,14 +55,15 @@ export type UploadRow = {
 // Never human_token_hash: lookups filter on it, nothing reads it back except the drop lookup.
 const TICKET_COLUMNS =
   "id, team_id, user_id, actor, object_path, filename, declared_size, content_type, status, failure_reason, upload_id, expires_at, claimed_at, completed_at, created_at";
-const UPLOAD_COLUMNS = "id, team_id, user_id, file_path, file_size, storage_deleted, render_status, duration_seconds, width, height, created_at";
+const UPLOAD_COLUMNS = "id, team_id, user_id, file_path, file_size, storage_deleted, render_status, render_started_at, duration_seconds, width, height, created_at";
 
 const DAY_MS = 86_400_000;
 const GB = 1024 ** 3;
 /** Completion is accepted this long after creation; expires_at (2 h) is only the deadline to start. */
 const COMPLETE_WINDOW_MS = DAY_MS;
+/** drop_link_expired, with the upload window its message names. */
+const dropLinkExpired = () => apiError("drop_link_expired", { hours: UPLOAD_TICKET_TTL_SECONDS / 3600 });
 
-const isUuid = (v: string) => z.uuid().safeParse(v).success;
 const toIso = (t: string | null) => (t && !Number.isNaN(Date.parse(t)) ? new Date(t).toISOString() : t);
 /** A numeric column as a number (PostgREST may send numerics as strings), or null. */
 export const numOrNull = (v: unknown): number | null => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
@@ -118,7 +120,7 @@ export async function createUploadTicket(actor: Actor, input: CreateUploadInput)
   if (!ext || !(VIDEO_EXTENSIONS as readonly string[]).includes(ext) || !(VIDEO_CONTENT_TYPES as readonly string[]).includes(contentType)) {
     throw apiError("unsupported_file_type");
   }
-  if (input.size_bytes > MAX_UPLOAD_BYTES) throw apiError("upload_too_large", { size_mb: Math.round(input.size_bytes / 1_048_576) });
+  if (input.size_bytes > MAX_UPLOAD_BYTES) throw apiError("upload_too_large", { size_mb: Math.round(input.size_bytes / 1_048_576), max_mb: MAX_UPLOAD_BYTES / 1_048_576 });
 
   const storage = await storageUsage(actor.teamId, actor.plan);
   const inUse = storage.used_bytes + storage.reserved_bytes;
@@ -395,7 +397,7 @@ async function verifyAndStore(claim: TicketRow, f: Finisher): Promise<UploadView
 async function finishTicket(ticket: TicketRow, f: Finisher): Promise<UploadView> {
   const settled = await settledView(ticket);
   if (settled) return settled;
-  if (ticket.status === "expired" || !(Date.parse(ticket.created_at) >= Date.now() - COMPLETE_WINDOW_MS)) throw apiError(f.expiredCode);
+  if (ticket.status === "expired" || !(Date.parse(ticket.created_at) >= Date.now() - COMPLETE_WINDOW_MS)) throw f.expiredCode === "drop_link_expired" ? dropLinkExpired() : apiError(f.expiredCode);
 
   const { data, error } = await supabaseAdmin.rpc("upload_ticket_claim", { p_ticket_id: ticket.id });
   if (error) throw new Error(`upload ticket claim failed: ${error.code ?? ""}`.trim());
@@ -457,16 +459,16 @@ function sameHash(a: string, b: string): boolean {
  */
 async function liveDropKey(ticket: TicketRow): Promise<Omit<DropContext, "ticket">> {
   const [kind, keyId = ""] = ticket.actor.split(":");
-  if (kind !== "key" || !isUuid(keyId)) throw apiError("drop_link_expired");
+  if (kind !== "key" || !isUuid(keyId)) throw dropLinkExpired();
   const { data: key, error } = await supabaseAdmin
     .from("api_keys")
     .select("team_id, user_id, expires_at, revoked_at")
     .eq("id", keyId)
     .maybeSingle<KeyStandingInput>();
   if (error) throw new Error(`drop link key lookup failed: ${error.code ?? ""}`.trim());
-  if (!key || key.team_id !== ticket.team_id || key.user_id !== ticket.user_id) throw apiError("drop_link_expired");
+  if (!key || key.team_id !== ticket.team_id || key.user_id !== ticket.user_id) throw dropLinkExpired();
   const standing = await checkKeyStanding(key);
-  if (!standing.ok) throw apiError("drop_link_expired");
+  if (!standing.ok) throw dropLinkExpired();
   return { keyId, team: standing.team };
 }
 
@@ -516,7 +518,7 @@ export async function openDropSession(token: string, meta: RequestMeta): Promise
   const { ticket, team } = await lookupDropTicket(token, meta);
   if (ticket.status === "completed") throw apiError("drop_link_used");
   if (ticket.status === "failed") throw apiError("upload_rejected", { reason: ticket.failure_reason || REJECTED_FALLBACK });
-  if (ticket.status === "expired" || !(Date.parse(ticket.expires_at) > Date.now())) throw apiError("drop_link_expired");
+  if (ticket.status === "expired" || !(Date.parse(ticket.expires_at) > Date.now())) throw dropLinkExpired();
 
   const bucket = supabaseAdmin.storage.from(getUploadsBucket());
   const existing = await bucket.info(ticket.object_path);

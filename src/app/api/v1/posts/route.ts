@@ -1,4 +1,4 @@
-import { apiRoute } from "@/lib/apiV1/handler";
+import { apiRoute, methodNotAllowed } from "@/lib/apiV1/handler";
 import { parseJson, parseQuery } from "@/lib/apiV1/parse";
 import { CreatePostBody, ListPostsQuery } from "@/lib/apiV1/schemas";
 import { createPost, listPosts } from "@/lib/services/posts";
@@ -16,3 +16,9 @@ export const POST = apiRoute({ write: true }, async ({ req, actor }) => {
   });
   return { data: group, status: 201, headers: replayed ? { "Idempotent-Replayed": "true" } : undefined };
 });
+
+// Every other method: 405 method_not_allowed.
+const notAllowed = methodNotAllowed(["GET", "POST"]);
+export const PUT = notAllowed;
+export const PATCH = notAllowed;
+export const DELETE = notAllowed;

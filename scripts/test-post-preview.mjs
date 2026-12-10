@@ -69,7 +69,7 @@ test("project guard counts MCP posts and the cap statuses only; legacy rows with
   assert.equal(l.PROJECT_YOUTUBE_API_DAILY_CAP, 80);
   await l.checkProjectYouTubeGuard(2, new Date(NOW));
   // Refused at 78 + 3; the details carry no count (other teams' activity is not the caller's to see).
-  await assert.rejects(l.checkProjectYouTubeGuard(3, new Date(NOW)), (e) => e.code === "cap_reached" && JSON.stringify(e.details) === '{"scope":"project_youtube","platform":"YouTube"}');
+  await assert.rejects(l.checkProjectYouTubeGuard(3, new Date(NOW)), (e) => e.code === "cap_reached" && JSON.stringify(e.details) === '{"scope":"project_youtube","platform":"YouTube","limit":80}');
   // Nothing new to add: never refused, whatever the count.
   await l.checkProjectYouTubeGuard(0, new Date(NOW));
 });

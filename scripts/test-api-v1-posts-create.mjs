@@ -205,7 +205,9 @@ test("validate reports every target's problems and writes nothing; read keys may
   assert.equal(v.valid, false);
   assert.deepEqual(v.targets.map((t) => t.errors.map((e) => e.code)), [["account_not_allowed"], ["validation_failed"], []]);
   assert.equal(v.targets[1].errors[0].path, "targets.1.settings.reply_settings");
-  assert.deepEqual([v.targets[2].posts_remaining, v.targets[2].published_text.caption, v.will_need_approval], [50, "Hello", true]);
+  assert.deepEqual([v.targets[2].posts_remaining, v.targets[2].published_text.caption, v.approval_required], [50, "Hello", true]);
+  for (const old of ["will_need_approval", "posts_remaining_today"]) assert.ok(!(old in v), old);
+  assert.ok(!("needs_approval_choices" in v.targets[0]));
   assert.deepEqual([v.targets[0].platform, v.targets[2].platform], [null, "bluesky"]);
   assert.equal(db.tables.scheduled_posts.length, 0);
   assert.equal(db.tables.api_audit_log.length, 0);
@@ -217,10 +219,10 @@ test("validate: upload, schedule and choices problems, and a clean auto post", a
   const bad = plain(await posts(db, { env: PREVIEW }).validatePost(testActor(), body({ upload_id: UP.deleted, schedule: { type: "at", at: iso(NOW - 2 * HOUR) },
     targets: [{ account_id: A.pin }, { account_id: A.yt }] })));
   assert.deepEqual(bad.errors.map((e) => [e.code, e.path]), [["upload_deleted", "upload_id"], ["validation_failed", "schedule.at"]]);
-  assert.deepEqual(bad.targets.map((t) => t.needs_approval_choices), [["board_id"], ["privacy_status", "made_for_kids"]]);
+  assert.deepEqual(bad.targets.map((t) => t.needs_choices), [["board_id"], ["privacy_status", "made_for_kids"]]);
   assert.deepEqual(bad.targets[1].errors.map((e) => e.path), ["targets.1.title"]);
   const good = plain(await posts(db).validatePost(testActor({ mode: "auto" }), body()));
-  assert.deepEqual([good.valid, good.will_need_approval, good.errors, good.targets[0].warnings], [true, false, [], []]);
+  assert.deepEqual([good.valid, good.approval_required, good.errors, good.targets[0].warnings], [true, false, [], []]);
 });
 
 test("the validate route takes read keys and is not a write", async () => {
@@ -237,7 +239,7 @@ test("project guard: the 81st API YouTube post in 24 hours is refused", async ()
   const rows = Array.from({ length: 80 }, (_, n) => ({ id: id(1400 + n), team_id: T.otherTeam, provider: "youtube", source: "api", status: "posted", created_at: iso(NOW - HOUR), scheduled_for: iso(NOW - 2 * HOUR) }));
   await assert.rejects(posts(makeDb({ scheduled_posts: rows }), { env: PREVIEW }).createPost(testActor(), body({ title: "Launch", targets: [{ account_id: A.yt, settings: { privacy_status: "private", made_for_kids: false } }] })),
     // Other teams' activity never reaches the caller: no count in the details.
-    (e) => e.code === "cap_reached" && e.details.scope === "project_youtube" && JSON.stringify(Object.keys(e.details).sort()) === '["platform","scope"]');
+    (e) => e.code === "cap_reached" && e.details.scope === "project_youtube" && JSON.stringify(Object.keys(e.details).sort()) === '["limit","platform","scope"]');
 });
 
 // ---- Fix round 1 ----
@@ -267,7 +269,8 @@ test("upload states: still rendering, failed render, expired or failed ticket", 
     upload_tickets: [ticket(2102, { status: "failed", failure_reason: "not a video" }), ticket(2103, { created_at: iso(NOW - 30 * HOUR) }), ticket(2104, { status: "expired" })],
   }));
   await assert.rejects(s.createPost(testActor(), body({ upload_id: id(2100) })), (e) => e.code === "upload_not_ready" && /still being processed\. Try again in a minute/.test(e.message) && !/complete/.test(e.message));
-  for (const n of [2101, 2102, 2103, 2104]) {
+  await assert.rejects(s.createPost(testActor(), body({ upload_id: id(2101) })), (e) => e.code === "upload_deleted" && /retried in Clip Dash/.test(e.message) && /create a new upload/.test(e.message));
+  for (const n of [2102, 2103, 2104]) {
     await assert.rejects(s.createPost(testActor(), body({ upload_id: id(n) })), (e) => e.code === "upload_deleted" && /no longer available/.test(e.message) && /Create a new upload/.test(e.message));
   }
 });
@@ -277,15 +280,15 @@ test("validate with a read key says it cannot create, and reports the key's post
   const fresh = plain(await posts(db).validatePost(testActor({ mode: "read" }), body()));
   assert.ok(fresh.targets[0].warnings.includes("This key can check posts but cannot create them."));
   assert.ok(!fresh.targets[0].warnings.some((w) => /mode is "read"/.test(w)));
-  assert.equal(fresh.posts_remaining_today, 200);
+  assert.equal(fresh.key_posts_remaining_today, 200);
   await posts(db).createPost(testActor(), body({ targets: [{ account_id: A.bsky }, { account_id: A.ig }] }));
   const after = plain(await posts(db).validatePost(testActor(), body({ allow_duplicate: true })));
-  assert.equal(after.posts_remaining_today, 198);
-  assert.equal(plain(await posts(db).validatePost(testActor(), body({ allow_duplicate: true }))).posts_remaining_today, 198);
+  assert.equal(after.key_posts_remaining_today, 198);
+  assert.equal(plain(await posts(db).validatePost(testActor(), body({ allow_duplicate: true }))).key_posts_remaining_today, 198);
   const full = makeDb();
   await full.client.rpc("api_rate_hit", { p_actor: `key:${KEY.mine}`, p_bucket: "posts", p_window_seconds: 86400, p_max: 200, p_cost: 200 });
   const v = plain(await posts(full).validatePost(testActor(), body()));
-  assert.deepEqual([v.valid, v.posts_remaining_today, v.errors.map((e) => e.code)], [false, 0, ["rate_limited"]]);
+  assert.deepEqual([v.valid, v.key_posts_remaining_today, v.errors.map((e) => e.code)], [false, 0, ["rate_limited"]]);
 });
 
 test("caption_too_long names the unit: bytes, X's weighted count, characters", async () => {

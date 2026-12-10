@@ -1,7 +1,12 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { ApiError, type Issue } from "./errors";
 
 export type { Issue };
+
+/** The one uuid check for ids from callers (Postgres refuses a malformed uuid with an error, not "no rows"). */
+export function isUuid(value: unknown): value is string {
+  return typeof value === "string" && z.uuid().safeParse(value).success;
+}
 
 /** One Issue per zod problem; the path is dotted ("targets.0.account_id"), or "body" for the value itself. */
 export function zodIssues(error: z.ZodError): Issue[] {
@@ -29,12 +34,12 @@ export function parseValue<S extends z.ZodType>(schema: S, value: unknown): z.in
   return result.data;
 }
 
-const MAX_JSON_BODY_CHARS = 1_000_000;
+export const MAX_JSON_BODY_CHARS = 1_000_000;
 
 export async function parseJson<S extends z.ZodType>(req: Request, schema: S): Promise<z.infer<S>> {
   const text = await req.text();
   if (text.length > MAX_JSON_BODY_CHARS) {
-    throw validationFailed([{ code: "too_big", message: "must be at most 1,000,000 characters", path: "body" }]);
+    throw validationFailed([{ code: "too_big", message: `must be at most ${MAX_JSON_BODY_CHARS.toLocaleString("en-US")} characters`, path: "body" }]);
   }
   let value: unknown;
   try {
@@ -45,8 +50,15 @@ export async function parseJson<S extends z.ZodType>(req: Request, schema: S): P
   return parseValue(schema, value);
 }
 
+/**
+ * A "+" left unencoded in a query string arrives as a space, so "…T10:00:00+05:00" reads as
+ * "…T10:00:00 05:00". A space right before an hh:mm offset at the end of a date-time is put back as "+".
+ */
+const SPACED_OFFSET = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?) (\d{2}:\d{2})$/;
+const restorePlus = (value: string) => value.replace(SPACED_OFFSET, "$1+$2");
+
 /** Query parameters as an object; an empty value (`?limit=`) counts as absent. */
 export function parseQuery<S extends z.ZodType>(req: Request, schema: S): z.infer<S> {
-  const params = [...new URL(req.url).searchParams].filter(([, value]) => value !== "");
+  const params = [...new URL(req.url).searchParams].filter(([, value]) => value !== "").map(([key, value]) => [key, restorePlus(value)]);
   return parseValue(schema, Object.fromEntries(params));
 }

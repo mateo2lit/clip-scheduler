@@ -232,7 +232,7 @@ test("failureOf reads the error envelope: not found, changed, signed out, server
   assert.deepEqual(plain(f.failureOf(409, env("nothing_pending", "x"))), { kind: "not_found" });
   assert.deepEqual(plain(f.failureOf(409, env("content_changed", "x"))), { kind: "changed" });
   assert.deepEqual(plain(f.failureOf(401, { ok: false, error: "Unauthorized" })), { kind: "signed_out" });
-  assert.deepEqual(plain(f.failureOf(429, env("cap_reached", "Too many posts on this account today."))), { kind: "message", message: "Too many posts on this account today." });
+  assert.deepEqual(plain(f.failureOf(409, env("cap_reached", "Too many posts on this account today."))), { kind: "message", message: "Too many posts on this account today." });
   assert.deepEqual(
     plain(f.failureOf(400, env("validation_failed", "The request is invalid: a: b. error.details.issues lists every problem.", { issues: [{ path: "choices.p1.tiktok", message: "TikTok (TT): pick again." }, { path: "p2", message: "this video already has a post on another X account" }] }))),
     { kind: "message", message: "TikTok (TT): pick again. This video already has a post on another X account" },

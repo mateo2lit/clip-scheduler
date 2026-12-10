@@ -152,7 +152,7 @@ export async function checkProjectYouTubeGuard(newRows: number, now: Date, exclu
   const used = count ?? 0;
   if (used + newRows > PROJECT_YOUTUBE_API_DAILY_CAP) {
     // The count covers every team's posts, so it never goes back to the caller.
-    throw apiError("cap_reached", { scope: "project_youtube", platform: PLATFORM_LABELS.youtube });
+    throw apiError("cap_reached", { scope: "project_youtube", platform: PLATFORM_LABELS.youtube, limit: PROJECT_YOUTUBE_API_DAILY_CAP });
   }
 }
 

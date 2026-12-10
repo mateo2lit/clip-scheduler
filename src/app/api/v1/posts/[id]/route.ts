@@ -1,4 +1,4 @@
-import { apiRoute } from "@/lib/apiV1/handler";
+import { apiRoute, methodNotAllowed } from "@/lib/apiV1/handler";
 import { parseJson } from "@/lib/apiV1/parse";
 import { UpdatePostBody } from "@/lib/apiV1/schemas";
 import { cancelPost, getPost, updatePost } from "@/lib/services/posts";
@@ -16,3 +16,8 @@ export const PATCH = apiRoute<{ id: string }>({ write: true }, async ({ req, act
 }));
 
 export const DELETE = apiRoute<{ id: string }>({ write: true }, async ({ actor, params }) => ({ data: await cancelPost(actor, params.id) }));
+
+// Every other method: 405 method_not_allowed.
+const notAllowed = methodNotAllowed(["GET", "PATCH", "DELETE"]);
+export const POST = notAllowed;
+export const PUT = notAllowed;
