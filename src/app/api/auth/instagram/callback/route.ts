@@ -81,6 +81,8 @@ export async function GET(req: Request) {
         // The app-scoped ID from the token exchange, which Meta's data-deletion requests use
         meta_user_id: shortLived.user_id && shortLived.user_id !== "undefined" ? shortLived.user_id : null,
         updated_at: new Date().toISOString(),
+        // Reconnected: clear "we told the owner to reconnect" (and with it needs_reconnect).
+        last_reconnect_email_at: null,
       },
       { onConflict: "team_id,provider,platform_user_id" }
     );

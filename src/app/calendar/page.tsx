@@ -58,7 +58,7 @@ export default function CalendarPage() {
       .from("scheduled_posts")
       .select("id, title, description, provider, scheduled_for, status, group_id, thumbnail_path, platform_account_id")
       .eq("team_id", teamId)
-      .in("status", ["scheduled", "pending_approval", "ig_processing", "posted", "failed"])
+      .in("status", ["scheduled", "ig_processing", "posted", "failed"])
       .gte("scheduled_for", range.from)
       .lt("scheduled_for", range.to)
       .order("scheduled_for", { ascending: true })
