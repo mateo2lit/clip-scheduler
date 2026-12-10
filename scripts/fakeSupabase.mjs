@@ -279,7 +279,7 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns
     return approveRows(params);
   }
 
-  // api_approve_rows: like the SQL loop, each row must still be pending when its turn comes
+  // api_approve_rows: like the SQL loop, each row must still be pending on the same account when its turn comes
   // (so an id passed twice fails), pending_since compares as a timestamp, and any failure
   // rolls everything back and returns false. An empty or non-array list is false; rows go in id
   // order; a row without scheduled_for keeps the stored time (SQL coalesce).
@@ -291,6 +291,7 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns
     const byId = [...params.p_rows].sort((a, b) => String(a.id).localeCompare(String(b.id)));
     for (const p of byId) {
       const r = rows("scheduled_posts").find((x) => x.id === p.id && x.team_id === params.p_team_id
+        && !isNull(p.platform_account_id) && x.platform_account_id === p.platform_account_id
         && x.status === "pending_approval" && sameInstant(x.pending_since, p.pending_since));
       if (!r || approved.has(r)) return { data: false, error: null };
       approved.add(r);

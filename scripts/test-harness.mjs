@@ -164,8 +164,8 @@ test("rpc refuses parameters that are not the SQL function's p_* names", async (
 
 test("api_approve_rows returns false and changes nothing when an id is passed twice", async () => {
   const since = "2026-12-09T11:00:00.000Z";
-  const db = fakeSupabase({ scheduled_posts: [{ id: "p1", team_id: "t", status: "pending_approval", pending_since: since, scheduled_for: null }] }, { now: NOW });
-  const row = { id: "p1", pending_since: since, scheduled_for: "2026-12-10T00:00:00.000Z" };
+  const db = fakeSupabase({ scheduled_posts: [{ id: "p1", team_id: "t", platform_account_id: "a1", status: "pending_approval", pending_since: since, scheduled_for: null }] }, { now: NOW });
+  const row = { id: "p1", platform_account_id: "a1", pending_since: since, scheduled_for: "2026-12-10T00:00:00.000Z" };
   const res = await db.client.rpc("api_approve_rows", { p_team_id: "t", p_approved_by: "u", p_rows: [row, row] });
   assert.equal(res.data, false);
   assert.equal(db.tables.scheduled_posts[0].status, "pending_approval");
@@ -176,12 +176,21 @@ test("api_approve_rows returns false and changes nothing when an id is passed tw
 test("api_approve_rows: an empty list is false; a row without scheduled_for keeps its stored time", async () => {
   const since = "2026-12-09T11:00:00.000Z";
   const stored = "2026-12-11T09:00:00.000Z";
-  const db = fakeSupabase({ scheduled_posts: [{ id: "p1", team_id: "t", status: "pending_approval", pending_since: since, scheduled_for: stored }] }, { now: NOW });
+  const db = fakeSupabase({ scheduled_posts: [{ id: "p1", team_id: "t", platform_account_id: "a1", status: "pending_approval", pending_since: since, scheduled_for: stored }] }, { now: NOW });
   const empty = await db.client.rpc("api_approve_rows", { p_team_id: "t", p_approved_by: "u", p_rows: [] });
   assert.equal(empty.data, false);
-  const res = await db.client.rpc("api_approve_rows", { p_team_id: "t", p_approved_by: "u", p_rows: [{ id: "p1", pending_since: since }] });
+  const res = await db.client.rpc("api_approve_rows", { p_team_id: "t", p_approved_by: "u", p_rows: [{ id: "p1", platform_account_id: "a1", pending_since: since }] });
   assert.equal(res.data, true);
   assert.deepEqual([db.tables.scheduled_posts[0].status, db.tables.scheduled_posts[0].scheduled_for], ["scheduled", stored]);
+});
+
+test("api_approve_rows: a row on another account, or with no account given, is false and changes nothing", async () => {
+  const since = "2026-12-09T11:00:00.000Z";
+  const db = fakeSupabase({ scheduled_posts: [{ id: "p1", team_id: "t", platform_account_id: "a1", status: "pending_approval", pending_since: since }] }, { now: NOW });
+  for (const row of [{ id: "p1", platform_account_id: "a2", pending_since: since }, { id: "p1", pending_since: since }]) {
+    assert.equal((await db.client.rpc("api_approve_rows", { p_team_id: "t", p_approved_by: "u", p_rows: [row] })).data, false);
+  }
+  assert.equal(db.tables.scheduled_posts[0].status, "pending_approval");
 });
 
 test("inserts get increasing created_at and deterministic ids", async () => {

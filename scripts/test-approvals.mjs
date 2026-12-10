@@ -1,7 +1,9 @@
 // Run: node --test scripts/test-approvals.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { callRoute, loadTs, nextServer, teamAuthAs } from "./harness.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { callRoute, loadTs, nextServer, root, teamAuthAs } from "./harness.mjs";
 import { makeDb, loadService, webActor, plain, T, U, A, UP, KEY, NOW, HOUR, iso, id, ENV } from "./apiFixtures.mjs";
 
 const PREVIEW = { ...ENV, API_PREVIEW_TEAM_IDS: T.team };
@@ -17,7 +19,7 @@ const group = () => [
 ];
 const KEY_ROW = { id: KEY.mine, team_id: T.team, user_id: U.me, name: "Claude Desktop", key_prefix: "cd_live_abcd", key_hash: "h", mode: "prepare",
   allowed_account_ids: null, expires_at: null, last_used_at: null, revoked_at: null, created_at: iso(NOW - 48 * HOUR) };
-const db0 = (posts, extra = {}) => makeDb({ scheduled_posts: posts, api_keys: [KEY_ROW], ...extra });
+const db0 = (posts, extra = {}, opts = {}) => makeDb({ scheduled_posts: posts, api_keys: [KEY_ROW], ...extra }, opts);
 const svc = (db, env = PREVIEW, mocks = {}) => loadService("src/lib/services/approvals.ts", db, { env, mocks });
 const view = async (db, web = webActor()) => plain(await svc(db).getApprovalView(web, G));
 const code = (c, status) => (e) => e.code === c && (status === undefined || e.status === status);
@@ -48,7 +50,7 @@ test("the view shows each pending row as it will be sent, the needed choices, wh
   assert.deepEqual(v.rows.map((x) => x.privacy_status), ["private", null, null, "private"]);
   assert.deepEqual(v.rows.map((x) => x.posts_when_approved), ["at_time", "at_time", "at_time", "at_time"]);
   assert.deepEqual(v.created_by, { source: "api", key_name: "Claude Desktop" });
-  assert.deepEqual(v.upload, { id: UP.ready, preview_url: `https://supabase.test/signed/clips/${T.team}/clip-41.mp4?expires=900`,
+  assert.deepEqual(v.upload, { id: UP.ready, preview_url: `https://supabase.test/signed/clips/${T.team}/clip-41.mp4?expires=900`, preview_unavailable: null,
     duration_seconds: 12.5, width: 1080, height: 1920 });
   assert.ok(!JSON.stringify(v).includes("SECRET"));
   assert.equal(v.other_rows, undefined, "rows the approver can't approve are never listed");
@@ -402,4 +404,115 @@ test("approve route: parses the body, answers the envelope", async () => {
   assert.deepEqual([ok.status, ok.body.data.approved], [200, [id(2001)]]);
   const again = await callRoute(route.POST, { method: "POST", params: { groupId: G }, body: { content_version: v.content_version } });
   assert.deepEqual([again.status, again.body.error.code], [404, "group_not_found"]);
+});
+
+// ---- Fix round 1 ----
+
+const upRow = (db) => db.tables.uploads.find((u) => u.id === UP.ready);
+
+test("the video must be usable at approval: deleted or still rendering is refused", async () => {
+  for (const [change, expected] of [[{ storage_deleted: true }, "upload_deleted"], [{ render_status: "rendering" }, "upload_not_ready"], [{ render_status: "failed" }, "upload_deleted"]]) {
+    const db = db0([r(1, A.bsky, "bluesky")]);
+    Object.assign(upRow(db), change);
+    await assert.rejects(approve(db), code(expected), JSON.stringify(change));
+    assert.equal(db.tables.scheduled_posts[0].status, "pending_approval");
+  }
+});
+
+test("the view says why there is no preview", async () => {
+  for (const [change, reason] of [[{ render_status: "rendering" }, "rendering"], [{ storage_deleted: true }, "deleted"], [null, "missing"]]) {
+    const db = db0([r(1, A.bsky, "bluesky")]);
+    if (change) Object.assign(upRow(db), change);
+    else db.tables.uploads = db.tables.uploads.filter((u) => u.id !== UP.ready);
+    const v = await view(db);
+    assert.deepEqual([v.upload.preview_url, v.upload.preview_unavailable], [null, reason]);
+  }
+  assert.equal((await view(db0([r(1, A.bsky, "bluesky")]))).upload.preview_unavailable, null);
+});
+
+test("a re-rendered or replaced video, or a changed cover, after the page loaded is content_changed", async () => {
+  for (const [table, change] of [["uploads", { render_job_id: id(77) }], ["uploads", { file_size: 9_999_999 }], ["uploads", { file_path: `${T.team}/clip-new.mp4` }], ["posts", { thumbnail_path: `${T.team}/thumb-2.jpg` }]]) {
+    const db = db0([r(1, A.bsky, "bluesky", { thumbnail_path: `${T.team}/thumb-1.jpg` })]);
+    const v = await view(db);
+    Object.assign(table === "uploads" ? upRow(db) : db.tables.scheduled_posts[0], change);
+    await assert.rejects(approver(db).approveGroup(webActor(), G, { content_version: v.content_version, choices: {} }), code("content_changed", 409), JSON.stringify(change));
+    assert.equal(db.tables.scheduled_posts[0].status, "pending_approval");
+  }
+});
+
+test("each row's cover is shown through a short-lived signed URL, only from the team's own storage", async () => {
+  const db = db0([r(1, A.bsky, "bluesky", { thumbnail_path: `${T.team}/thumb-1.jpg` }), r(5, A.ig, "instagram", { thumbnail_path: `${T.otherTeam}/theirs.jpg` }), r(8, A.fb, "facebook")]);
+  const v = await view(db);
+  assert.deepEqual(v.rows.map((x) => x.cover_url), [`https://supabase.test/signed/clips/${T.team}/thumb-1.jpg?expires=900`, null, null]);
+});
+
+test("denied attempts are logged at most 10 times an hour per user; the answer is the same", async () => {
+  const db = db0(group());
+  const mate = webActor({ userId: U.mate, role: "member" });
+  for (let i = 0; i < 11; i++) await assert.rejects(svc(db).getApprovalView(mate, G), code("group_not_found", 404));
+  assert.equal(db.tables.api_audit_log.filter((x) => x.action === "approval_denied").length, 10);
+});
+
+test("TikTok's max duration uses a probe when the upload's length is unknown; a probe that fails allows", async () => {
+  const demo = new Uint8Array(fs.readFileSync(path.join(root, "public/clipdash-demo.mp4"))); // 8 s
+  const filePath = `${T.team}/clip-41.mp4`;
+  const tt = () => [r(2, A.tt, "tiktok", { needs_choices: ["tiktok"] })];
+  const choice = { [id(2002)]: { tiktok } };
+  const db = db0(tt(), {}, { objects: { [`clips/${filePath}`]: { bytes: demo, contentType: "video/mp4" } } });
+  Object.assign(upRow(db), { duration_seconds: null, file_size: demo.length });
+  await assert.rejects(approve(db, choice, { creator: { [A.tt]: { max_video_post_duration_sec: 5 } } }), (e) => e.code === "validation_failed" && /maximum duration of 5s/.test(e.message));
+  assert.equal(upRow(db).duration_seconds, 8, "the probed length is stored");
+  // No file to read: the length stays unknown and the approval goes ahead.
+  const db2 = db0(tt());
+  Object.assign(upRow(db2), { duration_seconds: null });
+  await approve(db2, choice, { creator: { [A.tt]: { max_video_post_duration_sec: 5 } } });
+  assert.deepEqual([db2.tables.scheduled_posts[0].status, upRow(db2).duration_seconds], ["scheduled", null]);
+});
+
+test("numeric upload columns arrive as strings from PostgREST and are read as numbers", async () => {
+  const db = db0([r(1, A.bsky, "bluesky")]);
+  Object.assign(upRow(db), { duration_seconds: "12.5", file_size: "10000000" });
+  assert.equal((await view(db)).upload.duration_seconds, 12.5);
+});
+
+test("rows pending for more than 7 days, or without pending_since, are not approvable", async () => {
+  for (const since of [iso(NOW - 7 * 24 * HOUR - 1000), null]) {
+    const db = db0([r(1, A.bsky, "bluesky", { pending_since: since })]);
+    await assert.rejects(svc(db).getApprovalView(webActor(), G), code("group_not_found"), String(since));
+    await assert.rejects(approver(db).approveGroup(webActor(), G, { content_version: "0".repeat(32), choices: {} }), code("group_not_found"));
+    await assert.rejects(svc(db).rejectGroup(webActor(), G), code("group_not_found"));
+  }
+  assert.equal((await view(db0([r(1, A.bsky, "bluesky", { pending_since: iso(NOW - 7 * 24 * HOUR + 60_000) })]))).rows.length, 1);
+});
+
+test("a duplicate of the same video on the same account is refused at approval; a row never matches itself", async () => {
+  const other = { ...r(9, A.bsky, "bluesky"), group_id: id(2998), status: "scheduled" };
+  const db = db0([r(1, A.bsky, "bluesky"), other]);
+  await assert.rejects(approve(db), code("duplicate_post", 409));
+  const failed = db0([r(1, A.bsky, "bluesky"), { ...other, status: "failed" }]);
+  assert.equal((await approve(failed)).approved.length, 1);
+});
+
+test("a Pinterest board set by the API is checked at approval too, and its name shown", async () => {
+  const stored = () => db0([r(4, A.pin, "pinterest", { needs_choices: [], pinterest_settings: { board_id: "555" } })]);
+  const db = stored();
+  const v = await plain(await approver(db).getApprovalView(webActor(), G));
+  assert.equal(v.rows[0].board_name, "Ideas");
+  await assert.rejects(approve(stored(), {}, { boards: { [A.pin]: { ok: true, boards: [{ id: "777", name: "Other" }] } } }), (e) => e.code === "validation_failed" && /board/.test(e.message));
+  assert.equal((await approve(stored())).approved.length, 1);
+});
+
+test("a boards lookup that throws is a clear refusal, not a 500", async () => {
+  const db = db0([r(4, A.pin, "pinterest", { needs_choices: ["board_id"] })]);
+  const v = await view(db);
+  const s = svc(db, PREVIEW, { ...platformMocks().mocks, "@/lib/pinterestBoards": { fetchPinterestBoards: async () => { throw new SyntaxError("Unexpected token <"); } } });
+  await assert.rejects(s.approveGroup(webActor(), G, { content_version: v.content_version, choices: { [id(2004)]: { pinterest: { board_id: "555" } } } }),
+    (e) => e.code === "validation_failed" && /We couldn't check that board right now\. Try again\./.test(e.message));
+});
+
+test("the RPC gets each row's account, so a row moved to another account is not approved", async () => {
+  const db = db0([r(1, A.bsky, "bluesky")]);
+  await approve(db);
+  const call = db.calls.find((c) => c.table === "rpc:api_approve_rows").args[0][1];
+  assert.equal(call.p_rows[0].platform_account_id, A.bsky);
 });

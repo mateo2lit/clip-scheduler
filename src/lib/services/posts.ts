@@ -253,7 +253,7 @@ function captionTooLongError(provider: Platform, accountId: string, text: Compos
 // ---- Checks ----
 
 /** The upload, if it belongs to the team and its video can be posted. */
-async function usableUpload(teamId: string, uploadId: string): Promise<UploadRow> {
+export async function usableUpload(teamId: string, uploadId: string): Promise<UploadRow> {
   const upload = await loadUpload(teamId, uploadId);
   if (!upload) {
     const ticket = await loadTicket(teamId, uploadId);
@@ -271,15 +271,20 @@ async function usableUpload(teamId: string, uploadId: string): Promise<UploadRow
   return upload;
 }
 
-/** duplicate_post when this (upload, account) pair already has a post in this team that did not fail. */
-async function checkDuplicate(teamId: string, uploadId: string, account: AccountRow): Promise<void> {
-  const { data, error } = await supabaseAdmin
+/**
+ * duplicate_post when this (upload, account) pair already has a post in this team that did not fail.
+ * `excludePostIds`: the posts being checked themselves (an approval re-checks stored rows).
+ */
+export async function checkDuplicate(teamId: string, uploadId: string, account: { id: string }, excludePostIds: string[] = []): Promise<void> {
+  let q = supabaseAdmin
     .from("scheduled_posts")
     .select("id, status")
     .eq("team_id", teamId)
     .eq("upload_id", uploadId)
     .eq("platform_account_id", account.id)
-    .neq("status", "failed")
+    .neq("status", "failed");
+  if (excludePostIds.length) q = q.not("id", "in", `(${excludePostIds.join(",")})`);
+  const { data, error } = await q
     .order("created_at", { ascending: true })
     .limit(1);
   if (error) throw new Error(`duplicate check failed: ${error.code ?? ""}`.trim());

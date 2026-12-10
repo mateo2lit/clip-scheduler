@@ -62,7 +62,8 @@ const COMPLETE_WINDOW_MS = DAY_MS;
 
 const isUuid = (v: string) => z.uuid().safeParse(v).success;
 const toIso = (t: string | null) => (t && !Number.isNaN(Date.parse(t)) ? new Date(t).toISOString() : t);
-const numOrNull = (v: unknown) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+/** A numeric column as a number (PostgREST may send numerics as strings), or null. */
+export const numOrNull = (v: unknown): number | null => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 const oneDecimal = (bytes: number) => Math.round((bytes / GB) * 10) / 10;
 
 /**
@@ -233,7 +234,7 @@ const maxBytes = (t: TicketRow) => Math.min(Math.floor(Number(t.declared_size) *
  * up to that many bytes at most, so a server that ignores or stretches Range can never make this
  * buffer a whole video. `signal` comes from probeMp4; a standalone read gets its own timeout.
  */
-function rangeReader(url: string): FetchRange {
+export function rangeReader(url: string): FetchRange {
   return async (start, end, signal) => {
     const asked = end - start + 1;
     const res = await fetch(url, { headers: { Range: `bytes=${start}-${end}` }, signal: signal ?? AbortSignal.timeout(RANGE_READ_TIMEOUT_MS) });

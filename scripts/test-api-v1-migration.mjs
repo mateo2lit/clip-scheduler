@@ -65,6 +65,11 @@ test("api_approve_rows: empty input is false, a missing scheduled_for keeps the 
   assert.match(fn, /for r in select value from jsonb_array_elements\(p_rows\) order by value->>'id' loop/);
 });
 
+test("api_approve_rows pins each row to the account the approver read", () => {
+  const fn = sql().slice(sql().indexOf("create or replace function api_approve_rows"), sql().indexOf("revoke all on function api_approve_rows"));
+  assert.match(fn, /where sp\.id = \(r->>'id'\)::uuid\s+and sp\.team_id = p_team_id\s+and sp\.platform_account_id = \(r->>'platform_account_id'\)::uuid\s+and sp\.status = 'pending_approval'\s+and sp\.pending_since = \(r->>'pending_since'\)::timestamptz;/);
+});
+
 test("upload_tickets is indexed by user and by upload", () => {
   assert.match(sql(), /create index if not exists idx_upload_tickets_user on upload_tickets \(user_id\);/);
   assert.match(sql(), /create index if not exists idx_upload_tickets_upload on upload_tickets \(upload_id\);/);

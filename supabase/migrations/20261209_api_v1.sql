@@ -212,11 +212,13 @@ create index if not exists idx_scheduled_posts_source_created on scheduled_posts
 
 -- 6b. Approve a group atomically. Each row is approved only if it is still pending AND its
 -- pending_since equals the value the approver's request read (an API edit in between moves
--- pending_since). If any row fails, everything rolls back and the function returns false.
+-- pending_since) AND it is still on the platform account the approver read (the person who
+-- connected that account is the approver). If any row fails, everything rolls back and the
+-- function returns false.
 -- An empty or non-array p_rows approves nothing and returns false. A row without scheduled_for
 -- keeps its stored time. Rows are updated in id order, so two concurrent approvals of one group
 -- take their row locks in the same order and cannot deadlock.
--- p_rows: [{ id, pending_since, scheduled_for?, privacy_status?, youtube_settings?, tiktok_settings?, pinterest_settings? }]
+-- p_rows: [{ id, platform_account_id, pending_since, scheduled_for?, privacy_status?, youtube_settings?, tiktok_settings?, pinterest_settings? }]
 create or replace function api_approve_rows(p_team_id uuid, p_approved_by uuid, p_rows jsonb)
 returns boolean
 language plpgsql
@@ -243,6 +245,7 @@ begin
            pinterest_settings = case when r ? 'pinterest_settings' then r->'pinterest_settings' else sp.pinterest_settings end
      where sp.id = (r->>'id')::uuid
        and sp.team_id = p_team_id
+       and sp.platform_account_id = (r->>'platform_account_id')::uuid
        and sp.status = 'pending_approval'
        and sp.pending_since = (r->>'pending_since')::timestamptz;
     get diagnostics n = row_count;
