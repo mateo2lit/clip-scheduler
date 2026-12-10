@@ -14,6 +14,8 @@ export type PlatformApiVersion = {
   version: string;
   /** ISO date the platform stops serving this version, or null when none is published. */
   retiresOn: string | null;
+  /** When no retirement date is published yet: the end of the platform's guaranteed support window. */
+  supportedUntilAtLeast?: string;
   /** Where the version and date come from; re-check it when bumping. */
   source: string;
 };
@@ -35,9 +37,12 @@ export const INSTAGRAM_GRAPH: PlatformApiVersion = {
 
 /** LinkedIn Marketing/Community Management APIs (/rest/*): the LinkedIn-Version header. */
 export const LINKEDIN_API: PlatformApiVersion = {
-  version: "202601",
-  // "Marketing Version 202601 (Marketing January 2026) will be sunset on January 15, 2027"
-  retiresOn: "2027-01-15",
+  version: "202611",
+  // Latest version as of 2026-12-10. No sunset announced yet; LinkedIn supports each monthly
+  // version "for a minimum of one (1) year", so 202611 is safe until at least November 2027.
+  // (202601, the previous pin, sunsets 2027-01-15.)
+  retiresOn: null,
+  supportedUntilAtLeast: "2027-11-01",
   source: "https://learn.microsoft.com/en-us/linkedin/marketing/versioning",
 };
 

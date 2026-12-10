@@ -32,6 +32,7 @@ test("every platform entry has a version, an ISO retirement date or null, and a 
   for (const [name, v] of Object.entries(versions.PLATFORM_API_VERSIONS)) {
     assert.ok(typeof v.version === "string" && v.version.length > 0, `${name}: version`);
     assert.ok(v.retiresOn === null || /^\d{4}-\d{2}-\d{2}$/.test(v.retiresOn), `${name}: retiresOn is YYYY-MM-DD or null`);
+    assert.ok(v.supportedUntilAtLeast === undefined || /^\d{4}-\d{2}-\d{2}$/.test(v.supportedUntilAtLeast), `${name}: supportedUntilAtLeast is YYYY-MM-DD`);
     assert.match(v.source, /^https:\/\//, `${name}: source URL`);
   }
 });
@@ -72,4 +73,24 @@ test("no Graph version or LinkedIn-Version header is hard-coded outside platform
     });
   }
   assert.deepEqual(offenders, [], "use GRAPH_FACEBOOK / GRAPH_INSTAGRAM / FACEBOOK_OAUTH_DIALOG / LINKEDIN_VERSION_HEADER from @/lib/platformVersions");
+});
+
+// Goes red 45 days before a version stops working, so there is time to read the changelog,
+// bump, and post once on every surface before the deadline.
+const DAYS_BEFORE_RETIREMENT = 45;
+// Entries still on a version that retires inside the window; removed when that bump lands.
+const PENDING_BUMP = new Set(["meta", "instagram"]);
+
+test(`no pinned version retires (or leaves its guaranteed support window) within ${DAYS_BEFORE_RETIREMENT} days`, () => {
+  const soon = [];
+  for (const [name, v] of Object.entries(versions.PLATFORM_API_VERSIONS)) {
+    if (PENDING_BUMP.has(name)) continue;
+    const deadline = v.retiresOn ?? v.supportedUntilAtLeast ?? null;
+    if (!deadline) continue;
+    const daysLeft = (Date.parse(`${deadline}T00:00:00Z`) - Date.now()) / 86_400_000;
+    if (daysLeft < DAYS_BEFORE_RETIREMENT) {
+      soon.push(`${name} ${v.version}: ${deadline} (${Math.floor(daysLeft)} days). Bump it in ${MODULE}; check ${v.source}`);
+    }
+  }
+  assert.deepEqual(soon, []);
 });
