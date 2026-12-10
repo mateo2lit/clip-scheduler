@@ -1,0 +1,727 @@
+"use client";
+
+// The approval page: /approve/<groupId>. The person who connected the accounts sees exactly what an
+// AI assistant prepared (video, text as it will be published, time, settings), makes the choices
+// the platforms require of a person (TikTok always; YouTube privacy and made-for-kids, Pinterest
+// board when still open), then approves or rejects. The server re-checks everything
+// (src/lib/services/approvals.ts). The page's rules live in src/lib/approvalForm.ts.
+//
+// Server strings are rendered as text only. The signed preview URL is used as the video's src and
+// is never logged or stored.
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import Link from "next/link";
+import { CheckCircle, Clock, WarningCircle } from "@phosphor-icons/react/dist/ssr";
+import { supabase } from "@/app/login/supabaseClient";
+import { LogoLink } from "@/components/LogoLink";
+import { PLATFORM_COLORS, PLATFORM_LABELS, PlatformIcon } from "@/components/PlatformIcon";
+import { TikTokPublishControls } from "@/components/tiktok/TikTokPublishControls";
+import { useTikTokCreatorInfo } from "@/components/tiktok/useTikTokCreatorInfo";
+import {
+  PREVIEW_REFRESH_MS,
+  REFRESHED_NOTICE,
+  REJECT_CONFIRM,
+  YOUTUBE_PRIVACY_OPTIONS,
+  afterRefetch,
+  approvalReducer,
+  buildApproveRequest,
+  failureOf,
+  goesOutText,
+  needsRefresh,
+  previewProblem,
+  rowProblem,
+  settingsList,
+  videoDurationFor,
+  whenText,
+  withTikTokPatch,
+  type ApprovalFailure,
+  type ApprovalPageState,
+  type FormState,
+  type Measured,
+  type PageRow,
+  type RowFormState,
+  type TimeOptions,
+  type YouTubePrivacy,
+} from "@/lib/approvalForm";
+import { EMPTY_TIKTOK_CHOICES, aggregateCreatorInfo, type TtCreatorInfo } from "@/lib/tiktokChoices";
+import type { ApprovalRowView, ApprovalUpload, ApprovalView, ApproveResult } from "@/lib/services/approvals";
+
+type Answer<T> = { ok: true; data: T } | { ok: false; failure: ApprovalFailure };
+
+/** Calls a website approval route with the session's token. */
+async function callApproval<T>(path: string, method: "GET" | "POST" = "GET", body?: unknown): Promise<Answer<T>> {
+  const { data: sess } = await supabase.auth.getSession();
+  const token = sess.session?.access_token;
+  if (!token) return { ok: false, failure: { kind: "signed_out" } };
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      cache: "no-store",
+    });
+  } catch {
+    return { ok: false, failure: failureOf(0, null) };
+  }
+  const json: unknown = await res.json().catch(() => null);
+  if (res.ok && json && typeof json === "object" && (json as { ok?: unknown }).ok === true) {
+    return { ok: true, data: (json as { data: T }).data };
+  }
+  return { ok: false, failure: failureOf(res.status, json) };
+}
+
+function goToLogin() {
+  window.location.href = "/login?redirect=" + encodeURIComponent(window.location.pathname + window.location.search);
+}
+
+const platformName = (p: string) => PLATFORM_LABELS[p] ?? p;
+const rowLabel = (row: ApprovalRowView) => `${platformName(row.platform)} (${row.account.display_name})`;
+
+const card = "rounded-3xl border border-white/10 bg-white/[0.03]";
+const primaryButton =
+  "min-h-12 rounded-full bg-white px-6 py-3 text-sm font-semibold text-black transition-colors hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-40";
+const secondaryButton =
+  "min-h-12 rounded-full border border-white/15 px-6 py-3 text-sm font-semibold text-white/80 transition-colors hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40";
+const sectionLabel = "text-xs font-semibold uppercase tracking-wider text-white/50";
+
+export default function ApprovePage({ params }: { params: { groupId: string } }) {
+  const groupId = params.groupId;
+  const [state, dispatch] = useReducer(approvalReducer, { phase: "loading" });
+  // Choices live only in this page's memory: never pre-filled, never stored.
+  const [form, setForm] = useState<FormState>({});
+  const viewRef = useRef<ApprovalView | null>(null);
+  const loadedAt = useRef(0);
+  const stateRef = useRef<ApprovalPageState>(state);
+  stateRef.current = state;
+  const timeOpts = useMemo<TimeOptions>(() => ({ timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }), []);
+  // The preview's own length (TikTok's limit) and a preview URL that failed to load.
+  const [measured, setMeasured] = useState<{ uploadId: string; seconds: number } | null>(null);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+
+  /**
+   * Fetches the view. "refetch" (after a 409, or to renew the preview URL): the same
+   * content_version keeps the choices; a different one clears them and asks for a fresh review.
+   */
+  const load = useCallback(
+    async (mode: "initial" | "refetch", notice?: string | null) => {
+      const answer = await callApproval<ApprovalView>(`/api/approvals/${encodeURIComponent(groupId)}`);
+      if (!answer.ok) {
+        dispatch(mode === "refetch" ? { type: "action_failed", failure: answer.failure } : { type: "load_failed", failure: answer.failure });
+        return;
+      }
+      const before = viewRef.current;
+      const view = answer.data;
+      const { contentChanged, changed } = afterRefetch(before, view, {});
+      viewRef.current = view;
+      loadedAt.current = Date.now();
+      setForm((prev) => afterRefetch(before, view, prev).state);
+      if (mode === "initial") dispatch({ type: "loaded", view });
+      else dispatch({ type: "loaded", view, contentChanged, changed, notice: contentChanged ? undefined : notice });
+    },
+    [groupId],
+  );
+
+  /** Fetches the view again for a fresh preview URL. Never approves anything by itself. */
+  const refresh = useCallback(
+    async (notice?: string | null) => {
+      const s = stateRef.current;
+      if (s.phase !== "ready" || s.busy) return;
+      dispatch({ type: "refresh_started" });
+      await load("refetch", notice);
+    },
+    [load],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase.auth.getSession();
+      if (cancelled) return;
+      if (!data.session) {
+        goToLogin();
+        return;
+      }
+      await load("initial");
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [load]);
+
+  useEffect(() => {
+    if (state.phase === "signed_out") goToLogin();
+  }, [state.phase]);
+
+  const view = state.phase === "ready" ? state.view : null;
+
+  // Renew the signed preview URL before it expires (each new view restarts the timer).
+  useEffect(() => {
+    if (!view) return;
+    const timer = window.setTimeout(() => void refresh(), Math.max(0, loadedAt.current + PREVIEW_REFRESH_MS - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [view, refresh]);
+
+  const previewUrl = view?.upload?.preview_url ?? null;
+  const measuredNow: Measured = { videoDuration: measured && view?.upload && measured.uploadId === view.upload.id ? measured.seconds : null };
+  const onVideoMetadata = useCallback((seconds: number) => {
+    const uploadId = viewRef.current?.upload?.id;
+    if (uploadId && Number.isFinite(seconds) && seconds > 0) setMeasured({ uploadId, seconds });
+  }, []);
+  const onVideoError = useCallback(
+    (url: string) => {
+      setFailedUrl(url);
+      // Most likely the signed URL expired (the tab slept): fetch a new one, at most once a minute.
+      if (Date.now() - loadedAt.current > 60_000) void refresh();
+    },
+    [refresh],
+  );
+  const preview = view ? previewProblem(view, previewUrl !== null && failedUrl === previewUrl) : null;
+
+  // Creator info for every TikTok account in the group (one choice set per TikTok row).
+  const tiktokAccountIds = useMemo(
+    () => (view ? [...new Set(view.rows.filter((r) => r.needs.includes("tiktok")).map((r) => r.account.id))] : []),
+    [view],
+  );
+  const [ttRetry, setTtRetry] = useState(0);
+  const tt = useTikTokCreatorInfo(tiktokAccountIds, tiktokAccountIds.length > 0, ttRetry);
+  const ttReset = tt.reset;
+  const retryCreatorInfo = useCallback(() => {
+    ttReset();
+    setTtRetry((n) => n + 1);
+  }, [ttReset]);
+
+  const measuredSeconds = measuredNow.videoDuration ?? null;
+  const request = useMemo(
+    () => (view ? buildApproveRequest(view, form, tt.infoMap, tt.errorsMap, { videoDuration: measuredSeconds }) : null),
+    [view, form, tt.infoMap, tt.errorsMap, measuredSeconds],
+  );
+
+  const setRow = useCallback((postId: string, update: (prev: RowFormState) => RowFormState) => {
+    setForm((f) => ({ ...f, [postId]: update(f[postId] ?? {}) }));
+  }, []);
+
+  async function approve() {
+    if (state.phase !== "ready" || state.busy || !request || request.problems.length > 0 || preview) return;
+    // The preview URL is about to expire: refresh first and let the person approve again.
+    if (needsRefresh(loadedAt.current, Date.now())) {
+      await refresh(REFRESHED_NOTICE);
+      return;
+    }
+    dispatch({ type: "approve_started" });
+    const answer = await callApproval<ApproveResult>(`/api/approvals/${encodeURIComponent(groupId)}/approve`, "POST", request.body);
+    if (answer.ok) {
+      dispatch({ type: "approve_succeeded", result: answer.data });
+      return;
+    }
+    dispatch({ type: "action_failed", failure: answer.failure });
+    if (answer.failure.kind === "changed") await load("refetch");
+  }
+
+  async function reject() {
+    if (state.phase !== "ready" || state.busy) return;
+    dispatch({ type: "reject_started" });
+    const answer = await callApproval<unknown>(`/api/approvals/${encodeURIComponent(groupId)}/reject`, "POST");
+    dispatch(answer.ok ? { type: "reject_succeeded" } : { type: "action_failed", failure: answer.failure });
+  }
+
+  let body: React.ReactNode;
+  switch (state.phase) {
+    case "loading":
+    case "signed_out":
+      body = <p className="py-16 text-center text-sm text-white/50">Loading what is waiting for your approval…</p>;
+      break;
+    case "not_found":
+      body = (
+        <StatusCard icon={<WarningCircle className="mx-auto h-10 w-10 text-white/40" weight="duotone" />} title="Nothing waiting here">
+          <p className="mt-2 text-sm text-white/60">It may already be approved, rejected or expired.</p>
+        </StatusCard>
+      );
+      break;
+    case "failed":
+      body = (
+        <StatusCard icon={<WarningCircle className="mx-auto h-10 w-10 text-red-400" weight="duotone" />} title="Couldn't load this page">
+          <p className="mt-2 text-sm text-white/70">{state.message}</p>
+          <button type="button" onClick={() => void load("initial")} className={`mt-6 ${primaryButton}`}>
+            Try again
+          </button>
+        </StatusCard>
+      );
+      break;
+    case "rejected":
+      body = (
+        <StatusCard icon={<CheckCircle className="mx-auto h-10 w-10 text-white/50" weight="duotone" />} title="Rejected">
+          <p className="mt-2 text-sm text-white/60">Nothing will be posted. The video stays in your uploads.</p>
+        </StatusCard>
+      );
+      break;
+    case "approved":
+      body = <ApprovedCard view={state.view} result={state.result} timeOpts={timeOpts} />;
+      break;
+    case "ready": {
+      const v = state.view;
+      const rows = v.rows as PageRow[];
+      const problems = request?.problems ?? [];
+      const blocked = problems.length > 0 || preview !== null;
+      const rowById = new Map(rows.map((r) => [r.post_id, r]));
+      body = (
+        <div className="space-y-5">
+          <header>
+            <h1 className="text-2xl font-bold tracking-tight">Review before publishing</h1>
+            <p className="mt-2 text-sm text-white/60">
+              {v.created_by.key_name ? (
+                <>
+                  Prepared by API key <span className="text-white/85">&ldquo;{v.created_by.key_name}&rdquo;</span>.{" "}
+                </>
+              ) : v.created_by.source !== "web" ? (
+                "Prepared through the Clip Dash API. "
+              ) : null}
+              Nothing is posted until you approve.
+            </p>
+            {timeOpts.timeZone && <p className="mt-1 text-xs text-white/40">Times are shown in your time zone ({timeOpts.timeZone}).</p>}
+          </header>
+
+          {state.notice && (
+            <p role="status" className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+              {state.notice}
+            </p>
+          )}
+
+          <VideoPreview upload={v.upload} problem={preview} onMetadata={onVideoMetadata} onError={onVideoError} />
+
+          {rows.map((row) => (
+            <RowCard
+              key={row.post_id}
+              view={v}
+              row={row}
+              rowState={form[row.post_id]}
+              setRow={setRow}
+              changed={state.changed.includes(row.post_id)}
+              problem={rowProblem(v, row, form[row.post_id], tt.infoMap, tt.errorsMap, measuredNow)}
+              videoDuration={measuredSeconds}
+              creatorInfo={tt.infoMap[row.account.id] ?? null}
+              infoMap={tt.infoMap}
+              creatorError={tt.errorsMap[row.account.id] ?? null}
+              creatorLoading={tt.loading}
+              onRetryCreatorInfo={retryCreatorInfo}
+              timeOpts={timeOpts}
+            />
+          ))}
+
+          <section className={`${card} space-y-4 p-5`}>
+            {blocked && (
+              <div>
+                <p className="text-sm font-medium text-white/80">Before you can approve:</p>
+                <ul className="mt-2 space-y-1.5">
+                  {preview && <li className="text-sm text-amber-300/90">{preview}</li>}
+                  {problems.map((p) => {
+                    const r = rowById.get(p.post_id);
+                    return (
+                      <li key={p.post_id} className="text-sm text-amber-300/90">
+                        {r ? `${rowLabel(r)}: ` : ""}
+                        {p.message}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+            {state.error && (
+              <p role="alert" className="rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-200">
+                {state.error}
+              </p>
+            )}
+            {state.confirmingReject ? (
+              <div className="space-y-3">
+                <p className="text-sm text-white/85">{REJECT_CONFIRM}</p>
+                <ul className="space-y-1 text-sm text-white/70">
+                  {rows.map((r) => (
+                    <li key={r.post_id}>{rowLabel(r)}</li>
+                  ))}
+                </ul>
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  <button type="button" onClick={() => void reject()} className="min-h-12 rounded-full bg-red-500 px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-red-400">
+                    Yes, delete them
+                  </button>
+                  <button type="button" onClick={() => dispatch({ type: "reject_cancelled" })} className={secondaryButton}>
+                    Keep them
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={() => void approve()}
+                  disabled={blocked || state.busy !== null}
+                  className={`${primaryButton} sm:flex-1`}
+                >
+                  {state.busy === "approve" ? "Approving…" : state.busy === "reload" ? "Reloading…" : "Approve and schedule"}
+                </button>
+                <button type="button" onClick={() => dispatch({ type: "reject_asked" })} disabled={state.busy !== null} className={secondaryButton}>
+                  {state.busy === "reject" ? "Rejecting…" : "Reject"}
+                </button>
+              </div>
+            )}
+          </section>
+        </div>
+      );
+      break;
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-[#050505] text-white">
+      <nav className="border-b border-white/5">
+        <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-4 sm:px-6">
+          <LogoLink className="flex items-center" />
+          <Link href="/scheduled" className="flex min-h-11 items-center text-sm text-white/50 transition-colors hover:text-white/80">
+            Scheduled
+          </Link>
+        </div>
+      </nav>
+      <div aria-live="polite" className="mx-auto max-w-2xl px-4 py-8 sm:px-6">
+        {body}
+      </div>
+    </main>
+  );
+}
+
+function StatusCard({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
+  return (
+    <div className={`${card} p-8 text-center`}>
+      {icon}
+      <h1 className="mt-4 text-2xl font-bold tracking-tight">{title}</h1>
+      {children}
+      <div className="mt-6">
+        <Link href="/scheduled" className="inline-flex min-h-11 items-center text-sm text-white/60 underline underline-offset-4 hover:text-white/90">
+          Go to Scheduled
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function ApprovedCard({ view, result, timeOpts }: { view: ApprovalView; result: ApproveResult; timeOpts: TimeOptions }) {
+  const approved = view.rows.filter((r) => result.approved.includes(r.post_id));
+  const now = Date.now();
+  return (
+    <div className={`${card} p-6 sm:p-8`}>
+      <div className="text-center">
+        <CheckCircle className="mx-auto h-10 w-10 text-emerald-400" weight="duotone" />
+        <h1 className="mt-4 text-2xl font-bold tracking-tight">Scheduled</h1>
+        <p className="mt-2 text-sm text-white/60">Clip Dash posts each one at the time below.</p>
+      </div>
+      <ul className="mt-6 divide-y divide-white/5">
+        {approved.map((r) => (
+          <li key={r.post_id} className="flex items-start gap-3 py-3">
+            <PlatformIcon provider={r.platform} className="mt-0.5 h-5 w-5 shrink-0" style={{ color: PLATFORM_COLORS[r.platform] }} />
+            <div className="min-w-0">
+              <p className="text-sm text-white/85">{rowLabel(r)}</p>
+              <p className="text-sm text-white/55">{goesOutText(result.scheduled_for[r.post_id], now, timeOpts)}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-6 text-center">
+        <Link href="/scheduled" className={`inline-flex items-center ${primaryButton}`}>
+          See it on the Scheduled page
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Muted, paused and never autoplayed; the person presses play. Reports the video's own length
+ * (TikTok's limit) and a load failure (the signed URL may have expired).
+ */
+function VideoPreview({ upload, problem, onMetadata, onError }: {
+  upload: ApprovalUpload | null;
+  problem: string | null;
+  onMetadata: (seconds: number) => void;
+  onError: (url: string) => void;
+}) {
+  const muteOnMount = useCallback((el: HTMLVideoElement | null) => {
+    if (!el) return;
+    el.muted = true;
+    el.defaultMuted = true;
+  }, []);
+  const url = upload?.preview_url ?? null;
+  const aspect = upload?.width && upload?.height ? `${upload.width} / ${upload.height}` : "9 / 16";
+  return (
+    <div className={`${card} overflow-hidden`}>
+      {url && (
+        <video
+          key={url}
+          ref={muteOnMount}
+          src={url}
+          controls
+          muted
+          playsInline
+          preload="metadata"
+          onLoadedMetadata={(e) => onMetadata(e.currentTarget.duration)}
+          onError={() => onError(url)}
+          className="mx-auto block max-h-[70vh] w-full bg-black object-contain"
+          style={{ aspectRatio: aspect }}
+        />
+      )}
+      {problem && <p className="p-5 text-sm text-amber-200">{problem}</p>}
+    </div>
+  );
+}
+
+type RowCardProps = {
+  view: ApprovalView;
+  row: PageRow;
+  rowState: RowFormState | undefined;
+  setRow: (postId: string, update: (prev: RowFormState) => RowFormState) => void;
+  changed: boolean;
+  problem: string | null;
+  /** The preview's own length, when it has loaded. */
+  videoDuration: number | null;
+  creatorInfo: TtCreatorInfo | null;
+  infoMap: Record<string, TtCreatorInfo>;
+  creatorError: string | null;
+  creatorLoading: boolean;
+  onRetryCreatorInfo: () => void;
+  timeOpts: TimeOptions;
+};
+
+function RowCard({ view, row, rowState, setRow, changed, problem, videoDuration, creatorInfo, infoMap, creatorError, creatorLoading, onRetryCreatorInfo, timeOpts }: RowCardProps) {
+  const text = row.published_text;
+  const settings = settingsList(row);
+  const needs = row.needs;
+  const isTikTok = needs.includes("tiktok");
+
+  return (
+    <article className={`${card} overflow-hidden`}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-white/10 bg-white/[0.02] p-4">
+        <PlatformIcon provider={row.platform} className="h-5 w-5 shrink-0" style={{ color: PLATFORM_COLORS[row.platform] }} />
+        <span className="font-medium">{platformName(row.platform)}</span>
+        <span className="min-w-0 break-words text-sm text-white/60">{row.account.display_name}</span>
+        {changed && <span className="ml-auto rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs text-amber-300">Changed</span>}
+      </div>
+
+      <div className="space-y-4 p-5">
+        <p className="flex items-center gap-2 text-sm text-white/75">
+          <Clock className="h-4 w-4 shrink-0 text-white/40" />
+          {whenText(row, timeOpts)}
+        </p>
+
+        {text.will_fail && (
+          <p className="rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-200">
+            This post can&apos;t be approved as it is: {text.will_fail}
+          </p>
+        )}
+        {text.truncated && (
+          <p className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-3 text-sm text-amber-200">
+            This text is longer than {platformName(row.platform)} allows, so it will be cut. Below is exactly what will be posted.
+          </p>
+        )}
+
+        {text.title ? (
+          <div>
+            <p className={sectionLabel}>Title</p>
+            <p className="mt-1 whitespace-pre-wrap break-words text-sm text-white/90">{text.title}</p>
+          </div>
+        ) : null}
+        <div>
+          <p className={sectionLabel}>{text.title ? "Description" : "Caption"}</p>
+          {text.caption ? (
+            <p className="mt-1 whitespace-pre-wrap break-words text-sm text-white/90">{text.caption}</p>
+          ) : (
+            <p className="mt-1 text-sm text-white/40">No text</p>
+          )}
+        </div>
+
+        {row.cover_url ? (
+          <div>
+            <p className={sectionLabel}>Cover image</p>
+            <img src={row.cover_url} alt={`${platformName(row.platform)} cover image`} className="mt-2 max-h-48 rounded-xl border border-white/10 object-contain" />
+          </div>
+        ) : null}
+
+        {settings.length > 0 && (
+          <div>
+            <p className={sectionLabel}>Settings</p>
+            <dl className="mt-2 space-y-1.5">
+              {settings.map((s, i) => (
+                <div key={`${s.label}-${i}`} className="flex flex-wrap gap-x-2 text-sm">
+                  <dt className="text-white/50">{s.label}:</dt>
+                  <dd className="min-w-0 break-words text-white/85">{s.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        )}
+
+        {(needs.includes("privacy_status") || needs.includes("made_for_kids")) && (
+          <YouTubeChoices postId={row.post_id} needs={needs} value={rowState?.youtube} setRow={setRow} />
+        )}
+        {needs.includes("board_id") && (
+          <PinterestBoardPicker
+            accountId={row.account.id}
+            value={rowState?.pinterest?.board_id ?? ""}
+            onChange={(boardId) => setRow(row.post_id, (r) => ({ ...r, pinterest: { board_id: boardId } }))}
+          />
+        )}
+      </div>
+
+      {isTikTok && (
+        <div className="border-t border-white/10">
+          <div className="flex flex-wrap items-center gap-2 px-5 pt-4">
+            <p className={sectionLabel}>TikTok settings</p>
+            {!creatorInfo && !creatorError && creatorLoading ? (
+              <span className="ml-auto text-xs text-white/40">Loading creator info...</span>
+            ) : (
+              <span className="ml-auto text-xs text-white/50">
+                Posting as <span className="font-medium text-white/80">{creatorInfo?.nickname || row.account.display_name}</span>
+              </span>
+            )}
+          </div>
+          <TikTokPublishControls
+            choices={rowState?.tiktok ?? EMPTY_TIKTOK_CHOICES}
+            onChange={(patch) => setRow(row.post_id, (r) => withTikTokPatch(r, patch))}
+            aggregate={aggregateCreatorInfo([row.account.id], infoMap, () => row.account.display_name)}
+            creatorError={creatorError}
+            videoDuration={videoDurationFor(view, { videoDuration })}
+            aiLabelSlot={
+              row.settings.aigc_disclosure === true ? (
+                <div className="space-y-1 rounded-xl border border-white/10 bg-white/[0.02] p-4">
+                  <p className={sectionLabel}>AI-generated content</p>
+                  <p className="text-sm text-white/80">Labelled as AI-generated</p>
+                </div>
+              ) : undefined
+            }
+          >
+            {creatorError && (
+              <button type="button" onClick={onRetryCreatorInfo} className={secondaryButton}>
+                Load TikTok settings again
+              </button>
+            )}
+          </TikTokPublishControls>
+        </div>
+      )}
+
+      {problem && (
+        <p className="border-t border-white/10 px-5 py-3 text-sm text-amber-300/90">{problem}</p>
+      )}
+    </article>
+  );
+}
+
+function YouTubeChoices({ postId, needs, value, setRow }: {
+  postId: string;
+  needs: string[];
+  value: RowFormState["youtube"];
+  setRow: RowCardProps["setRow"];
+}) {
+  const update = (patch: NonNullable<RowFormState["youtube"]>) => setRow(postId, (r) => ({ ...r, youtube: { ...r.youtube, ...patch } }));
+  return (
+    <div className="space-y-4 rounded-xl border border-white/10 bg-white/[0.02] p-4">
+      {needs.includes("privacy_status") && (
+        <label className="block space-y-2">
+          <span className={sectionLabel}>Who can watch this video</span>
+          <select
+            value={value?.privacy_status ?? ""}
+            onChange={(e) => update({ privacy_status: (e.target.value || undefined) as YouTubePrivacy | undefined })}
+            className={`min-h-11 w-full rounded-lg border px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40 ${value?.privacy_status ? "border-white/10 bg-white/5" : "border-amber-500/30 bg-amber-500/5"}`}
+          >
+            <option value="" className="bg-neutral-900">Choose…</option>
+            {YOUTUBE_PRIVACY_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value} className="bg-neutral-900">{o.label}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {needs.includes("made_for_kids") && (
+        <div role="radiogroup" aria-label="Is this video made for kids?" className="space-y-2">
+          <p className={sectionLabel}>Is this video made for kids?</p>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {[
+              { v: true, label: "Yes, it's made for kids" },
+              { v: false, label: "No, it's not made for kids" },
+            ].map((o) => {
+              const selected = value?.made_for_kids === o.v;
+              return (
+                <button
+                  key={String(o.v)}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => update({ made_for_kids: o.v })}
+                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-sm transition-colors ${selected ? "border-blue-500/40 bg-blue-500/10 text-white" : "border-white/10 bg-white/5 text-white/75"}`}
+                >
+                  {o.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+type BoardsState = { status: "loading" } | { status: "ready"; boards: Array<{ id: string; name: string }> } | { status: "error"; message: string };
+
+function PinterestBoardPicker({ accountId, value, onChange }: { accountId: string; value: string; onChange: (boardId: string) => void }) {
+  const [boards, setBoards] = useState<BoardsState>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setBoards({ status: "loading" });
+    (async () => {
+      const { data: sess } = await supabase.auth.getSession();
+      const token = sess.session?.access_token;
+      if (!token) return;
+      try {
+        const res = await fetch(`/api/pinterest/boards?accountId=${encodeURIComponent(accountId)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+        });
+        const json = (await res.json().catch(() => null)) as { ok?: boolean; boards?: Array<{ id: string; name: string }>; error?: unknown } | null;
+        if (cancelled) return;
+        if (json?.ok && Array.isArray(json.boards)) setBoards({ status: "ready", boards: json.boards });
+        else setBoards({ status: "error", message: "Couldn't load this account's Pinterest boards." });
+      } catch {
+        if (!cancelled) setBoards({ status: "error", message: "Couldn't reach Clip Dash to load the boards." });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [accountId, attempt]);
+
+  return (
+    <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.02] p-4">
+      <label htmlFor={`board-${accountId}`} className={sectionLabel}>Pinterest board</label>
+      {boards.status === "loading" && <p className="text-sm text-white/50">Loading boards…</p>}
+      {boards.status === "error" && (
+        <div className="space-y-2">
+          <p className="text-sm text-red-300">{boards.message}</p>
+          <button type="button" onClick={() => setAttempt((n) => n + 1)} className={secondaryButton}>
+            Try again
+          </button>
+        </div>
+      )}
+      {boards.status === "ready" &&
+        (boards.boards.length === 0 ? (
+          <p className="text-sm text-white/60">This account has no boards. Create one on Pinterest, then reload this page.</p>
+        ) : (
+          <select
+            id={`board-${accountId}`}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            className={`min-h-11 w-full rounded-lg border px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40 ${value ? "border-white/10 bg-white/5" : "border-amber-500/30 bg-amber-500/5"}`}
+          >
+            <option value="" className="bg-neutral-900">Choose a board…</option>
+            {boards.boards.map((b) => (
+              <option key={b.id} value={b.id} className="bg-neutral-900">{b.name || b.id}</option>
+            ))}
+          </select>
+        ))}
+    </div>
+  );
+}

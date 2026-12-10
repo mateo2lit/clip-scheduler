@@ -14,6 +14,7 @@ const PROTECTED_PATHS = [
   "/comments",
   "/settings",
   "/analytics",
+  "/approve", // AI/API approval page (Phase 1a)
   // NOTE: /platforms is deliberately NOT protected. Those pages are static
   // marketing copy with no user data, linked from the public homepage grid and
   // footer — gating them sent logged-out visitors to a login wall from the
