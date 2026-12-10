@@ -10,6 +10,7 @@ import { WeekView } from "./components/WeekView";
 import { PostPopover } from "./components/PostPopover";
 import { DayOverflowPanel } from "./components/DayOverflowPanel";
 import { CardDragOverlay } from "./components/CardDragOverlay";
+import { calendarFetchRange } from "@/lib/calendarRange";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 
@@ -20,6 +21,7 @@ export default function CalendarPage() {
   const [view, setView] = useState<"month" | "week">("month");
   const [viewDate, setViewDate] = useState(new Date());
   const [platformFilter, setPlatformFilter] = useState("all");
+  const [teamId, setTeamId] = useState<string | null>(null);
 
   // Popover state
   const [popover, setPopover] = useState<{ group: PostGroup; rect: DOMRect } | null>(null);
@@ -40,20 +42,33 @@ export default function CalendarPage() {
       const teamRes = await fetch("/api/team/me", { headers: { Authorization: `Bearer ${t}` } });
       const teamJson = await teamRes.json();
       if (!teamJson.ok) { setLoading(false); return; }
-      const teamId = teamJson.teamId;
 
-      const { data } = await supabase
-        .from("scheduled_posts")
-        .select("id, title, description, provider, scheduled_for, status, group_id, thumbnail_path, platform_account_id")
-        .eq("team_id", teamId)
-        .in("status", ["scheduled", "ig_processing", "posted", "failed"])
-        .order("scheduled_for", { ascending: true });
-
-      setPosts(data ?? []);
-      setLoading(false);
+      setTeamId(teamJson.teamId); // starts the posts load below
     }
     load();
   }, []);
+
+  // Only the visible month or week (plus a week either side), so a team past the 1,000-row cap
+  // still sees its newest posts. Reloads when the view moves.
+  const range = calendarFetchRange(view, viewDate);
+  useEffect(() => {
+    if (!teamId) return;
+    let stale = false;
+    supabase
+      .from("scheduled_posts")
+      .select("id, title, description, provider, scheduled_for, status, group_id, thumbnail_path, platform_account_id")
+      .eq("team_id", teamId)
+      .in("status", ["scheduled", "pending_approval", "ig_processing", "posted", "failed"])
+      .gte("scheduled_for", range.from)
+      .lt("scheduled_for", range.to)
+      .order("scheduled_for", { ascending: true })
+      .then(({ data }) => {
+        if (stale) return;
+        setPosts(data ?? []);
+        setLoading(false);
+      });
+    return () => { stale = true; };
+  }, [teamId, range.from, range.to]);
 
   const allGroups = groupPosts(posts);
   const filteredGroups = platformFilter === "all"
