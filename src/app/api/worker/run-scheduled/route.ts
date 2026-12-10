@@ -32,6 +32,7 @@ import {
 import { renderGate, RENDER_FAILED_MESSAGE } from "@/lib/renderGate";
 import { getWorkerSecret, getCronSecret } from "@/lib/workerSecret";
 import { splitByRound, groupIsFinished } from "@/lib/groupSummary";
+import { sameOwner, ACCOUNT_NOT_IN_TEAM_MESSAGE } from "@/lib/ownership";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -236,9 +237,10 @@ async function runWorker(req: Request) {
           if (igPost.provider === "youtube") {
             const { data: ytAcct } = await supabaseAdmin
               .from("platform_accounts")
-              .select("id, refresh_token")
+              .select("id, refresh_token, team_id, user_id")
               .eq("id", igPost.platform_account_id)
               .maybeSingle();
+            if (ytAcct && !sameOwner(igPost, ytAcct)) throw new Error(ACCOUNT_NOT_IN_TEAM_MESSAGE);
 
             if (!ytAcct?.refresh_token) {
               throw new Error("YouTube account not found or missing refresh token. Please reconnect.");
@@ -332,9 +334,10 @@ async function runWorker(req: Request) {
 
             const { data: bsAcct } = await supabaseAdmin
               .from("platform_accounts")
-              .select("id, access_token, refresh_token, platform_user_id")
+              .select("id, access_token, refresh_token, platform_user_id, team_id, user_id")
               .eq("id", igPost.platform_account_id)
               .maybeSingle();
+            if (bsAcct && !sameOwner(igPost, bsAcct)) throw new Error(ACCOUNT_NOT_IN_TEAM_MESSAGE);
             if (!bsAcct?.access_token || !bsAcct?.platform_user_id) {
               throw new Error("Bluesky account not configured. Please reconnect your Bluesky account.");
             }
@@ -376,9 +379,11 @@ async function runWorker(req: Request) {
           if (isTikTok) {
             const { data: ttAcct } = await supabaseAdmin
               .from("platform_accounts")
-              .select("id, access_token, refresh_token, expiry")
+              .select("id, access_token, refresh_token, expiry, team_id, user_id")
               .eq("id", igPost.platform_account_id)
               .maybeSingle();
+            // Before the token refresh and its write-back: never touch another team's tokens.
+            if (ttAcct && !sameOwner(igPost, ttAcct)) throw new Error(ACCOUNT_NOT_IN_TEAM_MESSAGE);
 
             if (!ttAcct?.refresh_token) {
               throw new Error("TikTok account not found or missing refresh token. Please reconnect.");
@@ -447,10 +452,11 @@ async function runWorker(req: Request) {
           // Load platform account — prefer platform_account_id, fall back to team+provider
           const igAcctQ = supabaseAdmin
             .from("platform_accounts")
-            .select("id, access_token, ig_user_id");
+            .select("id, access_token, ig_user_id, team_id, user_id");
           const { data: acct } = igPost.platform_account_id
             ? await igAcctQ.eq("id", igPost.platform_account_id).maybeSingle()
             : await igAcctQ.eq("team_id", igPost.team_id).eq("provider", "instagram").maybeSingle();
+          if (acct && !sameOwner(igPost, acct)) throw new Error(ACCOUNT_NOT_IN_TEAM_MESSAGE);
 
           if (!acct?.access_token || !acct?.ig_user_id) {
             throw new Error("Missing Instagram account or container ID");
@@ -743,7 +749,7 @@ async function runWorker(req: Request) {
       // Load platform account — prefer platform_account_id, fall back to team+provider for legacy posts
       const acctQ = supabaseAdmin
         .from("platform_accounts")
-        .select("id, refresh_token, access_token, expiry, platform_user_id, page_id, page_access_token, ig_user_id");
+        .select("id, refresh_token, access_token, expiry, platform_user_id, page_id, page_access_token, ig_user_id, team_id, user_id");
       let acct: any = null;
       let acctErr: { message: string } | null = null;
       if (post.platform_account_id) {
@@ -758,6 +764,7 @@ async function runWorker(req: Request) {
         }
         acct = rows?.[0] ?? null;
       }
+      if (acct && !sameOwner(post, acct)) throw new Error(ACCOUNT_NOT_IN_TEAM_MESSAGE);
 
       if (acctErr) {
         throw new Error(`Failed to load ${provider} account: ${acctErr.message}`);
