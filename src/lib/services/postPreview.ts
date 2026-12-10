@@ -1,15 +1,18 @@
 // What a post will actually publish, and the platforms' text limits.
-// publishedText mirrors src/app/api/worker/run-scheduled/route.ts's text composition per platform;
-// if the worker's composition changes, this function and scripts/test-post-preview.mjs change with it.
+// publishedText mirrors the worker (src/app/api/worker/run-scheduled/route.ts) AND the uploader each
+// platform's text then goes through (src/lib/*Upload.ts); scripts/test-post-preview.mjs rebuilds each
+// uploader's composition and must change with them. Fields a limit below guards are returned uncut
+// (captionProblem refuses them before the uploader could cut); cuts made without a limit here are
+// applied (LinkedIn's media title, 200).
 import type { Platform } from "@/lib/apiV1/schemas";
 
-type TextSettings = { title_override?: unknown; description_override?: unknown } | null | undefined;
+type TextSettings = { title_override?: unknown; description_override?: unknown; ig_type?: unknown } | null | undefined;
 
 export type PublishedText = { title: string | null; caption: string };
 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
-/** The title and caption the worker will send for a row (`settings` = that platform's `*_settings`). */
+/** The title and caption the platform will receive for a row (`settings` = that platform's `*_settings`). */
 export function publishedText(row: { provider: Platform; title: string | null; description: string | null; settings?: TextSettings }): PublishedText {
   const titleOverride = str(row.settings?.title_override);
   const descriptionOverride = str(row.settings?.description_override);
@@ -24,14 +27,20 @@ export function publishedText(row: { provider: Platform; title: string | null; d
       return { title: null, caption };
     }
     case "instagram":
-      return { title: null, caption: joined };
+      // instagramUpload.ts sends no caption for a Story.
+      return { title: null, caption: row.settings?.ig_type === "story" ? "" : joined };
     case "bluesky":
     case "x":
-      // X: the worker then cuts the text to 280 characters; captionProblem refuses longer text first.
       return { title: null, caption: descriptionOverride || joined };
     case "facebook":
-    case "linkedin":
       return { title: titleOverride || row.title || "Clip Scheduler Upload", caption: descriptionOverride ?? row.description ?? "" };
+    case "linkedin": {
+      // linkedinUpload.ts: commentary = title + "\n\n" + description (title alone when there is none),
+      // and the video's own title cut to 200.
+      const title = titleOverride || row.title || "Clip Scheduler Upload";
+      const description = descriptionOverride ?? row.description ?? "";
+      return { title: title.slice(0, LINKEDIN_MEDIA_TITLE_MAX), caption: `${title}${description ? `\n\n${description}` : ""}` };
+    }
     case "pinterest":
       return { title: row.title ?? "Clip Dash Upload", caption: descriptionOverride ?? row.description ?? "" };
     case "youtube":
@@ -39,35 +48,71 @@ export function publishedText(row: { provider: Platform; title: string | null; d
   }
 }
 
-type TextLimit = { title?: number; caption?: number; graphemes?: boolean };
+const LINKEDIN_MEDIA_TITLE_MAX = 200;
 
-/** Per-platform text limits (characters = code points; Bluesky counts graphemes). Facebook has none we enforce. */
-export const CAPTION_LIMITS: Readonly<Partial<Record<Platform, TextLimit>>> = Object.freeze({
-  x: { caption: 280 },
-  bluesky: { caption: 300, graphemes: true },
-  instagram: { caption: 2200 },
-  tiktok: { caption: 2200 },
-  linkedin: { caption: 3000 },
-  youtube: { title: 100, caption: 5000 },
-  pinterest: { title: 100, caption: 800 },
+/**
+ * How a limit counts: utf16 = JavaScript string length (what the uploaders' `.slice(0, n)` cuts);
+ * graphemes = user-perceived characters; utf8_bytes; x_weighted = X's weighted count.
+ */
+type Unit = "utf16" | "graphemes" | "utf8_bytes" | "x_weighted";
+type TextLimit = { readonly field: "title" | "caption"; readonly max: number; readonly unit: Unit };
+const limit = (field: "title" | "caption", max: number, unit: Unit = "utf16"): TextLimit => ({ field, max, unit });
+
+/** Every limit a platform's text must meet, checked in order (titles first). */
+export const CAPTION_LIMITS: Readonly<Record<Platform, readonly TextLimit[]>> = Object.freeze({
+  // X's own weighted count, then the uploader's cut to 280 UTF-16 units (xUpload.ts), which a long link can exceed.
+  x: [limit("caption", 280, "x_weighted"), limit("caption", 280)],
+  // The post record's lexicon: at most 300 graphemes and 3000 UTF-8 bytes (blueskyUpload.ts does not cut).
+  bluesky: [limit("caption", 300, "graphemes"), limit("caption", 3000, "utf8_bytes")],
+  instagram: [limit("caption", 2200)],
+  tiktok: [limit("caption", 2200)],
+  linkedin: [limit("caption", 3000)],
+  facebook: [limit("title", 255), limit("caption", 5000)],
+  // YouTube's API: title 100 characters, description 5000 bytes (youtubeUpload.ts does not cut).
+  youtube: [limit("title", 100), limit("caption", 5000, "utf8_bytes")],
+  pinterest: [limit("title", 100), limit("caption", 800)],
 });
 
-function lengthOf(s: string, graphemes: boolean): number {
-  if (graphemes) return [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s)].length;
-  return [...s].length;
+const URL_IN_TEXT = /https?:\/\/\S+/gi;
+const X_URL_WEIGHT = 23;
+
+/** Code points X counts as 1; every other one counts as 2. */
+function xLight(cp: number): boolean {
+  return cp <= 0x10ff || (cp >= 0x2000 && cp <= 0x200d) || (cp >= 0x2010 && cp <= 0x201f) || (cp >= 0x2032 && cp <= 0x2037);
 }
 
-/** The first field over its platform's limit (title before caption), or null when both fit. */
+/**
+ * An approximation of X's weighted length (twitter-text v3): each http(s) link counts 23, code points
+ * above U+10FF count 2 (except a few punctuation ranges), the rest 1. X's own counter is the
+ * authority; this one can overcount emoji sequences and does not treat bare domains as links.
+ */
+function xWeightedLength(s: string): number {
+  const links = s.match(URL_IN_TEXT) ?? [];
+  let n = links.length * X_URL_WEIGHT;
+  for (const ch of s.replace(URL_IN_TEXT, "")) n += xLight(ch.codePointAt(0)!) ? 1 : 2;
+  return n;
+}
+
+function lengthIn(s: string, unit: Unit): number {
+  switch (unit) {
+    case "utf16":
+      return s.length;
+    case "graphemes":
+      return [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s)].length;
+    case "utf8_bytes":
+      return new TextEncoder().encode(s).length;
+    case "x_weighted":
+      return xWeightedLength(s);
+  }
+}
+
+/** The first limit the text breaks (title before caption), or null when it fits. */
 export function captionProblem(platform: Platform, text: PublishedText): { field: "title" | "caption"; limit: number; length: number } | null {
-  const limits = CAPTION_LIMITS[platform];
-  if (!limits) return null;
-  const graphemes = limits.graphemes === true;
-  for (const field of ["title", "caption"] as const) {
-    const limit = limits[field];
-    const value = text[field];
-    if (limit === undefined || value === null) continue;
-    const length = lengthOf(value, graphemes);
-    if (length > limit) return { field, limit, length };
+  for (const l of CAPTION_LIMITS[platform] ?? []) {
+    const value = text[l.field];
+    if (value === null) continue;
+    const length = lengthIn(value, l.unit);
+    if (length > l.max) return { field: l.field, limit: l.max, length };
   }
   return null;
 }
