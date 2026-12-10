@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { resolvePlatformSettings } from "@/lib/scheduledPostSettings";
 import { ONE_ACCOUNT_PER_POST, isOneAccountPerPost } from "@/lib/accountLimits";
+import { sameOwner, isOwnStoragePath, FOREIGN_PATH_MESSAGE } from "@/lib/ownership";
 
 export async function POST(req: Request) {
   try {
@@ -77,6 +78,43 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
+    }
+
+    if (
+      scheduled_for !== null && scheduled_for !== undefined && scheduled_for !== "" &&
+      (typeof scheduled_for !== "string" || Number.isNaN(Date.parse(scheduled_for)))
+    ) {
+      return NextResponse.json({ ok: false, error: "scheduled_for isn't a valid date." }, { status: 400 });
+    }
+
+    // Everything the post links to must belong to the caller's team (or, for legacy rows
+    // without a team, to the caller). Accounts are team-shared on the website.
+    const owner = { team_id: teamId, user_id: userId };
+
+    if (upload_id) {
+      const { data: upload } = await supabaseAdmin
+        .from("uploads")
+        .select("id, team_id, user_id")
+        .eq("id", upload_id)
+        .maybeSingle();
+      if (!upload || !sameOwner(owner, upload)) {
+        return NextResponse.json({ ok: false, error: "That video isn't in your team." }, { status: 403 });
+      }
+    }
+
+    if (platform_account_id) {
+      const { data: account } = await supabaseAdmin
+        .from("platform_accounts")
+        .select("id, team_id, user_id")
+        .eq("id", platform_account_id)
+        .maybeSingle();
+      if (!account || !sameOwner(owner, account)) {
+        return NextResponse.json({ ok: false, error: "That account isn't connected to your team." }, { status: 403 });
+      }
+    }
+
+    if (thumbnail_path && !isOwnStoragePath(thumbnail_path, { teamId, userId })) {
+      return NextResponse.json({ ok: false, error: FOREIGN_PATH_MESSAGE }, { status: 403 });
     }
 
     // The uploads page creates one row per account, all sharing a group_id. On X a
