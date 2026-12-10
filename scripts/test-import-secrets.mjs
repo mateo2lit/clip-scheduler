@@ -161,10 +161,53 @@ test("kick-video-proxy refuses a validly signed link to a host outside Kick's CD
 function loadKickProxy(network = []) {
   return loadModule("src/app/api/kick-proxy/route.ts", { "@/lib/blockedImportHosts": hosts }, { env, network });
 }
-const kickProxyReq = (pageUrl) => new Request(`${SITE}/api/kick-proxy?${new URLSearchParams({
-  token: SECRET, clipId: "clip_01ABC", ...(pageUrl ? { url: pageUrl } : {}),
-})}`);
+const kickProxyReq = (pageUrl, { clipId = "clip_01ABC", auth = `Bearer ${SECRET}`, query = {} } = {}) =>
+  new Request(`${SITE}/api/kick-proxy?${new URLSearchParams({
+    clipId, ...(pageUrl ? { url: pageUrl } : {}), ...query,
+  })}`, { headers: auth ? { Authorization: auth } : {} });
 const html = (text) => ({ raw: new Response(text, { status: 200, headers: { "content-type": "text/html" } }) });
+const BUILT = [
+  "https://kick.com/api/v2/clips/clip_01ABC", "https://kick.com/api/v2/clips/01ABC", "https://kick.com/api/v1/clips/clip_01ABC",
+  "https://kick.com/clips/clip_01ABC", "https://kick.com/clips/01ABC",
+];
+
+test("kick-proxy takes the secret only in an Authorization header", async () => {
+  const cases = {
+    queryToken: kickProxyReq(null, { auth: null, query: { token: SECRET } }),
+    noHeader: kickProxyReq(null, { auth: null }),
+    wrongSecret: kickProxyReq(null, { auth: "Bearer nope" }),
+    notBearer: kickProxyReq(null, { auth: SECRET }),
+  };
+  for (const [name, req] of Object.entries(cases)) {
+    const proxy = loadKickProxy();
+    const res = await proxy.exports.GET(req);
+    assert.equal(res.status, 401, name);
+    assert.deepEqual(await res.json(), { ok: false, error: "Unauthorized" });
+    assert.equal(proxy.requests.length, 0, `${name} led to a fetch`);
+  }
+});
+
+test("kick-proxy refuses a clip id that is not a plain id, without fetching anything", async () => {
+  for (const clipId of ["../../x", "a/b", "a?b=1", "a#b", "a%2fb", ""]) {
+    const proxy = loadKickProxy();
+    const res = await proxy.exports.GET(kickProxyReq(null, { clipId }));
+    assert.equal(res.status, 400, clipId);
+    assert.equal(proxy.requests.length, 0, `${clipId} led to a fetch`);
+  }
+});
+
+test("kick-proxy fetches the links it builds first, and the page link last without following redirects", async () => {
+  const pageUrl = "https://kick.com/streamer/clips/clip_01ABC";
+  const proxy = loadKickProxy([
+    { status: 404 }, { status: 404 }, { status: 404 }, { status: 404 }, { status: 404 },
+    { raw: new Response(null, { status: 302, headers: { location: "https://evil.example/" } }) },
+  ]);
+  const res = await proxy.exports.GET(kickProxyReq(pageUrl));
+  assert.equal(res.status, 502);
+  assert.deepEqual(proxy.requests.map((r) => r.url), [...BUILT, pageUrl]);
+  assert.equal(proxy.requests[5].options.redirect, "manual");
+  assert.equal(proxy.pendingNetwork.length, 0, "the redirect was not followed");
+});
 
 test("kick-proxy refuses a page that is not on kick.com without fetching anything", async () => {
   for (const pageUrl of ["https://www.youtube.com/watch?v=1", "https://evil.example/kick.com/clips/1",
@@ -183,13 +226,13 @@ test("kick-proxy skips links off Kick's CDN and returns the first one on it", as
     { body: { clip_url: "https://www.youtube.com/v.mp4" } }, // API v2 (clip_ id)
     { body: { clip_url: "https://evil.example/v.mp4" } },    // API v2 (bare id)
     { status: 404 },                                          // API v1
-    html(page),                                               // the clip page
+    html(page),                                               // the clip page it builds
   ]);
   const res = await proxy.exports.GET(kickProxyReq("https://kick.com/streamer/clips/clip_01ABC"));
   const body = await res.json();
   assert.equal(res.status, 200);
   assert.equal(body.clip_url, "https://clips.kick.com/c/clip.mp4");
-  assert.equal(proxy.requests[3].url, "https://kick.com/streamer/clips/clip_01ABC");
+  assert.equal(proxy.requests[3].url, "https://kick.com/clips/clip_01ABC");
 });
 
 test("kick-proxy never returns a link off Kick's CDN, even when that is all it finds", async () => {

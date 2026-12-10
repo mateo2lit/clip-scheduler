@@ -97,9 +97,8 @@ export async function POST(req: Request) {
 
     // ── Kick: resolve CDN URL via kick-proxy, build Vercel-proxied direct_url ──
     // GitHub Actions datacenter IPs are blocked by Kick's Cloudflare CDN; Vercel IPs are not.
-    // For direct MP4: route through kick-video-proxy (simple pass-through).
-    // For HLS m3u8: route through kick-m3u8-proxy which rewrites each segment URL
-    //   to go through kick-video-proxy, so ffmpeg fetches every segment via Vercel.
+    // For direct MP4: a signed link through kick-video-proxy (simple pass-through).
+    // For HLS m3u8: the CDN link itself, which the runner can reach directly (see below).
     let kickDirectUrl: string | null = null;
     let kickTitle: string | null = null;
     let kickDuration: number | null = null;
@@ -115,9 +114,10 @@ export async function POST(req: Request) {
       try {
         const abort = new AbortController();
         const t = setTimeout(() => abort.abort(), 10000);
+        // The secret goes in a header: query strings end up in request logs.
         const r = await fetch(
-          `${siteUrl}/api/kick-proxy?token=${encodeURIComponent(workerSecret)}&clipId=${encodeURIComponent(clipId)}&url=${encodeURIComponent(url)}`,
-          { signal: abort.signal }
+          `${siteUrl}/api/kick-proxy?clipId=${encodeURIComponent(clipId)}&url=${encodeURIComponent(url)}`,
+          { signal: abort.signal, headers: { Authorization: `Bearer ${workerSecret}` } }
         );
         clearTimeout(t);
         const d = await r.json() as any;

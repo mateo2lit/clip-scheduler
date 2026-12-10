@@ -11,18 +11,25 @@ const kickMedia = (url: unknown): string | null => {
   return isKickMediaUrl(cleaned) ? cleaned : null;
 };
 
+// The links this route fetches are built from the clip id, so it may only be a plain id.
+const CLIP_ID = /^[A-Za-z0-9_-]+$/;
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
-  const token = searchParams.get("token")?.trim();
   const clipId = searchParams.get("clipId");
   const pageUrl = searchParams.get("url");
 
+  // The secret comes in a header only: query strings end up in request logs.
   const secret = getWorkerSecret();
-  if (!secret || token !== secret) {
+  const auth = req.headers.get("authorization") ?? "";
+  if (!secret || auth !== `Bearer ${secret}`) {
     return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
   if (!clipId) {
     return Response.json({ ok: false, error: "clipId required" }, { status: 400 });
+  }
+  if (!CLIP_ID.test(clipId)) {
+    return Response.json({ ok: false, error: "clipId is not valid" }, { status: 400 });
   }
   // Only ever fetch a page on kick.com (or a subdomain), judged by the parsed host.
   if (pageUrl && importSourcePlatform(pageUrl) !== "kick") {
@@ -65,17 +72,19 @@ export async function GET(req: Request) {
     } catch {}
   }
 
-  // Try page HTML (multiple URL patterns)
-  const htmlUrls = [
-    pageUrl,
-    `https://kick.com/clips/${clipId}`,
-    `https://kick.com/clips/${bareId}`,
-  ].filter(Boolean) as string[];
+  // Try page HTML: the pages built from the clip id first, then the caller's page link.
+  // The caller's link is fetched as is, never through a redirect, so a redirect on
+  // kick.com can't send this server anywhere else; a redirect counts as no result.
+  const htmlUrls: { url: string; redirect: RequestRedirect }[] = [
+    { url: `https://kick.com/clips/${clipId}`, redirect: "follow" },
+    { url: `https://kick.com/clips/${bareId}`, redirect: "follow" },
+    ...(pageUrl ? [{ url: pageUrl, redirect: "manual" as const }] : []),
+  ];
 
-  for (const targetUrl of htmlUrls) {
+  for (const { url: targetUrl, redirect } of htmlUrls) {
     try {
-      const res = await fetch(targetUrl, { headers: { ...browserHeaders, Accept: "text/html,*/*" } });
-      if (!res.ok) continue;
+      const res = await fetch(targetUrl, { headers: { ...browserHeaders, Accept: "text/html,*/*" }, redirect });
+      if (!res.ok || res.type === "opaqueredirect") continue;
       const html = await res.text();
 
       // __NEXT_DATA__

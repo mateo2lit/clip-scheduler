@@ -38,7 +38,7 @@ async function postImport(url, network) {
     "@/lib/storageLimits": { storageLimitBytes: () => 1e12 },
     "@/lib/kickProxySignature": { signKickVideoProxyUrl: (site, cdn) => (signed.push(cdn), `signed:${cdn}`) },
     "@/lib/blockedImportHosts": hosts,
-  }, { env: { GITHUB_PAT: "pat", GITHUB_REPO: "owner/repo" }, network });
+  }, { env: { GITHUB_PAT: "pat", GITHUB_REPO: "owner/repo", WORKER_SECRET: "ws-value" }, network });
   const res = await route.exports.POST(new Request("https://clipdash.test/api/imports", { method: "POST", body: JSON.stringify({ url }) }));
   return { res, body: await res.json(), db, route, signed };
 }
@@ -46,7 +46,13 @@ async function postImport(url, network) {
 const inserted = (db, table) => db.queries.filter((q) => q.table === table && q.ops.includes("insert")).map((q) => ({ ...q.payload }));
 const dispatchOk = { inspect: (u) => assert.match(u.pathname, /import-clip\.yml\/dispatches$/), status: 204 };
 const kickProxyAnswer = (clip_url) => ({
-  inspect: (u) => assert.equal(u.pathname, "/api/kick-proxy"),
+  inspect: (u, o) => {
+    assert.equal(u.pathname, "/api/kick-proxy");
+    // The secret travels in a header, never in the link (links end up in request logs).
+    assert.equal(new Headers(o.headers).get("authorization"), "Bearer ws-value");
+    assert.equal(u.searchParams.has("token"), false);
+    assert.ok(!u.href.includes("ws-value"));
+  },
   body: { ok: true, clip_url, title: "Big play", duration: 42 },
 });
 
