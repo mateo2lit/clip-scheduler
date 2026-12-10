@@ -33,7 +33,8 @@ export const IsoWithOffset = z.iso.datetime({ offset: true, error: OFFSET_MESSAG
 
 export const CreateUploadBody = z.strictObject({
   // No control or formatting characters (NUL, bidi overrides): the name is shown on the drop page and in curl.
-  filename: z.string().trim().min(1).max(255).regex(/^[^\p{Cc}\p{Cf}]*$/u, "must not contain control or formatting characters"),
+  // ZWNJ/ZWJ (U+200C, U+200D) are allowed: emoji sequences and some scripts need them.
+  filename: z.string().trim().min(1).max(255).regex(/^(?:[^\p{Cc}\p{Cf}]|[‌‍])*$/u, "must not contain control or formatting characters"),
   size_bytes: z.number().int().positive(),
   content_type: z.string().trim().min(1).max(100), // allow-list enforced by the service → unsupported_file_type
 });

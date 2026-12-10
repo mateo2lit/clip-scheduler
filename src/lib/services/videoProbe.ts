@@ -33,6 +33,10 @@ const DEFAULT_TAIL_BYTES = 4 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_TOP_LEVEL_BOXES = 1024;
 const MAX_CHILD_BOXES = 4096;
+// Values outside these are crafted or broken headers: reported as unknown (null), never stored.
+const MAX_DURATION_SECONDS = 86_400;
+const MIN_DIMENSION = 2;
+const MAX_DIMENSION = 16_384;
 
 // ── Container sniffing ────────────────────────────────────────────────────────
 
@@ -206,10 +210,11 @@ function readMoov(b: Uint8Array, moov: Box): ProbeResult {
     if (hasSize && sized === null) sized = size;
   }
   const picked = video ?? sized;
+  const plausibleSize = !!picked && [picked.width, picked.height].every((n) => n >= MIN_DIMENSION && n <= MAX_DIMENSION);
   return {
-    duration_seconds: duration,
-    width: picked ? Math.round(picked.width) : null,
-    height: picked ? Math.round(picked.height) : null,
+    duration_seconds: duration !== null && duration <= MAX_DURATION_SECONDS ? duration : null,
+    width: plausibleSize ? Math.round(picked.width) : null,
+    height: plausibleSize ? Math.round(picked.height) : null,
   };
 }
 

@@ -93,6 +93,38 @@ test("revoking a key expires its pending upload tickets (releasing their storage
   assert.deepEqual(db.tables.upload_tickets.map((r) => r.status), ["expired", "uploaded", "completed", "pending"]);
 });
 
+const revokeFixture = () => {
+  const k = key({ key_hash: "h1" });
+  const path = (n) => `${T.team}/api/${id(n)}.mp4`;
+  const t = (n, status) => ({ id: id(n), team_id: T.team, user_id: U.me, actor: `key:${k.id}`, status, object_path: path(n), declared_size: 9, created_at: iso(NOW - HOUR) });
+  const tickets = [t(730, "pending"), t(731, "pending"), t(732, "uploaded"), t(733, "completed")];
+  const objects = Object.fromEntries(tickets.map((x) => [`clips/${x.object_path}`, { bytes: new Uint8Array([1, 2, 3]) }]));
+  return { k, path, db: makeDb({ api_keys: [k], upload_tickets: tickets }, { objects }) };
+};
+
+test("revoking a key deletes the files of its pending tickets, and only those", async () => {
+  const { k, path, db } = revokeFixture();
+  await svc(db).revokeApiKey(webActor(), k.id);
+  assert.deepEqual([...db.storage.removed].sort(), [`clips/${path(730)}`, `clips/${path(731)}`]);
+  assert.deepEqual(db.tables.upload_tickets.map((r) => r.status), ["expired", "expired", "uploaded", "completed"]);
+  assert.ok(db.storage.objects.has(`clips/${path(732)}`) && db.storage.objects.has(`clips/${path(733)}`));
+});
+
+test("a storage error while deleting those files still revokes the key", async () => {
+  for (const failure of ["error", "throw"]) {
+    const { k, db } = revokeFixture();
+    db.client.storage.from = () => ({
+      async remove() {
+        if (failure === "throw") throw new Error("storage down");
+        return { data: null, error: { message: "storage down" } };
+      },
+    });
+    const out = await svc(db).revokeApiKey(webActor(), k.id);
+    assert.equal(out.revoked_at, iso(NOW), failure);
+    assert.equal(db.tables.api_keys[0].revoked_at, iso(NOW), failure);
+  }
+});
+
 test("a create that loses the race for the last slot is deleted and refused, with no audit row", async () => {
   const db = makeDb({ api_keys: [key({ key_hash: "h1" })] });
   // Another request inserts its key between this request's count and its insert.

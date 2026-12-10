@@ -4,6 +4,7 @@
 import { randomBytes, createHash } from "node:crypto";
 import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { getUploadsBucket } from "@/lib/uploadsBucket";
 import { apiError } from "@/lib/apiV1/errors";
 import { validationError } from "@/lib/apiV1/parse";
 import { isApiEnabledForTeam, publishModeFor, type PublishMode } from "@/lib/apiV1/rollout";
@@ -228,6 +229,35 @@ export async function updateApiKey(web: WebActor, id: string, input: UpdateApiKe
   return toView(data, web);
 }
 
+/**
+ * A revoked key's pending upload tickets can never be completed: mark them expired (releasing their
+ * storage reservations) and delete any file already uploaded for them, which would otherwise sit in
+ * storage outside every limit and cleanup. Tickets already uploaded or completed are left alone.
+ * Best effort: the revoke has happened, so failures are logged (short tags, no paths), never thrown.
+ */
+async function expireRevokedKeyTickets(teamId: string, keyId: string): Promise<void> {
+  const expired = await supabaseAdmin
+    .from("upload_tickets")
+    .update({ status: "expired" })
+    .eq("team_id", teamId)
+    .eq("actor", `key:${keyId}`)
+    .eq("status", "pending")
+    .select("object_path");
+  if (expired.error) {
+    console.error("[api] expiring a revoked key's upload tickets failed", expired.error.code ?? "");
+    return;
+  }
+  const paths = (expired.data ?? []).map((t: { object_path: string | null }) => t.object_path).filter((p): p is string => !!p);
+  if (paths.length === 0) return;
+  try {
+    // A ticket with no file yet is simply absent from storage; remove() does not treat that as an error.
+    const removed = await supabaseAdmin.storage.from(getUploadsBucket()).remove(paths);
+    if (removed.error) console.error("[api] removing a revoked key's ticket files failed");
+  } catch {
+    console.error("[api] removing a revoked key's ticket files failed");
+  }
+}
+
 /** The creator can revoke their key; owners and admins can revoke any key in the team. Repeating is harmless. */
 export async function revokeApiKey(web: WebActor, id: string): Promise<{ id: string; revoked_at: string }> {
   if (!isUuid(id)) throw apiError("api_key_not_found");
@@ -241,15 +271,7 @@ export async function revokeApiKey(web: WebActor, id: string): Promise<{ id: str
   const { data, error } = await revoke.select("id, revoked_at").maybeSingle();
   if (error) throw dbFailure("key revoke", error);
   if (data) {
-    // The key's unstarted upload tickets can never be used now: release their storage reservations.
-    // The revoke already happened, so a failure here is logged, not thrown.
-    const expired = await supabaseAdmin
-      .from("upload_tickets")
-      .update({ status: "expired" })
-      .eq("team_id", web.teamId)
-      .eq("actor", `key:${id}`)
-      .eq("status", "pending");
-    if (expired.error) console.error("[api] expiring a revoked key's upload tickets failed", expired.error.code ?? "");
+    await expireRevokedKeyTickets(web.teamId, id);
     await keyAudit(web, "key_revoked", id);
     return { id, revoked_at: new Date(data.revoked_at).toISOString() };
   }

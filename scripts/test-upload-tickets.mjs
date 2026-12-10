@@ -96,6 +96,18 @@ test("file names with control or formatting characters (NUL, bidi overrides) are
   }
 });
 
+test("emoji sequences joined by ZWJ/ZWNJ are fine in file names; other control and format characters are not", async () => {
+  const route = routeWithActor("src/app/api/v1/uploads/route.ts", makeDb());
+  for (const filename of ["\u{1F468}‍\u{1F469}‍\u{1F467}.mp4", "a‌b.mp4"]) {
+    const res = await callRoute(route.POST, { method: "POST", body: input({ filename }) });
+    assert.equal(res.status, 201, filename);
+  }
+  for (const filename of ["clip\u0007.mp4", "clip‭x.mp4", "clip⁦x.mp4"]) {
+    const res = await callRoute(route.POST, { method: "POST", body: input({ filename }) });
+    assert.deepEqual([res.status, res.body.error.code], [400, "validation_failed"], JSON.stringify(filename));
+  }
+});
+
 test("an empty query parameter (?limit=) counts as absent", async () => {
   const route = routeWithActor("src/app/api/v1/uploads/route.ts", makeDb());
   const res = await callRoute(route.GET, { url: "https://clipdash.test/api/v1/uploads?limit=&cursor=" });

@@ -57,6 +57,16 @@ test("probe: version-1 mvhd (64-bit duration)", async () => {
   assert.deepEqual(plain(await probe().probeMp4(f.length, ranged(f))), { duration_seconds: 12.5, width: 1280, height: 720 });
 });
 
+test("probe: implausible values become null (duration over 24 h, sizes over 16384 or under 2 px)", async () => {
+  const run = async (...children) => { const f = mp4(...children); return plain(await probe().probeMp4(f.length, ranged(f))); };
+  assert.deepEqual(await run(mvhd(0, 1, 0xfffffffe), trak("vide", 1280, 720)), { duration_seconds: null, width: 1280, height: 720 });
+  assert.deepEqual(await run(mvhd(0, 1, 86_400), trak("vide", 1280, 720)), { duration_seconds: 86_400, width: 1280, height: 720 });
+  assert.deepEqual(await run(mvhd(0, 1, 86_401), trak("vide", 16_384, 2)), { duration_seconds: null, width: 16_384, height: 2 });
+  assert.deepEqual(await run(mvhd(0, 1000, 5000), trak("vide", 0xffff, 720)), { duration_seconds: 5, width: null, height: null }); // tkhd width 0xFFFF0000
+  assert.deepEqual(await run(mvhd(0, 1000, 5000), trak("vide", 1280, 16_385)), { duration_seconds: 5, width: null, height: null });
+  assert.deepEqual(await run(mvhd(0, 1000, 5000), trak("vide", 0.5, 720)), { duration_seconds: 5, width: null, height: null });
+});
+
 test("probe: an audio track before the video track does not hide the video size", async () => {
   const f = mp4(mvhd(0, 600, 1800), trak("soun", 0, 0), trak("vide", 720, 1280));
   assert.deepEqual(plain(await probe().probeMp4(f.length, ranged(f))), { duration_seconds: 3, width: 720, height: 1280 });
