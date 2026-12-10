@@ -21,6 +21,7 @@ import {
   fetchRecentPinterestPosts,
 } from "@/lib/recentPlatformPosts";
 import { getXAccessToken } from "@/lib/x";
+import { settleProviders } from "@/lib/settleProviders";
 
 export const runtime = "nodejs";
 
@@ -65,104 +66,84 @@ export async function GET(req: Request) {
     };
     const maxResults = maxResultsByRange[range] ?? 50;
 
-    const errors: string[] = [];
-    const allMetrics: UnifiedMetric[] = [];
-
-    // Fetch from all YouTube accounts
-    const ytResults = await Promise.allSettled(
-      (acctsByProvider.get("youtube") ?? [])
-        .filter((a) => a.refresh_token)
-        .map(async (a) => {
+    // All platforms run at once; results and errors are merged in this order.
+    const { items: allMetrics, errors } = await settleProviders<UnifiedMetric>([
+      // Fetch from all YouTube accounts
+      {
+        accounts: (acctsByProvider.get("youtube") ?? [])
+          .filter((a) => a.refresh_token),
+        fetchError: "YouTube fetch error",
+        run: async (a, errors) => {
           const recent = await fetchRecentYouTubePosts({ refreshToken: a.refresh_token, maxResults, sinceIso });
           if (recent.error) errors.push(recent.error);
           if (recent.posts.length === 0) return [] as UnifiedMetric[];
           const r = await fetchYouTubeMetrics(recent.posts, a.refresh_token);
           if (r.error) errors.push(r.error);
           return r.metrics;
-        })
-    );
-    for (const r of ytResults) {
-      if (r.status === "fulfilled") allMetrics.push(...r.value);
-      else errors.push(r.reason?.message || "YouTube fetch error");
-    }
-
-    // Fetch from all Facebook accounts
-    const fbResults = await Promise.allSettled(
-      (acctsByProvider.get("facebook") ?? [])
-        .filter((a) => a.page_id && a.page_access_token)
-        .map(async (a) => {
+        },
+      },
+      // Fetch from all Facebook accounts
+      {
+        accounts: (acctsByProvider.get("facebook") ?? [])
+          .filter((a) => a.page_id && a.page_access_token),
+        fetchError: "Facebook fetch error",
+        run: async (a, errors) => {
           const recent = await fetchRecentFacebookPosts({ pageId: a.page_id, pageAccessToken: a.page_access_token, maxResults, sinceIso });
           if (recent.error) errors.push(recent.error);
           if (recent.posts.length === 0) return [] as UnifiedMetric[];
           const r = await fetchFacebookMetrics(recent.posts, a.page_access_token);
           if (r.error) errors.push(r.error);
           return r.metrics;
-        })
-    );
-    for (const r of fbResults) {
-      if (r.status === "fulfilled") allMetrics.push(...r.value);
-      else errors.push(r.reason?.message || "Facebook fetch error");
-    }
-
-    // Fetch from all Instagram accounts
-    const igResults = await Promise.allSettled(
-      (acctsByProvider.get("instagram") ?? [])
-        .filter((a) => a.ig_user_id && a.access_token)
-        .map(async (a) => {
+        },
+      },
+      // Fetch from all Instagram accounts
+      {
+        accounts: (acctsByProvider.get("instagram") ?? [])
+          .filter((a) => a.ig_user_id && a.access_token),
+        fetchError: "Instagram fetch error",
+        run: async (a, errors) => {
           const recent = await fetchRecentInstagramPosts({ igUserId: a.ig_user_id, accessToken: a.access_token, maxResults, sinceIso });
           if (recent.error) errors.push(recent.error);
           if (recent.posts.length === 0) return [] as UnifiedMetric[];
           const r = await fetchInstagramMetrics(recent.posts, a.access_token);
           if (r.error) errors.push(r.error);
           return r.metrics;
-        })
-    );
-    for (const r of igResults) {
-      if (r.status === "fulfilled") allMetrics.push(...r.value);
-      else errors.push(r.reason?.message || "Instagram fetch error");
-    }
-
-    // Fetch from all TikTok accounts — use video.list API to discover all videos (not just Clip Dash ones)
-    const ttResults = await Promise.allSettled(
-      (acctsByProvider.get("tiktok") ?? [])
-        .filter((a) => a.access_token)
-        .map(async (a) => {
+        },
+      },
+      // Fetch from all TikTok accounts — use video.list API to discover all videos (not just Clip Dash ones)
+      {
+        accounts: (acctsByProvider.get("tiktok") ?? [])
+          .filter((a) => a.access_token),
+        fetchError: "TikTok fetch error",
+        run: async (a, errors) => {
           const recent = await fetchRecentTikTokPosts({ accessToken: a.access_token, maxResults, sinceIso });
           if (recent.error) errors.push(recent.error);
           if (recent.posts.length === 0) return [] as UnifiedMetric[];
           const r = await fetchTikTokMetrics(recent.posts, a.access_token);
           if (r.error) errors.push(r.error);
           return r.metrics;
-        })
-    );
-    for (const r of ttResults) {
-      if (r.status === "fulfilled") allMetrics.push(...r.value);
-      else errors.push(r.reason?.message || "TikTok fetch error");
-    }
-
-    // Fetch from all Bluesky accounts
-    const bskyResults = await Promise.allSettled(
-      (acctsByProvider.get("bluesky") ?? [])
-        .filter((a) => a.platform_user_id)
-        .map(async (a) => {
+        },
+      },
+      // Fetch from all Bluesky accounts
+      {
+        accounts: (acctsByProvider.get("bluesky") ?? [])
+          .filter((a) => a.platform_user_id),
+        fetchError: "Bluesky fetch error",
+        run: async (a, errors) => {
           const recent = await fetchRecentBlueskyPosts({ did: a.platform_user_id, maxResults, sinceIso });
           if (recent.error) errors.push(recent.error);
           if (recent.posts.length === 0) return [] as UnifiedMetric[];
           const r = await fetchBlueskyMetrics(recent.posts);
           if (r.error) errors.push(r.error);
           return r.metrics;
-        })
-    );
-    for (const r of bskyResults) {
-      if (r.status === "fulfilled") allMetrics.push(...r.value);
-      else errors.push(r.reason?.message || "Bluesky fetch error");
-    }
-
-    // Fetch from all X accounts
-    const xResults = await Promise.allSettled(
-      (acctsByProvider.get("x") ?? [])
-        .filter((a) => a.refresh_token && a.platform_user_id)
-        .map(async (a) => {
+        },
+      },
+      // Fetch from all X accounts
+      {
+        accounts: (acctsByProvider.get("x") ?? [])
+          .filter((a) => a.refresh_token && a.platform_user_id),
+        fetchError: "X fetch error",
+        run: async (a, errors) => {
           // X access tokens last 2 hours, so the stored one is usually stale.
           const tokens = await getXAccessToken({
             refreshToken: a.refresh_token,
@@ -188,30 +169,23 @@ export async function GET(req: Request) {
           const r = await fetchXMetrics(recent.posts, tokens.accessToken);
           if (r.error) errors.push(r.error);
           return r.metrics;
-        })
-    );
-    for (const r of xResults) {
-      if (r.status === "fulfilled") allMetrics.push(...r.value);
-      else errors.push(r.reason?.message || "X fetch error");
-    }
-
-    // Fetch from all Pinterest accounts
-    const ptResults = await Promise.allSettled(
-      (acctsByProvider.get("pinterest") ?? [])
-        .filter((a) => a.access_token)
-        .map(async (a) => {
+        },
+      },
+      // Fetch from all Pinterest accounts
+      {
+        accounts: (acctsByProvider.get("pinterest") ?? [])
+          .filter((a) => a.access_token),
+        fetchError: "Pinterest fetch error",
+        run: async (a, errors) => {
           const recent = await fetchRecentPinterestPosts({ accessToken: a.access_token, maxResults, sinceIso });
           if (recent.error) errors.push(recent.error);
           if (recent.posts.length === 0) return [] as UnifiedMetric[];
           const r = await fetchPinterestMetrics(recent.posts, a.access_token);
           if (r.error) errors.push(r.error);
           return r.metrics;
-        })
-    );
-    for (const r of ptResults) {
-      if (r.status === "fulfilled") allMetrics.push(...r.value);
-      else errors.push(r.reason?.message || "Pinterest fetch error");
-    }
+        },
+      },
+    ]);
 
     // Sort by most recent first
     allMetrics.sort(
