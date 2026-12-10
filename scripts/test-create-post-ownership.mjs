@@ -12,13 +12,15 @@ const UPLOADS = {
 };
 const ACCOUNTS = { a1: { id: "a1", team_id: "t", user_id: "u2" }, aOther: { id: "aOther", team_id: "t2", user_id: "u9" } };
 
-async function create(over) {
+async function create(over, responders = {}) {
   const db = fakeDb({
     teams: () => ({ data: { plan_status: "active" }, error: null }),
     uploads: (q) => ({ data: UPLOADS[eqArg(q, "id")] ?? null, error: null }),
     platform_accounts: (q) => ({ data: ACCOUNTS[eqArg(q, "id")] ?? null, error: null }),
     scheduled_posts: (q) => (q.payload ? { data: { id: "new", ...q.payload[0] }, error: null } : { data: [], error: null }),
+    ...responders,
   });
+  const logged = [];
   const route = loadModule("src/app/api/scheduled-posts/create/route.ts", {
     "next/server": nextServer,
     "@/lib/supabaseAdmin": { supabaseAdmin: db },
@@ -26,14 +28,27 @@ async function create(over) {
     "@/lib/scheduledPostSettings": loadModule("src/lib/scheduledPostSettings.ts", {}).exports,
     "@/lib/accountLimits": loadModule("src/lib/accountLimits.ts", {}).exports,
     "@/lib/ownership": ownership,
-  });
+  }, { console: { error: (...a) => logged.push(a.map(String).join(" ")), warn() {}, log() {} } });
   const body = { provider: "youtube", upload_id: "up1", platform_account_id: "a1",
     scheduled_for: "2026-12-20T15:00:00.000Z", title: "T", description: "D", ...over };
   const res = await route.exports.POST(new Request("https://clipdash.test/api/scheduled-posts/create",
     { method: "POST", body: JSON.stringify(body) }));
-  return { status: res.status, body: await res.json(),
+  return { status: res.status, body: await res.json(), logged,
     inserted: db.queries.some((q) => q.table === "scheduled_posts" && q.ops.includes("insert")) };
 }
+
+test("a failed upload or account lookup is an error (500), logged without ids, not a missing row", async () => {
+  const failing = () => ({ data: null, error: { message: "connection reset" } });
+  for (const table of ["uploads", "platform_accounts"]) {
+    const out = await create({}, { [table]: failing });
+    assert.equal(out.status, 500, table);
+    assert.deepEqual(out.body, { ok: false, error: "Something went wrong. Please try again." });
+    assert.ok(!out.inserted);
+    assert.equal(out.logged.length, 1, table);
+    assert.match(out.logged[0], /connection reset/);
+    for (const id of ["up1", "a1", "\"t\"", "\"u\""]) assert.ok(!out.logged[0].includes(id), `${table} log carries ${id}`);
+  }
+});
 
 test("a team upload and a teammate's account in the same team are accepted", async () => {
   const out = await create({});

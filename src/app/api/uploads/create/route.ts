@@ -44,6 +44,7 @@ export async function POST(req: Request) {
     // Use the size Storage reports for the object, never the size the client declares.
     const { data: info, error: infoError } = await supabaseAdmin.storage.from(bucket).info(file_path);
     const file_size = Number(info?.size);
+    if (infoError) console.error("[uploads/create] storage info failed:", infoError.message);
     if (infoError || !info || !Number.isFinite(file_size) || file_size <= 0) {
       return NextResponse.json(
         { ok: false, error: "We couldn't find the uploaded file. Please upload it again." },

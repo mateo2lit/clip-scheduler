@@ -11,9 +11,9 @@ export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 /**
  * Transpiles `relative` (from the repo root) to CommonJS and runs it in a sandbox.
  * `require(spec)` answers from `mocks`; `fetch` answers from `network` entries in order
- * (`{ status, body, inspect(url, options) }`).
+ * (`{ status, body, inspect(url, options) }`). `console` replaces the silent console.
  */
-export function loadModule(relative, mocks, { env = {}, network = [] } = {}) {
+export function loadModule(relative, mocks, { env = {}, network = [], console: sandboxConsole } = {}) {
   const pendingNetwork = [...network];
   const requests = [];
   const source = fs.readFileSync(path.join(root, relative), "utf8");
@@ -25,7 +25,7 @@ export function loadModule(relative, mocks, { env = {}, network = [] } = {}) {
     exports, URL, URLSearchParams, Request, Response, Headers, Promise, Buffer, Uint8Array, Date, JSON, Math, crypto,
     atob, btoa, AbortController, setTimeout, clearTimeout,
     process: { env },
-    console: { error() {}, warn() {}, log() {} },
+    console: sandboxConsole ?? { error() {}, warn() {}, log() {} },
     require(specifier) {
       if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
       if (specifier === "@/lib/workerSecret") {

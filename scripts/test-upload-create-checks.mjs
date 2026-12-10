@@ -20,12 +20,23 @@ async function register(body, { objects = { "t/1-a.mp4": 1234, "u/1-a.mp4": 99 }
     "@/lib/ownership": loadModule("src/lib/ownership.ts", {}).exports,
     "@/lib/uploadsBucket": loadModule("src/lib/uploadsBucket.ts", {}, { env }).exports,
   };
-  const route = loadModule("src/app/api/uploads/create/route.ts", mocks, { env });
+  const logged = [];
+  const route = loadModule("src/app/api/uploads/create/route.ts", mocks,
+    { env, console: { error: (...a) => logged.push(a.map(String).join(" ")), warn() {}, log() {} } });
   const res = await route.exports.POST(new Request("https://clipdash.test/api/uploads/create",
     { method: "POST", body: JSON.stringify(body) }));
   const insert = db.queries.find((q) => q.table === "uploads" && q.ops.includes("insert"));
-  return { status: res.status, body: await res.json(), insert, storageCalls: db.storageCalls };
+  return { status: res.status, body: await res.json(), insert, storageCalls: db.storageCalls, logged };
 }
+
+test("a Storage lookup error is logged (message only) before the usual 400", async () => {
+  const out = await register({ bucket: "clips", file_path: "t/missing.mp4" });
+  assert.equal(out.status, 400);
+  assert.equal(out.body.error, "We couldn't find the uploaded file. Please upload it again.");
+  assert.equal(out.logged.length, 1);
+  assert.match(out.logged[0], /Object not found/);
+  assert.ok(!out.logged[0].includes("missing.mp4"), "the log carries the path");
+});
 
 test("a team-folder upload is registered with the size Storage reports, not the body's", async () => {
   const out = await register({ bucket: "clips", file_path: "t/1-a.mp4", file_size: 1 });

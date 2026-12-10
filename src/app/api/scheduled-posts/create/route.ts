@@ -91,23 +91,31 @@ export async function POST(req: Request) {
     // without a team, to the caller). Accounts are team-shared on the website.
     const owner = { team_id: teamId, user_id: userId };
 
+    // A failed lookup is reported as an error, not as a row that isn't the team's.
+    const lookupFailed = (what: string, message: string) => {
+      console.error(`[scheduled-posts/create] ${what} lookup failed:`, message);
+      return NextResponse.json({ ok: false, error: "Something went wrong. Please try again." }, { status: 500 });
+    };
+
     if (upload_id) {
-      const { data: upload } = await supabaseAdmin
+      const { data: upload, error: uploadError } = await supabaseAdmin
         .from("uploads")
         .select("id, team_id, user_id")
         .eq("id", upload_id)
         .maybeSingle();
+      if (uploadError) return lookupFailed("upload", uploadError.message);
       if (!upload || !sameOwner(owner, upload)) {
         return NextResponse.json({ ok: false, error: "That video isn't in your team." }, { status: 403 });
       }
     }
 
     if (platform_account_id) {
-      const { data: account } = await supabaseAdmin
+      const { data: account, error: accountError } = await supabaseAdmin
         .from("platform_accounts")
         .select("id, team_id, user_id")
         .eq("id", platform_account_id)
         .maybeSingle();
+      if (accountError) return lookupFailed("account", accountError.message);
       if (!account || !sameOwner(owner, account)) {
         return NextResponse.json({ ok: false, error: "That account isn't connected to your team." }, { status: 403 });
       }
