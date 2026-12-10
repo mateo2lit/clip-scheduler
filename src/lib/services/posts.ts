@@ -16,12 +16,12 @@ import { ApiError, apiError, isApiError, type Issue } from "@/lib/apiV1/errors";
 import { validationError } from "@/lib/apiV1/parse";
 import { checkTargetSettings } from "@/lib/apiV1/platformSettings";
 import { publishModeFor } from "@/lib/apiV1/rollout";
-import { resolveScheduleTime } from "@/lib/apiV1/schedule";
-import { PLATFORM_LABELS, type CreatePostInput, type ListPostsInput, type Platform } from "@/lib/apiV1/schemas";
+import { checkScheduledFor, resolveScheduleTime } from "@/lib/apiV1/schedule";
+import { PLATFORM_LABELS, type CreatePostInput, type ListPostsInput, type Platform, type UpdatePostInput } from "@/lib/apiV1/schemas";
 import { GROUP_STATUSES, type Page, type PostGroupView, type PostValidation, type PostView } from "@/lib/apiV1/responses";
 import { approvalUrl } from "@/lib/apiV1/urls";
 import { actorKey, requireMode, type Actor } from "@/lib/auth/actor";
-import { loadActorAccounts, requireActorAccounts, type AccountRow } from "./accounts";
+import { loadActorAccounts, requireActorAccounts, requirePlatformOn, type AccountRow } from "./accounts";
 import { notifyApprovalNeeded } from "./approvals";
 import { audit, auditEntryFor } from "./audit";
 import { withIdempotency } from "./idempotency";
@@ -80,6 +80,9 @@ function rowSettings(row: PostRow): Settings | null {
   return isObject(value) ? value : null;
 }
 
+/** A stored status by the name the API uses (the worker's ig_processing is "processing"). */
+const apiStatus = (status: string): string => (status === "ig_processing" ? "processing" : status);
+
 /**
  * The title and caption as a caller sends them: the reverse of rowText. A LinkedIn row whose
  * caption is stored in `title` (empty description) reads back as that caption with no title.
@@ -98,7 +101,7 @@ export function toPostView(row: PostRow, warnings: string[] = []): PostView {
     group_id: row.group_id ?? null,
     platform: provider,
     account_id: row.platform_account_id ?? null,
-    status: (row.status === "ig_processing" ? "processing" : row.status) as PostView["status"],
+    status: apiStatus(row.status) as PostView["status"],
     title: supplied.title,
     caption: supplied.caption,
     published_text: publishedText({ provider, title: row.title ?? null, description: row.description ?? null, settings: rowSettings(row) }),
@@ -190,21 +193,49 @@ function storedSettings(provider: Platform, settings: Settings, aiGenerated: boo
   return Object.keys(out).length > 0 ? out : null;
 }
 
+/** A field's error path: `targets.N.<field>` when creating, the bare field when editing (`at` null). */
+const fieldPath = (at: string | null, field: string) => (at ? `${at}.${field}` : field);
+
 /**
  * The row's title and description columns. YouTube needs a title. LinkedIn publishes
  * title + caption, and the worker fills an empty title with its own text, so a LinkedIn target
- * without a title stores its caption as the title and an empty description.
+ * without a title stores its caption as the title and an empty description. `at` is the
+ * target's path when creating, null when editing.
  */
-function rowText(provider: Platform, title: string | undefined, caption: string, at: string): { title: string; description: string } {
+function rowText(provider: Platform, title: string | undefined, caption: string, at: string | null): { title: string; description: string } {
   const hasTitle = title !== undefined && title.trim() !== "";
   if (provider === "youtube" && !hasTitle) {
-    throw validationError(`${at}.title`, 'YouTube needs a title: send "title" for the whole post, or "title" on this target');
+    throw validationError(
+      fieldPath(at, "title"),
+      at ? 'YouTube needs a title: send "title" for the whole post, or "title" on this target' : "YouTube needs a title, so it cannot be empty",
+    );
   }
   if (provider === "linkedin" && !hasTitle) {
-    if (caption.trim() === "") throw validationError(`${at}.caption`, "LinkedIn needs some text: send a caption or a title for this target");
+    if (caption.trim() === "") {
+      throw validationError(fieldPath(at, "caption"), `LinkedIn needs some text: send a caption or a title${at ? " for this target" : ""}`);
+    }
     return { title: caption, description: "" };
   }
   return { title: title ?? (EMPTY_DEFAULT_TITLE.includes(provider) ? "" : DEFAULT_TITLE), description: caption };
+}
+
+/** YouTube refuses "<" and ">" in a title or description: one validation error per field that has them. */
+function youtubeBracketErrors(text: { title: string | null; description: string }, at: string | null): ApiError[] {
+  return ([["title", text.title], ["caption", text.description]] as const)
+    .filter(([, value]) => value !== null && /[<>]/.test(value))
+    .map(([field]) =>
+      validationError(
+        fieldPath(at, field),
+        `YouTube does not accept "<" or ">" in a ${field === "title" ? "title" : "description"}; remove them from ${at ? "this target's" : "the"} ${field}`,
+      ),
+    );
+}
+
+/** caption_too_long for the first limit the published text breaks. An Instagram Story publishes no caption, so it never is. */
+function captionTooLongError(provider: Platform, accountId: string, text: PublishedText, settings: Settings | null): ApiError | null {
+  if (provider === "instagram" && settings?.ig_type === "story") return null;
+  const problem = captionProblem(provider, text);
+  return problem ? apiError("caption_too_long", { platform: PLATFORM_LABELS[provider], account_id: accountId, ...problem }) : null;
 }
 
 // ---- Checks ----
@@ -375,26 +406,15 @@ async function planTarget(
   });
   const text = await step(`${at}.title`, () => rowText(provider, target.title ?? input.title, target.caption ?? input.caption, at));
   if (provider === "youtube" && text) {
-    for (const [field, value] of [["title", text.title], ["caption", text.description]] as const) {
-      if (/[<>]/.test(value)) {
-        await step(`${at}.${field}`, () => {
-          throw validationError(`${at}.${field}`, `YouTube does not accept "<" or ">" in a ${field === "title" ? "title" : "description"}; remove them from this target's ${field}`);
-        });
-      }
-    }
+    for (const e of youtubeBracketErrors(text, at)) await step(at, () => { throw e; });
   }
 
   const stored = settings ? storedSettings(provider, settings, input.ai_generated === true) : null;
-  const isStory = provider === "instagram" && stored?.ig_type === "story";
   tp.text = publishedText({ provider, title: text?.title ?? null, description: text?.description ?? (target.caption ?? input.caption), settings: stored });
   // An Instagram Story publishes no caption, so its length does not matter; the caller is told.
-  if (isStory) tp.warnings.push("Instagram Stories show no caption, so this caption will not appear on the Story.");
-  const tooLong = isStory ? null : captionProblem(provider, tp.text);
-  if (tooLong) {
-    await step(`${at}.${tooLong.field}`, () => {
-      throw apiError("caption_too_long", { platform: PLATFORM_LABELS[provider], account_id: account.id, ...tooLong });
-    });
-  }
+  if (provider === "instagram" && stored?.ig_type === "story") tp.warnings.push("Instagram Stories show no caption, so this caption will not appear on the Story.");
+  const tooLong = captionTooLongError(provider, account.id, tp.text, stored);
+  if (tooLong) await step(`${at}.${String(tooLong.details?.field)}`, () => { throw tooLong; });
 
   if (ctx.uploadOk) {
     if (!input.allow_duplicate) await step(`${at}.account_id`, () => checkDuplicate(actor.teamId, input.upload_id, account));
@@ -614,4 +634,189 @@ export async function getPostGroup(actor: Actor, groupId: string): Promise<PostG
   const rows = (data ?? []) as PostRow[];
   if (rows.length === 0) throw apiError("group_not_found", { group_id: groupId });
   return toGroupView(groupId, rows);
+}
+
+// ---- Editing, cancelling, retrying ----
+// Every write is conditional on the status the decision was made on, so a worker claim or an
+// approval landing in between is never overwritten; a write that changed no row is a conflict
+// error, never a success. Every change is audit-logged.
+
+const EDITABLE_STATUSES: readonly string[] = ["pending_approval", "scheduled"];
+// A website draft cannot be edited through the API, but it can be cancelled.
+const CANCELLABLE_STATUSES: readonly string[] = ["pending_approval", "scheduled", "draft"];
+
+/** After a conditional write changed nothing: post_not_found if the row is gone, else `code` with its current status. */
+async function conflictError(actor: Actor, postId: string, code: "post_not_editable" | "post_not_retryable"): Promise<ApiError> {
+  const { data, error } = await supabaseAdmin.from("scheduled_posts").select("status").eq("id", postId).eq("team_id", actor.teamId).maybeSingle<{ status: string }>();
+  if (error) throw new Error(`post lookup failed: ${error.code ?? ""}`.trim());
+  return data ? apiError(code, { post_id: postId, status: apiStatus(data.status) }) : apiError("post_not_found", { post_id: postId });
+}
+
+/**
+ * The row's title and description after an edit, mapped as create maps them (rowText); a field not
+ * sent keeps its current value. A stored null title stays null where no title is required.
+ */
+function editedText(row: PostRow, provider: Platform, title: string | undefined, caption: string | undefined): { title: string | null; description: string } {
+  const current = callerText(row);
+  const nextTitle = title ?? current.title;
+  const nextCaption = caption ?? current.caption;
+  if (nextTitle === null && provider !== "linkedin" && provider !== "youtube") return { title: null, description: nextCaption };
+  return rowText(provider, nextTitle ?? undefined, nextCaption, null);
+}
+
+/** Problems with edited text: YouTube's angle brackets, a website override that would hide the edit, the platform's limits. */
+function checkEditedText(row: PostRow, account: AccountRow, text: { title: string | null; description: string }, field: "title" | "caption"): void {
+  const provider = account.provider;
+  if (provider === "youtube") {
+    const [bracket] = youtubeBracketErrors(text, null);
+    if (bracket) throw bracket;
+  }
+  const settings = rowSettings(row);
+  const published = (t: { title: string | null; description: string | null }, s: Settings | null) =>
+    JSON.stringify(publishedText({ provider, title: t.title, description: t.description, settings: s }));
+  const plainSettings = settings ? { ...settings, title_override: undefined, description_override: undefined } : null;
+  // The edit would change what is published without the website's per-platform text, but not with it.
+  if (published(text, settings) === published(row, settings) && published(text, plainSettings) !== published(row, plainSettings)) {
+    throw validationError(
+      field,
+      `this post's ${PLATFORM_LABELS[provider]} text was set separately on the Clip Dash website, so this change would not be published. Change it on the website, or cancel this post and create a new one`,
+    );
+  }
+  const tooLong = captionTooLongError(provider, account.id, publishedText({ provider, title: text.title, description: text.description, settings }), settings);
+  if (tooLong) throw tooLong;
+}
+
+type EditPlan = { values: Record<string, unknown>; changed: string[]; backToPending: boolean };
+
+/** What an edit writes, or null when it changes nothing. Throws for a status, platform, text or time it may not take. */
+async function planEdit(actor: Actor, row: PostRow, account: AccountRow, input: UpdatePostInput): Promise<EditPlan | null> {
+  if (!EDITABLE_STATUSES.includes(row.status)) throw apiError("post_not_editable", { post_id: row.id, status: apiStatus(row.status) });
+  requirePlatformOn(actor, account);
+  const now = Date.now();
+  const values: Record<string, unknown> = {};
+  const changed: string[] = [];
+
+  const caption = input.caption ?? input.description;
+  if (caption !== undefined || input.title !== undefined) {
+    const text = editedText(row, account.provider, input.title, caption);
+    if (text.title !== (row.title ?? null) || text.description !== (row.description ?? "")) {
+      checkEditedText(row, account, text, caption !== undefined ? "caption" : "title");
+      Object.assign(values, { title: text.title, description: text.description });
+      changed.push("text");
+    }
+  }
+  if (input.scheduled_for !== undefined && Date.parse(input.scheduled_for) !== Date.parse(row.scheduled_for ?? "")) {
+    const at = checkScheduledFor(input.scheduled_for, now, "scheduled_for");
+    await checkAccountCap(account, at, [row.id]);
+    values.scheduled_for = at.toISOString();
+    changed.push("scheduled_for");
+  }
+  if (changed.length === 0) return null;
+
+  // A time-only change never changes the status. A text change restarts a pending row's clock, and
+  // takes a scheduled row back to approval unless it could have skipped approval at creation.
+  let backToPending = false;
+  if (changed.includes("text")) {
+    const nowIso = new Date(now).toISOString();
+    if (row.status === "pending_approval") {
+      values.pending_since = nowIso;
+    } else if (!isAutoEligible(actor, account, row.needs_choices ?? [])) {
+      backToPending = true;
+      Object.assign(values, {
+        status: "pending_approval",
+        pending_since: nowIso,
+        approved_at: null,
+        approved_by: null,
+        // A new request for approval: the 30-minute email throttle starts over.
+        approval_email_sent_at: null,
+        // The approval page works on groups; a website row without one becomes a group of one.
+        group_id: row.group_id ?? row.id,
+      });
+    }
+  }
+  return { values, changed, backToPending };
+}
+
+/**
+ * Changes a post's caption (alias description), title and/or scheduled_for while it is
+ * pending_approval or scheduled. See planEdit for the status rules. Nothing to change returns the
+ * post as it is, without writing.
+ */
+export async function updatePost(actor: Actor, postId: string, input: UpdatePostInput): Promise<PostView> {
+  requireMode(actor, "change posts");
+  // A second pass only when the row changed between the read and the write (decided again on its new state).
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { row, account } = await loadVisiblePost(actor, postId);
+    const plan = await planEdit(actor, row, account, input);
+    if (!plan) return toPostView(row);
+    const { data, error } = await supabaseAdmin
+      .from("scheduled_posts")
+      .update(plan.values)
+      .eq("id", row.id)
+      .eq("team_id", actor.teamId)
+      .eq("status", row.status)
+      .select(POST_COLUMNS);
+    if (error) throw new Error(`post update failed: ${error.code ?? ""}`.trim());
+    const updated = ((data ?? []) as PostRow[])[0];
+    if (!updated) continue;
+    await audit(auditEntryFor(actor, "post_updated", "ok", { type: "post", id: row.id }, `${plan.changed.join(", ")}; ${apiStatus(updated.status)}`));
+    if (plan.backToPending && updated.group_id) await notifyWithinLimit(updated.group_id, actor.userId, actor.keyName);
+    return toPostView(updated);
+  }
+  throw await conflictError(actor, postId, "post_not_editable");
+}
+
+/** Deletes a pending_approval, scheduled or draft post (as the website's cancel does). Its upload stays for the nightly cleanup. */
+export async function cancelPost(actor: Actor, postId: string): Promise<{ id: string; deleted: true }> {
+  requireMode(actor, "cancel posts");
+  const { row } = await loadVisiblePost(actor, postId);
+  if (!CANCELLABLE_STATUSES.includes(row.status)) throw apiError("post_not_editable", { post_id: row.id, status: apiStatus(row.status) });
+  const { data, error } = await supabaseAdmin
+    .from("scheduled_posts")
+    .delete()
+    .eq("id", row.id)
+    .eq("team_id", actor.teamId)
+    .in("status", [...CANCELLABLE_STATUSES])
+    .select("id");
+  if (error) throw new Error(`post delete failed: ${error.code ?? ""}`.trim());
+  if (!data || data.length === 0) throw await conflictError(actor, row.id, "post_not_editable");
+  await audit(auditEntryFor(actor, "post_cancelled", "ok", { type: "post", id: row.id }, `was ${apiStatus(row.status)}`));
+  return { id: row.id, deleted: true };
+}
+
+/**
+ * Puts a failed post back to scheduled (no new approval: the same content was approved or
+ * auto-eligible) after checking the platform is not off, the video is still there, the account's
+ * cap now and, for YouTube, the project guard. Its scheduled_for is kept, so the worker picks it
+ * up on its next run.
+ */
+export async function retryPost(actor: Actor, postId: string): Promise<PostView> {
+  requireMode(actor, "retry posts");
+  const { row, account } = await loadVisiblePost(actor, postId);
+  if (row.status !== "failed") throw apiError("post_not_retryable", { post_id: row.id, status: apiStatus(row.status) });
+  requirePlatformOn(actor, account);
+  if (!row.upload_id) throw apiError("upload_deleted", { upload_id: null });
+  try {
+    await usableUpload(actor.teamId, row.upload_id);
+  } catch (e) {
+    // The post's own upload is no longer found: its video is gone.
+    if (isApiError(e) && e.code === "upload_not_found") throw apiError("upload_deleted", { upload_id: row.upload_id });
+    throw e;
+  }
+  const now = new Date();
+  await checkAccountCap(account, now, [row.id]);
+  if (account.provider === "youtube") await checkProjectYouTubeGuard(1, now);
+
+  const { data, error } = await supabaseAdmin
+    .from("scheduled_posts")
+    .update({ status: "scheduled", last_error: null })
+    .eq("id", row.id)
+    .eq("team_id", actor.teamId)
+    .eq("status", "failed")
+    .select(POST_COLUMNS);
+  if (error) throw new Error(`post retry failed: ${error.code ?? ""}`.trim());
+  const updated = ((data ?? []) as PostRow[])[0];
+  if (!updated) throw await conflictError(actor, row.id, "post_not_retryable");
+  await audit(auditEntryFor(actor, "post_retried", "ok", { type: "post", id: row.id }));
+  return toPostView(updated);
 }

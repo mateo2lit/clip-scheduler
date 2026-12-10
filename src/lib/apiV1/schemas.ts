@@ -83,11 +83,17 @@ export type CreatePostInput = z.infer<typeof CreatePostBody>;
 export const UpdatePostBody = z
   .strictObject({
     caption: z.string().max(10_000).optional(),
+    description: z.string().max(10_000).optional(), // another name for caption
     title: z.string().max(300).optional(),
     scheduled_for: IsoWithOffset.optional(),
   })
-  .refine((b) => b.caption !== undefined || b.title !== undefined || b.scheduled_for !== undefined, {
-    message: "send at least one of caption, title, scheduled_for",
+  .superRefine((b, ctx) => {
+    if (b.caption === undefined && b.description === undefined && b.title === undefined && b.scheduled_for === undefined) {
+      ctx.addIssue({ code: "custom", path: [], message: "send at least one of caption, title, scheduled_for" });
+    }
+    if (b.caption !== undefined && b.description !== undefined && b.caption !== b.description) {
+      ctx.addIssue({ code: "custom", path: ["description"], message: "is another name for caption; send one of them, not two different texts" });
+    }
   });
 export type UpdatePostInput = z.infer<typeof UpdatePostBody>;
 

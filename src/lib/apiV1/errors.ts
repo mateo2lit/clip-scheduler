@@ -150,7 +150,9 @@ export const API_ERRORS = {
   post_not_editable: {
     status: 409,
     message: (d) =>
-      `Post ${d.post_id} is ${d.status}, so it can no longer be changed or cancelled. Only posts that are pending_approval or scheduled can be.`,
+      d.status === "draft"
+        ? `Post ${d.post_id} is a draft made on the Clip Dash website, so it can't be changed through the API. Finish it on the website, or cancel it with DELETE /api/v1/posts/${d.post_id}.`
+        : `Post ${d.post_id} is ${d.status}, so it can no longer be changed or cancelled. Only posts that are pending_approval or scheduled can be.`,
   },
   post_not_retryable: {
     status: 409,

@@ -55,11 +55,16 @@ export async function requireActorAccounts(actor: Actor, ids: string[]): Promise
   return ids.map((id) => {
     const account = byId.get(id);
     if (!account) throw apiError("account_not_allowed", { account_id: id });
-    if (publishModeFor(account.provider, actor.teamId) === "off") {
-      throw apiError("platform_disabled", { platform: PLATFORM_LABELS[account.provider], account_id: id });
-    }
+    requirePlatformOn(actor, account);
     return account;
   });
+}
+
+/** platform_disabled when the account's platform is off for the actor's team. */
+export function requirePlatformOn(actor: Actor, account: { id: string; provider: Platform }): void {
+  if (publishModeFor(account.provider, actor.teamId) === "off") {
+    throw apiError("platform_disabled", { platform: PLATFORM_LABELS[account.provider], account_id: account.id });
+  }
 }
 
 /** The nightly refresh only renews tokens this close to expiry, so only then can its failure flag be current. */
