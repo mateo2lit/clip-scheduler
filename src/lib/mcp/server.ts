@@ -6,7 +6,7 @@ import { actorKey, type Actor } from "@/lib/auth/actor";
 import { rateLimit, enforce } from "@/lib/services/limits";
 import { parseValue } from "@/lib/apiV1/parse";
 import { ApiError } from "@/lib/apiV1/errors";
-import { toolSuccess, jsonSchemaOf } from "./result";
+import { toolSuccess, jsonSchemaOf, jsonBytes, MCP_MAX_RESULT_BYTES } from "./result";
 import { toolError } from "./errors";
 import type { AnyMcpTool, ToolAnnotations, ToolCallResult } from "./types";
 
@@ -72,7 +72,13 @@ export async function callTool(
     const outcome = await tool.run(actor, args);
     const checked = tool.output.safeParse(outcome.data);
     if (!checked.success) {
-      console.error("[mcp] output schema mismatch", tool.name);
+      // Paths only: a value could be a caption or a token.
+      const paths = checked.error.issues.map((i: { path: PropertyKey[] }) => i.path.map(String).join(".") || "(root)").join(", ");
+      console.error("[mcp] output schema mismatch", tool.name, paths);
+      return toolError(new ApiError("internal_error", { request_id: actor.requestId }), actor.requestId);
+    }
+    if (jsonBytes(checked.data) > MCP_MAX_RESULT_BYTES) {
+      console.error("[mcp] result over budget", tool.name);
       return toolError(new ApiError("internal_error", { request_id: actor.requestId }), actor.requestId);
     }
     return toolSuccess(checked.data as Record<string, unknown>, outcome.text);

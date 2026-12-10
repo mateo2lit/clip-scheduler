@@ -72,6 +72,59 @@ test("a service error keeps its code; an output that breaks the schema is intern
   assert.match(bad.structuredContent.error.message, /req-test/);
 });
 
+// A registry of one read tool whose run is given; the dispatcher loaded with a console that records.
+function oneTool(run, output = z.object({ id: z.string() })) {
+  const logged = [];
+  const recorder = { error: (...a) => logged.push(a), warn() {}, log() {}, info() {} };
+  const srv = loadService("src/lib/mcp/server.ts", makeDb(), { console: recorder });
+  const reg = [{ name: "one_tool", title: "One tool", description: "Runs one thing.", annotations: hints, write: false, errors: [],
+    input: z.strictObject({}), output, run }];
+  return { logged, call: async (getActor = async () => mcpActor()) => plain(await srv.callTool(reg, "one_tool", {}, getActor)) };
+}
+
+test("a run that throws: internal_error, no secret text, and only strings are logged", async () => {
+  const t = oneTool(async () => { throw new Error("secret db password=hunter2"); });
+  const out = await t.call();
+  assert.deepEqual([out.isError, out.structuredContent.error.code], [true, "internal_error"]);
+  assert.match(out.structuredContent.error.message, /req-test/);
+  assert.doesNotMatch(JSON.stringify(out), /secret|hunter2/);
+  assert.ok(t.logged.length > 0);
+  for (const args of t.logged) for (const a of args) assert.equal(typeof a, "string", "an Error object is never logged");
+});
+
+test("getActor throwing a plain Error is internal_error, not an exception", async () => {
+  const t = oneTool(async () => ({ data: { id: "x" }, text: "x" }));
+  const out = await t.call(async () => { throw new Error("connection refused 10.0.0.1"); });
+  assert.equal(out.structuredContent.error.code, "internal_error");
+  assert.doesNotMatch(JSON.stringify(out), /10\.0\.0\.1/);
+});
+
+test("an extra key the output schema doesn't declare is stripped from structuredContent", async () => {
+  const out = await oneTool(async () => ({ data: { id: "x", access_token: "SECRET" }, text: "x" })).call();
+  assert.deepEqual(out.structuredContent, { id: "x" });
+});
+
+test("an output mismatch logs the tool name and the issue paths, never the values", async () => {
+  const t = oneTool(async () => ({ data: { id: 4242, nested: { n: "Value-Secret" } }, text: "x" }),
+    z.object({ id: z.string(), nested: z.object({ n: z.number() }) }));
+  assert.equal((await t.call()).structuredContent.error.code, "internal_error");
+  const line = t.logged.map((a) => a.join(" ")).join("\n");
+  assert.match(line, /one_tool/);
+  assert.match(line, /\bid\b/);
+  assert.match(line, /nested\.n/);
+  assert.doesNotMatch(line, /4242|Value-Secret/);
+});
+
+test("a result over 64 KiB in UTF-8 bytes is internal_error, logged by tool name only", async () => {
+  const t = oneTool(async () => ({ data: { id: "漢".repeat(30_000) }, text: "x" })); // 30,000 characters, 90,000 bytes
+  const out = await t.call();
+  assert.equal(out.structuredContent.error.code, "internal_error");
+  assert.doesNotMatch(JSON.stringify(out), /漢/);
+  const line = t.logged.map((a) => a.join(" ")).join("\n");
+  assert.match(line, /one_tool/);
+  assert.doesNotMatch(line, /漢/);
+});
+
 test("an unknown tool throws UnknownToolError for the adapter", async () => {
   await assert.rejects(server(makeDb()).callTool(registry, "nope", {}, async () => mcpActor()), (e) => e.name === "UnknownToolError" && e.tool === "nope");
 });

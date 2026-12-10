@@ -53,11 +53,15 @@ test("get_post by group_id; exactly one id; other people's posts don't exist", a
   assert.equal(hidden.structuredContent.error.code, "post_not_found");
 });
 
-test("a group of 20 long captions still fits the result budget", async () => {
-  const long = Array.from({ length: 20 }, (_, n) => row(10 + n, { description: "c".repeat(9_000) }));
-  const out = await tools(mcpDb({ scheduled_posts: long }))("get_post", { group_id: G });
-  assert.equal(out.structuredContent.text_shortened, true);
-  assert.ok(JSON.stringify(out.structuredContent).length <= 65_536);
+test("a group of 20 long captions still fits the result budget, in UTF-8 bytes, with multi-byte text", async () => {
+  for (const text of ["c".repeat(9_000), "漢".repeat(9_000), "😀".repeat(4_500)]) {
+    const long = Array.from({ length: 20 }, (_, n) => row(10 + n, { description: text }));
+    const out = await tools(mcpDb({ scheduled_posts: long }))("get_post", { group_id: G });
+    assert.equal(out.isError, undefined, out.content[0].text);
+    assert.equal(out.structuredContent.text_shortened, true);
+    assert.equal(out.structuredContent.group.posts.length, 20);
+    assert.ok(Buffer.byteLength(JSON.stringify(out.structuredContent), "utf8") <= 65_536);
+  }
 });
 
 test("validate_post: read keys may check; nothing is written; problems are inside the result", async () => {

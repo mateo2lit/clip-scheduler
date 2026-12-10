@@ -81,9 +81,9 @@ export function emailMock() {
   const module = new Proxy({}, { get: (_, name) => (typeof name === "string" ? async (...args) => { sent.push({ name, args }); } : undefined) });
   return { sent, module };
 }
-export function loadService(rel, db, { env = ENV, mocks = {}, emails = emailMock() } = {}) {
+export function loadService(rel, db, { env = ENV, mocks = {}, emails = emailMock(), console } = {}) {
   return loadTs(rel, {
-    now: NOW, env, fetch: db.fetch,
+    now: NOW, env, fetch: db.fetch, console,
     mocks: { "@/lib/supabaseAdmin": { supabaseAdmin: db.client }, "next/server": nextServer, "@/lib/email": emails.module, ...mocks },
   });
 }

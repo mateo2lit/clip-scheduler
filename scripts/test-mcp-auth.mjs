@@ -28,7 +28,47 @@ test("a website login token: 401 with the web_session message", async () => {
 
 test("any other token: 401 invalid", async () => {
   const r = await auth(mcpDb()).checkMcpDoor(req({ authorization: "Bearer sk-something" }));
-  assert.match((await r.response.json()).error.message, /This API key is not valid/);
+  assert.equal(r.ok, false);
+  assert.equal(r.response.status, 401);
+  assert.equal(r.response.headers.get("www-authenticate"), 'Bearer realm="Clip Dash", error="invalid_token"');
+  const body = await r.response.json();
+  assert.deepEqual(body.error.data, { code: "unauthorized", reason: "invalid" });
+  assert.match(body.error.message, /This API key is not valid/);
+});
+
+test("another scheme (Basic): 401 with a plain challenge, no error=", async () => {
+  const r = await auth(mcpDb()).checkMcpDoor(req({ authorization: "Basic xyz" }));
+  assert.equal(r.response.status, 401);
+  assert.equal(r.response.headers.get("www-authenticate"), 'Bearer realm="Clip Dash"');
+});
+
+test("a lowercase bearer scheme with a cd_live_ key passes the door", async () => {
+  assert.deepEqual(plain(await auth(mcpDb()).checkMcpDoor(req({ authorization: `bearer ${RAW_KEY}` }))), { ok: true });
+});
+
+test("the door and resolveActor read the same token from every header shape", async () => {
+  // "ok" = the door lets it through and resolveActor resolves the stored key; otherwise both refuse with this reason.
+  const table = [
+    [`Bearer ${RAW_KEY}`, "ok"], [`bearer ${RAW_KEY}`, "ok"], [`BEARER ${RAW_KEY}`, "ok"], [`  Bearer   ${RAW_KEY}  `, "ok"],
+    [`Bearer\t${RAW_KEY}`, "ok"], [undefined, "missing"], ["", "missing"], ["Bearer", "missing"], ["Bearer   ", "missing"],
+    [RAW_KEY, "missing"], [`Basic ${RAW_KEY}`, "missing"], ["Bearer eyJhbGciOiJIUzI1NiJ9.e30.x", "web_session"],
+    ["Bearer sk-something", "invalid"], [`Token ${RAW_KEY}`, "missing"],
+  ];
+  for (const [header, expected] of table) {
+    const headers = header === undefined ? {} : { authorization: header };
+    const a = auth(mcpDb());
+    const door = await a.checkMcpDoor(req(headers));
+    const actor = await a.resolveMcpActor(req(headers)).then(() => "ok", (e) => e.details?.reason);
+    const doorSays = door.ok ? "ok" : (await door.response.json()).error.data.reason;
+    assert.deepEqual([doorSays, actor], [expected, expected], JSON.stringify(header));
+  }
+});
+
+test("Origin: the literal null, another scheme or another port is 403", () => {
+  const a = auth(mcpDb());
+  for (const origin of ["null", "http://clipdash.test", "https://clipdash.test:8443", "https://sub.clipdash.test"]) {
+    assert.equal(a.checkOrigin(req({ origin }))?.status, 403, origin);
+  }
 });
 
 test("a cd_live_ key passes the door without touching the database, even an unknown one", async () => {
