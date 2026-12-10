@@ -274,21 +274,33 @@ export async function usableUpload(teamId: string, uploadId: string): Promise<Up
 /**
  * duplicate_post when this (upload, account) pair already has a post in this team that did not fail.
  * `excludePostIds`: the posts being checked themselves (an approval re-checks stored rows).
+ * `createdAfter` (approval only): count only posts created after that stored time, compared as
+ * instants (a post at the same instant counts as earlier). A duplicate that already existed when
+ * the approved post was created was allowed then (allow_duplicate) or would have been refused.
  */
-export async function checkDuplicate(teamId: string, uploadId: string, account: { id: string }, excludePostIds: string[] = []): Promise<void> {
+export async function checkDuplicate(
+  teamId: string,
+  uploadId: string,
+  account: { id: string },
+  excludePostIds: string[] = [],
+  createdAfter: string | null = null,
+): Promise<void> {
   let q = supabaseAdmin
     .from("scheduled_posts")
-    .select("id, status")
+    .select("id, status, created_at")
     .eq("team_id", teamId)
     .eq("upload_id", uploadId)
     .eq("platform_account_id", account.id)
     .neq("status", "failed");
   if (excludePostIds.length) q = q.not("id", "in", `(${excludePostIds.join(",")})`);
+  // With createdAfter the newest post decides: if it is not later, none is. An unreadable time counts every post.
+  const after = createdAfter === null ? NaN : Date.parse(createdAfter);
   const { data, error } = await q
-    .order("created_at", { ascending: true })
+    .order("created_at", { ascending: Number.isNaN(after), nullsFirst: false })
     .limit(1);
   if (error) throw new Error(`duplicate check failed: ${error.code ?? ""}`.trim());
-  const existing = (data ?? [])[0] as { id: string; status: string } | undefined;
+  const existing = (data ?? [])[0] as { id: string; status: string; created_at?: string | null } | undefined;
+  if (existing && !Number.isNaN(after) && !(Date.parse(existing.created_at ?? "") > after)) return;
   if (existing) {
     throw apiError("duplicate_post", { account_id: account.id, existing_post_id: existing.id, existing_status: existing.status });
   }

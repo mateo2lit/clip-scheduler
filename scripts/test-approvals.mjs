@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { callRoute, loadTs, nextServer, root, teamAuthAs } from "./harness.mjs";
-import { makeDb, loadService, webActor, plain, T, U, A, UP, KEY, NOW, HOUR, iso, id, ENV } from "./apiFixtures.mjs";
+import { makeDb, loadService, testActor, webActor, plain, T, U, A, UP, KEY, NOW, HOUR, iso, id, ENV } from "./apiFixtures.mjs";
 
 const PREVIEW = { ...ENV, API_PREVIEW_TEAM_IDS: T.team };
 const G = id(2000);
@@ -515,4 +515,30 @@ test("the RPC gets each row's account, so a row moved to another account is not 
   await approve(db);
   const call = db.calls.find((c) => c.table === "rpc:api_approve_rows").args[0][1];
   assert.equal(call.p_rows[0].platform_account_id, A.bsky);
+});
+
+// ---- Fix round 2: duplicates at approval count only posts made after the approved one ----
+
+test("a post created with allow_duplicate over an existing scheduled post is approvable", async () => {
+  const existing = { ...r(9, A.bsky, "bluesky"), group_id: id(2998), status: "scheduled", source: null, created_at: iso(NOW - 3 * HOUR) };
+  const db = db0([existing]);
+  const posts = loadService("src/lib/services/posts.ts", db, { env: PREVIEW });
+  const body = { upload_id: UP.ready, caption: "Again", targets: [{ account_id: A.bsky }], schedule: { type: "at", at: iso(NOW + 2 * HOUR) } };
+  await assert.rejects(posts.createPost(testActor(), body), code("duplicate_post"), "creation's own check is unchanged");
+  const created = plain(await posts.createPost(testActor(), { ...body, allow_duplicate: true }));
+  assert.equal(created.group.status, "pending_approval");
+  const gid = created.group.group_id;
+  const s = approver(db);
+  const v = plain(await s.getApprovalView(webActor(), gid));
+  const out = plain(await s.approveGroup(webActor(), gid, { content_version: v.content_version, choices: {} }));
+  assert.deepEqual(out.approved, [created.group.posts[0].id]);
+});
+
+test("a duplicate scheduled after the pending post was created still refuses the approval; one created at the same instant does not", async () => {
+  const later = { ...r(9, A.bsky, "bluesky"), group_id: id(2998), status: "scheduled", source: null, created_at: iso(NOW - 10 * 60_000) };
+  const db = db0([r(1, A.bsky, "bluesky"), later]);
+  await assert.rejects(approve(db), code("duplicate_post", 409));
+  assert.equal(db.tables.scheduled_posts[0].status, "pending_approval");
+  const tie = db0([r(1, A.bsky, "bluesky"), { ...later, created_at: r(1, A.bsky, "bluesky").created_at }]);
+  assert.equal((await approve(tie)).approved.length, 1);
 });

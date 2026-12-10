@@ -742,7 +742,7 @@ export async function approveGroup(web: WebActor, groupId: string, input: Approv
   }
 
   for (const row of rows) {
-    if (row.upload_id) await checkDuplicate(web.teamId, row.upload_id, accountOf(row), ids);
+    if (row.upload_id) await checkDuplicate(web.teamId, row.upload_id, accountOf(row), ids, row.created_at ?? null);
   }
   await checkXRules(web, rows, accounts);
   for (let i = 0; i < rows.length; i++) {
