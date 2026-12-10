@@ -290,6 +290,14 @@ test("Review #2: retry brings back posts that failed only because the captions f
   assert.equal(eqArg(revive, "last_error"), renderGateModule.RENDER_FAILED_MESSAGE, "only caption failures, not other errors");
 });
 
+test("Phase 0: the retry revives posts of this team only", async () => {
+  const db = retryDb();
+  await loadRetry(db).exports.POST(retryReq(), { params: { id: "b1" } });
+  const revive = db.queries.find((q) => q.table === "scheduled_posts" && q.ops.includes("update"));
+  assert.equal(eqArg(revive, "team_id"), "t");
+  assert.equal(eqArg(revive, "upload_id"), "up1");
+});
+
 test("Review #1: a render stuck past the timeout can be retried (cancelled/timed-out runs never mark failed)", async () => {
   const old = new Date(Date.now() - renderGateModule.RENDER_TIMEOUT_MS - 60_000).toISOString();
   const res = await loadRetry(retryDb({ jobStatus: "burning", jobUpdatedAt: old })).exports.POST(retryReq(), { params: { id: "b1" } });
