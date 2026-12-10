@@ -5,16 +5,36 @@
 
 begin;
 
--- 0. Refuse to run if a status check constraint would reject pending_approval.
+-- 0. Refuse to run if scheduled_posts.status could not hold 'pending_approval': the column must be
+--    text/varchar (an enum or domain would pass the check below and fail at runtime), and every
+--    check constraint that covers the status column (by conkey, not by its text) must allow it.
 do $$
-declare r record;
+declare
+  r      record;
+  v_type text;
 begin
+  select format_type(a.atttypid, a.atttypmod) into v_type
+    from pg_attribute a
+   where a.attrelid = 'public.scheduled_posts'::regclass
+     and a.attname = 'status'
+     and not a.attisdropped;
+  if v_type is null then
+    raise exception 'scheduled_posts.status column not found';
+  end if;
+  if v_type <> 'text' and v_type not like 'character varying%' then
+    raise exception 'scheduled_posts.status is of type %, not text or varchar; it cannot hold pending_approval as written. Convert it to text first', v_type;
+  end if;
+
   for r in
-    select conname, pg_get_constraintdef(oid) as def
-      from pg_constraint
-     where conrelid = 'public.scheduled_posts'::regclass
-       and contype = 'c'
-       and pg_get_constraintdef(oid) ilike '%status%'
+    select c.conname, pg_get_constraintdef(c.oid) as def
+      from pg_constraint c
+      join pg_attribute a
+        on a.attrelid = c.conrelid
+       and a.attname = 'status'
+       and not a.attisdropped
+     where c.conrelid = 'public.scheduled_posts'::regclass
+       and c.contype = 'c'
+       and a.attnum = any (c.conkey)
   loop
     if r.def not ilike '%pending_approval%' then
       raise exception 'scheduled_posts check constraint % (%) does not allow pending_approval; extend it first', r.conname, r.def;
@@ -40,6 +60,7 @@ create table if not exists api_keys (
 create index if not exists idx_api_keys_team on api_keys (team_id);
 create index if not exists idx_api_keys_user on api_keys (user_id);
 alter table api_keys enable row level security;
+revoke all on table api_keys from anon, authenticated;
 
 -- 2. Upload tickets (ticket id = the uploads.id the completed upload gets)
 create table if not exists upload_tickets (
@@ -63,7 +84,10 @@ create table if not exists upload_tickets (
 );
 create index if not exists idx_upload_tickets_team_created on upload_tickets (team_id, created_at desc);
 create index if not exists idx_upload_tickets_status_created on upload_tickets (status, created_at);
+create index if not exists idx_upload_tickets_user on upload_tickets (user_id);
+create index if not exists idx_upload_tickets_upload on upload_tickets (upload_id);
 alter table upload_tickets enable row level security;
+revoke all on table upload_tickets from anon, authenticated;
 
 -- Atomic claim so two concurrent "complete" calls can't both insert an uploads row.
 -- A claim older than 5 minutes (a killed run) can be taken over.
@@ -93,6 +117,7 @@ create table if not exists api_rate_counters (
 );
 create index if not exists idx_api_rate_counters_window on api_rate_counters (window_start);
 alter table api_rate_counters enable row level security;
+revoke all on table api_rate_counters from anon, authenticated;
 
 create or replace function api_rate_hit(
   p_actor text, p_bucket text, p_window_seconds int, p_max int, p_cost int default 1
@@ -143,6 +168,7 @@ create table if not exists api_idempotency (
 );
 create index if not exists idx_api_idempotency_created on api_idempotency (created_at);
 alter table api_idempotency enable row level security;
+revoke all on table api_idempotency from anon, authenticated;
 
 -- 5. Audit log (90 days)
 create table if not exists api_audit_log (
@@ -165,6 +191,7 @@ create table if not exists api_audit_log (
 create index if not exists idx_api_audit_team_created on api_audit_log (team_id, created_at desc);
 create index if not exists idx_api_audit_created on api_audit_log (created_at);
 alter table api_audit_log enable row level security;
+revoke all on table api_audit_log from anon, authenticated;
 
 -- 6. scheduled_posts: approval and provenance
 alter table scheduled_posts add column if not exists pending_since          timestamptz;
@@ -186,7 +213,10 @@ create index if not exists idx_scheduled_posts_source_created on scheduled_posts
 -- 6b. Approve a group atomically. Each row is approved only if it is still pending AND its
 -- pending_since equals the value the approver's request read (an API edit in between moves
 -- pending_since). If any row fails, everything rolls back and the function returns false.
--- p_rows: [{ id, pending_since, scheduled_for, privacy_status?, youtube_settings?, tiktok_settings?, pinterest_settings? }]
+-- An empty or non-array p_rows approves nothing and returns false. A row without scheduled_for
+-- keeps its stored time. Rows are updated in id order, so two concurrent approvals of one group
+-- take their row locks in the same order and cannot deadlock.
+-- p_rows: [{ id, pending_since, scheduled_for?, privacy_status?, youtube_settings?, tiktok_settings?, pinterest_settings? }]
 create or replace function api_approve_rows(p_team_id uuid, p_approved_by uuid, p_rows jsonb)
 returns boolean
 language plpgsql
@@ -197,13 +227,16 @@ declare
   r jsonb;
   n int;
 begin
-  for r in select value from jsonb_array_elements(p_rows) loop
+  if p_rows is null or jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) = 0 then
+    return false;
+  end if;
+  for r in select value from jsonb_array_elements(p_rows) order by value->>'id' loop
     update scheduled_posts sp
        set status             = 'scheduled',
            approved_at        = now(),
            approved_by        = p_approved_by,
            needs_choices      = '{}',
-           scheduled_for      = (r->>'scheduled_for')::timestamptz,
+           scheduled_for      = coalesce((r->>'scheduled_for')::timestamptz, sp.scheduled_for),
            privacy_status     = coalesce(r->>'privacy_status', sp.privacy_status),
            youtube_settings   = case when r ? 'youtube_settings'   then r->'youtube_settings'   else sp.youtube_settings end,
            tiktok_settings    = case when r ? 'tiktok_settings'    then r->'tiktok_settings'    else sp.tiktok_settings end,

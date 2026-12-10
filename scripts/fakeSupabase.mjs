@@ -276,12 +276,15 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns
 
   // api_approve_rows: like the SQL loop, each row must still be pending when its turn comes
   // (so an id passed twice fails), pending_since compares as a timestamp, and any failure
-  // rolls everything back and returns false.
+  // rolls everything back and returns false. An empty or non-array list is false; rows go in id
+  // order; a row without scheduled_for keeps the stored time (SQL coalesce).
   function approveRows(params) {
+    if (!Array.isArray(params.p_rows) || params.p_rows.length === 0) return { data: false, error: null };
     const sameInstant = (a, b) => !isNull(a) && !isNull(b) && Date.parse(a) === Date.parse(b);
     const approved = new Set();
     const targets = [];
-    for (const p of params.p_rows) {
+    const byId = [...params.p_rows].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    for (const p of byId) {
       const r = rows("scheduled_posts").find((x) => x.id === p.id && x.team_id === params.p_team_id
         && x.status === "pending_approval" && sameInstant(x.pending_since, p.pending_since));
       if (!r || approved.has(r)) return { data: false, error: null };
@@ -289,7 +292,7 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns
       targets.push([p, r]);
     }
     for (const [p, r] of targets) {
-      Object.assign(r, { status: "scheduled", approved_at: iso(), approved_by: params.p_approved_by, needs_choices: [], scheduled_for: p.scheduled_for ?? null });
+      Object.assign(r, { status: "scheduled", approved_at: iso(), approved_by: params.p_approved_by, needs_choices: [], scheduled_for: p.scheduled_for ?? r.scheduled_for });
       if (p.privacy_status != null) r.privacy_status = p.privacy_status;
       for (const col of ["youtube_settings", "tiktok_settings", "pinterest_settings"]) if (col in p) r[col] = structuredClone(p[col]);
     }

@@ -173,6 +173,17 @@ test("api_approve_rows returns false and changes nothing when an id is passed tw
   assert.equal(once.data, true);
 });
 
+test("api_approve_rows: an empty list is false; a row without scheduled_for keeps its stored time", async () => {
+  const since = "2026-12-09T11:00:00.000Z";
+  const stored = "2026-12-11T09:00:00.000Z";
+  const db = fakeSupabase({ scheduled_posts: [{ id: "p1", team_id: "t", status: "pending_approval", pending_since: since, scheduled_for: stored }] }, { now: NOW });
+  const empty = await db.client.rpc("api_approve_rows", { p_team_id: "t", p_approved_by: "u", p_rows: [] });
+  assert.equal(empty.data, false);
+  const res = await db.client.rpc("api_approve_rows", { p_team_id: "t", p_approved_by: "u", p_rows: [{ id: "p1", pending_since: since }] });
+  assert.equal(res.data, true);
+  assert.deepEqual([db.tables.scheduled_posts[0].status, db.tables.scheduled_posts[0].scheduled_for], ["scheduled", stored]);
+});
+
 test("inserts get increasing created_at and deterministic ids", async () => {
   const make = async () => {
     const db = fakeSupabase({}, { now: NOW });

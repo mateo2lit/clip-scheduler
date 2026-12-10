@@ -48,6 +48,31 @@ test("refuses to run against a status check that would reject pending_approval",
   assert.match(sql(), /raise exception 'scheduled_posts check constraint/);
 });
 
+test("the status guard looks only at check constraints on the status column, and refuses a non-text status column", () => {
+  const guard = sql().slice(0, sql().indexOf("-- 1. API keys"));
+  assert.match(guard, /= any \(c\.conkey\)/, "constraints are picked by conkey, not by their text");
+  assert.doesNotMatch(guard, /ilike '%status%'/, "a constraint on privacy_status must not be checked");
+  assert.match(guard, /a\.attname = 'status'/);
+  assert.match(guard, /format_type\(a\.atttypid, a\.atttypmod\)/);
+  assert.match(guard, /raise exception 'scheduled_posts\.status is of type %/);
+});
+
+test("api_approve_rows: empty input is false, a missing scheduled_for keeps the stored time, rows are locked in id order", () => {
+  const fn = sql().slice(sql().indexOf("create or replace function api_approve_rows"), sql().indexOf("revoke all on function api_approve_rows"));
+  assert.match(fn, /if p_rows is null or jsonb_typeof\(p_rows\) <> 'array' or jsonb_array_length\(p_rows\) = 0 then\s+return false;/);
+  assert.match(fn, /scheduled_for\s+= coalesce\(\(r->>'scheduled_for'\)::timestamptz, sp\.scheduled_for\)/);
+  assert.match(fn, /for r in select value from jsonb_array_elements\(p_rows\) order by value->>'id' loop/);
+});
+
+test("upload_tickets is indexed by user and by upload", () => {
+  assert.match(sql(), /create index if not exists idx_upload_tickets_user on upload_tickets \(user_id\);/);
+  assert.match(sql(), /create index if not exists idx_upload_tickets_upload on upload_tickets \(upload_id\);/);
+});
+
+test("anon and authenticated lose every table privilege on the new tables", () => {
+  for (const t of NEW_TABLES) assert.match(sql(), new RegExp(`revoke all on table ${t} from anon, authenticated;`), t);
+});
+
 test("key modes default to prepare and keys are unique by hash", () => {
   assert.match(sql(), /mode\s+text not null default 'prepare' check \(mode in \('read', 'prepare', 'auto'\)\)/);
   assert.match(sql(), /key_hash\s+text not null unique/);
