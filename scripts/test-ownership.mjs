@@ -33,6 +33,18 @@ test("isOwnStoragePath refuses other folders, traversal and odd input", () => {
   assert.equal(FOREIGN_PATH_MESSAGE, "That file isn't in your team's storage.");
 });
 
+test("isOwnStoragePath treats encoded dots like plain dots", () => {
+  for (const p of ["t/%2e%2e/t2/s.mp4", "t/.%2e/t2/s.mp4", "t/x/%2E%2e/%2e./t2/s.mp4", "t/%2E/x.mp4"]) {
+    assert.equal(isOwnStoragePath(p, ctx), false, p);
+  }
+});
+
+test("isOwnStoragePath keeps %, ? and # allowed in file names", () => {
+  for (const p of ["t/100%25 win #3.mp4", "t/a%2eb.mp4", "t/what?.mp4", "t/%2e%2e%2e.mp4"]) {
+    assert.equal(isOwnStoragePath(p, ctx), true, p);
+  }
+});
+
 test("getUploadsBucket resolves like the composer and ignores the worker's UPLOADS_BUCKET", () => {
   const keys = ["NEXT_PUBLIC_UPLOADS_BUCKET", "NEXT_PUBLIC_STORAGE_BUCKET", "UPLOADS_BUCKET"];
   const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));

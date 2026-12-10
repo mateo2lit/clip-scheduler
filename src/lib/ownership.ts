@@ -28,8 +28,8 @@ const FORBIDDEN_CHARS = /[\\\x00-\x1f\x7f]/;
 
 /**
  * True when `path` is a plain storage path inside the caller's team folder (`<teamId>/...`)
- * or their own user folder (`<userId>/...`): no traversal, empty segments, backslashes or
- * control characters, and at most 1024 characters.
+ * or their own user folder (`<userId>/...`): no traversal (including `%2e` written for a dot),
+ * empty segments, backslashes or control characters, and at most 1024 characters.
  */
 export function isOwnStoragePath(path: unknown, ctx: { teamId: string; userId: string }): path is string {
   if (typeof path !== "string" || path.length > MAX_PATH_LENGTH) return false;
@@ -38,5 +38,9 @@ export function isOwnStoragePath(path: unknown, ctx: { teamId: string; userId: s
     (id) => !!id && path.startsWith(`${id}/`) && path.length > id.length + 1
   );
   if (!inOwnFolder) return false;
-  return path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
+  return path.split("/").every((segment) => {
+    // Storage URLs are not encoded, so `%2e` reaches the server as a dot.
+    const plain = segment.replace(/%2e/gi, ".");
+    return plain !== "" && plain !== "." && plain !== "..";
+  });
 }

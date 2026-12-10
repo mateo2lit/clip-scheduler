@@ -40,7 +40,7 @@ test("a file under the caller's own folder is accepted (composer fallback when t
 });
 
 test("another team's or another user's folder, or a traversal, is refused before Storage is asked", async () => {
-  for (const file_path of ["t2/x.mp4", "u2/x.mp4", "t/../t2/x.mp4"]) {
+  for (const file_path of ["t2/x.mp4", "u2/x.mp4", "t/../t2/x.mp4", "t/%2e%2e/t2/x.mp4"]) {
     const out = await register({ bucket: "clips", file_path });
     assert.equal(out.status, 403, file_path);
     assert.equal(out.body.error, "That file isn't in your team's storage.");

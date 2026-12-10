@@ -31,6 +31,14 @@ test("POST refuses a path outside the team's folder", async () => {
   assert.ok(!db.queries.some((q) => q.ops.includes("insert")));
 });
 
+test("POST refuses a path that climbs out of the team's folder with encoded dots", async () => {
+  const { db, list } = setup([]);
+  const res = await list.POST(new Request("https://x", { method: "POST", body: JSON.stringify({ name: "x", filePath: "t/brand/%2e%2e/%2E%2e/t2/brand/b.png" }) }));
+  assert.equal(res.status, 403);
+  assert.deepEqual(await res.json(), { ok: false, error: "That file isn't in your team's storage." });
+  assert.ok(!db.queries.some((q) => q.ops.includes("insert")));
+});
+
 test("POST saves a file in the team's brand folder", async () => {
   const { db, list } = setup([]);
   const res = await list.POST(new Request("https://x", { method: "POST", body: JSON.stringify({ name: "x", filePath: "t/brand/a.png" }) }));
