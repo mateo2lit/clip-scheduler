@@ -11,15 +11,15 @@ type Props = {
   anchorRect: DOMRect;
   supabaseUrl: string;
   token: string;
-  /** The signed-in user: only the person who connected the accounts gets "Review and approve". */
-  userId: string | null;
+  /** Ids of the accounts the signed-in user connected: only the person who connected a post's account gets "Review and approve". */
+  ownAccountIds: string[] | null;
   onClose: () => void;
   onRescheduled: (groupId: string, newIso: string) => void;
   onCancelled: (groupId: string) => void;
   onRetried: (groupId: string, toApproval: string[]) => void;
 };
 
-export function PostPopover({ group, anchorRect, supabaseUrl, token, userId, onClose, onRescheduled, onCancelled, onRetried }: Props) {
+export function PostPopover({ group, anchorRect, supabaseUrl, token, ownAccountIds, onClose, onRescheduled, onCancelled, onRetried }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [rescheduling, setRescheduling] = useState(false);
   const [newDateTime, setNewDateTime] = useState(() => {
@@ -146,7 +146,7 @@ export function PostPopover({ group, anchorRect, supabaseUrl, token, userId, onC
           )}
           {group.status === "pending_approval" && (
             <>
-              {canApproveGroup(group.posts, userId) && (
+              {canApproveGroup(group.posts, ownAccountIds) && (
               <a href={`/approve/${group.groupId}`} className="block w-full rounded-lg bg-amber-500/90 px-3 py-2 text-xs font-medium text-black hover:bg-amber-400 transition-colors text-center">Review and approve</a>
               )}
               <button onClick={handleCancel} disabled={loading} className="w-full rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2 text-xs text-red-400 hover:bg-red-500/10 transition-colors text-left disabled:opacity-50">Cancel post</button>

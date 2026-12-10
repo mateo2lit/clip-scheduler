@@ -16,12 +16,16 @@ export function scheduledGroupStatus(statuses: string[]): ScheduledGroupStatus {
 }
 
 /**
- * Whether `userId` may approve the group: one of its posts waiting for approval is theirs (an API
- * key reaches only its own user's accounts, so the post's user_id is the person who connected the
- * account). Everyone else sees that it waits, without the approve link.
+ * Whether the signed-in user may approve the group: one of its posts waiting for approval is on an
+ * account they connected (`ownAccountIds`, the ids of their own accounts in the team; null while
+ * unknown). Who made the post does not matter. Everyone else sees that it waits, without the
+ * approve link.
  */
-export function canApproveGroup(posts: ReadonlyArray<{ status: string; user_id?: string | null }>, userId: string | null): boolean {
-  return !!userId && posts.some((p) => p.status === "pending_approval" && p.user_id === userId);
+export function canApproveGroup(
+  posts: ReadonlyArray<{ status: string; platform_account_id?: string | null }>,
+  ownAccountIds: ReadonlyArray<string> | null,
+): boolean {
+  return !!ownAccountIds && posts.some((p) => p.status === "pending_approval" && !!p.platform_account_id && ownAccountIds.includes(p.platform_account_id));
 }
 
 /** The cancel confirmation: posts waiting for approval are deleted, not "cancelled". */

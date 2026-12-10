@@ -1,7 +1,9 @@
 // Run: node --test scripts/test-worker-claim-approval.mjs
 // At claim time the worker re-checks an API post that skipped approval: it publishes on its own only
-// while the platform is still `auto` for the team and the key that created it is still a live `auto`
-// key. Otherwise the row goes back to pending_approval and the approver is emailed. Website rows and
+// while the team is still enabled for the API, the platform is still `auto` for the team, the key
+// that created it is still a live `auto` key, and the post's account is still one the key may use
+// (connected by the key's user, inside its allow-list). Otherwise the row goes back to
+// pending_approval and the person who connected the account is emailed. Website rows and
 // approved rows are published exactly as before, and a database without the new columns still works.
 // ?retryFailed=1 never re-publishes a failed post that skipped approval.
 import test from "node:test";
@@ -16,7 +18,7 @@ const post = (id, over = {}) => ({ id, user_id: "u", team_id: "t", upload_id: "u
   scheduled_for: ago(1), last_error: null, ig_container_created_at: null,
   source: "api", created_by_key_id: KEY, approved_at: null, approved_by: null, pending_since: null, needs_choices: [],
   approval_email_sent_at: null, ...over });
-const liveKey = (over = {}) => ({ id: KEY, team_id: "t", user_id: "u", name: "Agent key", mode: "auto", revoked_at: null, expires_at: null, ...over });
+const liveKey = (over = {}) => ({ id: KEY, team_id: "t", user_id: "u", name: "Agent key", mode: "auto", revoked_at: null, expires_at: null, allowed_account_ids: null, ...over });
 
 function db(posts, { keys = [liveKey()], accounts } = {}) {
   return fakeSupabase({
@@ -28,7 +30,7 @@ function db(posts, { keys = [liveKey()], accounts } = {}) {
     ],
     api_keys: keys,
     notification_preferences: [], teams: [{ id: "t", owner_id: "u" }], ai_clip_audio_chunks: [],
-  }, { users: { u: { id: "u", email: "owner@example.test" } } });
+  }, { users: { u: { id: "u", email: "owner@example.test" }, v: { id: "v", email: "mate@example.test" } } });
 }
 
 async function runWorker(d, { query = "", env = {} } = {}) {
@@ -38,7 +40,8 @@ async function runWorker(d, { query = "", env = {} } = {}) {
 }
 
 const row = (d, id) => d.tables.scheduled_posts.find((r) => r.id === id);
-const YOUTUBE_AUTO = { API_PUBLISH_MODE: "youtube=auto" };
+const ACCESS = { API_ACCESS_TEAM_IDS: "t" };
+const YOUTUBE_AUTO = { ...ACCESS, API_PUBLISH_MODE: "youtube=auto" };
 
 function assertHeld(d, id, calls) {
   const r = row(d, id);
@@ -53,7 +56,7 @@ function assertHeld(d, id, calls) {
 
 test("an auto Bluesky post whose platform was switched to approval is held for approval, not published", async () => {
   const d = db([post("p1", { provider: "bluesky", platform_account_id: "b1", youtube_settings: null, privacy_status: null })]);
-  const { calls, body } = await runWorker(d, { env: { API_PUBLISH_MODE: "bluesky=approval" } });
+  const { calls, body } = await runWorker(d, { env: { ...ACCESS, API_PUBLISH_MODE: "bluesky=approval" } });
   assertHeld(d, "p1", calls);
   assert.deepEqual([body.results[0].skipped, body.results[0].reason], [true, "pending_approval"]);
   assert.equal(calls.bluesky.length, 0);
@@ -78,6 +81,48 @@ test("a post that can still skip approval is published", async () => {
   assert.equal(calls.approvalEmails.length, 0);
 });
 
+test("a post whose team is no longer enabled for the API is held for approval", async () => {
+  for (const access of [undefined, "", "other-team"]) {
+    const d = db([post("p1")]);
+    const env = { API_PUBLISH_MODE: "youtube=auto", ...(access === undefined ? {} : { API_ACCESS_TEAM_IDS: access }) };
+    assertHeld(d, "p1", (await runWorker(d, { env })).calls);
+  }
+});
+
+test("a post on an account outside the key's allow-list, or no longer its user's, is held for approval", async () => {
+  for (const allowed of [["b1"], []]) {
+    const d = db([post("p1")], { keys: [liveKey({ allowed_account_ids: allowed })] });
+    assertHeld(d, "p1", (await runWorker(d, { env: YOUTUBE_AUTO })).calls);
+  }
+  // The account was reconnected by a teammate: the key's user no longer connects it. The email goes
+  // to the person who connects it now.
+  const moved = db([post("p1")], { accounts: [
+    { id: "a1", provider: "youtube", team_id: "t", user_id: "v", refresh_token: "r", access_token: "a", expiry: "2099-01-01T00:00:00Z", profile_name: "YT", label: null },
+  ] });
+  const { calls } = await runWorker(moved, { env: YOUTUBE_AUTO });
+  assertHeld(moved, "p1", calls);
+  assert.equal(calls.approvalEmails[0][0], "mate@example.test");
+  // No account on the row at all (it was disconnected): never published on its own.
+  const none = db([post("p1", { platform_account_id: null })]);
+  const r = await runWorker(none, { env: YOUTUBE_AUTO });
+  assert.equal(row(none, "p1").status, "pending_approval");
+  assert.equal(r.calls.youtube.length, 0);
+});
+
+test("a post on an account inside the key's allow-list is published", async () => {
+  const d = db([post("p1")], { keys: [liveKey({ allowed_account_ids: ["b1", "a1"] })] });
+  const { calls } = await runWorker(d, { env: YOUTUBE_AUTO });
+  assert.equal(row(d, "p1").status, "posted");
+  assert.equal(calls.youtube.length, 1);
+});
+
+test("the approval email after the claim goes to the person who connected the account, not the row's user", async () => {
+  const d = db([post("p1", { user_id: "v" })], { keys: [liveKey({ mode: "prepare" })] });
+  const { calls } = await runWorker(d, { env: YOUTUBE_AUTO });
+  assertHeld(d, "p1", calls);
+  assert.equal(calls.approvalEmails[0][0], "owner@example.test");
+});
+
 test("website rows and approved rows are published as before, with no key lookup", async () => {
   for (const over of [{ source: "web", created_by_key_id: null }, { approved_at: ago(2), approved_by: "u" }]) {
     // YouTube is off for the API here: only an API row that skipped approval would be held.
@@ -86,6 +131,7 @@ test("website rows and approved rows are published as before, with no key lookup
     assert.equal(row(d, "p1").status, "posted", JSON.stringify(over));
     assert.equal(calls.youtube.length, 1);
     assert.equal(calls.approvalEmails.length, 0);
+    assert.equal(d.calls.filter((q) => q.table === "api_keys").length, 0, "no key lookup");
   }
 });
 

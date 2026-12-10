@@ -28,7 +28,7 @@ import { withIdempotency } from "./idempotency";
 import { PENDING_APPROVAL_DAYS, RATE_LIMITS, checkAccountCap, checkProjectYouTubeGuard, enforce, postsRemainingToday, rateLimit, rateRemaining } from "./limits";
 import { captionProblem, composedText, publishedText, type ComposedText, type PublishedText } from "./postPreview";
 import { loadTicket, loadUpload, uploadView, type UploadRow } from "./uploadTickets";
-import { POST_COLUMNS, needsChoicesFor, pendingAgain, rowNeedsChoices, rowSettings, skippedApproval, type PostRow, type Settings } from "./postRows";
+import { POST_COLUMNS, isMissingColumn, needsChoicesFor, pendingAgain, rowNeedsChoices, rowSettings, skippedApproval, type PostRow, type Settings } from "./postRows";
 
 // This module must not import approvals.ts (approvals.ts imports this one); shared row helpers live
 // in postRows.ts and the approval email in approvalEmail.ts. Re-exported for existing importers:
@@ -521,7 +521,7 @@ export async function createPost(
 
     const n = rows.length;
     await audit(auditEntryFor(actor, "post_created", "ok", { type: "post_group", id: groupId }, `${n} post${n === 1 ? "" : "s"}, ${status}`));
-    if (!plan.autoEligible) await notifyWithinLimit(groupId, actor.userId, actor.keyName);
+    if (!plan.autoEligible) await notifyWithinLimit(groupId, actor.keyName);
     return toGroupView(groupId, stored, warnings);
   });
   return { group: result, replayed };
@@ -716,7 +716,7 @@ export async function updatePost(actor: Actor, postId: string, input: UpdatePost
     const updated = ((data ?? []) as PostRow[])[0];
     if (!updated) continue;
     await audit(auditEntryFor(actor, "post_updated", "ok", { type: "post", id: row.id }, `${plan.changed.join(", ")}; ${apiStatus(updated.status)}`));
-    if (plan.backToPending && updated.group_id) await notifyWithinLimit(updated.group_id, actor.userId, actor.keyName);
+    if (plan.backToPending && updated.group_id) await notifyWithinLimit(updated.group_id, actor.keyName);
     return toPostView(updated);
   }
   throw await conflictError(actor, postId, "post_not_editable");
@@ -781,11 +781,23 @@ export async function retryPost(actor: Actor, postId: string): Promise<PostView>
   const updated = ((data ?? []) as PostRow[])[0];
   if (!updated) throw await conflictError(actor, row.id, "post_not_retryable");
   await audit(auditEntryFor(actor, "post_retried", "ok", { type: "post", id: row.id }, apiStatus(updated.status)));
-  if (toPending && updated.group_id) await notifyWithinLimit(updated.group_id, actor.userId, actor.keyName);
+  if (toPending && updated.group_id) await notifyWithinLimit(updated.group_id, actor.keyName);
   return toPostView(updated);
 }
 
 // ---- Website retries ----
+
+/**
+ * For a website retry whose read of the approval columns failed with isMissingColumn: true only
+ * when the two columns the approval rule needs (`source`, `approved_at`) are themselves missing,
+ * i.e. the Phase 1a migration has not run and every post is a website post. False for anything
+ * else (they exist, so some other column is missing; or the probe itself failed): the caller then
+ * answers with an error instead of retrying without the approval rule.
+ */
+export async function approvalColumnsMissing(): Promise<boolean> {
+  const { error } = await supabaseAdmin.from("scheduled_posts").select("source, approved_at").limit(1);
+  return isMissingColumn(error);
+}
 
 /**
  * A Retry on the website of failed posts that skipped approval: each goes to pending_approval at
@@ -808,7 +820,7 @@ export async function retryForApproval(teamId: string, rows: PostRow[], { notify
     moved.push(...((data ?? []) as PostRow[]));
   }
   if (!notify) return moved;
-  const approvers = new Map(moved.filter((r) => r.group_id && r.user_id).map((r) => [`${r.group_id} ${r.user_id}`, r]));
-  for (const r of approvers.values()) await notifyWithinLimit(r.group_id!, r.user_id!, null);
+  // Each group once; the email goes to whoever connected each row's account.
+  for (const groupId of new Set(moved.map((r) => r.group_id).filter((g): g is string => !!g))) await notifyWithinLimit(groupId, null);
   return moved;
 }

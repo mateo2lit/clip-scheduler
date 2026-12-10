@@ -94,17 +94,24 @@ test("a pending post that disappears (rejected or expired) is not announced as f
 
 test("only the person who connected the accounts is offered Review and approve", () => {
   const g = loadTs("src/lib/postGroupStatus.ts");
-  const posts = [{ status: "pending_approval", user_id: "me" }, { status: "scheduled", user_id: "mate" }];
-  assert.equal(g.canApproveGroup(posts, "me"), true);
-  assert.equal(g.canApproveGroup(posts, "mate"), false, "a teammate's scheduled row in the group does not make them the approver");
+  // Judged by the post's account, not by who made the post.
+  const posts = [{ status: "pending_approval", platform_account_id: "a-mine", user_id: "mate" }, { status: "scheduled", platform_account_id: "a-mate", user_id: "me" }];
+  assert.equal(g.canApproveGroup(posts, ["a-mine"]), true);
+  assert.equal(g.canApproveGroup(posts, ["a-mate"]), false, "a teammate's scheduled row in the group does not make them the approver");
+  assert.equal(g.canApproveGroup(posts, []), false);
   assert.equal(g.canApproveGroup(posts, null), false);
-  assert.equal(g.canApproveGroup([{ status: "scheduled", user_id: "me" }], "me"), false);
+  assert.equal(g.canApproveGroup([{ status: "scheduled", platform_account_id: "a-mine" }], ["a-mine"]), false);
+  assert.equal(g.canApproveGroup([{ status: "pending_approval", platform_account_id: null }], ["a-mine"]), false);
   const page = src("src/app/scheduled/page.tsx");
-  assert.match(page, /\.select\("id, title, description, provider, scheduled_for, status, created_at, last_error, group_id, thumbnail_path, upload_id, user_id"\)/);
-  assert.match(page, /canApproveGroup\(group\.posts, sessionUserId\) && \(/);
+  assert.match(page, /\.select\("id, title, description, provider, scheduled_for, status, created_at, last_error, group_id, thumbnail_path, upload_id, platform_account_id"\)/);
+  assert.match(page, /canApproveGroup\(group\.posts, ownAccountIds\) && \(/);
   const cal = src("src/app/calendar/page.tsx");
-  assert.match(cal, /\.select\("id, title, description, provider, scheduled_for, status, group_id, thumbnail_path, platform_account_id, user_id"\)/);
-  assert.match(src("src/app/calendar/components/PostPopover.tsx"), /canApproveGroup\(group\.posts, userId\) && \(/);
+  assert.match(cal, /\.select\("id, title, description, provider, scheduled_for, status, group_id, thumbnail_path, platform_account_id"\)/);
+  assert.match(src("src/app/calendar/components/PostPopover.tsx"), /canApproveGroup\(group\.posts, ownAccountIds\) && \(/);
+  // Both pages read only the ids of the session user's own accounts in the team.
+  for (const f of ["src/app/scheduled/page.tsx", "src/app/calendar/page.tsx"]) {
+    assert.match(src(f), /\.from\("platform_accounts"\)\s*\.select\("id"\)\s*\.eq\("team_id", [\w.]+\)\s*\.eq\("user_id", [\w.]+\)/, f);
+  }
 });
 
 test("cancelling a post that waits for approval says so", () => {

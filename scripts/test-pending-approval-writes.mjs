@@ -277,3 +277,63 @@ test("caption-burn retry: a read error of the waiting posts is a 500 before anyt
   assert.deepEqual([res.body.ok, typeof res.body.error], [false, "string"]);
   assert.deepEqual([dispatched.length, db.tables.ai_clip_burn_jobs.length, db.tables.uploads.find((u) => u.id === BURNED).render_status], [0, 1, "failed"]);
 });
+
+// ── The fallback is decided by the approval columns themselves ────────────────
+
+/** A migrated scheduled_posts that lacks one other column the wide read names (pinterest_settings). */
+const OTHER_COLUMN_MISSING = { columns: { ...COLUMNS, scheduled_posts: [...LEGACY_POST_COLUMNS.filter((c) => c !== "pinterest_settings"),
+  "source", "approved_at", "approved_by", "pending_since", "needs_choices", "approval_email_sent_at", "created_by_key_id", "created_by_client_id"] } };
+
+/** Reads of scheduled_posts return only the columns they name, as in production (the fake returns whole rows). */
+function projectPostReads(db) {
+  const from = db.client.from;
+  db.client.from = (table) => {
+    const q = from(table);
+    if (table !== "scheduled_posts") return q;
+    let cols = null;
+    const pick = (o) => (o && typeof o === "object" ? Object.fromEntries(cols.filter((c) => c in o).map((c) => [c, o[c]])) : o);
+    const proxy = new Proxy(q, { get(target, prop) {
+      const v = target[prop];
+      if (prop === "then") {
+        return (resolve, reject) => v((r) => (cols && r?.data ? { ...r, data: Array.isArray(r.data) ? r.data.map(pick) : pick(r.data) } : r)).then(resolve, reject);
+      }
+      if (typeof v !== "function") return v;
+      return (...a) => {
+        if (prop === "select") cols = String(a[0] ?? "*").split(",").map((c) => c.trim()).filter((c) => c !== "*");
+        if (prop === "update" || prop === "insert" || prop === "delete") cols = null;
+        v(...a);
+        return proxy;
+      };
+    } });
+    return proxy;
+  };
+}
+
+test("website retry: another missing column is a 500, never a plain retry that skips the approval rule", async () => {
+  const db = makeDb({ scheduled_posts: [failed({ source: "api" })] }, OTHER_COLUMN_MISSING);
+  projectPostReads(db);
+  const emails = emailMock();
+  const res = await retry(db, emails);
+  assert.equal(res.status, 500);
+  assert.deepEqual([res.body.ok, typeof res.body.error], [false, "string"]);
+  assert.equal(sp(db).status, "failed");
+  assert.equal(emails.sent.length, 0);
+});
+
+test("caption-burn retry: another missing column is a 500 before anything changes", async () => {
+  const db = burnDb([failed({ upload_id: BURNED, last_error: RENDER_FAILED_MESSAGE, source: "api" })], OTHER_COLUMN_MISSING);
+  const dispatched = [];
+  const r = loadService("src/app/api/ai-clips/burn/[id]/retry/route.ts", db, { mocks: {
+    "@/lib/teamAuth": owner, "@/lib/aiClipBurn": { dispatchBurnWorkflow: async (inputs) => { dispatched.push(inputs); } } } });
+  const res = await callRoute(r.POST, { method: "POST", params: { id: BJ } });
+  assert.equal(res.status, 500);
+  assert.deepEqual([dispatched.length, db.tables.ai_clip_burn_jobs.length, db.tables.scheduled_posts[0].status], [0, 1, "failed"]);
+});
+
+test("website retry: the approval email goes to the person who connected the account, whoever made the post", async () => {
+  // Made by a teammate on the owner's Instagram account.
+  const db = makeDb({ scheduled_posts: [failed({ source: "api", user_id: U.mate })] });
+  const emails = emailMock();
+  assert.equal((await retry(db, emails)).body.status, "pending_approval");
+  assert.deepEqual(emails.sent.map((m) => [m.name, m.args[0]]), [["sendApprovalNeededEmail", "owner@example.test"]]);
+});

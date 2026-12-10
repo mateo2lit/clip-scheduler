@@ -15,12 +15,12 @@ const pending = (n, over = {}) => ({ id: id(1000 + n), group_id: G, team_id: T.t
   upload_id: UP.ready, title: "My <b>clip</b>", description: "Hi", status: "pending_approval", pending_since: iso(NOW), approval_email_sent_at: null,
   scheduled_for: iso(NOW + HOUR), created_at: iso(NOW), ...over });
 
-test("one email per group, to the connecting user, with the approval link and no caption text", async () => {
+test("one email per group, to the user who connected the accounts, with the approval link and no caption text", async () => {
   const db = makeDb({ scheduled_posts: [pending(1), pending(2, { provider: "x", platform_account_id: A.x1, scheduled_for: null })] });
   const emails = okEmails();
   const s = loadService("src/lib/services/approvals.ts", db, { emails });
-  assert.equal(await s.notifyApprovalNeeded(G, U.me, "My bot"), true);
-  assert.equal(await s.notifyApprovalNeeded(G, U.me, "My bot"), false);
+  assert.equal(await s.notifyApprovalNeeded(G, "My bot"), true);
+  assert.equal(await s.notifyApprovalNeeded(G, "My bot"), false);
   assert.equal(emails.sent.length, 1);
   const [to, args] = emails.sent[0].args;
   assert.equal(emails.sent[0].name, "sendApprovalNeededEmail");
@@ -41,27 +41,53 @@ test("one email per group, to the connecting user, with the approval link and no
 
 test("again after 30 minutes; never when opted out; at most 20 a day", async () => {
   const db = makeDb({ scheduled_posts: [pending(1, { approval_email_sent_at: iso(NOW - 31 * 60_000) })] });
-  assert.equal(await approvals(db).notifyApprovalNeeded(G, U.me, null), true);
+  assert.equal(await approvals(db).notifyApprovalNeeded(G, null), true);
   const recent = makeDb({ scheduled_posts: [pending(1, { approval_email_sent_at: iso(NOW - 29 * 60_000) })] });
-  assert.equal(await approvals(recent).notifyApprovalNeeded(G, U.me, null), false);
+  assert.equal(await approvals(recent).notifyApprovalNeeded(G, null), false);
   const off = makeDb({ scheduled_posts: [pending(1)], notification_preferences: [{ user_id: U.me, team_id: T.team, notify_approval_needed: false }] });
-  assert.equal(await approvals(off).notifyApprovalNeeded(G, U.me, null), false);
+  assert.equal(await approvals(off).notifyApprovalNeeded(G, null), false);
   assert.equal(off.tables.scheduled_posts[0].approval_email_sent_at, null);
   const busy = makeDb({ scheduled_posts: [pending(1)] });
   await busy.client.rpc("api_rate_hit", { p_actor: `user:${U.me}`, p_bucket: "approval_email", p_window_seconds: 86400, p_max: 20, p_cost: 20 });
-  assert.equal(await approvals(busy).notifyApprovalNeeded(G, U.me, null), false);
+  assert.equal(await approvals(busy).notifyApprovalNeeded(G, null), false);
 });
 
-test("only the connecting user's pending rows are claimed, and a failure never throws", async () => {
-  const db = makeDb({ scheduled_posts: [pending(1, { status: "scheduled" }), pending(2, { user_id: U.mate })] });
+test("only pending rows are claimed, each by the person who connected its account (not the row's user_id), and a failure never throws", async () => {
+  const db = makeDb({ scheduled_posts: [
+    pending(1, { status: "scheduled" }),
+    pending(2, { user_id: U.mate }), // the owner's Instagram account, made by a teammate
+    pending(3, { provider: "bluesky", platform_account_id: A.mateBsky }), // the teammate's account, made by the owner
+  ] });
   const emails = okEmails();
-  assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails }).notifyApprovalNeeded(G, U.me, null), false);
-  assert.equal(emails.sent.length, 0);
-  assert.ok(db.tables.scheduled_posts.every((r) => r.approval_email_sent_at === null));
+  assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails }).notifyApprovalNeeded(G, null), true);
+  const byTo = Object.fromEntries(emails.sent.map((m) => [m.args[0], plain(m.args[1])]));
+  assert.deepEqual(Object.keys(byTo).sort(), ["mate@example.test", "owner@example.test"]);
+  assert.deepEqual(byTo["owner@example.test"].targets, [{ platform: "instagram", account: `instagram ${A.ig.slice(-2)}`, scheduledFor: iso(NOW + HOUR) }]);
+  assert.deepEqual(byTo["mate@example.test"].targets, [{ platform: "bluesky", account: `bluesky ${A.mateBsky.slice(-2)}`, scheduledFor: iso(NOW + HOUR) }]);
+  assert.deepEqual(db.tables.scheduled_posts.map((r) => r.approval_email_sent_at), [null, iso(NOW), iso(NOW)]);
 
   const broken = makeDb({ scheduled_posts: [pending(1)] });
   const throwing = { module: { sendApprovalNeededEmail: async () => { throw new Error("smtp down"); } }, sent: [] };
-  assert.equal(await loadService("src/lib/services/approvals.ts", broken, { emails: throwing }).notifyApprovalNeeded(G, U.me, null), false);
+  assert.equal(await loadService("src/lib/services/approvals.ts", broken, { emails: throwing }).notifyApprovalNeeded(G, null), false);
+});
+
+test("rows on another team's account or on no account are never emailed or claimed", async () => {
+  const db = makeDb({ scheduled_posts: [pending(1, { provider: "bluesky", platform_account_id: A.foreignBsky }), pending(2, { platform_account_id: null })] });
+  const emails = okEmails();
+  assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails }).notifyApprovalNeeded(G, null), false);
+  assert.equal(emails.sent.length, 0);
+  assert.ok(db.tables.scheduled_posts.every((r) => r.approval_email_sent_at === null));
+});
+
+test("one connector opted out: the other still gets theirs", async () => {
+  const db = makeDb({
+    scheduled_posts: [pending(1), pending(2, { provider: "bluesky", platform_account_id: A.mateBsky })],
+    notification_preferences: [{ user_id: U.me, team_id: T.team, notify_approval_needed: false }],
+  });
+  const emails = okEmails();
+  assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails }).notifyApprovalNeeded(G, null), true);
+  assert.deepEqual(emails.sent.map((m) => m.args[0]), ["mate@example.test"]);
+  assert.deepEqual(db.tables.scheduled_posts.map((r) => r.approval_email_sent_at), [null, iso(NOW)]);
 });
 
 /** The real email module over a Resend stand-in; `answer` is what emails.send resolves to (or throws). */
@@ -159,9 +185,9 @@ const rateHits = (db) => db.calls.filter((c) => c.table === "rpc:api_rate_hit").
 test("a refused or impossible send releases the claim, so the next call can email", async () => {
   for (const opts of [{ answer: { data: null, error: { name: "rate_limit_exceeded", message: "slow down" } } }, { key: null }]) {
     const db = makeDb({ scheduled_posts: [pending(1), pending(2, { provider: "x", platform_account_id: A.x1 })] });
-    assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails: withRealEmail(opts) }).notifyApprovalNeeded(G, U.me, null), false);
+    assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails: withRealEmail(opts) }).notifyApprovalNeeded(G, null), false);
     assert.ok(db.tables.scheduled_posts.every((r) => r.approval_email_sent_at === null));
-    assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails: withRealEmail() }).notifyApprovalNeeded(G, U.me, null), true);
+    assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails: withRealEmail() }).notifyApprovalNeeded(G, null), true);
     assert.ok(db.tables.scheduled_posts.every((r) => r.approval_email_sent_at === iso(NOW)));
   }
 });
@@ -171,15 +197,15 @@ test("the release touches only rows still carrying this call's stamp", async () 
   const db = makeDb({ scheduled_posts: [pending(1), pending(2)] });
   // While this call is sending, another run re-stamps row 1; the release must leave that stamp alone.
   const emails = { module: { sendApprovalNeededEmail: async () => { db.tables.scheduled_posts[0].approval_email_sent_at = later; return false; } }, sent: [] };
-  assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails }).notifyApprovalNeeded(G, U.me, null), false);
+  assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails }).notifyApprovalNeeded(G, null), false);
   assert.deepEqual(db.tables.scheduled_posts.map((r) => r.approval_email_sent_at), [later, null]);
 });
 
 test("a lookup failure releases the claim without spending the daily email budget", async () => {
-  // U.outsider has no email address in the fake auth store.
-  const db = makeDb({ scheduled_posts: [pending(1, { user_id: U.outsider })] });
+  // The connecting user has no email address in the fake auth store.
+  const db = makeDb({ scheduled_posts: [pending(1, { user_id: U.outsider })] }, { users: { [U.me]: { id: U.me } } });
   const emails = okEmails();
-  assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails }).notifyApprovalNeeded(G, U.outsider, null), false);
+  assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails }).notifyApprovalNeeded(G, null), false);
   assert.equal(emails.sent.length, 0);
   assert.equal(rateHits(db), 0);
   assert.equal(db.tables.scheduled_posts[0].approval_email_sent_at, null);
@@ -188,13 +214,14 @@ test("a lookup failure releases the claim without spending the daily email budge
 test("a refused daily limit also releases the claim", async () => {
   const db = makeDb({ scheduled_posts: [pending(1)] });
   await db.client.rpc("api_rate_hit", { p_actor: `user:${U.me}`, p_bucket: "approval_email", p_window_seconds: 86400, p_max: 20, p_cost: 20 });
-  assert.equal(await approvals(db).notifyApprovalNeeded(G, U.me, null), false);
+  assert.equal(await approvals(db).notifyApprovalNeeded(G, null), false);
   assert.equal(db.tables.scheduled_posts[0].approval_email_sent_at, null);
 });
 
-test("account names come only from the approving user's own accounts", async () => {
+test("a row on a teammate's account emails that teammate, named by their own account", async () => {
   const db = makeDb({ scheduled_posts: [pending(1, { provider: "bluesky", platform_account_id: A.mateBsky })] });
   const emails = okEmails();
-  assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails }).notifyApprovalNeeded(G, U.me, null), true);
-  assert.equal(emails.sent[0].args[1].targets[0].account, "Bluesky account");
+  assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails }).notifyApprovalNeeded(G, null), true);
+  assert.equal(emails.sent[0].args[0], "mate@example.test");
+  assert.equal(emails.sent[0].args[1].targets[0].account, `bluesky ${A.mateBsky.slice(-2)}`);
 });

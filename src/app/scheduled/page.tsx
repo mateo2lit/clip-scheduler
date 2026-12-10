@@ -31,7 +31,7 @@ type ScheduledPost = {
   group_id: string | null;
   thumbnail_path?: string | null;
   upload_id?: string | null;
-  user_id?: string | null;
+  platform_account_id?: string | null;
 };
 
 type PostGroup = {
@@ -214,7 +214,8 @@ export default function ScheduledPage() {
   const [renderStatuses, setRenderStatuses] = useState<Record<string, string | null>>({});
   const [loading, setLoading] = useState(true);
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
-  const [sessionUserId, setSessionUserId] = useState<string | null>(null);
+  // Ids of the accounts the signed-in user connected in this team: only they approve those posts.
+  const [ownAccountIds, setOwnAccountIds] = useState<string[] | null>(null);
   const [retrying, setRetrying] = useState<string | null>(null);
   const [canceling, setCanceling] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; type: "success" | "error" } | null>(null);
@@ -244,7 +245,7 @@ export default function ScheduledPage() {
     const gen = ++fetchGenRef.current;
     const { data } = await supabase
       .from("scheduled_posts")
-      .select("id, title, description, provider, scheduled_for, status, created_at, last_error, group_id, thumbnail_path, upload_id, user_id")
+      .select("id, title, description, provider, scheduled_for, status, created_at, last_error, group_id, thumbnail_path, upload_id, platform_account_id")
       .eq("team_id", teamIdRef.current)
       .in("status", ["scheduled", "pending_approval", "posting", "ig_processing", "failed"])
       .order("scheduled_for", { ascending: true });
@@ -317,7 +318,6 @@ export default function ScheduledPage() {
       }
 
       setSessionEmail(auth.session.user.email ?? null);
-      setSessionUserId(auth.session.user.id ?? null);
 
       const token = auth.session.access_token;
       try {
@@ -333,7 +333,17 @@ export default function ScheduledPage() {
         return;
       }
 
-      await fetchPosts();
+      const teamId = teamIdRef.current;
+      const userId = auth.session.user.id;
+      const loadOwnAccounts = async () => {
+        const { data: mine } = await supabase
+          .from("platform_accounts")
+          .select("id")
+          .eq("team_id", teamId)
+          .eq("user_id", userId);
+        if (!cancelled) setOwnAccountIds((mine ?? []).map((a: { id: string }) => a.id));
+      };
+      await Promise.all([loadOwnAccounts(), fetchPosts()]);
       if (!cancelled) {
         setLoading(false);
         pollInterval = setInterval(() => {
@@ -756,7 +766,7 @@ export default function ScheduledPage() {
                                     Edit
                                   </button>
                                 )}
-                                {group.groupStatus === "pending_approval" && canApproveGroup(group.posts, sessionUserId) && (
+                                {group.groupStatus === "pending_approval" && canApproveGroup(group.posts, ownAccountIds) && (
                                   // Changed and approved on the approval page, by the person who connected the accounts; no Edit here.
                                   <Link
                                     href={`/approve/${group.groupId}`}

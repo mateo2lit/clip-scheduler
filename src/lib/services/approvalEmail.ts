@@ -64,15 +64,43 @@ async function recipientAndNames(userId: string, rows: ClaimedRow[]): Promise<{ 
 }
 
 /**
- * Emails `userId` (the person who connected the accounts, the only one who can approve) that the
- * group's pending posts need approval. Skipped when they turned the email off. Claims the group by
- * stamping approval_email_sent_at on its pending rows not emailed in the last 30 minutes, looks up
- * the address and account names, then spends the per-user daily limit and sends. Any failure after
- * the claim (lookup, daily limit, a send the mailer did not accept) releases the claim. True only
- * when the mailer accepted the email. Never throws: a failure here must not fail the request that
- * created or edited the posts.
+ * Who approves which of the group's pending rows: the user who connected each row's account (in the
+ * row's team), never the row's own user_id. Rows without an account, or on an account outside their
+ * team, have no approver and are left out.
  */
-export async function notifyApprovalNeeded(groupId: string, userId: string, keyName: string | null): Promise<boolean> {
+async function approversOf(groupId: string): Promise<Map<string, string[]>> {
+  const rows = await supabaseAdmin
+    .from("scheduled_posts")
+    .select("id, team_id, platform_account_id")
+    .eq("group_id", groupId)
+    .eq("status", "pending_approval");
+  if (rows.error) throw new Error(`approval rows lookup failed: ${rows.error.code ?? ""}`.trim());
+  const pending = (rows.data ?? []) as Array<{ id: string; team_id: string | null; platform_account_id: string | null }>;
+  const accountIds = [...new Set(pending.map((r) => r.platform_account_id).filter((x): x is string => !!x))];
+  const byUser = new Map<string, string[]>();
+  if (accountIds.length === 0) return byUser;
+  const accounts = await supabaseAdmin.from("platform_accounts").select("id, user_id, team_id").in("id", accountIds);
+  if (accounts.error) throw new Error(`approval accounts lookup failed: ${accounts.error.code ?? ""}`.trim());
+  const found = new Map(((accounts.data ?? []) as Array<{ id: string; user_id: string | null; team_id: string | null }>).map((a) => [a.id, a]));
+  for (const r of pending) {
+    const a = r.platform_account_id ? found.get(r.platform_account_id) : undefined;
+    if (!a?.user_id || !a.team_id || a.team_id !== r.team_id) continue;
+    const ids = byUser.get(a.user_id) ?? [];
+    if (!ids.includes(a.id)) ids.push(a.id);
+    byUser.set(a.user_id, ids);
+  }
+  return byUser;
+}
+
+/**
+ * Emails `userId` that their pending rows of the group (those on `accountIds`, the accounts they
+ * connected) need approval. Skipped when they turned the email off. Claims the rows by stamping
+ * approval_email_sent_at on those not emailed in the last 30 minutes, looks up the address and
+ * account names, then spends the per-user daily limit and sends. Any failure after the claim
+ * (lookup, daily limit, a send the mailer did not accept) releases the claim. True only when the
+ * mailer accepted the email. Never throws.
+ */
+async function notifyApprover(groupId: string, userId: string, accountIds: string[], keyName: string | null): Promise<boolean> {
   let claimed: ClaimedRow[] = [];
   try {
     const prefs = await supabaseAdmin
@@ -89,8 +117,8 @@ export async function notifyApprovalNeeded(groupId: string, userId: string, keyN
       .from("scheduled_posts")
       .update({ approval_email_sent_at: new Date(now).toISOString() })
       .eq("group_id", groupId)
-      .eq("user_id", userId)
       .eq("status", "pending_approval")
+      .in("platform_account_id", accountIds)
       .or(`approval_email_sent_at.is.null,approval_email_sent_at.lt.${cutoff}`)
       .select("id, provider, platform_account_id, scheduled_for, approval_email_sent_at");
     if (claim.error) throw new Error(`approval email claim failed: ${claim.error.code ?? ""}`.trim());
@@ -120,14 +148,35 @@ export async function notifyApprovalNeeded(groupId: string, userId: string, keyN
   }
 }
 
+/**
+ * Emails each person who connected an account with posts of the group waiting for approval (only
+ * they can approve them), about their own posts only: at most once per group every 30 minutes,
+ * and never when they turned the email off. True when at least one email was accepted. Never
+ * throws: a failure here must not fail the request that created or edited the posts.
+ */
+export async function notifyApprovalNeeded(groupId: string, keyName: string | null): Promise<boolean> {
+  let approvers: Map<string, string[]>;
+  try {
+    approvers = await approversOf(groupId);
+  } catch (err) {
+    console.error("[api] approval email not sent:", err instanceof Error ? err.message : "unknown error");
+    return false;
+  }
+  let any = false;
+  for (const [userId, accountIds] of approvers) {
+    if (await notifyApprover(groupId, userId, accountIds, keyName)) any = true;
+  }
+  return any;
+}
+
 /** How long a create waits for the approval email before answering (the email never fails the request). */
 const NOTIFY_WAIT_MS = 5_000;
 
-export async function notifyWithinLimit(groupId: string, userId: string, keyName: string | null): Promise<void> {
+export async function notifyWithinLimit(groupId: string, keyName: string | null): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<void>((resolve) => { timer = setTimeout(resolve, NOTIFY_WAIT_MS); });
   try {
-    await Promise.race([notifyApprovalNeeded(groupId, userId, keyName), timeout]);
+    await Promise.race([notifyApprovalNeeded(groupId, keyName), timeout]);
   } finally {
     clearTimeout(timer);
   }

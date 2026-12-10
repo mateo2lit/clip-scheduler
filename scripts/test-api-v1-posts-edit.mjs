@@ -307,3 +307,16 @@ test("two PATCHes: a later one never restores the text an earlier one replaced",
   await assert.rejects(svc(busy).updatePost(testActor(), P, { title: "Mine" }),
     (e) => e.code === "post_not_editable" && /changed while you were editing/.test(e.message) && !/no longer/.test(e.message));
 });
+
+test("back to approval after an edit or a retry: the email goes to the person who connected the account, whoever made the row", async () => {
+  // A teammate made these rows (on the website, or before an account moved) on the key user's Instagram account.
+  const edited = makeDb({ scheduled_posts: [row({ user_id: U.mate, source: "web", approved_at: null, approved_by: null })] });
+  const e1 = emailMock();
+  assert.equal(plain(await svc(edited, e1).updatePost(testActor(), P, { caption: "new" })).status, "pending_approval");
+  assert.deepEqual(e1.sent.map((m) => [m.name, m.args[0]]), [["sendApprovalNeededEmail", "owner@example.test"]]);
+
+  const retried = makeDb({ scheduled_posts: [row({ user_id: U.mate, status: "failed", approved_at: null, approved_by: null, last_error: "x", scheduled_for: iso(NOW - HOUR) })] });
+  const e2 = emailMock();
+  assert.equal(plain(await svc(retried, e2).retryPost(testActor(), P)).status, "pending_approval");
+  assert.deepEqual(e2.sent.map((m) => [m.name, m.args[0]]), [["sendApprovalNeededEmail", "owner@example.test"]]);
+});

@@ -3,7 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { dispatchBurnWorkflow } from "@/lib/aiClipBurn";
 import { RENDER_FAILED_MESSAGE, RENDER_TIMEOUT_MS } from "@/lib/renderGate";
-import { NOT_SKIPPED_APPROVAL_FILTER, POST_COLUMNS, isMissingColumn, retryForApproval, skippedApproval, type PostRow } from "@/lib/services/posts";
+import { NOT_SKIPPED_APPROVAL_FILTER, POST_COLUMNS, approvalColumnsMissing, isMissingColumn, retryForApproval, skippedApproval, type PostRow } from "@/lib/services/posts";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -58,8 +58,9 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     }
 
     // The posts that failed only because these captions failed, read before anything changes so a
-    // read error stops the retry cleanly. Without the approval columns (migration not run yet)
-    // every post is a website post and the retry works as before.
+    // read error stops the retry cleanly. Without the approval columns themselves (migration not
+    // run yet) every post is a website post and the retry works as before; any other missing
+    // column is a 500, never a retry without the approval rule.
     const waiting = await supabaseAdmin
       .from("scheduled_posts")
       .select(POST_COLUMNS)
@@ -67,7 +68,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       .eq("team_id", teamId)
       .eq("status", "failed")
       .eq("last_error", RENDER_FAILED_MESSAGE);
-    const legacy = isMissingColumn(waiting.error);
+    const legacy = isMissingColumn(waiting.error) && (await approvalColumnsMissing());
     if (legacy) console.error("[burn retry] approval columns missing; plain retry");
     else if (waiting.error) {
       return NextResponse.json({ ok: false, error: "Couldn't load the posts for this video. Try again in a moment." }, { status: 500 });

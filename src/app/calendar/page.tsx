@@ -17,7 +17,8 @@ export default function CalendarPage() {
   const [posts, setPosts] = useState<ScheduledPost[]>([]);
   const [loading, setLoading] = useState(true);
   const [token, setToken] = useState<string>("");
-  const [userId, setUserId] = useState<string | null>(null);
+  // Ids of the accounts the signed-in user connected in this team: only they approve those posts.
+  const [ownAccountIds, setOwnAccountIds] = useState<string[] | null>(null);
   const [view, setView] = useState<"month" | "week">("month");
   const [viewDate, setViewDate] = useState(new Date());
   const [platformFilter, setPlatformFilter] = useState("all");
@@ -36,7 +37,6 @@ export default function CalendarPage() {
       const { data: auth } = await supabase.auth.getSession();
       if (!auth.session) { window.location.href = "/login"; return; }
       setToken(auth.session.access_token);
-      setUserId(auth.session.user.id ?? null);
 
       const t = auth.session.access_token;
       const teamRes = await fetch("/api/team/me", { headers: { Authorization: `Bearer ${t}` } });
@@ -44,13 +44,21 @@ export default function CalendarPage() {
       if (!teamJson.ok) { setLoading(false); return; }
       const teamId = teamJson.teamId;
 
-      const { data } = await supabase
-        .from("scheduled_posts")
-        .select("id, title, description, provider, scheduled_for, status, group_id, thumbnail_path, platform_account_id, user_id")
-        .eq("team_id", teamId)
-        .in("status", ["scheduled", "pending_approval", "ig_processing", "posted", "failed"])
-        .order("scheduled_for", { ascending: true });
+      const [{ data }, { data: mine }] = await Promise.all([
+        supabase
+          .from("scheduled_posts")
+          .select("id, title, description, provider, scheduled_for, status, group_id, thumbnail_path, platform_account_id")
+          .eq("team_id", teamId)
+          .in("status", ["scheduled", "pending_approval", "ig_processing", "posted", "failed"])
+          .order("scheduled_for", { ascending: true }),
+        supabase
+          .from("platform_accounts")
+          .select("id")
+          .eq("team_id", teamId)
+          .eq("user_id", auth.session.user.id),
+      ]);
 
+      setOwnAccountIds((mine ?? []).map((a: { id: string }) => a.id));
       setPosts(data ?? []);
       setLoading(false);
     }
@@ -219,7 +227,7 @@ export default function CalendarPage() {
           anchorRect={popover.rect}
           supabaseUrl={SUPABASE_URL}
           token={token}
-          userId={userId}
+          ownAccountIds={ownAccountIds}
           onClose={() => setPopover(null)}
           onRescheduled={handleRescheduled}
           onCancelled={handleCancelled}

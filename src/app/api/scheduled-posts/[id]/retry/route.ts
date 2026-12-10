@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
-import { POST_COLUMNS, isMissingColumn, retryForApproval, skippedApproval, type PostRow } from "@/lib/services/posts";
+import { POST_COLUMNS, approvalColumnsMissing, isMissingColumn, retryForApproval, skippedApproval, type PostRow } from "@/lib/services/posts";
 
 export const runtime = "nodejs";
 
@@ -16,8 +16,9 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
 
     const read = (columns: string) => supabaseAdmin.from("scheduled_posts").select(columns).eq("id", id).maybeSingle<PostRow>();
     let { data: post, error: readError } = await read(POST_COLUMNS);
-    if (isMissingColumn(readError)) {
-      // The approval columns are not in this database yet: every post is a website post, retried as before.
+    // Only when the approval columns themselves are not in this database yet (every post is then a
+    // website post) is the post retried as before; another missing column is a 500 below.
+    if (isMissingColumn(readError) && (await approvalColumnsMissing())) {
       console.error("[retry] approval columns missing; plain retry");
       ({ data: post, error: readError } = await read("id, status, team_id"));
     }
