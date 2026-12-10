@@ -14,6 +14,7 @@ import FollowerGrowth from "@/components/analytics/FollowerGrowth";
 import ExportReport from "@/components/analytics/ExportReport";
 import { ArrowUpRight, CaretLeft, Eye, Heart, ChatCircle, ShareNetwork, ChartBar, Binoculars, CursorClick, Warning } from "@phosphor-icons/react/dist/ssr";
 import { LogoLink } from "@/components/LogoLink";
+import { fetchRangeFor, splitPeriods, sumTotals } from "@/lib/analyticsPeriods";
 
 type Metric = {
   videoId: string;
@@ -214,51 +215,26 @@ export default function AnalyticsPage() {
       setError(null);
       setWarnings([]);
       try {
-        // Fetch current and previous period in parallel
-        const [currentRes, prevRes] = await Promise.all([
-          fetch(`/api/analytics/metrics?range=${encodeURIComponent(range)}`, {
-            headers: { Authorization: `Bearer ${authToken}` },
-          }),
-          fetch(`/api/analytics/metrics?range=${encodeURIComponent("2m")}`, {
-            headers: { Authorization: `Bearer ${authToken}` },
-          }),
-        ]);
-
-        const currentJson = await currentRes.json();
-        const prevJson = await prevRes.json();
+        // One request covers the selected period and, where the data allows, the one before it.
+        const res = await fetch(`/api/analytics/metrics?range=${encodeURIComponent(fetchRangeFor(range))}`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        const json = await res.json();
 
         if (cancelled) return;
 
-        if (currentJson.ok) {
-          setMetrics(currentJson.metrics);
-          setTotals(currentJson.totals);
+        if (json.ok) {
+          const { current, previous } = splitPeriods(json.metrics as Metric[], range, Date.now());
+          setMetrics(current);
+          setTotals(sumTotals(current));
           // Per-platform failures come back alongside ok:true; without these a broken
           // integration just looks like "no data".
-          setWarnings(Array.from(new Set<string>((currentJson.errors ?? []).filter(Boolean))));
+          setWarnings(Array.from(new Set<string>((json.errors ?? []).filter(Boolean))));
+          // No previous-period data (1y) means zero totals, which hides the comparison.
+          setPrevMetrics(previous ?? []);
+          setPrevTotals(sumTotals(previous ?? []));
         } else {
-          setError(currentJson.error || "Failed to load metrics");
-        }
-
-        if (prevJson.ok) {
-          // Filter prev metrics to only include the previous period (not current)
-          const rangeMs: Record<string, number> = {
-            "24h": 24 * 60 * 60 * 1000,
-            "1w": 7 * 24 * 60 * 60 * 1000,
-            "1m": 30 * 24 * 60 * 60 * 1000,
-            "1y": 365 * 24 * 60 * 60 * 1000,
-          };
-          const windowMs = rangeMs[range] ?? rangeMs["1w"];
-          const cutoff = Date.now() - windowMs;
-          const prevOnly = (prevJson.metrics as Metric[]).filter(
-            (m) => new Date(m.postedAt).getTime() < cutoff
-          );
-          setPrevMetrics(prevOnly);
-          setPrevTotals({
-            views: prevOnly.reduce((s, m) => s + m.views, 0),
-            likes: prevOnly.reduce((s, m) => s + m.likes, 0),
-            comments: prevOnly.reduce((s, m) => s + m.comments, 0),
-            shares: prevOnly.reduce((s, m) => s + (m.shares ?? 0), 0),
-          });
+          setError(json.error || "Failed to load metrics");
         }
       } catch {
         if (!cancelled) setError("Failed to load metrics");
