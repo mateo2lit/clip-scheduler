@@ -82,6 +82,53 @@ function bearerToken(req: Request): string {
   return match ? match[1].trim() : "";
 }
 
+/** The fields of an api_keys row that decide whether the key may still act. */
+export type KeyStandingInput = { team_id: string; user_id: string; expires_at: string | null; revoked_at: string | null };
+
+export type KeyStanding =
+  | { ok: true; role: Role; team: { name: string | null; plan: string | null; plan_status: string | null } }
+  | { ok: false; detail: string; code: ApiErrorCode; details?: Record<string, unknown> };
+
+/**
+ * Whether a found key may still act, in this order: not revoked; not expired (an unparseable
+ * expires_at counts as expired); its team is on the API access list; its user is still a member of
+ * its team (role from that membership); the team's access is active. Used by resolveActor and by
+ * the drop page, so a drop link dies with its key. Writes nothing; database errors throw plain
+ * Errors (fail closed). `detail` is the audit detail resolveActor records for the refusal.
+ */
+export async function checkKeyStanding(key: KeyStandingInput, now: number = Date.now()): Promise<KeyStanding> {
+  if (key.revoked_at) return { ok: false, detail: "key_revoked", code: "unauthorized", details: { reason: "revoked" } };
+  if (key.expires_at && !(Date.parse(key.expires_at) > now)) {
+    const parsed = Date.parse(key.expires_at);
+    return {
+      ok: false,
+      detail: "key_expired",
+      code: "unauthorized",
+      details: { reason: "expired", expires_at: Number.isNaN(parsed) ? "an unknown date" : new Date(parsed).toISOString() },
+    };
+  }
+  if (!isApiEnabledForTeam(key.team_id)) return { ok: false, detail: "api_access_disabled", code: "api_access_disabled" };
+
+  const { data: member, error: memberErr } = await supabaseAdmin
+    .from("team_members")
+    .select("role")
+    .eq("team_id", key.team_id)
+    .eq("user_id", key.user_id)
+    .maybeSingle<{ role: string }>();
+  if (memberErr) throw new Error(`team membership lookup failed: ${memberErr.code ?? ""}`.trim());
+  if (!member) return { ok: false, detail: "team_access_removed", code: "team_access_removed" };
+
+  const { data: team, error: teamErr } = await supabaseAdmin
+    .from("teams")
+    .select("name, plan, plan_status")
+    .eq("id", key.team_id)
+    .maybeSingle<{ name: string | null; plan: string | null; plan_status: string | null }>();
+  if (teamErr) throw new Error(`team lookup failed: ${teamErr.code ?? ""}`.trim());
+  if (!team || !ACTIVE_STATUSES.includes(team.plan_status ?? "")) return { ok: false, detail: "access_paused", code: "access_paused" };
+
+  return { ok: true, role: toRole(member.role), team };
+}
+
 /**
  * Turns `Authorization: Bearer cd_live_…` into an Actor, or throws ApiError. Checks, in order:
  * the key exists, is not revoked or expired, the team is on the API access list, the key's user
@@ -133,30 +180,9 @@ export async function resolveActor(req: Request, channel: "rest" | "mcp" = "rest
   };
 
   const now = Date.now();
-  if (key.revoked_at) return deny("key_revoked", "unauthorized", { reason: "revoked" });
-  // An unparseable expires_at counts as expired (fail closed).
-  if (key.expires_at && !(Date.parse(key.expires_at) > now)) {
-    const parsed = Date.parse(key.expires_at);
-    return deny("key_expired", "unauthorized", { reason: "expired", expires_at: Number.isNaN(parsed) ? "an unknown date" : new Date(parsed).toISOString() });
-  }
-  if (!isApiEnabledForTeam(key.team_id)) return deny("api_access_disabled", "api_access_disabled");
-
-  const { data: member, error: memberErr } = await supabaseAdmin
-    .from("team_members")
-    .select("role")
-    .eq("team_id", key.team_id)
-    .eq("user_id", key.user_id)
-    .maybeSingle<{ role: string }>();
-  if (memberErr) throw new Error(`team membership lookup failed: ${memberErr.code ?? ""}`.trim());
-  if (!member) return deny("team_access_removed", "team_access_removed");
-
-  const { data: team, error: teamErr } = await supabaseAdmin
-    .from("teams")
-    .select("plan, plan_status")
-    .eq("id", key.team_id)
-    .maybeSingle<{ plan: string | null; plan_status: string | null }>();
-  if (teamErr) throw new Error(`team lookup failed: ${teamErr.code ?? ""}`.trim());
-  if (!team || !ACTIVE_STATUSES.includes(team.plan_status ?? "")) return deny("access_paused", "access_paused");
+  const standing = await checkKeyStanding(key, now);
+  if (!standing.ok) return deny(standing.detail, standing.code, standing.details);
+  const { role, team } = standing;
 
   // Recorded at most once a minute, without waiting for it or failing the request on error.
   if (!key.last_used_at || Date.parse(key.last_used_at) < now - LAST_USED_EVERY_MS) {
@@ -181,7 +207,7 @@ export async function resolveActor(req: Request, channel: "rest" | "mcp" = "rest
     kind: "api_key",
     userId: key.user_id,
     teamId: key.team_id,
-    role: toRole(member.role),
+    role,
     keyId: key.id,
     keyName: key.name ?? null,
     keyExpiresAt: key.expires_at ? new Date(key.expires_at).toISOString() : null,

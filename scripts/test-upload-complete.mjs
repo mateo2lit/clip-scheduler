@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { callRoute, root } from "./harness.mjs";
-import { makeDb, loadService, testActor, plain, T, U, NOW, HOUR, iso, id, KEY, ENV } from "./apiFixtures.mjs";
+import { makeDb, loadService, testActor, plain, T, U, UP, NOW, HOUR, iso, id, KEY, ENV } from "./apiFixtures.mjs";
 
 const demo = new Uint8Array(fs.readFileSync(path.join(root, "public/clipdash-demo.mp4")));
 const TID = id(800);
@@ -15,7 +15,10 @@ const ticket = (over = {}) => ({ id: TID, team_id: T.team, user_id: U.me, actor:
   declared_size: demo.length, content_type: "video/mp4", status: "pending", failure_reason: null, upload_id: null,
   human_token_hash: crypto.createHash("sha256").update(TOKEN).digest("hex"), expires_at: iso(NOW + HOUR), claimed_at: null, completed_at: null,
   created_at: iso(NOW - HOUR), ...over });
-const db = (t = {}, bytes = demo) => makeDb({ upload_tickets: [ticket(t)] }, bytes ? { objects: { [`clips/${objectPath}`]: { bytes, contentType: "video/mp4" } } } : {});
+// The key that created the ticket: drop links work only while it still could.
+const apiKey = (over = {}) => ({ id: KEY.mine, team_id: T.team, user_id: U.me, name: "Test key", key_prefix: "cd_live_abcd", key_hash: "h-mine",
+  mode: "prepare", allowed_account_ids: null, expires_at: null, last_used_at: null, revoked_at: null, created_at: iso(NOW - 100 * HOUR), ...over });
+const db = (t = {}, bytes = demo, key = {}) => makeDb({ upload_tickets: [ticket(t)], api_keys: [apiKey(key)] }, bytes ? { objects: { [`clips/${objectPath}`]: { bytes, contentType: "video/mp4" } } } : {});
 const svc = (d) => loadService("src/lib/services/uploadTickets.ts", d);
 
 test("complete verifies the file and creates the upload with the ticket's id", async () => {
@@ -112,6 +115,115 @@ test("drop endpoints are rate-limited per IP (even for unknown links) and per ti
   await assert.rejects(svc(d).openDropSession("x".repeat(43), meta), (e) => e.code === "rate_limited");
   await d.client.rpc("api_rate_hit", { p_actor: `drop:${TID}`, p_bucket: "drop_ticket", p_window_seconds: 3600, p_max: 30, p_cost: 30 });
   await assert.rejects(svc(d).openDropSession(TOKEN, { ...meta, ip: null }), (e) => e.code === "rate_limited");
+});
+
+// ---- Fix round 1 ----
+
+const GB = 1024 ** 3;
+const dropRoutes = (d) => ({
+  session: loadService("src/app/api/drop/session/route.ts", d).POST,
+  complete: loadService("src/app/api/drop/complete/route.ts", d).POST,
+});
+const dropCall = (handler) => callRoute(handler, { method: "POST", headers: { authorization: `Drop ${TOKEN}` } });
+
+test("a drop link dies with its key: revoked, expired, user removed, access paused, or an OAuth ticket", async () => {
+  const cases = {
+    revoked: { key: { revoked_at: iso(NOW - HOUR) } },
+    expired: { key: { expires_at: iso(NOW - 1) } },
+    removed: { tweak: (d) => { d.tables.team_members = d.tables.team_members.filter((m) => !(m.team_id === T.team && m.user_id === U.me)); } },
+    paused: { tweak: (d) => { d.tables.teams.find((t) => t.id === T.team).plan_status = "canceled"; } },
+    oauth: { ticket: { actor: `oauth:client-1:${U.me}` } },
+  };
+  for (const [name, c] of Object.entries(cases)) {
+    for (const route of ["session", "complete"]) {
+      const d = db(c.ticket ?? {}, route === "session" ? null : demo, c.key ?? {});
+      c.tweak?.(d);
+      const res = await dropCall(dropRoutes(d)[route]);
+      assert.deepEqual([res.status, res.body.error.code], [410, "drop_link_expired"], `${name} ${route}`);
+      assert.equal(res.body.error.message, "This upload link has expired (links last 2 hours). Ask for a new link.", `${name} ${route}`);
+      assert.deepEqual(d.storage.signedUploads, [], `${name} ${route}: no signed URL`);
+      assert.equal(d.tables.upload_tickets[0].status, "pending", `${name} ${route}: nothing completed`);
+      assert.equal(d.tables.uploads.some((u) => u.id === TID), false, `${name} ${route}`);
+      assert.equal(d.tables.api_audit_log.length, 0, `${name} ${route}: no denial rows`);
+    }
+  }
+});
+
+test("a valid drop link keeps working (the key check passes for a live key)", async () => {
+  const d = db({}, null);
+  const res = await dropCall(dropRoutes(d).session);
+  assert.deepEqual([res.status, res.body.data.team_name, d.storage.signedUploads.length], [200, "Studio", 1]);
+});
+
+test("drop completion is audited as the ticket's key, from the drop page", async () => {
+  const d = db();
+  await svc(d).completeDropUpload(TOKEN, { ip: null, userAgent: "browser", requestId: "r", channel: "rest" });
+  const row = d.tables.api_audit_log.at(-1);
+  assert.deepEqual([row.action, row.actor_kind, row.key_id, row.client_id, row.user_id, row.target_id, row.detail, row.channel],
+    ["upload_completed", "api_key", KEY.mine, null, U.me, TID, "drop_page", "rest"]);
+});
+
+test("drop session on a failed ticket says why", async () => {
+  const d = db({ status: "failed", failure_reason: "it is empty" }, null);
+  await assert.rejects(svc(d).openDropSession(TOKEN, { ip: null, userAgent: null, requestId: "r" }),
+    (e) => e.code === "upload_rejected" && /rejected and deleted: it is empty/.test(e.message));
+});
+
+test("complete on a website upload (no ticket) returns that upload", async () => {
+  const out = plain(await svc(db()).completeUpload(testActor(), UP.ready));
+  assert.deepEqual([out.id, out.status, out.usable], [UP.ready, "completed", true]);
+});
+
+test("the storage limit is re-checked with the real size: over it, the file is deleted and the ticket fails", async () => {
+  const d = db();
+  d.tables.uploads.find((u) => u.id === UP.ready).file_size = 25 * GB - 1000;
+  await assert.rejects(svc(d).completeUpload(testActor(), TID), (e) => e.code === "upload_rejected" && /over its storage limit/.test(e.message));
+  assert.deepEqual([d.storage.removed, d.tables.upload_tickets[0].status], [[`clips/${objectPath}`], "failed"]);
+});
+
+test("a ticket whose own reservation fills the limit still completes (its reservation is replaced, not added)", async () => {
+  const d = db({ declared_size: GB });
+  d.tables.uploads.find((u) => u.id === UP.ready).file_size = 24 * GB;
+  assert.equal((await svc(d).completeUpload(testActor(), TID)).status, "completed");
+});
+
+test("an uploads row written by a run that took over the claim (23505) is accepted", async () => {
+  const d = db();
+  const realFetch = d.fetch;
+  d.fetch = async (url, init) => {
+    if (!d.tables.uploads.some((u) => u.id === TID)) {
+      d.tables.uploads.push({ id: TID, team_id: T.team, user_id: U.me, bucket: "clips", file_path: objectPath, file_size: 65600, storage_deleted: false, created_at: iso(NOW) });
+    }
+    return realFetch(url, init);
+  };
+  assert.equal((await svc(d).completeUpload(testActor(), TID)).status, "completed");
+  assert.deepEqual([d.tables.uploads.filter((u) => u.id === TID).length, d.tables.upload_tickets[0].status], [1, "completed"]);
+});
+
+test("a run that lost its claim deletes nothing: the ticket is failed first, the file removed only if that changed a row", async () => {
+  const d = db({}, new TextEncoder().encode("not a video, and another run now holds the claim"));
+  const realFetch = d.fetch;
+  d.fetch = async (url, init) => {
+    d.tables.upload_tickets[0].claimed_at = iso(NOW + 1000); // another run took the ticket over
+    return realFetch(url, init);
+  };
+  await assert.rejects(svc(d).completeUpload(testActor(), TID), (e) => e.code === "upload_completing");
+  assert.deepEqual([d.storage.removed, d.tables.upload_tickets[0].status], [[], "uploaded"]);
+});
+
+test("the sniff read has a timeout and refuses an oversized 206 before reading its body", async () => {
+  const d = db();
+  const signals = [];
+  let pulled = 0;
+  d.fetch = async (url, init = {}) => {
+    signals.push(init.signal);
+    const body = new ReadableStream({ pull(c) { pulled++; c.enqueue(demo); c.close(); } }, { highWaterMark: 0 });
+    return new Response(body, { status: 206, headers: { "content-length": String(demo.length), "content-range": `bytes 0-${demo.length - 1}/${demo.length}` } });
+  };
+  await assert.rejects(svc(d).completeUpload(testActor(), TID), (e) => e.code === undefined && /more than asked/.test(e.message));
+  assert.equal(pulled, 0, "the body was never read");
+  assert.equal(typeof signals[0]?.aborted, "boolean", "the sniff fetch carries an AbortSignal");
+  assert.equal(d.tables.upload_tickets[0].status, "pending");
 });
 
 test("drop routes read Authorization: Drop <token>", async () => {

@@ -278,7 +278,7 @@ export function fixedDate(nowMs) {
 export function loadTs(rel, { mocks = {}, env = {}, now, fetch } = {}) {
   const cache = new Map();
   const shared = {
-    Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, Buffer, AbortController,
+    Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, Buffer, AbortController, AbortSignal,
     setTimeout, clearTimeout, structuredClone, Intl, crypto: globalThis.crypto, atob, btoa,
     Date: now === undefined ? Date : fixedDate(now),
     process: { env: { ...env } },
