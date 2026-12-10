@@ -87,69 +87,115 @@ function requireWorkerAuth(req: Request) {
   if (!valid) throw new Error("Unauthorized worker request");
 }
 
+/** Uploads read per page of the nightly scan (under PostgREST's 1,000-row cap). */
+const CLEANUP_UPLOAD_PAGE = 500;
+/** Upload ids per scheduled_posts lookup. */
+const CLEANUP_POSTS_CHUNK = 100;
+/** PostgREST's row cap for one select. */
+const CLEANUP_ROW_CAP = 1000;
+/** No new page or chunk of the storage cleanup starts after this long into the run (maxDuration is 300 s). */
+const STORAGE_CLEANUP_DEADLINE_MS = 240_000;
+
+type StorageCleanupReport = { uploads_checked: number; files_deleted: number; stopped_early: boolean; errors: number };
+
 /**
- * The existing storage cleanups, unchanged: the 7-day safety net for uploads whose posts are all
- * finished, and orphaned AI Clips audio chunks. Never throws.
+ * The storage cleanups: the 7-day safety net for uploads whose posts are all finished, and
+ * orphaned AI Clips audio chunks. `startedAt` is when the run began. Never throws.
  */
-async function runStorageCleanup(): Promise<void> {
+async function runStorageCleanup(startedAt: number): Promise<StorageCleanupReport> {
+  const report: StorageCleanupReport = { uploads_checked: 0, files_deleted: 0, stopped_early: false, errors: 0 };
+  const timeUp = () => {
+    if (Date.now() - startedAt < STORAGE_CLEANUP_DEADLINE_MS) return false;
+    report.stopped_early = true;
+    return true;
+  };
+
   // ── 7-day storage cleanup safety net ────────────────────────────────────────
   // Deletes files for uploads where every scheduled_post is in a terminal state
   // and a post's scheduled_for is older than 7 days.
   // This catches files that were never cleaned up (e.g., a post that permanently failed).
-  // Newest candidates first, so rows whose files are long gone can't crowd out new ones.
+  // Walks only uploads whose file is still there (storage_deleted = false), in id order, a page at
+  // a time, so files already cleaned can't crowd out newer ones. An upload with no posts at all is
+  // left to the API cleanup's own rule.
   try {
     const DEFAULT_BUCKET = process.env.UPLOADS_BUCKET || "uploads";
-    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const sevenDaysAgoMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
 
-    const { data: oldPosts } = await supabaseAdmin
-      .from("scheduled_posts")
-      .select("upload_id")
-      .in("status", ["posted", "failed"])
-      .lt("scheduled_for", sevenDaysAgo)
-      .not("upload_id", "is", null)
-      .order("scheduled_for", { ascending: false })
-      .limit(1000);
+    // The scheduled_posts rows (status, scheduled_for) of these uploads, or null if they can't all be read.
+    const postsOf = async (ids: string[]): Promise<Map<string, any[]> | null> => {
+      const { data, error } = await supabaseAdmin
+        .from("scheduled_posts")
+        .select("upload_id, status, scheduled_for")
+        .in("upload_id", ids)
+        .limit(CLEANUP_ROW_CAP);
+      if (error || !data || data.length >= CLEANUP_ROW_CAP) return null;
+      const byUpload = new Map<string, any[]>(ids.map((id) => [id, []]));
+      for (const p of data as any[]) byUpload.get(p.upload_id)?.push(p);
+      return byUpload;
+    };
 
-    if (oldPosts && oldPosts.length > 0) {
-      const uploadIds = [...new Set(oldPosts.map((p: any) => p.upload_id))];
+    let lastId: string | null = null;
+    pages: for (;;) {
+      if (timeUp()) break;
+      // Keyset paging (id > last id seen): a page's own deletions can't shift the next page.
+      let pageQuery = supabaseAdmin
+        .from("uploads")
+        .select("id, bucket, file_path, storage_path, path, object_path")
+        .eq("storage_deleted", false);
+      if (lastId) pageQuery = pageQuery.gt("id", lastId);
+      const { data: page, error: pageErr } = await pageQuery.order("id", { ascending: true }).limit(CLEANUP_UPLOAD_PAGE);
+      if (pageErr || !page) {
+        report.errors += 1;
+        break;
+      }
+      if (page.length === 0) break;
+      lastId = (page[page.length - 1] as any).id;
+      report.uploads_checked += page.length;
 
-      for (const uploadId of uploadIds) {
-        // Only delete if ALL posts for this upload are in terminal states
-        const { data: allPosts } = await supabaseAdmin
-          .from("scheduled_posts")
-          .select("status")
-          .eq("upload_id", uploadId);
-
-        if (!allPosts || !allPosts.every((p: any) => ["posted", "failed"].includes(p.status))) {
-          continue;
+      for (let i = 0; i < page.length; i += CLEANUP_POSTS_CHUNK) {
+        if (timeUp()) break pages;
+        const part = page.slice(i, i + CLEANUP_POSTS_CHUNK) as any[];
+        let byUpload = await postsOf(part.map((u) => u.id));
+        if (!byUpload) {
+          // Too many rows (or a failed read) for the chunk: ask per upload; one that still can't be read is skipped.
+          byUpload = new Map();
+          for (const u of part) {
+            const one = await postsOf([u.id]);
+            if (one) byUpload.set(u.id, one.get(u.id)!);
+            else report.errors += 1;
+          }
         }
 
-        const { data: upload } = await supabaseAdmin
-          .from("uploads")
-          .select("bucket, file_path, storage_path, path, object_path, storage_deleted")
-          .eq("id", uploadId)
-          .maybeSingle();
+        for (const upload of part) {
+          const allPosts = byUpload.get(upload.id);
+          if (!allPosts || allPosts.length === 0) continue;
+          // Only delete if ALL posts for this upload are in terminal states
+          if (!allPosts.every((p: any) => ["posted", "failed"].includes(p.status))) continue;
+          // ...and one of them was scheduled more than 7 days ago.
+          if (!allPosts.some((p: any) => p.scheduled_for && Date.parse(p.scheduled_for) < sevenDaysAgoMs)) continue;
 
-        if (!upload || (upload as any).storage_deleted === true) continue;
+          const pathCol = ["file_path", "storage_path", "path", "object_path"].find(
+            (k) => typeof upload[k] === "string" && upload[k].trim()
+          );
+          if (!pathCol) continue;
 
-        const pathCol = ["file_path", "storage_path", "path", "object_path"].find(
-          (k) => typeof (upload as any)[k] === "string" && (upload as any)[k].trim()
-        );
-        if (!pathCol) continue;
+          const storagePath = upload[pathCol];
+          const bucket = upload.bucket?.trim() || DEFAULT_BUCKET;
 
-        const storagePath = (upload as any)[pathCol];
-        const bucket = (upload as any).bucket?.trim() || DEFAULT_BUCKET;
-
-        try {
-          await supabaseAdmin.storage.from(bucket).remove([storagePath]);
-          await supabaseAdmin.from("uploads").update({ storage_deleted: true }).eq("id", uploadId);
-        } catch {
-          // Non-fatal
+          try {
+            await supabaseAdmin.storage.from(bucket).remove([storagePath]);
+            await supabaseAdmin.from("uploads").update({ storage_deleted: true }).eq("id", upload.id);
+            report.files_deleted += 1;
+          } catch {
+            report.errors += 1; // Non-fatal
+          }
         }
       }
+      if (page.length < CLEANUP_UPLOAD_PAGE) break;
     }
   } catch {
     // Non-fatal — don't let cleanup failure affect the token refresh response
+    report.errors += 1;
   }
 
   // Cleanup orphaned ai_audio_chunks/* (large-path audio chunks from failed/abandoned jobs)
@@ -175,6 +221,7 @@ async function runStorageCleanup(): Promise<void> {
   } catch {
     // Non-fatal — don't let cleanup failure affect the token refresh response
   }
+  return report;
 }
 
 /**
@@ -186,6 +233,7 @@ async function runStorageCleanup(): Promise<void> {
  */
 async function runRefresh(req: Request) {
   requireWorkerAuth(req);
+  const startedAt = Date.now();
 
   // API cleanup first (expired approvals, unfinished upload tickets, unused API uploads, old rate/
   // idempotency/audit rows), so a long token refresh can't crowd it out. Each of its steps catches
@@ -212,13 +260,13 @@ async function runRefresh(req: Request) {
 
   // The storage cleanup does not depend on the accounts, so these early answers still run it.
   if (error) {
-    await runStorageCleanup();
-    return NextResponse.json({ ok: false, error: error.message, api_cleanup: apiCleanup }, { status: 500 });
+    const storageCleanup = await runStorageCleanup(startedAt);
+    return NextResponse.json({ ok: false, error: error.message, api_cleanup: apiCleanup, storage_cleanup: storageCleanup }, { status: 500 });
   }
 
   if (!accounts || accounts.length === 0) {
-    await runStorageCleanup();
-    return NextResponse.json({ ok: true, message: "No accounts to refresh", refreshed: 0, results: [], api_cleanup: apiCleanup });
+    const storageCleanup = await runStorageCleanup(startedAt);
+    return NextResponse.json({ ok: true, message: "No accounts to refresh", refreshed: 0, results: [], api_cleanup: apiCleanup, storage_cleanup: storageCleanup });
   }
 
   // Filter: Bluesky always refreshes; everyone else only when expiring soon or missing expiry.
@@ -395,7 +443,7 @@ async function runRefresh(req: Request) {
     }
   }
 
-  await runStorageCleanup();
+  const storageCleanup = await runStorageCleanup(startedAt);
 
   return NextResponse.json({
     ok: true,
@@ -403,6 +451,7 @@ async function runRefresh(req: Request) {
     failed: results.filter((r) => !r.ok).length,
     results,
     api_cleanup: apiCleanup,
+    storage_cleanup: storageCleanup,
   });
 }
 

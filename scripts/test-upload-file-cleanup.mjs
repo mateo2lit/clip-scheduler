@@ -1,7 +1,7 @@
 // Run: node --test scripts/test-upload-file-cleanup.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadModule, fakeDb, nextServer, loadWorker, workerDb, workerReq, duePost, teamAccount, eqArg } from "./harness.mjs";
+import { loadWorker, workerDb, workerReq, duePost, teamAccount, eqArg } from "./harness.mjs";
 
 // rowsForGroup defaults to "this post's group is all posted", which the old per-group rule would delete on.
 async function publishWith(rowsForUpload, { post = {}, upload = {}, rowsForGroup = [{ status: "posted" }] } = {}) {
@@ -89,63 +89,4 @@ test("an upload with an empty bucket still uses the worker's old fallback", asyn
   assert.deepEqual(out.removed, [{ bucket: "uploads", paths: ["t/x.mp4"] }]);
 });
 
-// ── Nightly cleanup (refresh-tokens): rule unchanged, pinned ────────────────
-
-async function nightly(statuses, opts = {}) {
-  return (await nightlyRun(statuses, opts)).removed;
-}
-
-async function nightlyRun(statuses, {
-  candidates = [{ upload_id: "up1" }],
-  uploads = { up1: { bucket: "", file_path: "t/x.mp4" } },
-} = {}) {
-  const db = fakeDb({
-    platform_accounts: () => ({ data: [{ id: "a", provider: "facebook", team_id: "t", expiry: "2099-01-01T00:00:00Z" }], error: null }),
-    scheduled_posts: (q) => (q.ops.includes("in") ? { data: candidates, error: null }
-      : { data: statuses.map((status) => ({ status })), error: null }),
-    uploads: (q) => (q.payload ? { data: null, error: null } : { data: uploads[eqArg(q, "id")] ?? null, error: null }),
-  });
-  const route = loadModule("src/app/api/worker/refresh-tokens/route.ts", {
-    "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db },
-    "@/lib/facebook": {}, "@/lib/instagram": {}, "@/lib/x": {}, "@/lib/linkedin": {}, "@/lib/blueskyUpload": {},
-    "@/lib/pinterest": {}, "@/lib/email": { sendReconnectEmail: async () => {} },
-    "@/lib/services/apiCleanup": { runApiCleanup: async () => ({ tickets_expired: 0, uploads_deleted: 0, groups_expired: 0, posts_expired: 0, rate_rows_pruned: 0, idempotency_rows_pruned: 0, audit_rows_pruned: 0, errors: [] }) },
-  }, { env: { WORKER_SECRET: "s" } });
-  await route.exports.GET(new Request("https://clipdash.test/api/worker/refresh-tokens?token=s"));
-  return { db, removed: db.storageCalls.filter((c) => c.op === "remove") };
-}
-
-test("nightly: never deletes while any row for the upload is unfinished", async () => {
-  for (const status of ["draft", "pending_approval", "scheduled", "posting", "ig_processing"]) {
-    assert.deepEqual(await nightly(["posted", status]), [], status);
-  }
-});
-
-test("nightly: still treats failed as finished after 7 days, with the same bucket fallback", async () => {
-  const removed = await nightly(["posted", "failed"]);
-  assert.deepEqual(removed.map((c) => [c.bucket, [...c.args[0]]]), [["uploads", ["t/x.mp4"]]]);
-});
-
-test("nightly: skips an upload whose file is already deleted and still deletes an eligible one", async () => {
-  const { db, removed } = await nightlyRun(["posted"], {
-    candidates: [{ upload_id: "gone" }, { upload_id: "up2" }],
-    uploads: {
-      gone: { bucket: "clips", file_path: "t/gone.mp4", storage_deleted: true },
-      up2: { bucket: "clips", file_path: "t/new.mp4", storage_deleted: false },
-    },
-  });
-  assert.deepEqual(removed.map((c) => [c.bucket, [...c.args[0]]]), [["clips", ["t/new.mp4"]]]);
-  const marked = db.queries.filter((q) => q.table === "uploads" && q.payload?.storage_deleted === true).map((q) => eqArg(q, "id"));
-  assert.deepEqual(marked, ["up2"]);
-});
-
-test("nightly: reads the newest candidates first with an explicit row limit", async () => {
-  const { db } = await nightlyRun(["posted"]);
-  const candidateQuery = db.queries.find((q) => q.table === "scheduled_posts" && q.ops.includes("in"));
-  const order = candidateQuery.args.find(([op]) => op === "order");
-  assert.equal(order?.[1], "scheduled_for");
-  assert.equal(order?.[2]?.ascending, false);
-  assert.equal(candidateQuery.args.find(([op]) => op === "limit")?.[1], 1000);
-  const uploadRead = db.queries.find((q) => q.table === "uploads" && q.ops.includes("select"));
-  assert.match(uploadRead.args.find(([op]) => op === "select")[1], /storage_deleted/);
-});
+// The nightly 7-day cleanup (refresh-tokens) is tested in test-nightly-storage-cleanup.mjs.

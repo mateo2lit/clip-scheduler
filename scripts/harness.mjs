@@ -14,9 +14,10 @@ export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 /**
  * Transpiles `relative` (from the repo root) to CommonJS and runs it in a sandbox.
  * `require(spec)` answers from `mocks`; `fetch` answers from `network` entries in order
- * (`{ status, body, inspect(url, options) }`). `console` replaces the silent console.
+ * (`{ status, body, inspect(url, options) }`). `console` replaces the silent console; `Date` replaces
+ * the clock (a Date subclass, e.g. one whose `now()` moves on).
  */
-export function loadModule(relative, mocks, { env = {}, network = [], console: sandboxConsole } = {}) {
+export function loadModule(relative, mocks, { env = {}, network = [], console: sandboxConsole, Date: DateImpl = Date } = {}) {
   const pendingNetwork = [...network];
   const requests = [];
   const source = fs.readFileSync(path.join(root, relative), "utf8");
@@ -25,7 +26,7 @@ export function loadModule(relative, mocks, { env = {}, network = [], console: s
   }).outputText;
   const exports = {};
   const context = vm.createContext({
-    exports, URL, URLSearchParams, Request, Response, Headers, Promise, Buffer, Uint8Array, Date, JSON, Math, crypto,
+    exports, URL, URLSearchParams, Request, Response, Headers, Promise, Buffer, Uint8Array, Date: DateImpl, JSON, Math, crypto,
     atob, btoa, AbortController, setTimeout, clearTimeout,
     process: { env },
     console: sandboxConsole ?? { error() {}, warn() {}, log() {} },
