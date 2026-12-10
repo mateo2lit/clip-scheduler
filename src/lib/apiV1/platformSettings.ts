@@ -5,8 +5,10 @@
 import { z } from "zod";
 import type { Platform } from "./schemas";
 
+// The composer's stored names, then the approval page's own names (TikTokApprovalChoices in schemas.ts).
 export const TIKTOK_APPROVAL_ONLY_KEYS = [
   "privacy_level", "allow_comments", "allow_duet", "allow_stitch", "brand_organic_toggle", "brand_content_toggle",
+  "commercial", "brand_organic", "brand_content", "music_consent", "rights_consent",
 ] as const;
 // Same keys as CATEGORY_IDS in src/lib/youtubeUpload.ts (test-api-v1-post-input.mjs checks they match).
 export const YOUTUBE_CATEGORIES = [
@@ -15,7 +17,7 @@ export const YOUTUBE_CATEGORIES = [
 ] as const;
 const LANG = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
 const Ms = z.number().int().min(0).max(86_400_000);
-const NumericId = z.string().regex(/^\d+$/);
+const NumericId = z.string().regex(/^\d{1,32}$/);
 
 export const PLATFORM_SETTINGS = {
   youtube: z.strictObject({
@@ -92,13 +94,32 @@ export function checkTargetSettings(platform: Platform, raw: Record<string, unkn
   const parsed = schema.safeParse(raw ?? {});
   if (parsed.success) return { ok: true, value: parsed.data as Record<string, unknown> };
 
-  const allowed = Object.keys(schema.shape);
   const issues = parsed.error.issues.flatMap((issue) => {
+    const at = issue.path.map(String);
     if (issue.code === "unrecognized_keys") {
-      const hint = allowed.length > 0 ? `allowed settings: ${allowed.join(", ")}` : `${platform} takes no settings`;
-      return issue.keys.map((key) => ({ path: key, message: `is not a ${platform} setting; ${hint}` }));
+      const allowed = allowedKeysAt(schema, at);
+      const message = at.length > 0
+        ? `is not allowed here; allowed: ${allowed.join(", ")}`
+        : allowed.length > 0 ? `is not a ${platform} setting; allowed: ${allowed.join(", ")}` : `${platform} takes no settings`;
+      return issue.keys.map((key) => ({ path: [...at, key].join("."), message }));
     }
-    return [{ path: issue.path.map(String).join("."), message: issue.message }];
+    return [{ path: at.join("."), message: issue.message }];
   });
   return { ok: false, code: "validation_failed", issues };
+}
+
+/** The keys of the strict object found at `path` inside `schema` (through optionals and arrays). */
+function allowedKeysAt(schema: z.ZodType, path: string[]): string[] {
+  let node: z.ZodType | undefined = schema;
+  const unwrap = () => {
+    while (node instanceof z.ZodOptional) node = node.unwrap() as z.ZodType;
+  };
+  for (const segment of path) {
+    unwrap();
+    if (node instanceof z.ZodArray) node = node.element as z.ZodType;
+    else if (node instanceof z.ZodObject) node = (node.shape as Record<string, z.ZodType>)[segment];
+    else return [];
+  }
+  unwrap();
+  return node instanceof z.ZodObject ? Object.keys(node.shape) : [];
 }

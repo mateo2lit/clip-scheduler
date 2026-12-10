@@ -67,3 +67,29 @@ test("YouTube categories match CATEGORY_IDS in youtubeUpload.ts", () => {
   const keys = [...block.matchAll(/^\s*(\w+):/gm)].map((m) => m[1]);
   assert.deepEqual([...settings().YOUTUBE_CATEGORIES], keys);
 });
+
+// ── Fix round 1 ──
+test("TikTok approval-page names (commercial, brand_*, consents) are refused with the TikTok code too", () => {
+  const s = settings();
+  const raw = { commercial: true, brand_organic: true, brand_content: false, music_consent: true, rights_consent: true, cover_timestamp_ms: 0 };
+  const out = JSON.parse(JSON.stringify(s.checkTargetSettings("tiktok", raw)));
+  assert.deepEqual(out, { ok: false, code: "tiktok_choices_made_at_approval", fields: ["commercial", "brand_organic", "brand_content", "music_consent", "rights_consent"] });
+  for (const k of ["privacy_level", "allow_comments", "allow_duet", "allow_stitch", "brand_organic_toggle", "brand_content_toggle", "commercial", "brand_organic", "brand_content", "music_consent", "rights_consent"]) {
+    assert.ok(s.TIKTOK_APPROVAL_ONLY_KEYS.includes(k), k);
+  }
+});
+
+test("an unknown key inside a nested object is reported at its real path with that object's own keys", () => {
+  const out = JSON.parse(JSON.stringify(settings().checkTargetSettings("youtube", { localizations: [{ language: "es", title: "Hola", foo: 1 }] })));
+  assert.equal(out.code, "validation_failed");
+  assert.deepEqual(out.issues.map((i) => i.path), ["localizations.0.foo"]);
+  assert.match(out.issues[0].message, /allowed: language, title, description$/);
+  assert.doesNotMatch(out.issues[0].message, /privacy_status/);
+});
+
+test("Pinterest numeric ids are at most 32 digits", () => {
+  const s = settings();
+  assert.equal(s.checkTargetSettings("pinterest", { board_id: "1".repeat(32), board_section_id: "2".repeat(32) }).ok, true);
+  const out = JSON.parse(JSON.stringify(s.checkTargetSettings("pinterest", { board_id: "1".repeat(33), board_section_id: "2".repeat(33) })));
+  assert.deepEqual(out.issues.map((i) => i.path), ["board_id", "board_section_id"]);
+});
