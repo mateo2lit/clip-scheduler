@@ -46,6 +46,7 @@ import {
   type KeysAction,
   type KeysState,
   type McpClientId,
+  type SnippetBlock,
 } from "@/lib/apiSetupSnippets";
 
 const CARD = "rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)]";
@@ -149,15 +150,17 @@ function SetupSnippets({ apiKey }: { apiKey: string | null }) {
   const [tab, setTab] = useState<SnippetTab>("agent");
   const [site, setSite] = useState("");
   useEffect(() => setSite(window.location.origin), []);
-  const tabs: Array<{ id: SnippetTab; label: string; text: string }> = [
+  const tabs: Array<{ id: SnippetTab; label: string; text: string; blocks?: SnippetBlock[]; note?: string }> = [
     { id: "agent", label: "Tell your AI assistant", text: agentSnippet(site, apiKey) },
     { id: "curl", label: "curl", text: curlSnippet(site, apiKey) },
     ...mcpClientSnippets(site, apiKey),
     { id: "mcp_instructions", label: "MCP instructions", text: mcpAgentInstructions() },
   ];
-  const text = (tabs.find((t) => t.id === tab) ?? tabs[0]).text;
+  const current = tabs.find((t) => t.id === tab) ?? tabs[0];
+  const { text, blocks } = current;
   const isMcpTab = tab !== "agent" && tab !== "curl";
   const serverUrl = mcpUrl(site);
+  const PRE = "max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-2xl border border-white/[0.07] bg-black/40 p-4 text-xs leading-relaxed text-white/75 font-mono";
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -175,7 +178,7 @@ function SetupSnippets({ apiKey }: { apiKey: string | null }) {
             </button>
           ))}
         </div>
-        <CopyButton text={text} />
+        {!blocks && <CopyButton text={text} />}
       </div>
       {isMcpTab && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-white/50">
@@ -185,9 +188,23 @@ function SetupSnippets({ apiKey }: { apiKey: string | null }) {
           <CopyButton text={serverUrl} label="Copy URL" />
         </div>
       )}
-      <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-2xl border border-white/[0.07] bg-black/40 p-4 text-xs leading-relaxed text-white/75 font-mono">
-        {text}
-      </pre>
+      {blocks ? (
+        <>
+          <p className="text-xs text-white/60">{text}</p>
+          {blocks.map((b) => (
+            <div key={b.label} className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-white/70">{b.label}</span>
+                <CopyButton text={b.text} />
+              </div>
+              <pre className={PRE}>{b.text}</pre>
+            </div>
+          ))}
+          {current.note && <p className="text-xs text-white/50">{current.note}</p>}
+        </>
+      ) : (
+        <pre className={PRE}>{text}</pre>
+      )}
     </div>
   );
 }

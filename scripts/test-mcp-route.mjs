@@ -155,6 +155,42 @@ test("a streamed body under the limit reaches the library intact", async () => {
   assert.equal((await res.json()).result.tools.length, TOOL_COUNT);
 });
 
+test("an empty body and a non-JSON body: the library's parse error (HTTP 400, -32700), and no tool runs", async () => {
+  for (const body of ["", "this is not json {"]) {
+    const db = mcpDb();
+    const res = await post(POST_(db), body, { authorization: `Bearer ${RAW_KEY}`, "mcp-protocol-version": MODERN });
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.equal(res.body.jsonrpc, "2.0");
+    assert.equal(res.body.error.code, -32700, JSON.stringify(body));
+    assert.equal(db.calls.length, 0, "no key lookup, rate limit or tool ran");
+    assert.equal(db.tables.api_audit_log.length, 0);
+  }
+});
+
+test("multi-byte text (CJK and emoji) in a tool argument arrives intact, even split mid-character across chunks", async () => {
+  const filename = "猫の動画 🎬🐈‍⬛ 最終版.mp4";
+  const args = { filename, size_bytes: 1234, content_type: "video/mp4" };
+  const db = mcpDb();
+  const out = await toolCall(POST_(db), "create_upload", args);
+  assert.notEqual(out.isError, true, out.content?.[0]?.text);
+  assert.equal(db.tables.upload_tickets.at(-1).filename, filename);
+  assert.equal(out.structuredContent.filename, filename);
+
+  if (!dualEra) return;
+  // The same call as a chunked stream whose chunk edges fall inside the emoji's four UTF-8 bytes.
+  const text = JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "create_upload", arguments: args, _meta: {
+    "io.modelcontextprotocol/protocolVersion": MODERN, "io.modelcontextprotocol/clientInfo": { name: "node-test", version: "1.0.0" },
+    "io.modelcontextprotocol/clientCapabilities": {} } } });
+  const bytes = new TextEncoder().encode(text);
+  const cut = bytes.indexOf(0xf0) + 2; // inside 🎬
+  const chunks = [bytes.slice(0, cut), bytes.slice(cut, cut + 1), bytes.slice(cut + 1)];
+  const stream = new ReadableStream({ pull(c) { const next = chunks.shift(); if (next) c.enqueue(next); else c.close(); } });
+  const db2 = mcpDb();
+  const res = await POST_(db2)(streamed(stream, { ...listHeaders(), "mcp-method": "tools/call", "mcp-name": "create_upload" }));
+  assert.equal(res.status, 200);
+  assert.equal(db2.tables.upload_tickets.at(-1).filename, filename);
+});
+
 const P = "00000000-0000-4000-8000-000000006001";
 const G = "00000000-0000-4000-8000-000000006002";
 const stored = (over = {}) => ({ id: P, group_id: G, team_id: T.team, user_id: U.me, upload_id: UP.ready, provider: "instagram",

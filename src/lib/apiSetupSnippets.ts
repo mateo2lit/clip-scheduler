@@ -95,8 +95,17 @@ export const mcpUrl = (siteUrl: string): string => `${origin(siteUrl)}/api/mcp`;
 
 export type McpClientId = "claude" | "claude_code" | "grok" | "cursor" | "codex" | "chatgpt";
 
+/** A separately labelled, separately copyable block. It holds only lines that run in one shell. */
+export type SnippetBlock = { label: string; text: string };
+
+/**
+ * One AI app's setup. With `blocks`, the tab copies each block on its own (never `text`, which is then
+ * only a lead-in line), and `note` is shown under them.
+ */
+export type McpClientSnippet = { id: McpClientId; label: string; text: string; blocks?: SnippetBlock[]; note?: string };
+
 /** Setup text per AI app, in tab order. The key follows curlSnippet's rule (keyOrPlaceholder). */
-export function mcpClientSnippets(siteUrl: string, key?: string | null): Array<{ id: McpClientId; label: string; text: string }> {
+export function mcpClientSnippets(siteUrl: string, key?: string | null): McpClientSnippet[] {
   const mcp = mcpUrl(siteUrl);
   const k = keyOrPlaceholder(key);
   return [
@@ -114,16 +123,26 @@ export function mcpClientSnippets(siteUrl: string, key?: string | null): Array<{
     {
       id: "claude_code",
       label: "Claude Code",
-      // Like Cursor and Codex: the key sits in an environment variable, not on the command line.
-      text: [
-        "macOS or Linux, in a terminal:",
-        `export CLIPDASH_API_KEY=${k}`,
-        `claude mcp add --transport http clipdash ${mcp} --header "Authorization: Bearer $CLIPDASH_API_KEY"`,
-        "",
-        "Windows PowerShell:",
-        `$env:CLIPDASH_API_KEY = "${k}"`,
-        `claude mcp add --transport http clipdash ${mcp} --header "Authorization: Bearer $env:CLIPDASH_API_KEY"`,
-      ].join("\n"),
+      // Like Cursor and Codex: the key sits in an environment variable, not on the command line. One
+      // block per shell, so copying a block never runs the other shell's lines.
+      text: "In a terminal, run the block for your computer:",
+      blocks: [
+        {
+          label: "macOS / Linux (bash, zsh)",
+          text: [
+            `export CLIPDASH_API_KEY=${k}`,
+            `claude mcp add --transport http clipdash ${mcp} --header "Authorization: Bearer $CLIPDASH_API_KEY"`,
+          ].join("\n"),
+        },
+        {
+          label: "Windows (PowerShell)",
+          text: [
+            `$env:CLIPDASH_API_KEY = "${k}"`,
+            `claude mcp add --transport http clipdash ${mcp} --header "Authorization: Bearer $env:CLIPDASH_API_KEY"`,
+          ].join("\n"),
+        },
+      ],
+      note: "This saves the key in Claude Code's settings on this computer. Revoke the key here if that computer is shared or lost.",
     },
     {
       id: "grok",

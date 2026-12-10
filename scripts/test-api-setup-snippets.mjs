@@ -12,6 +12,8 @@ import { plain } from "./apiFixtures.mjs";
 const s = () => loadTs("src/lib/apiSetupSnippets.ts");
 const NOW = Date.parse("2026-12-10T12:00:00.000Z");
 const REAL_KEY = `cd_live_${"A".repeat(43)}`;
+/** Everything a tab shows: its text plus any separately copyable blocks. */
+const allText = (c) => [c.text, ...(c.blocks ?? []).map((b) => b.text)].join("\n");
 
 test("snippets use the site URL and a placeholder, never a real key", () => {
   const m = s();
@@ -337,16 +339,10 @@ test("MCP snippets: the /api/mcp URL, a placeholder key, every client, and why C
   const list = m.mcpClientSnippets("https://clipdash.test");
   assert.deepEqual([...list.map((c) => c.id)], ["claude", "claude_code", "grok", "cursor", "codex", "chatgpt"]);
   for (const c of list) {
-    assert.doesNotMatch(c.text, /cd_live_[A-Za-z0-9_-]{43}/, c.id);
-    if (c.id !== "chatgpt") assert.match(c.text, /https:\/\/clipdash\.test\/api\/mcp/, c.id);
+    assert.doesNotMatch(allText(c), /cd_live_[A-Za-z0-9_-]{43}/, c.id);
+    if (c.id !== "chatgpt") assert.match(allText(c), /https:\/\/clipdash\.test\/api\/mcp/, c.id);
   }
   const by = Object.fromEntries(list.map((c) => [c.id, c.text]));
-  // Claude Code reads the key from an environment variable, like Cursor and Codex; the command line itself carries no key.
-  assert.match(by.claude_code, /^export CLIPDASH_API_KEY=cd_live_YOUR_KEY$/m);
-  assert.match(by.claude_code, /^\$env:CLIPDASH_API_KEY = "cd_live_YOUR_KEY"$/m);
-  assert.match(by.claude_code, /^claude mcp add --transport http clipdash https:\/\/clipdash\.test\/api\/mcp --header "Authorization: Bearer \$CLIPDASH_API_KEY"$/m);
-  assert.match(by.claude_code, /^claude mcp add --transport http clipdash https:\/\/clipdash\.test\/api\/mcp --header "Authorization: Bearer \$env:CLIPDASH_API_KEY"$/m);
-  for (const line of by.claude_code.split("\n").filter((l) => l.startsWith("claude mcp add"))) assert.doesNotMatch(line, /cd_live_/);
   assert.match(by.cursor, /"Authorization": "Bearer \$\{env:CLIPDASH_API_KEY\}"/);
   assert.match(by.codex, /bearer_token_env_var = "CLIPDASH_API_KEY"/);
   assert.match(by.chatgpt, /sign-in/);
@@ -354,11 +350,68 @@ test("MCP snippets: the /api/mcp URL, a placeholder key, every client, and why C
 
 test("MCP snippets print the just-created key only when it is a real key, like curlSnippet", () => {
   const REAL = `cd_live_${"A".repeat(43)}`;
-  const withKey = Object.fromEntries(s().mcpClientSnippets("https://clipdash.test", REAL).map((c) => [c.id, c.text]));
+  const withKey = Object.fromEntries(s().mcpClientSnippets("https://clipdash.test", REAL).map((c) => [c.id, allText(c)]));
   for (const id of ["claude", "claude_code", "grok", "cursor", "codex"]) assert.ok(withKey[id].includes(REAL), id);
   for (const notAKey of [null, "", "cd_live_short", "sk-something"]) {
-    for (const c of s().mcpClientSnippets("https://clipdash.test", notAKey)) assert.doesNotMatch(c.text, /cd_live_(?!YOUR_KEY)/, c.id);
+    for (const c of s().mcpClientSnippets("https://clipdash.test", notAKey)) assert.doesNotMatch(allText(c), /cd_live_(?!YOUR_KEY)/, c.id);
   }
+});
+
+test("Claude Code: one copyable block per shell, each with only that shell's lines", () => {
+  const blocksOf = (key) => {
+    const cc = s().mcpClientSnippets("https://clipdash.test", key).find((c) => c.id === "claude_code");
+    assert.ok(Array.isArray(cc.blocks) && cc.blocks.length === 2, "two blocks");
+    return cc;
+  };
+  const cc = blocksOf(undefined);
+  const [bash, ps] = cc.blocks;
+  assert.equal(bash.label, "macOS / Linux (bash, zsh)");
+  assert.equal(ps.label, "Windows (PowerShell)");
+  // Each block is exactly: set the variable, then register the connector, in that shell's syntax.
+  assert.deepEqual(bash.text.split("\n"), [
+    "export CLIPDASH_API_KEY=cd_live_YOUR_KEY",
+    'claude mcp add --transport http clipdash https://clipdash.test/api/mcp --header "Authorization: Bearer $CLIPDASH_API_KEY"',
+  ]);
+  assert.deepEqual(ps.text.split("\n"), [
+    '$env:CLIPDASH_API_KEY = "cd_live_YOUR_KEY"',
+    'claude mcp add --transport http clipdash https://clipdash.test/api/mcp --header "Authorization: Bearer $env:CLIPDASH_API_KEY"',
+  ]);
+  assert.doesNotMatch(bash.text, /\$env:/);
+  assert.doesNotMatch(ps.text, /\bexport /);
+  assert.doesNotMatch(ps.text, /\$CLIPDASH_API_KEY/);
+  // No prose inside a block: every line runs in its shell.
+  for (const b of cc.blocks) for (const line of b.text.split("\n")) assert.match(line, /^(export |\$env:|claude mcp add )/, line);
+  // The command line itself never carries the key; it reads the variable.
+  for (const b of cc.blocks) for (const line of b.text.split("\n").filter((l) => l.startsWith("claude mcp add"))) assert.doesNotMatch(line, /cd_live_/);
+  // The real key only when it is a real key (the new-key dialog), the placeholder otherwise.
+  const real = blocksOf(REAL_KEY).blocks;
+  assert.equal(real[0].text.split("\n")[0], `export CLIPDASH_API_KEY=${REAL_KEY}`);
+  assert.equal(real[1].text.split("\n")[0], `$env:CLIPDASH_API_KEY = "${REAL_KEY}"`);
+  for (const notAKey of [null, "", "cd_live_short"]) {
+    for (const b of blocksOf(notAKey).blocks) assert.match(b.text, /cd_live_YOUR_KEY/);
+  }
+  assert.equal(cc.note, "This saves the key in Claude Code's settings on this computer. Revoke the key here if that computer is shared or lost.");
+  // The whole-tab text holds no command of either shell, so nothing copies both at once.
+  assert.doesNotMatch(cc.text, /\$env:|export |claude mcp add/);
+});
+
+test("no other MCP tab mixes shells in one copyable text", () => {
+  const bashOnly = /^\s*export \w+=/m;
+  const psOnly = /\$env:\w+\s*=/m;
+  for (const c of s().mcpClientSnippets("https://clipdash.test")) {
+    for (const text of [c.text, ...(c.blocks ?? []).map((b) => b.text)]) {
+      assert.ok(!(bashOnly.test(text) && psOnly.test(text)), `${c.id} mixes bash and PowerShell`);
+    }
+  }
+  const mod = fs.readFileSync(path.join(root, "src/lib/apiSetupSnippets.ts"), "utf8");
+  assert.doesNotMatch(mod, /^\s*import\s/m);
+});
+
+test("the tab gives each Claude Code block its own label and Copy button, and shows the note", () => {
+  const tab = fs.readFileSync(path.join(root, "src/components/settings/ApiAccessTab.tsx"), "utf8");
+  assert.match(tab, /blocks\.map\(/);
+  assert.match(tab, /<CopyButton text=\{b\.text\}/);
+  assert.match(tab, /\.note/);
 });
 
 test("agent instructions cover account ids, both upload paths, idempotency and approval", () => {

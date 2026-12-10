@@ -52,6 +52,36 @@ test("a website post whose text a key changes always goes back to approval, even
   assert.equal(plain(await svc(timed).updatePost(testActor({ mode: "auto" }), P, { scheduled_for: iso(NOW + 2 * HOUR) })).status, "scheduled");
 });
 
+test("a title-only edit through an Auto key on a website YouTube or LinkedIn row goes back to approval", async () => {
+  // Both platforms on auto, so only the website rule can send the row back to a person.
+  const env = { ...PREVIEW, API_PUBLISH_MODE_PREVIEW: "youtube=auto,linkedin=auto" };
+  const rows = [
+    row({ provider: "youtube", platform_account_id: A.yt, title: "My video", description: "d", privacy_status: "public", youtube_settings: { made_for_kids: false } }),
+    row({ provider: "linkedin", platform_account_id: A.li, title: "Hello", description: "Body" }),
+  ];
+  for (const base of rows) {
+    const web = { ...base, source: "web", approved_at: null, approved_by: null };
+    const db = makeDb({ scheduled_posts: [web] }); const emails = emailMock();
+    const out = plain(await svc(db, emails, env).updatePost(testActor({ mode: "auto" }), P, { title: "New title" }));
+    const r = db.tables.scheduled_posts[0];
+    assert.deepEqual([out.status, r.status, r.title, r.pending_since], ["pending_approval", "pending_approval", "New title", iso(NOW)], base.provider);
+    assert.deepEqual(emails.sent.map((m) => m.name), ["sendApprovalNeededEmail"], base.provider);
+    // Control: the same edit on an API-created row stays scheduled, so the website rule is what decided.
+    const api = makeDb({ scheduled_posts: [base] });
+    assert.equal(plain(await svc(api, emailMock(), env).updatePost(testActor({ mode: "auto" }), P, { title: "New title" })).status, "scheduled", base.provider);
+  }
+});
+
+test("schedule and caption edited together on a website row go back to approval", async () => {
+  const web = row({ provider: "bluesky", platform_account_id: A.bsky, source: "web", approved_at: null, approved_by: null });
+  const db = makeDb({ scheduled_posts: [web] }); const emails = emailMock();
+  const out = plain(await svc(db, emails).updatePost(testActor({ mode: "auto" }), P, { caption: "new", scheduled_for: iso(NOW + 2 * HOUR) }));
+  const r = db.tables.scheduled_posts[0];
+  assert.deepEqual([out.status, r.status, r.description, r.scheduled_for, r.pending_since],
+    ["pending_approval", "pending_approval", "new", iso(NOW + 2 * HOUR), iso(NOW)]);
+  assert.deepEqual(emails.sent.map((m) => m.name), ["sendApprovalNeededEmail"]);
+});
+
 test("editing a pending row restarts its pending_since (expiry clock and approval revision)", async () => {
   const db = makeDb({ scheduled_posts: [row({ status: "pending_approval", pending_since: iso(NOW - 3 * 24 * HOUR) })] });
   await svc(db).updatePost(testActor(), P, { title: "T" });
