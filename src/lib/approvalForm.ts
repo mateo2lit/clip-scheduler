@@ -494,25 +494,86 @@ const TIKTOK_IN_CONTROLS = ["privacy_level", "allow_comments", "allow_duet", "al
   "commercial", "brand_organic", "brand_content", "music_consent", "rights_consent", "aigc_disclosure"];
 const PRIVACY_WORDS: Record<string, string> = { public: "Public", unlisted: "Unlisted", private: "Private" };
 
+/**
+ * The composer's names for YouTube's categories (src/app/uploads/page.tsx); the keys are the API's
+ * YOUTUBE_CATEGORIES. scripts/test-approve-middleware.mjs keeps all three in step.
+ */
+export const YOUTUBE_CATEGORY_NAMES: Readonly<Record<string, string>> = {
+  gaming: "Gaming",
+  entertainment: "Entertainment",
+  education: "Education",
+  music: "Music",
+  sports: "Sports",
+  news: "News & Politics",
+  howto: "How-to & Style",
+  travel: "Travel & Events",
+  autos: "Autos & Vehicles",
+  pets: "Pets & Animals",
+  comedy: "Comedy",
+  film: "Film & Animation",
+  science: "Science & Technology",
+  nonprofit: "Nonprofits & Activism",
+};
+
+/** Stored codes in the composer's words, per setting key. A value not listed is shown as stored. */
+const VALUE_WORDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  category: YOUTUBE_CATEGORY_NAMES,
+  license: { youtube: "Standard YouTube License", creativeCommon: "Creative Commons (Attribution)" },
+  ig_type: { post: "Post", reel: "Reel", story: "Story" },
+  visibility: { PUBLIC: "Anyone, on or off LinkedIn", LOGGED_IN: "Anyone signed in to LinkedIn", CONNECTIONS: "Connections only" },
+  reply_gate: { everyone: "Everyone", following: "People you follow", followers: "Your followers", mentioned: "People you mention", nobody: "Nobody" },
+  adult_label: { sexual: "Suggestive", nudity: "Nudity", porn: "Adult" },
+  reply_settings: { everyone: "Everyone", following: "Accounts you follow", verified: "Verified accounts", mentionedUsers: "Only accounts you mention", subscribers: "Subscribers only" },
+};
+const LANGUAGE_KEYS = new Set(["language", "default_language"]);
+
 const humanize = (key: string) => capitalize(key.replace(/_/g, " "));
 
-function settingValue(key: string, value: unknown): string | null {
+function languageName(code: string, locale: string | undefined): string {
+  try {
+    const name = new Intl.DisplayNames(locale ? [locale] : undefined, { type: "language", fallback: "none" }).of(code);
+    return name || code;
+  } catch {
+    return code;
+  }
+}
+
+/**
+ * A stored value as text, in full: codes in words, booleans as Yes/No, lists joined, objects as
+ * "Name: value" pairs. Never a count. Null when there is nothing to show.
+ */
+function settingValue(key: string, value: unknown, locale: string | undefined): string | null {
+  if (value === null || value === undefined) return null;
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "number") return key.endsWith("_ms") ? `${Math.round(value / 100) / 10} s` : String(value);
-  if (typeof value === "string") return value === "" ? null : value;
+  if (typeof value === "string") {
+    if (value === "") return null;
+    if (LANGUAGE_KEYS.has(key)) return languageName(value, locale);
+    return VALUE_WORDS[key]?.[value] ?? value;
+  }
   if (Array.isArray(value)) {
-    if (value.every((v) => typeof v === "string")) return value.length ? value.join(", ") : null;
-    return value.length ? String(value.length) : null;
+    const parts = value.map((v) => settingValue(key, v, locale)).filter((v): v is string => v !== null);
+    if (parts.length === 0) return null;
+    const flat = value.every((v) => v === null || typeof v !== "object");
+    return parts.join(flat ? ", " : "; ");
+  }
+  if (typeof value === "object") {
+    const parts = Object.entries(value as Record<string, unknown>).flatMap(([k, v]) => {
+      const text = settingValue(k, v, locale);
+      return text === null ? [] : [`${humanize(k)}: ${text}`];
+    });
+    return parts.length ? parts.join(", ") : null;
   }
   return null;
 }
 
 /**
  * The row's stored settings in plain words (label → value), as they will be sent: privacy when
- * it was decided before, then each setting with a value. Left out: the text overrides (shown as
- * the published text), whatever the person chooses on the page, and nested objects.
+ * it was decided before, then each setting with a value, in full. Left out: the text overrides
+ * (shown as the published text) and whatever the person chooses on the page. `locale` names
+ * languages (the browser's own when absent).
  */
-export function settingsList(row: ApprovalRowView): Array<{ label: string; value: string }> {
+export function settingsList(row: ApprovalRowView, opts: { locale?: string } = {}): Array<{ label: string; value: string }> {
   const needs = row.needs ?? [];
   const skip = new Set(TEXT_KEYS);
   if (row.platform === "tiktok" || needs.includes("tiktok")) for (const k of TIKTOK_IN_CONTROLS) skip.add(k);
@@ -525,7 +586,8 @@ export function settingsList(row: ApprovalRowView): Array<{ label: string; value
   for (const [key, value] of Object.entries(row.settings ?? {})) {
     if (skip.has(key) || key === "privacy_status") continue;
     // A board id means nothing to a person: its name when the view has it.
-    const shown = key === "board_id" ? (settingValue(key, value) === null ? null : row.board_name || "Board selected") : settingValue(key, value);
+    const text = settingValue(key, value, opts.locale);
+    const shown = key === "board_id" ? (text === null ? null : row.board_name || "Board selected") : text;
     if (shown === null) continue;
     out.push({ label: SETTING_LABELS[key] ?? humanize(key), value: shown });
   }

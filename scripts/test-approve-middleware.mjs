@@ -1,7 +1,9 @@
 // Run: node --test scripts/test-approve-middleware.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadTs } from "./harness.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { loadTs, root } from "./harness.mjs";
 
 function middleware(session = null) {
   return loadTs("src/middleware.ts", { env: { NEXT_PUBLIC_SUPABASE_URL: "https://supabase.test", NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon" }, mocks: {
@@ -339,24 +341,57 @@ test("formatLocalTime turns ICU's no-break spaces into plain spaces", () => {
 test("settingsList shows the stored settings in plain words, leaving out what is chosen on the page", () => {
   const f = form();
   assert.deepEqual(plain(f.settingsList(row({ platform: "youtube", privacy_status: "unlisted", needs: ["made_for_kids"],
-    settings: { made_for_kids: true, is_short: true, tags: ["a", "b"], contains_synthetic_media: true, title_override: "T", localizations: [{ language: "de", title: "x" }] } }))), [
+    settings: { made_for_kids: true, is_short: true, tags: ["a", "b"], contains_synthetic_media: true, title_override: "T", localizations: [{ language: "de", title: "x" }] } }), { locale: "en" })), [
     { label: "Privacy", value: "Unlisted" },
     { label: "Short", value: "Yes" },
     { label: "Tags", value: "a, b" },
     { label: "Labelled as AI-generated", value: "Yes" },
-    { label: "Localizations", value: "1" },
+    { label: "Localizations", value: "Language: German, Title: x" },
   ]);
   assert.deepEqual(plain(f.settingsList(row({ platform: "tiktok", needs: ["tiktok"], settings: { privacy_level: "SELF_ONLY", allow_comments: true, cover_timestamp_ms: 1500, aigc_disclosure: true } }))), [
     { label: "Cover frame", value: "1.5 s" },
   ], "TikTok's AI label is shown inside its controls");
   assert.deepEqual(plain(f.settingsList(row({ platform: "instagram", settings: { ig_type: "reel", share_to_feed: false, some_new_flag: "on", nested: { a: 1 } } }))), [
-    { label: "Post type", value: "reel" },
+    { label: "Post type", value: "Reel" },
     { label: "Share to feed", value: "No" },
     { label: "Some new flag", value: "on" },
+    { label: "Nested", value: "A: 1" },
   ]);
   assert.deepEqual(plain(f.settingsList(row({ platform: "pinterest", needs: ["board_id"], settings: { board_id: "9", link: "https://e.test" } }))), [{ label: "Link", value: "https://e.test" }]);
   assert.deepEqual(plain(f.settingsList(row({ platform: "pinterest", settings: { board_id: "9" } }))), [{ label: "Board", value: "Board selected" }]);
   assert.deepEqual(plain(f.settingsList(row({ platform: "pinterest", board_name: "Recipes", settings: { board_id: "9" } }))), [{ label: "Board", value: "Recipes" }]);
+});
+
+test("settingsList: no raw codes; objects and lists of objects are shown in full, never as a count", () => {
+  const f = form();
+  const list = (platform, settings) => plain(f.settingsList(row({ platform, settings }), { locale: "en" }));
+  assert.deepEqual(list("youtube", { category: "howto", license: "creativeCommon", made_for_kids: false, recording_date: "2026-09-30", default_language: "es",
+    localizations: [{ language: "es", title: "Hola", description: "Uno, dos" }, { language: "fr", title: "Salut" }] }), [
+    { label: "Category", value: "How-to & Style" },
+    { label: "License", value: "Creative Commons (Attribution)" },
+    { label: "Made for kids", value: "No" },
+    { label: "Recording date", value: "2026-09-30" },
+    { label: "Language", value: "Spanish" },
+    { label: "Localizations", value: "Language: Spanish, Title: Hola, Description: Uno, dos; Language: French, Title: Salut" },
+  ]);
+  assert.deepEqual(list("linkedin", { visibility: "LOGGED_IN", disable_reshare: true }), [
+    { label: "Visibility", value: "Anyone signed in to LinkedIn" }, { label: "Resharing turned off", value: "Yes" }]);
+  assert.deepEqual(list("bluesky", { reply_gate: "mentioned", adult_label: "porn", language: "pt-BR" }), [
+    { label: "Who can reply", value: "People you mention" }, { label: "Adult content label", value: "Adult" }, { label: "Language", value: "Brazilian Portuguese" }]);
+  assert.deepEqual(list("x", { reply_settings: "mentionedUsers" }), [{ label: "Who can reply", value: "Only accounts you mention" }]);
+  assert.deepEqual(list("instagram", { ig_type: "post", collaborators: ["a", "b"] }), [{ label: "Post type", value: "Post" }, { label: "Collaborators", value: "a, b" }]);
+  // A value with no words yet is shown as stored, never dropped or counted.
+  assert.deepEqual(list("youtube", { category: "brand_new", extra: [[1, 2], { deep: { k: true } }] }), [
+    { label: "Category", value: "brand_new" }, { label: "Extra", value: "1, 2; Deep: K: Yes" }]);
+});
+
+test("the category names on the approval page are the composer's, for every API category", () => {
+  const src = fs.readFileSync(path.join(root, "src/app/uploads/page.tsx"), "utf8");
+  const block = /const YOUTUBE_CATEGORIES: \{ value: YouTubeCategory; label: string \}\[\] = \[([\s\S]*?)\];/.exec(src)[1];
+  const composer = Object.fromEntries([...block.matchAll(/value: "(\w+)", label: "([^"]+)"/g)].map((m) => [m[1], m[2]]));
+  const names = plain(form().YOUTUBE_CATEGORY_NAMES);
+  assert.deepEqual(names, composer);
+  assert.deepEqual(Object.keys(names).sort(), [...loadTs("src/lib/apiV1/platformSettings.ts").YOUTUBE_CATEGORIES].sort());
 });
 
 test("the page's own words for a duplicate, a gone video and a video still processing", () => {

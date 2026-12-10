@@ -10,6 +10,10 @@ export const TIKTOK_APPROVAL_ONLY_KEYS = [
   "privacy_level", "allow_comments", "allow_duet", "allow_stitch", "brand_organic_toggle", "brand_content_toggle",
   "commercial", "brand_organic", "brand_content", "music_consent", "rights_consent",
 ] as const;
+// YouTube publishes these, but the approval page cannot show translated text yet, so the API
+// refuses them for now (the website composer still sets them).
+export const YOUTUBE_TRANSLATION_KEYS = ["default_language", "localizations"] as const;
+const YOUTUBE_TRANSLATIONS_MESSAGE = "Translated titles and descriptions can't be set through the API yet.";
 // Same keys as CATEGORY_IDS in src/lib/youtubeUpload.ts (test-api-v1-post-input.mjs checks they match).
 export const YOUTUBE_CATEGORIES = [
   "film", "autos", "music", "pets", "sports", "travel", "gaming", "comedy",
@@ -30,13 +34,8 @@ export const PLATFORM_SETTINGS = {
     public_stats_viewable: z.boolean().optional(),
     has_paid_product_placement: z.boolean().optional(),
     tags: z.union([z.string().max(500), z.array(z.string().max(100)).max(100)]).optional(),
-    default_language: z.string().regex(LANG).optional(),
     license: z.enum(["youtube", "creativeCommon"]).optional(),
     recording_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-    localizations: z
-      .array(z.strictObject({ language: z.string().regex(LANG), title: z.string().min(1).max(100), description: z.string().max(5000).optional() }))
-      .max(20)
-      .optional(),
     playlist_id: z.string().min(1).max(64).optional(),
   }),
   tiktok: z.strictObject({ cover_timestamp_ms: Ms.optional() }),
@@ -82,13 +81,20 @@ export type SettingsCheck =
   | { ok: false; code: "validation_failed"; issues: Array<{ path: string; message: string }> };
 
 /**
- * TikTok approval-only keys are reported first, as their own code; then the strict schema runs.
+ * TikTok approval-only keys are reported first, as their own code, and YouTube's translation keys
+ * with their own message; then the strict schema runs.
  * Issue paths are relative to the settings object ("board_id"); an unknown key is reported at its own name.
  */
 export function checkTargetSettings(platform: Platform, raw: Record<string, unknown> | undefined): SettingsCheck {
   if (platform === "tiktok") {
     const fields = TIKTOK_APPROVAL_ONLY_KEYS.filter((k) => raw && k in raw);
     if (fields.length > 0) return { ok: false, code: "tiktok_choices_made_at_approval", fields: [...fields] };
+  }
+  if (platform === "youtube") {
+    const fields = YOUTUBE_TRANSLATION_KEYS.filter((k) => raw && k in raw);
+    if (fields.length > 0) {
+      return { ok: false, code: "validation_failed", issues: fields.map((path) => ({ path, message: YOUTUBE_TRANSLATIONS_MESSAGE })) };
+    }
   }
   const schema = PLATFORM_SETTINGS[platform];
   const parsed = schema.safeParse(raw ?? {});

@@ -79,12 +79,14 @@ test("TikTok approval-page names (commercial, brand_*, consents) are refused wit
   }
 });
 
-test("an unknown key inside a nested object is reported at its real path with that object's own keys", () => {
-  const out = JSON.parse(JSON.stringify(settings().checkTargetSettings("youtube", { localizations: [{ language: "es", title: "Hola", foo: 1 }] })));
-  assert.equal(out.code, "validation_failed");
-  assert.deepEqual(out.issues.map((i) => i.path), ["localizations.0.foo"]);
-  assert.match(out.issues[0].message, /allowed: language, title, description$/);
-  assert.doesNotMatch(out.issues[0].message, /privacy_status/);
+test("YouTube translations (localizations, default_language) are refused with a plain message", () => {
+  const s = settings();
+  const message = "Translated titles and descriptions can't be set through the API yet.";
+  const out = JSON.parse(JSON.stringify(s.checkTargetSettings("youtube", { category: "gaming", default_language: "en", localizations: [{ language: "es", title: "Hola" }] })));
+  assert.deepEqual(out, { ok: false, code: "validation_failed", issues: [{ path: "default_language", message }, { path: "localizations", message }] });
+  assert.deepEqual(JSON.parse(JSON.stringify(s.checkTargetSettings("youtube", { localizations: [] }))).issues, [{ path: "localizations", message }]);
+  assert.equal(s.PLATFORM_SETTINGS.youtube.shape.localizations, undefined, "not advertised in the schema");
+  assert.equal(s.PLATFORM_SETTINGS.youtube.shape.default_language, undefined);
 });
 
 test("Pinterest numeric ids are at most 32 digits", () => {

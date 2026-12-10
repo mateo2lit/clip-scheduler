@@ -117,6 +117,7 @@ test("target settings are documented per platform", () => {
   assert.deepEqual(refs, ["YouTube", "TikTok", "Instagram", "Facebook", "LinkedIn", "Bluesky", "X", "Pinterest"].map((p) => `#/components/schemas/${p}Settings`));
   assert.deepEqual(Object.keys(s.TikTokSettings.properties), ["cover_timestamp_ms"]);
   assert.ok(s.PinterestSettings.properties.board_id);
+  for (const k of ["localizations", "default_language"]) assert.ok(!(k in s.YouTubeSettings.properties), `${k} is not offered yet`);
 });
 
 test("descriptions say posts wait for approval and that TikTok's choices are made by a person", () => {
