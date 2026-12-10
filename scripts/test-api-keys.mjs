@@ -84,6 +84,15 @@ test("a member can't revoke or edit someone else's key; an owner can revoke it",
   assert.equal(db.tables.api_audit_log.at(-1).action, "key_revoked");
 });
 
+test("revoking a key expires its pending upload tickets (releasing their storage) and nothing else", async () => {
+  const k = key({ key_hash: "h1" });
+  const other = key({ key_hash: "h2" });
+  const t = (n, actor, status) => ({ id: id(n), team_id: T.team, user_id: U.me, actor, status, declared_size: 9, created_at: iso(NOW - HOUR) });
+  const db = makeDb({ api_keys: [k, other], upload_tickets: [t(710, `key:${k.id}`, "pending"), t(711, `key:${k.id}`, "uploaded"), t(712, `key:${k.id}`, "completed"), t(713, `key:${other.id}`, "pending")] });
+  await svc(db).revokeApiKey(webActor(), k.id);
+  assert.deepEqual(db.tables.upload_tickets.map((r) => r.status), ["expired", "uploaded", "completed", "pending"]);
+});
+
 test("a create that loses the race for the last slot is deleted and refused, with no audit row", async () => {
   const db = makeDb({ api_keys: [key({ key_hash: "h1" })] });
   // Another request inserts its key between this request's count and its insert.

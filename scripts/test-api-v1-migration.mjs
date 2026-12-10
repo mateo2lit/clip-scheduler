@@ -40,6 +40,7 @@ test("scheduled_posts, uploads and notification_preferences get the spec's colum
   for (const col of ["duration_seconds numeric", "width\\s+int", "height\\s+int"]) {
     assert.match(sql(), new RegExp(`alter table uploads add column if not exists ${col}`), col);
   }
+  assert.match(sql(), /alter table uploads add column if not exists created_at timestamptz not null default now\(\);/, "listing and completion read uploads.created_at");
   assert.match(sql(), /notify_approval_needed boolean not null default true/);
   assert.match(sql(), /channel\s+text check \(channel in \('rest', 'mcp'\)\),/, "audit log records rest/mcp, null for website and worker");
 });

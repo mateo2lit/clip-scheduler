@@ -45,6 +45,8 @@ export async function parseJson<S extends z.ZodType>(req: Request, schema: S): P
   return parseValue(schema, value);
 }
 
+/** Query parameters as an object; an empty value (`?limit=`) counts as absent. */
 export function parseQuery<S extends z.ZodType>(req: Request, schema: S): z.infer<S> {
-  return parseValue(schema, Object.fromEntries(new URL(req.url).searchParams));
+  const params = [...new URL(req.url).searchParams].filter(([, value]) => value !== "");
+  return parseValue(schema, Object.fromEntries(params));
 }

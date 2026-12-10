@@ -263,6 +263,8 @@ grant execute on function api_approve_rows(uuid, uuid, jsonb) to service_role;
 alter table uploads add column if not exists duration_seconds numeric;
 alter table uploads add column if not exists width            int;
 alter table uploads add column if not exists height           int;
+-- The API lists uploads by created_at and completion reads it; make sure the column exists.
+alter table uploads add column if not exists created_at timestamptz not null default now();
 
 -- 8. Approval email preference
 alter table notification_preferences add column if not exists notify_approval_needed boolean not null default true;

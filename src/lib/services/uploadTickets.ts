@@ -157,7 +157,8 @@ export async function createUploadTicket(actor: Actor, input: CreateUploadInput)
   return {
     ...uploadView(row, null),
     put: { url: signed.data.signedUrl, method: "PUT", headers: putHeaders },
-    curl: `curl -X PUT -H "Content-Type: ${contentType}" --data-binary @"${curlFilename(input.filename)}" "${signed.data.signedUrl}"`,
+    // -T streams the file from disk (and sends a PUT); --data-binary @file would load it into memory.
+    curl: `curl -T "${curlFilename(input.filename)}" -H "Content-Type: ${contentType}" "${signed.data.signedUrl}"`,
     resumable: {
       endpoint: resumableEndpoint(signed.data.signedUrl),
       headers: { "x-signature": signed.data.token },

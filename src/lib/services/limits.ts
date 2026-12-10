@@ -14,19 +14,30 @@ const DAY_MS = 86_400_000;
 
 // ---- Storage ----
 
+/** A pending ticket's file can start within its 2-hour upload window; 4 hours leaves room for a slow upload to land. */
+const PENDING_RESERVATION_MS = 4 * 3_600_000;
+
 /**
- * used = files still in storage; reserved = upload tickets from the last 24 h whose file has not
- * been completed yet (their declared size); limit = the workspace's storage allowance.
+ * used = files still in storage; reserved = the declared sizes of tickets that can still get a
+ * file (pending ones created in the last 4 hours) or already have one waiting to be checked
+ * (uploaded); limit = the workspace's storage allowance.
  */
 export async function storageUsage(teamId: string, plan: string | null): Promise<{ used_bytes: number; reserved_bytes: number; limit_bytes: number }> {
-  const since = new Date(Date.now() - DAY_MS).toISOString();
-  const [uploads, tickets] = await Promise.all([
+  const since = new Date(Date.now() - PENDING_RESERVATION_MS).toISOString();
+  const tickets = () => supabaseAdmin.from("upload_tickets").select("declared_size").eq("team_id", teamId);
+  const [uploads, pending, uploaded] = await Promise.all([
     supabaseAdmin.from("uploads").select("file_size").eq("team_id", teamId).eq("storage_deleted", false).not("file_size", "is", null),
-    supabaseAdmin.from("upload_tickets").select("declared_size").eq("team_id", teamId).in("status", ["pending", "uploaded"]).gte("created_at", since),
+    tickets().eq("status", "pending").gte("created_at", since),
+    tickets().eq("status", "uploaded"),
   ]);
-  if (uploads.error || tickets.error) throw new Error(`storage usage failed: ${(uploads.error ?? tickets.error)!.message}`);
+  const failed = uploads.error ?? pending.error ?? uploaded.error;
+  if (failed) throw new Error(`storage usage failed: ${failed.message}`);
   const sum = (rows: Array<Record<string, unknown>> | null, col: string) => (rows ?? []).reduce((n, r) => n + (Number(r[col]) || 0), 0);
-  return { used_bytes: sum(uploads.data, "file_size"), reserved_bytes: sum(tickets.data, "declared_size"), limit_bytes: storageLimitBytes(plan) };
+  return {
+    used_bytes: sum(uploads.data, "file_size"),
+    reserved_bytes: sum(pending.data, "declared_size") + sum(uploaded.data, "declared_size"),
+    limit_bytes: storageLimitBytes(plan),
+  };
 }
 
 // ---- Per-account caps (rolling 24 h, both sides of the post's time) ----

@@ -241,6 +241,15 @@ export async function revokeApiKey(web: WebActor, id: string): Promise<{ id: str
   const { data, error } = await revoke.select("id, revoked_at").maybeSingle();
   if (error) throw dbFailure("key revoke", error);
   if (data) {
+    // The key's unstarted upload tickets can never be used now: release their storage reservations.
+    // The revoke already happened, so a failure here is logged, not thrown.
+    const expired = await supabaseAdmin
+      .from("upload_tickets")
+      .update({ status: "expired" })
+      .eq("team_id", web.teamId)
+      .eq("actor", `key:${id}`)
+      .eq("status", "pending");
+    if (expired.error) console.error("[api] expiring a revoked key's upload tickets failed", expired.error.code ?? "");
     await keyAudit(web, "key_revoked", id);
     return { id, revoked_at: new Date(data.revoked_at).toISOString() };
   }

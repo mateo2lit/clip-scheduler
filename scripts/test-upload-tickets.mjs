@@ -17,7 +17,7 @@ test("a ticket gives a signed PUT, curl, TUS details, a drop link and a 2-hour e
   assert.equal(out.put.method, "PUT");
   assert.equal(out.put.url, `https://supabase.test/storage/v1/object/upload/sign/clips/${row.object_path}?token=tok-1`);
   assert.deepEqual(out.put.headers, { "Content-Type": "video/mp4" });
-  assert.match(out.curl, /^curl -X PUT -H "Content-Type: video\/mp4" --data-binary @"My clip\.mp4" "https:\/\/supabase\.test\//);
+  assert.match(out.curl, /^curl -T "My clip\.mp4" -H "Content-Type: video\/mp4" "https:\/\/supabase\.test\//);
   assert.equal(out.resumable.endpoint, "https://supabase.test/storage/v1/upload/resumable/sign");
   assert.equal(out.resumable.headers["x-signature"], "tok-1");
   assert.deepEqual(out.resumable.metadata, { bucketName: "clips", objectName: row.object_path, contentType: "video/mp4" });
@@ -83,6 +83,32 @@ test("POST /api/v1/uploads answers 201", async () => {
   const res = await callRoute(route.POST, { method: "POST", body: input() });
   assert.equal(res.status, 201);
   assert.equal(res.body.data.status, "pending");
+});
+
+const routeWithActor = (rel, db) =>
+  loadService(rel, db, { mocks: { "@/lib/auth/actor": { ...loadService("src/lib/auth/actor.ts", db), resolveActor: async () => testActor() } } });
+
+test("file names with control or formatting characters (NUL, bidi overrides) are refused", async () => {
+  const route = routeWithActor("src/app/api/v1/uploads/route.ts", makeDb());
+  for (const filename of ["clip\u0000.mp4", "clip‮gnp.mp4"]) {
+    const res = await callRoute(route.POST, { method: "POST", body: input({ filename }) });
+    assert.deepEqual([res.status, res.body.error.code, res.body.error.details.issues[0].path], [400, "validation_failed", "filename"]);
+  }
+});
+
+test("an empty query parameter (?limit=) counts as absent", async () => {
+  const route = routeWithActor("src/app/api/v1/uploads/route.ts", makeDb());
+  const res = await callRoute(route.GET, { url: "https://clipdash.test/api/v1/uploads?limit=&cursor=" });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.data.uploads.map((u) => u.id), [UP.ready]);
+});
+
+test("storage reserves open tickets only while they can still get a file: pending for 4 hours, uploaded until finished", async () => {
+  const GB = 1024 ** 3;
+  const t = (n, status, ageHours, gb) => ({ id: id(n), team_id: T.team, user_id: U.me, status, declared_size: gb * GB, created_at: iso(NOW - ageHours * HOUR) });
+  const db = makeDb({ upload_tickets: [t(720, "pending", 1, 1), t(721, "pending", 5, 2), t(722, "uploaded", 5, 4), t(723, "completed", 1, 8), t(724, "expired", 1, 16)] });
+  const usage = plain(await loadService("src/lib/services/limits.ts", db).storageUsage(T.team, "creator"));
+  assert.equal(usage.reserved_bytes, 5 * GB);
 });
 
 function pick(o, keys) { return Object.fromEntries(keys.map((k) => [k, o[k]])); }
