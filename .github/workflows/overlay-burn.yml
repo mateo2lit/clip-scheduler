@@ -47,6 +47,13 @@ jobs:
           fc-cache -f /usr/local/share/fonts/clip-dash 2>/dev/null || true
           pip install faster-whisper "av<19" 2>&1 | tail -3
 
+      # The Whisper model is the same every run; restore it instead of downloading it each time.
+      - name: Restore Whisper model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-base-v1
+
       - name: Fetch overlay_config and mark job in progress
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -734,7 +741,8 @@ jobs:
           PYEOF
 
       - name: Mark job failed on error
-        if: failure()
+        # cancelled() covers the job timeout and manual cancels, which skip failure() steps
+        if: failure() || cancelled()
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

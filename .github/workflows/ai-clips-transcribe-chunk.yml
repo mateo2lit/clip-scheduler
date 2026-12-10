@@ -36,7 +36,8 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      max-parallel: 20
+      # Leaves runners free for other users' imports and renders while a long video transcribes.
+      max-parallel: 6
       matrix:
         chunk_index: ${{ fromJSON(needs.build-matrix.outputs.indices) }}
     continue-on-error: true
@@ -58,6 +59,13 @@ jobs:
           fi
           # PyAV 19 removed av.open(metadata_errors=...), which faster-whisper 1.2.x still passes
           pip install -q faster-whisper "av<19"
+
+      # The Whisper model is the same every run; restore it instead of downloading it per chunk.
+      - name: Restore Whisper model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-distil-medium.en-v1
 
       - name: Download chunk
         env:
@@ -130,7 +138,8 @@ jobs:
             -d @/tmp/body.json
 
       - name: Mark chunk failed on error
-        if: failure()
+        # cancelled() covers the job timeout and manual cancels, which skip failure() steps
+        if: failure() || cancelled()
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

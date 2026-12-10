@@ -169,7 +169,8 @@ jobs:
             -d "{\"status\":\"done\",\"result_upload_id\":\"${UPLOAD_ID}\",\"updated_at\":\"${NOW}\"}"
 
       - name: Mark failed on error
-        if: failure()
+        # cancelled() covers the job timeout and manual cancels, which skip failure() steps
+        if: failure() || cancelled()
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

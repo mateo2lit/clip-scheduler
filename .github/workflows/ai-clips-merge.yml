@@ -247,7 +247,8 @@ jobs:
           npx tsx merge-job.mts
 
       - name: Mark job failed on error
-        if: failure()
+        # cancelled() covers the job timeout and manual cancels, which skip failure() steps
+        if: failure() || cancelled()
         # Values reach the script through env only (public repo, public logs)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
