@@ -4,11 +4,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { createRequire } from "node:module";
 import { callRoute, root } from "./harness.mjs";
 import { makeDb, loadService, testActor, plain, T, U, NOW, HOUR, iso, id, KEY, ENV } from "./apiFixtures.mjs";
 
-const require = createRequire(import.meta.url);
 const demo = new Uint8Array(fs.readFileSync(path.join(root, "public/clipdash-demo.mp4")));
 const TID = id(800);
 const TOKEN = "T".repeat(43);
@@ -18,7 +16,7 @@ const ticket = (over = {}) => ({ id: TID, team_id: T.team, user_id: U.me, actor:
   human_token_hash: crypto.createHash("sha256").update(TOKEN).digest("hex"), expires_at: iso(NOW + HOUR), claimed_at: null, completed_at: null,
   created_at: iso(NOW - HOUR), ...over });
 const db = (t = {}, bytes = demo) => makeDb({ upload_tickets: [ticket(t)] }, bytes ? { objects: { [`clips/${objectPath}`]: { bytes, contentType: "video/mp4" } } } : {});
-const svc = (d) => loadService("src/lib/services/uploadTickets.ts", d, { mocks: { mp4box: require("mp4box") } });
+const svc = (d) => loadService("src/lib/services/uploadTickets.ts", d);
 
 test("complete verifies the file and creates the upload with the ticket's id", async () => {
   const d = db();
@@ -101,7 +99,7 @@ test("drop session: a fresh signed URL for a valid link; the right refusal other
 test("drop links stop working when the ticket's team is not on the API access list", async () => {
   const meta = { ip: "198.51.100.9", userAgent: "browser", requestId: "r", channel: "rest" };
   const d = db();
-  const s = loadService("src/lib/services/uploadTickets.ts", d, { env: { ...ENV, API_ACCESS_TEAM_IDS: T.otherTeam }, mocks: { mp4box: require("mp4box") } });
+  const s = loadService("src/lib/services/uploadTickets.ts", d, { env: { ...ENV, API_ACCESS_TEAM_IDS: T.otherTeam } });
   await assert.rejects(s.openDropSession(TOKEN, meta), (e) => e.code === "api_access_disabled");
   await assert.rejects(s.completeDropUpload(TOKEN, meta), (e) => e.code === "api_access_disabled");
   assert.equal(d.tables.upload_tickets[0].status, "pending");
@@ -118,7 +116,7 @@ test("drop endpoints are rate-limited per IP (even for unknown links) and per ti
 
 test("drop routes read Authorization: Drop <token>", async () => {
   const d = db();
-  const mocks = { mp4box: require("mp4box") };
+  const mocks = {};
   const complete = loadService("src/app/api/drop/complete/route.ts", d, { mocks });
   const res = await callRoute(complete.POST, { method: "POST", headers: { authorization: `Drop ${TOKEN}` } });
   assert.deepEqual([res.status, res.body.data.status], [200, "completed"]);

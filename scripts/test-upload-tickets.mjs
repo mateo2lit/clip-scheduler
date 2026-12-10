@@ -2,13 +2,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { createRequire } from "node:module";
 import { callRoute } from "./harness.mjs";
 import { makeDb, loadService, testActor, plain, T, U, UP, NOW, HOUR, iso, id, KEY } from "./apiFixtures.mjs";
 
-// uploadTickets.ts imports the MP4 probe, which imports mp4box (Task 13).
-const mp4box = createRequire(import.meta.url)("mp4box");
-const svc = (db) => loadService("src/lib/services/uploadTickets.ts", db, { mocks: { mp4box } });
+const svc = (db) => loadService("src/lib/services/uploadTickets.ts", db);
 const input = (over) => ({ filename: "My clip.mp4", size_bytes: 5_000_000, content_type: "video/mp4", ...over });
 
 test("a ticket gives a signed PUT, curl, TUS details, a drop link and a 2-hour expiry", async () => {
@@ -82,7 +79,7 @@ test("list: usable uploads of this team, newest first, paginated", async () => {
 
 test("POST /api/v1/uploads answers 201", async () => {
   const db = makeDb();
-  const route = loadService("src/app/api/v1/uploads/route.ts", db, { mocks: { mp4box, "@/lib/auth/actor": { ...loadService("src/lib/auth/actor.ts", db), resolveActor: async () => testActor() } } });
+  const route = loadService("src/app/api/v1/uploads/route.ts", db, { mocks: { "@/lib/auth/actor": { ...loadService("src/lib/auth/actor.ts", db), resolveActor: async () => testActor() } } });
   const res = await callRoute(route.POST, { method: "POST", body: input() });
   assert.equal(res.status, 201);
   assert.equal(res.body.data.status, "pending");
