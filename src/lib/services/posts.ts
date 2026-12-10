@@ -678,13 +678,17 @@ async function planEdit(actor: Actor, row: PostRow, account: AccountRow, input: 
   // page loaded earlier must match (so that page cannot write back an old time or approve old text).
   // On a scheduled row a time change keeps the status; a text change takes it back to approval
   // unless it could skip approval now, as at creation (then it is no longer "approved" by anyone).
+  // A website post (source "web", or none on a legacy row) whose text an assistant changed always
+  // goes back to a person, whatever the key's mode: the worker's claim-time check cannot tell that
+  // its content now came from a key.
   let backToPending = false;
   const nowIso = new Date(now).toISOString();
   if (row.status === "pending_approval") {
     values.pending_since = nowIso;
   } else if (changed.includes("text")) {
     const needs = rowNeedsChoices(row);
-    if (isAutoEligible(actor, account, needs)) {
+    const websitePost = row.source !== "api" && row.source !== "mcp";
+    if (!websitePost && isAutoEligible(actor, account, needs)) {
       Object.assign(values, { approved_at: null, approved_by: null });
     } else {
       backToPending = true;

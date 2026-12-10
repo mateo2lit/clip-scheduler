@@ -28,6 +28,20 @@ export function canApproveGroup(
   return !!ownAccountIds && posts.some((p) => p.status === "pending_approval" && !!p.platform_account_id && ownAccountIds.includes(p.platform_account_id));
 }
 
+/**
+ * The ids of the signed-in user's own accounts from a `GET /api/platform-accounts` body (accounts
+ * marked `own`). Null for anything else (a failed or malformed answer): the approve button is then
+ * hidden, and the emailed link still works.
+ */
+export function ownAccountIdsFrom(body: unknown): string[] | null {
+  if (!body || typeof body !== "object" || (body as { ok?: unknown }).ok !== true) return null;
+  const data = (body as { data?: unknown }).data;
+  if (!Array.isArray(data)) return null;
+  return data
+    .filter((a): a is { id: string; own: true } => !!a && typeof a === "object" && a.own === true && typeof a.id === "string")
+    .map((a) => a.id);
+}
+
 /** The cancel confirmation: posts waiting for approval are deleted, not "cancelled". */
 export function cancelConfirmText(statuses: string[]): string {
   const many = statuses.length > 1;

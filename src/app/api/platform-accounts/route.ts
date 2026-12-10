@@ -14,11 +14,11 @@ export async function GET(req: Request) {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;
 
-    const { teamId } = result.ctx;
+    const { teamId, userId } = result.ctx;
 
     const { data, error: dbError } = await supabaseAdmin
       .from("platform_accounts")
-      .select("id, provider, created_at, updated_at, expiry, profile_name, avatar_url, label, page_id, ig_user_id")
+      .select("id, provider, created_at, updated_at, expiry, profile_name, avatar_url, label, page_id, ig_user_id, user_id")
       .eq("team_id", teamId);
 
     if (dbError) return jsonError(dbError.message, 500);
@@ -26,7 +26,9 @@ export async function GET(req: Request) {
     // Return stable avatar URLs:
     // - Facebook: stable public Graph API picture URL (no signed tokens)
     // - Instagram/TikTok/LinkedIn/Bluesky: live endpoint that re-fetches with credentials server-side
-    const accounts = (data ?? []).map(({ page_id, ig_user_id, ...acct }) => {
+    // `own`: the signed-in user connected it (only they approve its posts). user_id itself is never returned.
+    const accounts = (data ?? []).map(({ page_id, ig_user_id, user_id, ...fields }) => {
+      const acct = { ...fields, own: user_id === userId };
       if (acct.provider === "facebook" && page_id) {
         return { ...acct, avatar_url: `https://graph.facebook.com/${page_id}/picture?type=large` };
       }

@@ -11,6 +11,7 @@ import {
   cancelConfirmText,
   needsAttention,
   overdueWaiting,
+  ownAccountIdsFrom,
   scheduledGroupStatus,
   type ScheduledGroupStatus,
 } from "@/lib/postGroupStatus";
@@ -333,15 +334,14 @@ export default function ScheduledPage() {
         return;
       }
 
-      const teamId = teamIdRef.current;
-      const userId = auth.session.user.id;
+      // The server marks the accounts this user connected; if that fails the approve button stays hidden.
       const loadOwnAccounts = async () => {
-        const { data: mine } = await supabase
-          .from("platform_accounts")
-          .select("id")
-          .eq("team_id", teamId)
-          .eq("user_id", userId);
-        if (!cancelled) setOwnAccountIds((mine ?? []).map((a: { id: string }) => a.id));
+        let ids: string[] | null = null;
+        try {
+          const res = await fetch("/api/platform-accounts", { headers: { Authorization: `Bearer ${token}` } });
+          ids = ownAccountIdsFrom(res.ok ? await res.json() : null);
+        } catch {}
+        if (!cancelled) setOwnAccountIds(ids);
       };
       await Promise.all([loadOwnAccounts(), fetchPosts()]);
       if (!cancelled) {

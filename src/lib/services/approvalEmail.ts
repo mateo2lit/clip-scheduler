@@ -65,8 +65,9 @@ async function recipientAndNames(userId: string, rows: ClaimedRow[]): Promise<{ 
 
 /**
  * Who approves which of the group's pending rows: the user who connected each row's account (in the
- * row's team), never the row's own user_id. Rows without an account, or on an account outside their
- * team, have no approver and are left out.
+ * row's team), never the row's own user_id, and only while that user is still a member of the team
+ * (team_members). Rows without an account, on an account outside their team, or on an account of a
+ * user who left the team have no approver and are left out.
  */
 async function approversOf(groupId: string): Promise<Map<string, string[]>> {
   const rows = await supabaseAdmin
@@ -82,9 +83,18 @@ async function approversOf(groupId: string): Promise<Map<string, string[]>> {
   const accounts = await supabaseAdmin.from("platform_accounts").select("id, user_id, team_id").in("id", accountIds);
   if (accounts.error) throw new Error(`approval accounts lookup failed: ${accounts.error.code ?? ""}`.trim());
   const found = new Map(((accounts.data ?? []) as Array<{ id: string; user_id: string | null; team_id: string | null }>).map((a) => [a.id, a]));
+  const userIds = [...new Set([...found.values()].map((a) => a.user_id).filter((x): x is string => !!x))];
+  const teamIds = [...new Set([...found.values()].map((a) => a.team_id).filter((x): x is string => !!x))];
+  const members = new Set<string>();
+  if (userIds.length && teamIds.length) {
+    const m = await supabaseAdmin.from("team_members").select("team_id, user_id").in("user_id", userIds).in("team_id", teamIds);
+    if (m.error) throw new Error(`approval members lookup failed: ${m.error.code ?? ""}`.trim());
+    for (const row of (m.data ?? []) as Array<{ team_id: string; user_id: string }>) members.add(`${row.team_id}:${row.user_id}`);
+  }
   for (const r of pending) {
     const a = r.platform_account_id ? found.get(r.platform_account_id) : undefined;
     if (!a?.user_id || !a.team_id || a.team_id !== r.team_id) continue;
+    if (!members.has(`${a.team_id}:${a.user_id}`)) continue;
     const ids = byUser.get(a.user_id) ?? [];
     if (!ids.includes(a.id)) ids.push(a.id);
     byUser.set(a.user_id, ids);

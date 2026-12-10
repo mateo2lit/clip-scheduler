@@ -10,6 +10,7 @@ import { WeekView } from "./components/WeekView";
 import { PostPopover } from "./components/PostPopover";
 import { DayOverflowPanel } from "./components/DayOverflowPanel";
 import { CardDragOverlay } from "./components/CardDragOverlay";
+import { ownAccountIdsFrom } from "@/lib/postGroupStatus";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 
@@ -44,21 +45,26 @@ export default function CalendarPage() {
       if (!teamJson.ok) { setLoading(false); return; }
       const teamId = teamJson.teamId;
 
-      const [{ data }, { data: mine }] = await Promise.all([
+      // The server marks the accounts this user connected; if that fails the approve button stays hidden.
+      const loadOwnAccounts = async (): Promise<string[] | null> => {
+        try {
+          const res = await fetch("/api/platform-accounts", { headers: { Authorization: `Bearer ${t}` } });
+          return ownAccountIdsFrom(res.ok ? await res.json() : null);
+        } catch {
+          return null;
+        }
+      };
+      const [{ data }, mine] = await Promise.all([
         supabase
           .from("scheduled_posts")
           .select("id, title, description, provider, scheduled_for, status, group_id, thumbnail_path, platform_account_id")
           .eq("team_id", teamId)
           .in("status", ["scheduled", "pending_approval", "ig_processing", "posted", "failed"])
           .order("scheduled_for", { ascending: true }),
-        supabase
-          .from("platform_accounts")
-          .select("id")
-          .eq("team_id", teamId)
-          .eq("user_id", auth.session.user.id),
+        loadOwnAccounts(),
       ]);
 
-      setOwnAccountIds((mine ?? []).map((a: { id: string }) => a.id));
+      setOwnAccountIds(mine);
       setPosts(data ?? []);
       setLoading(false);
     }

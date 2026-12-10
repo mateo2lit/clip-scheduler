@@ -6,9 +6,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { loadTs, root, callRoute, nextServer } from "./harness.mjs";
+import { loadTs, root, callRoute, nextServer, teamAuthAs } from "./harness.mjs";
 import { fakeSupabase } from "./fakeSupabase.mjs";
-import { NOW, HOUR, iso } from "./apiFixtures.mjs";
+import { NOW, HOUR, iso, makeDb, T, U, A } from "./apiFixtures.mjs";
 
 const src = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
 
@@ -108,10 +108,38 @@ test("only the person who connected the accounts is offered Review and approve",
   const cal = src("src/app/calendar/page.tsx");
   assert.match(cal, /\.select\("id, title, description, provider, scheduled_for, status, group_id, thumbnail_path, platform_account_id"\)/);
   assert.match(src("src/app/calendar/components/PostPopover.tsx"), /canApproveGroup\(group\.posts, ownAccountIds\) && \(/);
-  // Both pages read only the ids of the session user's own accounts in the team.
-  for (const f of ["src/app/scheduled/page.tsx", "src/app/calendar/page.tsx"]) {
-    assert.match(src(f), /\.from\("platform_accounts"\)\s*\.select\("id"\)\s*\.eq\("team_id", [\w.]+\)\s*\.eq\("user_id", [\w.]+\)/, f);
+  // Neither page reads platform_accounts from the browser any more: the server says which are the user's own.
+  for (const f of ["src/app/scheduled/page.tsx", "src/app/calendar/page.tsx"]) assert.doesNotMatch(src(f), /\.from\("platform_accounts"\)/, f);
+});
+
+test("GET /api/platform-accounts marks the signed-in user's own accounts, without exposing user_id", async () => {
+  const db = makeDb();
+  const route = loadTs("src/app/api/platform-accounts/route.ts", {
+    mocks: { "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db.client }, "@/lib/teamAuth": teamAuthAs({ userId: U.mate, teamId: T.team, role: "member" }) },
+  });
+  const res = await callRoute(route.GET);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.ok, true);
+  const byId = new Map(res.body.data.map((a) => [a.id, a]));
+  assert.ok(!byId.has(A.foreignBsky), "another team's account is never listed");
+  assert.equal(byId.get(A.mateBsky).own, true);
+  assert.equal(byId.get(A.bsky).own, false);
+  for (const a of res.body.data) {
+    assert.equal(typeof a.own, "boolean");
+    assert.ok(!("user_id" in a), "user_id is never returned");
   }
+});
+
+test("the pages take the user's own account ids from that endpoint; anything else hides the approve button", () => {
+  const { ownAccountIdsFrom } = loadTs("src/lib/postGroupStatus.ts");
+  const body = { ok: true, data: [{ id: "a1", own: true }, { id: "a2", own: false }, { id: "a3" }, { id: "a4", own: true }] };
+  assert.deepEqual([...ownAccountIdsFrom(body)], ["a1", "a4"]);
+  assert.deepEqual([...ownAccountIdsFrom({ ok: true, data: [] })], []);
+  for (const bad of [null, undefined, "x", { ok: false, error: "no" }, { ok: true }, { ok: true, data: "x" }]) assert.equal(ownAccountIdsFrom(bad), null);
+  // null means unknown: nobody is offered the button.
+  const { canApproveGroup } = loadTs("src/lib/postGroupStatus.ts");
+  assert.equal(canApproveGroup([{ status: "pending_approval", platform_account_id: "a1" }], ownAccountIdsFrom({ ok: false })), false);
+  assert.equal(canApproveGroup([{ status: "pending_approval", platform_account_id: "a1" }], ownAccountIdsFrom(body)), true);
 });
 
 test("cancelling a post that waits for approval says so", () => {

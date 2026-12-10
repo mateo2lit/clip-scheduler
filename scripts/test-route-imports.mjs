@@ -10,6 +10,10 @@
 // scripts/routeImportRunner.mjs evaluates every project module for real (transpiled by the
 // `typescript` package, with ESM order) and replaces every external package with an inert stub
 // (scripts/routeImportHooks.mjs), one isolated module graph per entry point, in one child process.
+//
+// What this proves: import ORDER only. Because every package is an inert stub, a route that
+// loads here can still fail with the real packages (a wrong export name, a package that throws at
+// load); that is not tested here.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -73,7 +77,7 @@ function cycles(graph) {
   return out;
 }
 
-test("the loader catches a top-level read across an import cycle, per entry point, with packages stubbed", () => {
+test("import order only (packages are inert stubs): the loader catches a top-level read across an import cycle, per entry point", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "route-imports-"));
   try {
     const write = (rel, text) => {
@@ -112,7 +116,7 @@ test("found the route entry points, including the posting worker and the v1 API"
   assert.equal(run.results.length, entries.length - EXCLUDED.size);
 });
 
-test("every route and the middleware load under real ES-module evaluation order", (t) => {
+test("import order only (packages are inert stubs): every route and the middleware load under real ES-module evaluation order", (t) => {
   t.diagnostic(`${run.results.length} entry points evaluated in ${run.ms} ms`);
   for (const c of cycles(run.graph)) t.diagnostic(`import cycle: ${c.join(" <-> ")}`);
   const failures = describeFailures(run.results);

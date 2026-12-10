@@ -37,6 +37,21 @@ test("an auto-eligible scheduled row stays scheduled after a caption edit (Blues
   assert.equal(plain(await svc(db3, emailMock(), env3).updatePost(testActor({ mode: "auto" }), P, { caption: "new" })).status, "pending_approval");
 });
 
+test("a website post whose text a key changes always goes back to approval, even for an Auto key on Bluesky", async () => {
+  const web = row({ provider: "bluesky", platform_account_id: A.bsky, source: "web", approved_at: null, approved_by: null });
+  const db = makeDb({ scheduled_posts: [web] }); const emails = emailMock();
+  const out = plain(await svc(db, emails).updatePost(testActor({ mode: "auto" }), P, { caption: "new" }));
+  const r = db.tables.scheduled_posts[0];
+  assert.deepEqual([out.status, r.status, r.description, r.pending_since], ["pending_approval", "pending_approval", "new", iso(NOW)]);
+  assert.deepEqual(emails.sent.map((m) => m.name), ["sendApprovalNeededEmail"]);
+  // A legacy row with no source is a website row too.
+  const legacy = makeDb({ scheduled_posts: [{ ...web, source: null }] });
+  assert.equal(plain(await svc(legacy).updatePost(testActor({ mode: "auto" }), P, { caption: "new" })).status, "pending_approval");
+  // A time-only change keeps its current rule: the row stays scheduled.
+  const timed = makeDb({ scheduled_posts: [web] });
+  assert.equal(plain(await svc(timed).updatePost(testActor({ mode: "auto" }), P, { scheduled_for: iso(NOW + 2 * HOUR) })).status, "scheduled");
+});
+
 test("editing a pending row restarts its pending_since (expiry clock and approval revision)", async () => {
   const db = makeDb({ scheduled_posts: [row({ status: "pending_approval", pending_since: iso(NOW - 3 * 24 * HOUR) })] });
   await svc(db).updatePost(testActor(), P, { title: "T" });

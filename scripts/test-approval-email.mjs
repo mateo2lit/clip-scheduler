@@ -225,3 +225,18 @@ test("a row on a teammate's account emails that teammate, named by their own acc
   assert.equal(emails.sent[0].args[0], "mate@example.test");
   assert.equal(emails.sent[0].args[1].targets[0].account, `bluesky ${A.mateBsky.slice(-2)}`);
 });
+
+test("a member removed from the team is never emailed, even while their account row is still there", async () => {
+  const db = makeDb({ scheduled_posts: [pending(1), pending(2, { provider: "bluesky", platform_account_id: A.mateBsky })] });
+  db.tables.team_members = db.tables.team_members.filter((m) => !(m.team_id === T.team && m.user_id === U.mate));
+  const emails = okEmails();
+  assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails }).notifyApprovalNeeded(G, null), true);
+  assert.deepEqual(emails.sent.map((m) => m.args[0]), ["owner@example.test"]);
+  assert.deepEqual(db.tables.scheduled_posts.map((r) => r.approval_email_sent_at), [iso(NOW), null]);
+  // Only the removed member's row: nobody is emailed.
+  const alone = makeDb({ scheduled_posts: [pending(2, { provider: "bluesky", platform_account_id: A.mateBsky })] });
+  alone.tables.team_members = alone.tables.team_members.filter((m) => m.user_id !== U.mate);
+  const none = okEmails();
+  assert.equal(await loadService("src/lib/services/approvals.ts", alone, { emails: none }).notifyApprovalNeeded(G, null), false);
+  assert.equal(none.sent.length, 0);
+});

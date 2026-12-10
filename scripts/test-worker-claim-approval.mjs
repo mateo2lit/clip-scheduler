@@ -30,6 +30,8 @@ function db(posts, { keys = [liveKey()], accounts } = {}) {
     ],
     api_keys: keys,
     notification_preferences: [], teams: [{ id: "t", owner_id: "u" }], ai_clip_audio_chunks: [],
+    // The approval email goes only to current members of the row's team.
+    team_members: [{ team_id: "t", user_id: "u", role: "owner" }, { team_id: "t", user_id: "v", role: "member" }],
   }, { users: { u: { id: "u", email: "owner@example.test" }, v: { id: "v", email: "mate@example.test" } } });
 }
 
