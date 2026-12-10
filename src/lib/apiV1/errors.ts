@@ -1,5 +1,5 @@
 // Error catalog for /api/v1. Messages are read by AI agents, so each one says what to do next.
-// No message may mention plans, pricing, upgrades, subscriptions or billing.
+// No code name or message may mention plans, pricing, upgrades, subscriptions, billing, renewals or trials.
 
 type Details = Record<string, unknown>;
 type ErrorDef = { status: number; message: (d: Details) => string };
@@ -44,7 +44,7 @@ export const API_ERRORS = {
     message: () =>
       "The person who created this key is no longer a member of this workspace, so the key no longer works. A current member can create a new key in Settings → AI & API.",
   },
-  plan_inactive: {
+  access_paused: {
     status: 403,
     message: () =>
       "API access for this workspace is paused. The workspace owner can restore it on the Clip Dash website; this key works again as soon as access is restored.",

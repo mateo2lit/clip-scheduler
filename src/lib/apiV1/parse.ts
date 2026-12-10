@@ -24,10 +24,16 @@ export function parseValue<S extends z.ZodType>(schema: S, value: unknown): z.in
   return result.data;
 }
 
+const MAX_JSON_BODY_CHARS = 1_000_000;
+
 export async function parseJson<S extends z.ZodType>(req: Request, schema: S): Promise<z.infer<S>> {
+  const text = await req.text();
+  if (text.length > MAX_JSON_BODY_CHARS) {
+    throw validationFailed([{ code: "too_big", message: "must be at most 1,000,000 characters", path: "body" }]);
+  }
   let value: unknown;
   try {
-    value = JSON.parse(await req.text());
+    value = JSON.parse(text);
   } catch {
     throw validationFailed([{ code: "invalid_json", message: "must be valid JSON", path: "body" }]);
   }

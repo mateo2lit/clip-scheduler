@@ -54,6 +54,28 @@ test("ok() and fail() build the envelope with X-Request-Id", async () => {
   assert.equal(body.ok, false);
   assert.equal(body.error.code, "post_not_found");
   assert.match(body.error.message, /Post p1 was not found/);
+  assert.deepEqual(Object.keys((await fail(new ApiError("post_not_found", { post_id: "p1" }), { requestId: "r" }).json()).error), ["code", "message", "details"]);
+});
+
+test("fail() never sends details for internal_error", async () => {
+  const { fail } = load("src/lib/apiV1/envelope.ts");
+  const { ApiError } = load("src/lib/apiV1/errors.ts");
+  const res = fail(new ApiError("internal_error", { request_id: "req-7", stack: "secret stack" }), { requestId: "req-7" });
+  const body = await res.json();
+  assert.equal(res.status, 500);
+  assert.deepEqual(Object.keys(body.error), ["code", "message"]);
+  assert.match(body.error.message, /request req-7/);
+});
+
+test("parseJson refuses a body longer than 1,000,000 characters as validation_failed", async () => {
+  const { parseJson } = load("src/lib/apiV1/parse.ts");
+  const schema = z.object({ s: z.string() });
+  const sized = (n) => JSON.stringify({ s: "x".repeat(n - JSON.stringify({ s: "" }).length) });
+  assert.equal(sized(1_000_000).length, 1_000_000);
+  assert.equal((await parseJson(new Request("https://x.test", { method: "POST", body: sized(1_000_000) }), schema)).s.length, 1_000_000 - 8);
+  await assert.rejects(parseJson(new Request("https://x.test", { method: "POST", body: sized(1_000_001) }), schema),
+    (e) => e.code === "validation_failed" && e.details.issues[0].path === "body"
+      && e.message === "The request is invalid: body: must be at most 1,000,000 characters. error.details.issues lists every problem.");
 });
 
 test("parseJson: bad JSON and schema problems become validation_failed with paths", async () => {
@@ -84,15 +106,18 @@ test("isApiError recognises ApiErrors from any module copy, and nothing else", (
   assert.equal(a.isApiError(null), false);
 });
 
-test("no message an API caller can see mentions plans, pricing, upgrades, subscriptions or billing", () => {
+test("no code or message an API caller can see mentions plans, pricing, upgrades, subscriptions or billing", () => {
   const { API_ERRORS, ApiError } = load("src/lib/apiV1/errors.ts");
   for (const code of Object.keys(API_ERRORS)) {
+    // Code names use underscores (word characters), so match substrings rather than whole words.
+    assert.doesNotMatch(code, /plan|pric|upgrade|subscri|billing|renew|trial/i, `code name ${code}`);
     for (const reason of ["missing", "invalid", "web_session", "revoked", "expired"]) {
       const m = new ApiError(code, { ...SAMPLE, reason }).message;
       assert.doesNotMatch(m, /\b(plan|plans|pricing|price|upgrade|subscribe|subscription|billing|renew|trial)\b/i, `${code}: ${m}`);
     }
   }
-  assert.equal(new ApiError("plan_inactive").message,
+  assert.equal(new ApiError("access_paused").status, 403);
+  assert.equal(new ApiError("access_paused").message,
     "API access for this workspace is paused. The workspace owner can restore it on the Clip Dash website; this key works again as soon as access is restored.");
 });
 
