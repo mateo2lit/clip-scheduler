@@ -71,15 +71,18 @@ export function requirePlatformOn(actor: Actor, account: { id: string; provider:
 const REFRESH_WINDOW_MS = 7 * 86_400_000;
 
 /**
- * True when (a) a Meta/LinkedIn/Pinterest token's expiry has passed, or (b) the nightly refresh
- * failed (last_reconnect_email_at is set) and the expiry is missing, unparseable or under 7 days away.
- * The flag is cleared only by a later successful nightly refresh, never by an OAuth reconnect, so a
- * flag next to an expiry 7+ days ahead belongs to a token that has since been replaced and is ignored.
- * By platform:
+ * True when (a) a Meta/LinkedIn/Pinterest token's expiry has passed, or (b) the owner was told to
+ * reconnect (last_reconnect_email_at is set) and the expiry is missing, unparseable or under 7 days
+ * away. last_reconnect_email_at means "we told the owner to reconnect": the nightly refresh sets it
+ * when a token can't be renewed, and the posting worker when a post fails with a reconnect-type
+ * error. It is cleared by a successful nightly refresh and by every OAuth reconnect (the save of
+ * the account row), so a reconnect always ends (b); a new token also ends (a). A flag next to an
+ * expiry 7+ days ahead is ignored. By platform:
  * - Instagram, Facebook, LinkedIn, Pinterest: long-lived tokens; both (a) and (b).
  * - X: 2-hour access tokens renewed every night, so the expiry alone means nothing; (b) only.
- * - Bluesky: the nightly refresh clears its expiry to null; (b) only, i.e. the flag counts until a refresh succeeds.
- * - YouTube, TikTok: refreshed when posting; the nightly job never flags them; never true.
+ * - Bluesky: the nightly refresh clears its expiry to null; (b) only, i.e. the flag counts until a refresh succeeds or a reconnect.
+ * - YouTube, TikTok: refreshed when posting and never by the nightly job; (b) only, set by a failed
+ *   post and lasting until the account is reconnected.
  */
 export function needsReconnect(row: AccountRow, nowMs: number): boolean {
   const expiresMs = row.expiry ? Date.parse(row.expiry) : NaN;

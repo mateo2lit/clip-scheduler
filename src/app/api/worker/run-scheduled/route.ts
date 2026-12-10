@@ -97,11 +97,58 @@ async function getNotificationInfo(userId: string) {
   }
 }
 
+const RECONNECT_EMAIL_THROTTLE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Sends the "reconnect your account" email at most once per account per 24 hours. The account's
+ * last_reconnect_email_at ("we told the owner to reconnect") is claimed first by a conditional
+ * update (unset, or older than 24 h), so two runs can't both send; it is given back if the email
+ * was not accepted. With no account on the post, or on any database error (the column missing
+ * included), the email is sent as before.
+ */
+async function sendReconnectEmailThrottled(email: string, provider: string, accountId: string | null | undefined) {
+  if (!accountId) {
+    await sendReconnectEmail(email, provider);
+    return;
+  }
+  const stamp = new Date().toISOString();
+  const cutoff = new Date(Date.now() - RECONNECT_EMAIL_THROTTLE_MS).toISOString();
+  const claim = (narrow: (q: any) => any) =>
+    narrow(supabaseAdmin.from("platform_accounts").update({ last_reconnect_email_at: stamp }).eq("id", accountId)).select("id");
+  let claimed = false;
+  try {
+    const unset = await claim((q) => q.is("last_reconnect_email_at", null));
+    if (unset.error) throw unset.error;
+    claimed = (unset.data ?? []).length > 0;
+    if (!claimed) {
+      const stale = await claim((q) => q.lt("last_reconnect_email_at", cutoff));
+      if (stale.error) throw stale.error;
+      claimed = (stale.data ?? []).length > 0;
+    }
+  } catch {
+    await sendReconnectEmail(email, provider);
+    return;
+  }
+  if (!claimed) return; // emailed within the last 24 hours
+  const accepted = await sendReconnectEmail(email, provider);
+  if (accepted === false) {
+    try {
+      await supabaseAdmin
+        .from("platform_accounts")
+        .update({ last_reconnect_email_at: null })
+        .eq("id", accountId)
+        .eq("last_reconnect_email_at", stamp);
+    } catch {
+      // The marker stays: no further reconnect email for this account for 24 hours.
+    }
+  }
+}
+
 async function checkAndNotifyGroup(groupId: string, userId: string, postTitle: string) {
   try {
     const { data: groupPosts, error } = await supabaseAdmin
       .from("scheduled_posts")
-      .select("id, provider, status, last_error, ig_container_created_at")
+      .select("id, provider, status, last_error, ig_container_created_at, platform_account_id")
       .eq("group_id", groupId);
 
     if (error || !groupPosts || groupPosts.length === 0) return;
@@ -126,7 +173,7 @@ async function checkAndNotifyGroup(groupId: string, userId: string, postTitle: s
       if (p.status === "failed" && p.last_error) {
         const isReconnectError = p.last_error.includes("not connected") || p.last_error.includes("reconnect") || p.last_error.includes("expired");
         if (isReconnectError && info.notifyReconnect) {
-          await sendReconnectEmail(info.email, p.provider);
+          await sendReconnectEmailThrottled(info.email, p.provider, p.platform_account_id);
         }
       }
     }
@@ -1267,7 +1314,7 @@ async function runWorker(req: Request) {
         const info = await getNotificationInfo(post.user_id);
         if (info) {
           if (isReconnectError && info.notifyReconnect) {
-            await sendReconnectEmail(info.email, provider);
+            await sendReconnectEmailThrottled(info.email, provider, post.platform_account_id);
           } else if (info.notifyFailed) {
             await sendPostFailedEmail(info.email, post.title ?? "Untitled", provider, message);
           }

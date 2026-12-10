@@ -550,11 +550,12 @@ export async function sendSupportTicketResolvedEmail(
   }
 }
 
+/** True when Resend accepted the email. */
 export async function sendReconnectEmail(
   to: string,
   platform: string
-) {
-  if (!resend) return;
+): Promise<boolean> {
+  if (!resend) return false;
 
   const platformName = providerLabel(platform);
 
@@ -574,9 +575,10 @@ export async function sendReconnectEmail(
       footerNote: "Pro tip: reconnecting proactively is the easiest way to protect your posting streak.",
     });
 
-    await sendEmail(to, "Platform reconnection needed", rendered);
+    return await sendEmail(to, "Platform reconnection needed", rendered);
   } catch (e) {
     console.error("Failed to send reconnect email:", e);
+    return false;
   }
 }
 

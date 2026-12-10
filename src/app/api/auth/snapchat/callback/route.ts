@@ -109,6 +109,8 @@ export async function GET(req: Request) {
         avatar_url: avatarUrl,
         label: displayName,
         updated_at: new Date().toISOString(),
+        // Reconnected: clear "we told the owner to reconnect" (and with it needs_reconnect).
+        last_reconnect_email_at: null,
       },
       { onConflict: "team_id,provider,platform_user_id" }
     );

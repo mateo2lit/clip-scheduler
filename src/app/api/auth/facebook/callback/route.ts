@@ -114,6 +114,8 @@ export async function GET(req: Request) {
           label: profileName,
           meta_user_id: metaUserId,
           updated_at: now,
+          // Reconnected: clear "we told the owner to reconnect" (and with it needs_reconnect).
+          last_reconnect_email_at: null,
         };
       });
 
