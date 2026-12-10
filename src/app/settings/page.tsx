@@ -20,6 +20,7 @@ import {
   Warning,
 } from "@phosphor-icons/react/dist/ssr";
 import { LogoLink } from "@/components/LogoLink";
+import { ApiAccessTab } from "@/components/settings/ApiAccessTab";
 
 type ProviderKey = "youtube" | "tiktok" | "instagram" | "facebook" | "linkedin" | "bluesky" | "x" | "pinterest";
 const SPOTLIGHT_DISABLED_KEY = "clipdash:disable-hover-spotlight";
@@ -32,7 +33,7 @@ type PlatformConfig = {
   icon: React.ReactNode;
   available: boolean;
 };
-type SettingsTab = "account" | "subscription" | "connected" | "team" | "notifications" | "defaults" | "queue" | "danger";
+type SettingsTab = "account" | "subscription" | "connected" | "team" | "notifications" | "defaults" | "queue" | "api" | "danger";
 
 function proxiedAvatar(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -153,6 +154,7 @@ const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; subtitle: string }>
   { id: "notifications", label: "Notifications", subtitle: "Email alerts" },
   { id: "defaults", label: "Upload Defaults", subtitle: "Platform presets" },
   { id: "queue", label: "Queue", subtitle: "Posting schedule" },
+  { id: "api", label: "AI & API", subtitle: "Keys and activity" },
   { id: "danger", label: "Danger Zone", subtitle: "Sign out and delete" },
 ];
 
@@ -211,6 +213,7 @@ export default function SettingsPage() {
     return new URLSearchParams(window.location.search);
   }, []);
   const [activeTab, setActiveTab] = useState<SettingsTab>("account");
+  const [apiTabEnabled, setApiTabEnabled] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deleteLoading, setDeleteLoading] = useState(false);
@@ -1039,6 +1042,22 @@ export default function SettingsPage() {
     init();
   }, [loadTeamInfo, loadPlanInfo, loadNotifPrefs, loadPlatformDefaults]);
 
+  // "AI & API" is listed only when the API is turned on for this workspace (GET /api/api-keys says so).
+  useEffect(() => {
+    (async () => {
+      try {
+        const { data: sess } = await supabase.auth.getSession();
+        const token = sess.session?.access_token;
+        if (!token) return;
+        const res = await fetch("/api/api-keys", { headers: { Authorization: `Bearer ${token}` } });
+        const json = await res.json().catch(() => null);
+        setApiTabEnabled(!!(json?.ok && json.data?.enabled));
+      } catch {
+        // the tab stays hidden
+      }
+    })();
+  }, []);
+
   const connectedCount = Object.values(accounts).filter((arr) => arr.length > 0).length;
 
   async function saveAccountName(acctId: string, name: string) {
@@ -1172,7 +1191,7 @@ export default function SettingsPage() {
 
         <div className="mt-8 grid gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
           <aside className="h-fit rounded-3xl border border-white/10 bg-white/[0.03] p-2 shadow-[0_20px_70px_rgba(2,6,23,0.45)] lg:sticky lg:top-8">
-            {SETTINGS_TABS.map((tab) => (
+            {SETTINGS_TABS.filter((tab) => tab.id !== "api" || apiTabEnabled).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
@@ -2141,6 +2160,8 @@ export default function SettingsPage() {
             </div>
           </section>
         )}
+
+        {activeTab === "api" && <ApiAccessTab />}
 
         {activeTab === "danger" && (
         <section className="mt-0">

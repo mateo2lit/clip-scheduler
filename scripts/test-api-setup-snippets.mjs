@@ -1,0 +1,262 @@
+// Run: node --test scripts/test-api-setup-snippets.mjs
+// Settings → AI & API: the pure logic in src/lib/apiSetupSnippets.ts (snippets, labels, the key form,
+// the keys reducer, activity paging) and static checks on the tab's wiring. The React component itself
+// is covered by the typecheck and the owner's browser check.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { loadTs, root } from "./harness.mjs";
+import { plain } from "./apiFixtures.mjs";
+
+const s = () => loadTs("src/lib/apiSetupSnippets.ts");
+const NOW = Date.parse("2026-12-10T12:00:00.000Z");
+const REAL_KEY = `cd_live_${"A".repeat(43)}`;
+
+test("snippets use the site URL and a placeholder, never a real key", () => {
+  const m = s();
+  for (const text of [m.curlSnippet("https://clipdash.test"), m.agentSnippet("https://clipdash.test")]) {
+    assert.match(text, /https:\/\/clipdash\.test\/api\/v1/);
+    assert.match(text, /cd_live_YOUR_KEY/);
+    assert.doesNotMatch(text, /cd_live_[A-Za-z0-9_-]{43}/);
+  }
+  assert.match(m.agentSnippet("https://clipdash.test"), /approval_url/);
+  assert.match(m.agentSnippet("https://clipdash.test"), /Idempotency-Key/);
+  assert.match(m.curlSnippet("https://clipdash.test"), /\/api\/v1\/me/);
+});
+
+test("Settings has the AI & API tab, shown only when the API is enabled; the tab never stores keys in the browser", () => {
+  const page = fs.readFileSync(path.join(root, "src/app/settings/page.tsx"), "utf8");
+  assert.match(page, /type SettingsTab = [^;]*"api"/);
+  assert.match(page, /\{ id: "api", label: "AI & API", subtitle: "Keys and activity" \}/);
+  assert.match(page, /tab\.id !== "api" \|\| apiTabEnabled/);
+  assert.match(page, /activeTab === "api" && <ApiAccessTab \/>/);
+  const tab = fs.readFileSync(path.join(root, "src/components/settings/ApiAccessTab.tsx"), "utf8");
+  assert.match(tab, /\/api\/api-keys\/activity/);
+  assert.doesNotMatch(tab, /localStorage|sessionStorage/);
+});
+
+test("the snippets match the agreed text exactly and drop a trailing slash from the origin", () => {
+  const m = s();
+  assert.equal(m.KEY_PLACEHOLDER, "cd_live_YOUR_KEY");
+  assert.equal(
+    m.curlSnippet("https://clipdash.test/"),
+    [
+      "# 1. Check the key",
+      'curl -s https://clipdash.test/api/v1/me -H "Authorization: Bearer cd_live_YOUR_KEY"',
+      "",
+      "# 2. List the accounts this key can post to",
+      'curl -s https://clipdash.test/api/v1/accounts -H "Authorization: Bearer cd_live_YOUR_KEY"',
+      "",
+      "# 3. Start an upload, PUT the file to put.url, then call complete_url",
+      'curl -s -X POST https://clipdash.test/api/v1/uploads -H "Authorization: Bearer cd_live_YOUR_KEY" \\',
+      '  -H "Content-Type: application/json" \\',
+      `  -d '{"filename":"clip.mp4","size_bytes":12345678,"content_type":"video/mp4"}'`,
+      "",
+      "# 4. Create the post. If the answer has an approval_url, open it to approve.",
+      'curl -s -X POST https://clipdash.test/api/v1/posts -H "Authorization: Bearer cd_live_YOUR_KEY" \\',
+      '  -H "Content-Type: application/json" -H "Idempotency-Key: any-unique-text" \\',
+      `  -d '{"upload_id":"UPLOAD_ID","caption":"Your caption","targets":[{"account_id":"ACCOUNT_ID"}],"schedule":{"type":"now"}}'`,
+    ].join("\n"),
+  );
+  assert.equal(
+    m.agentSnippet("https://clipdash.test"),
+    [
+      "You can post my videos through the Clip Dash API.",
+      'Base URL: https://clipdash.test/api/v1. Send the header "Authorization: Bearer cd_live_YOUR_KEY" on every request.',
+      "1. GET /accounts lists the accounts you may use. Always pass an explicit account_id; never guess between accounts.",
+      '2. To upload a video file: POST /uploads with filename, size_bytes and content_type. PUT the file to put.url with the headers given, then POST complete_url. If you can\'t send files, give me browser_upload_url and I will drop the file there; then poll GET /uploads/{id} until status is "completed".',
+      '3. POST /posts with upload_id, caption, targets and schedule ({"type":"now"} or {"type":"at","at":"<ISO-8601 time with a UTC offset>"}). Send an Idempotency-Key header and reuse the same key if you retry.',
+      "4. If the response has an approval_url, show it to me: nothing is published until I approve it there. Check progress with GET /post-groups/{group_id}.",
+      "5. Errors have error.code and error.message; the message says what to do next.",
+    ].join("\n"),
+  );
+});
+
+test("a just-created key replaces the placeholder everywhere; anything that is not a key keeps the placeholder", () => {
+  const m = s();
+  for (const text of [m.curlSnippet("https://clipdash.test", REAL_KEY), m.agentSnippet("https://clipdash.test", REAL_KEY)]) {
+    assert.ok(text.includes(REAL_KEY));
+    assert.doesNotMatch(text, /YOUR_KEY/);
+  }
+  for (const notAKey of ["", "hello", null, undefined]) {
+    assert.match(m.curlSnippet("https://clipdash.test", notAKey), /cd_live_YOUR_KEY/);
+  }
+});
+
+test("mode wording: three options, Prepare is the default, Auto names only the platforms that really publish without approval", () => {
+  const m = s();
+  assert.equal(m.DEFAULT_MODE, "prepare");
+  const modes = { youtube: "off", tiktok: "off", instagram: "approval", facebook: "approval", linkedin: "off", bluesky: "auto", x: "approval", pinterest: "off" };
+  const opts = plain(m.modeOptions(modes));
+  assert.deepEqual(opts.map((o) => o.value), ["read", "prepare", "auto"]);
+  assert.equal(opts[0].label, "Read only");
+  assert.equal(opts[1].label, "Prepare posts — you approve each one");
+  assert.equal(opts[2].label, "Auto-publish where allowed");
+  assert.match(opts[0].description, /can't create or change anything/i);
+  assert.match(opts[2].description, /Bluesky/);
+  assert.match(opts[2].description, /every other platform still waits for your approval/i);
+  assert.doesNotMatch(opts[2].description, /Instagram|YouTube/);
+
+  const two = plain(m.modeOptions({ ...modes, x: "auto" }));
+  assert.match(two[2].description, /Bluesky and X/);
+  const none = plain(m.modeOptions({ ...modes, bluesky: "approval" }));
+  assert.match(none[2].description, /no platform allows this yet/i);
+  assert.doesNotMatch(none[2].description, /Bluesky/);
+
+  assert.equal(m.modeLabel("read"), "Read only");
+  assert.equal(m.modeLabel("auto"), "Auto-publish where allowed");
+  assert.equal(m.modeLabel("prepare"), "Prepare posts — you approve each one");
+});
+
+test("activity wording: every audit action, outcome and channel has plain words", () => {
+  const m = s();
+  const actions = [
+    "request_denied", "key_created", "key_updated", "key_revoked", "upload_ticket_created", "upload_completed",
+    "upload_rejected", "post_created", "post_updated", "post_cancelled", "post_retried", "group_approved",
+    "group_rejected", "group_expired", "approval_denied",
+  ];
+  for (const a of actions) {
+    const label = m.actionLabel(a);
+    assert.ok(label && !label.includes("_"), `${a} -> ${label}`);
+  }
+  assert.equal(m.actionLabel("key_created"), "Key created");
+  assert.equal(m.actionLabel("something_new"), "Something new");
+  assert.equal(m.outcomeLabel("ok"), "Done");
+  assert.equal(m.outcomeLabel("denied"), "Refused");
+  assert.equal(m.outcomeLabel("error"), "Failed");
+  assert.equal(m.channelLabel("rest", "post_created"), "API");
+  assert.equal(m.channelLabel("mcp", "post_created"), "AI app (MCP)");
+  assert.equal(m.channelLabel(null, "key_created"), "Website");
+  assert.equal(m.channelLabel(null, "group_expired"), ""); // the nightly worker, not the website
+  assert.equal(m.publishModeText("auto"), "Publishes without approval with an Auto key");
+  assert.equal(m.publishModeText("approval"), "Needs your approval");
+  assert.equal(m.publishModeText("off"), "Not available through the API yet");
+});
+
+const key = (over = {}) => ({
+  id: "k1", name: "Bot", key_prefix: "cd_live_abcd", mode: "prepare", allowed_account_ids: null,
+  expires_at: null, last_used_at: null, revoked_at: null, created_at: "2026-12-01T00:00:00.000Z",
+  user_id: "u1", is_mine: true, ...over,
+});
+
+test("key state and account summary", () => {
+  const m = s();
+  assert.equal(m.keyState(key(), NOW), "active");
+  assert.equal(m.keyState(key({ revoked_at: "2026-12-05T00:00:00.000Z" }), NOW), "revoked");
+  assert.equal(m.keyState(key({ expires_at: "2026-12-09T00:00:00.000Z" }), NOW), "expired");
+  assert.equal(m.keyState(key({ expires_at: "2027-01-09T00:00:00.000Z" }), NOW), "active");
+  assert.equal(m.keyState(key({ expires_at: "not a date" }), NOW), "expired"); // fail closed, like the server
+
+  const accounts = [{ id: "a1", platform: "bluesky", display_name: "me.bsky" }, { id: "a2", platform: "x", display_name: "@me" }];
+  assert.equal(m.accountsSummary(null, accounts), "All my accounts");
+  assert.equal(m.accountsSummary(["a1"], accounts), "Bluesky · me.bsky");
+  assert.equal(m.accountsSummary(["a1", "a2"], accounts), "Bluesky · me.bsky, X · @me");
+  assert.equal(m.accountsSummary(["zz1", "zz2"], accounts), "2 accounts"); // a teammate's key: not my accounts
+  assert.equal(m.accountsSummary(["a1", "zz"], accounts), "2 accounts");
+  assert.equal(m.accountsSummary(["zz"], accounts), "1 account");
+});
+
+test("create form: trims the name, needs at least one picked account, builds the server's body", () => {
+  const m = s();
+  const empty = plain(m.emptyKeyForm());
+  assert.deepEqual(empty, { name: "", mode: "prepare", allAccounts: true, accountIds: [], expiresInDays: null });
+  assert.deepEqual(plain(m.EXPIRY_OPTIONS).map((o) => o.value), [null, 30, 90, 365]);
+
+  assert.equal(m.validateKeyForm({ ...empty, name: "   " }).ok, false);
+  assert.match(m.validateKeyForm({ ...empty, name: "   " }).error, /name/i);
+  assert.equal(m.validateKeyForm({ ...empty, name: "x".repeat(61) }).ok, false);
+  assert.match(m.validateKeyForm({ ...empty, name: "Bot", allAccounts: false, accountIds: [] }).error, /at least one account/i);
+
+  assert.deepEqual(plain(m.validateKeyForm({ ...empty, name: "  My bot " })), {
+    ok: true,
+    body: { name: "My bot", mode: "prepare", allowed_account_ids: null, expires_in_days: null },
+  });
+  assert.deepEqual(
+    plain(m.validateKeyForm({ name: "Bot", mode: "auto", allAccounts: false, accountIds: ["a1", "a1", "a2"], expiresInDays: 90 })),
+    { ok: true, body: { name: "Bot", mode: "auto", allowed_account_ids: ["a1", "a2"], expires_in_days: 90 } },
+  );
+  // A picked list is ignored when "All my accounts" is on: null, never [].
+  assert.equal(m.validateKeyForm({ ...empty, name: "Bot", accountIds: ["a1"] }).body.allowed_account_ids, null);
+});
+
+test("edit form: starts from the key, sends only what changed, never the expiry", () => {
+  const m = s();
+  const k = key({ allowed_account_ids: ["a1"], mode: "read", expires_at: "2027-01-01T00:00:00.000Z" });
+  const form = plain(m.formFromKey(k));
+  assert.deepEqual(form, { name: "Bot", mode: "read", allAccounts: false, accountIds: ["a1"], expiresInDays: null });
+  assert.match(m.keyUpdateBody(k, form).error, /nothing changed/i);
+  assert.deepEqual(plain(m.keyUpdateBody(k, { ...form, name: " Bot 2 " })), { ok: true, body: { name: "Bot 2" } });
+  assert.deepEqual(plain(m.keyUpdateBody(k, { ...form, mode: "prepare", allAccounts: true })), {
+    ok: true,
+    body: { mode: "prepare", allowed_account_ids: null },
+  });
+  assert.deepEqual(plain(m.keyUpdateBody(k, { ...form, accountIds: ["a2", "a1"] })), { ok: true, body: { allowed_account_ids: ["a2", "a1"] } });
+  assert.equal(m.keyUpdateBody(k, { ...form, accountIds: ["a1"], expiresInDays: 30 }).ok, false); // expiry is not editable: no change
+  assert.match(m.keyUpdateBody(k, { ...form, accountIds: [] }).error, /at least one account/i);
+  assert.equal("expires_in_days" in m.keyUpdateBody(k, { ...form, name: "New" }).body, false);
+});
+
+test("keys reducer: load, create, update, revoke keep the active count right", () => {
+  const m = s();
+  let st = m.keysReducer(m.EMPTY_KEYS, { type: "loaded", keys: [key()], activeCount: 1, limit: 2 }, NOW);
+  assert.deepEqual(plain(st), { keys: [key()], activeCount: 1, limit: 2 });
+
+  st = m.keysReducer(st, { type: "created", key: key({ id: "k2", name: "New" }) }, NOW);
+  assert.deepEqual(plain(st.keys.map((k) => k.id)), ["k2", "k1"]);
+  assert.equal(st.activeCount, 2);
+  // the same create twice (double response) does not duplicate or double count
+  st = m.keysReducer(st, { type: "created", key: key({ id: "k2", name: "New" }) }, NOW);
+  assert.equal(st.keys.length, 2);
+  assert.equal(st.activeCount, 2);
+
+  st = m.keysReducer(st, { type: "updated", key: key({ id: "k1", name: "Renamed" }) }, NOW);
+  assert.equal(st.keys.find((k) => k.id === "k1").name, "Renamed");
+  assert.equal(st.activeCount, 2);
+
+  st = m.keysReducer(st, { type: "revoked", id: "k1", revokedAt: "2026-12-10T12:00:00.000Z" }, NOW);
+  assert.equal(st.keys.find((k) => k.id === "k1").revoked_at, "2026-12-10T12:00:00.000Z");
+  assert.equal(st.activeCount, 1);
+  // revoking again (already revoked) changes nothing
+  st = m.keysReducer(st, { type: "revoked", id: "k1", revokedAt: "2026-12-10T12:05:00.000Z" }, NOW);
+  assert.equal(st.keys.find((k) => k.id === "k1").revoked_at, "2026-12-10T12:00:00.000Z");
+  assert.equal(st.activeCount, 1);
+
+  // revoking an expired key does not lower the count (it was not counted)
+  let ex = m.keysReducer(m.EMPTY_KEYS, { type: "loaded", keys: [key({ expires_at: "2026-12-01T00:00:00.000Z" })], activeCount: 0, limit: 2 }, NOW);
+  ex = m.keysReducer(ex, { type: "revoked", id: "k1", revokedAt: "2026-12-10T12:00:00.000Z" }, NOW);
+  assert.equal(ex.activeCount, 0);
+});
+
+test("activity paging: next pages append in order, a repeated event is not shown twice", () => {
+  const m = s();
+  const ev = (id) => ({ id, at: "2026-12-10T00:00:00.000Z", action: "post_created", outcome: "ok", target_type: null, target_id: null, key_name: "Bot", detail: null, channel: "rest" });
+  const first = m.appendEvents([], [ev("e3"), ev("e2")]);
+  assert.deepEqual(plain(first.map((e) => e.id)), ["e3", "e2"]);
+  const more = m.appendEvents(first, [ev("e2"), ev("e1")]);
+  assert.deepEqual(plain(more.map((e) => e.id)), ["e3", "e2", "e1"]);
+  assert.equal(m.activityUrl("/api/api-keys/activity", null), "/api/api-keys/activity");
+  assert.equal(m.activityUrl("/api/api-keys/activity", "opaque cursor/+="), "/api/api-keys/activity?before=opaque%20cursor%2F%2B%3D");
+});
+
+test("error text: v1 envelope message, website string errors, and neutral fallbacks", () => {
+  const m = s();
+  assert.equal(m.errorText({ ok: false, error: { code: "too_many_keys", message: "You already have 2 active keys, the most this workspace allows. Revoke one first." } }, "x"),
+    "You already have 2 active keys, the most this workspace allows. Revoke one first.");
+  assert.equal(m.errorText({ ok: false, error: "Server error" }, "Could not load."), "Server error");
+  assert.equal(m.errorText(null, "Could not load."), "Could not load.");
+  assert.equal(m.errorText({ ok: false, error: { code: "x" } }, "Could not load."), "Could not load.");
+  assert.equal(m.errorCode({ ok: false, error: { code: "api_access_disabled", message: "m" } }), "api_access_disabled");
+  assert.equal(m.errorCode({ ok: false, error: "nope" }), null);
+  assert.equal(m.errorCode(null), null);
+});
+
+test("the module is import-free and the tab shows no plan, price or sales wording", () => {
+  const mod = fs.readFileSync(path.join(root, "src/lib/apiSetupSnippets.ts"), "utf8");
+  assert.doesNotMatch(mod, /^\s*import\s/m);
+  const tab = fs.readFileSync(path.join(root, "src/components/settings/ApiAccessTab.tsx"), "utf8");
+  for (const text of [mod, tab]) {
+    assert.doesNotMatch(text, /\b(Creator|Team plan|upgrade|pricing|price|\$\d|contact sales)\b/i);
+  }
+  assert.doesNotMatch(tab, /console\.(log|info|debug)/); // nothing that could print a key
+});
