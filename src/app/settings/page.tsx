@@ -887,6 +887,7 @@ export default function SettingsPage() {
     notify_post_success: true,
     notify_post_failed: true,
     notify_reconnect: true,
+    notify_approval_needed: true,
   });
   const [notifLoading, setNotifLoading] = useState(true);
   const [hoverSpotlightEnabled, setHoverSpotlightEnabled] = useState(true);
@@ -915,6 +916,7 @@ export default function SettingsPage() {
           notify_post_success: json.preferences.notify_post_success,
           notify_post_failed: json.preferences.notify_post_failed,
           notify_reconnect: json.preferences.notify_reconnect,
+          notify_approval_needed: json.preferences.notify_approval_needed !== false,
         });
       }
     } catch {}
@@ -1839,6 +1841,21 @@ export default function SettingsPage() {
                   className={`relative w-11 h-6 rounded-full transition-colors ${notifPrefs.notify_reconnect ? "bg-emerald-500" : "bg-white/10"}`}
                 >
                   <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${notifPrefs.notify_reconnect ? "translate-x-5" : "translate-x-0"}`} />
+                </button>
+              </div>
+            </div>
+            <div className="p-5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="font-medium">Post needs your approval</div>
+                  <div className="text-sm text-white/40 mt-0.5">Get emailed when an API key or AI app prepares a post for you to approve</div>
+                </div>
+                <button
+                  onClick={() => updateNotifPref("notify_approval_needed", !notifPrefs.notify_approval_needed)}
+                  disabled={notifLoading}
+                  className={`relative w-11 h-6 rounded-full transition-colors ${notifPrefs.notify_approval_needed ? "bg-emerald-500" : "bg-white/10"}`}
+                >
+                  <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${notifPrefs.notify_approval_needed ? "translate-x-5" : "translate-x-0"}`} />
                 </button>
               </div>
             </div>

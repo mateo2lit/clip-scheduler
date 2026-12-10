@@ -573,6 +573,70 @@ export async function sendReconnectEmail(
   }
 }
 
+/** "Thu, Dec 10, 3:30 PM UTC"; the recipient's time zone is unknown here. */
+function formatUtc(iso: string) {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return null;
+  const when = new Date(t).toLocaleString("en-US", {
+    timeZone: "UTC",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return `${when} UTC`;
+}
+
+/**
+ * Posts prepared through the API are waiting for the person who connected the accounts. A plain
+ * summary only (platforms, accounts, times, key name): never the caption text or the video.
+ */
+export async function sendApprovalNeededEmail(
+  to: string,
+  args: {
+    count: number;
+    platforms: string[];
+    targets: Array<{ platform: string; account: string; scheduledFor: string | null }>;
+    approvalUrl: string;
+    keyName: string | null;
+  }
+) {
+  if (!resend) return;
+
+  const platformText = humanList(args.platforms.map(providerLabel));
+  const posts = args.count === 1 ? "1 post" : `${args.count} posts`;
+  const prepared = args.keyName
+    ? `Your API key "${args.keyName}" prepared ${posts} for ${platformText}.`
+    : `${posts} ${args.count === 1 ? "was" : "were"} prepared for ${platformText}.`;
+  const rows = args.targets
+    .map((t) => {
+      const when = (t.scheduledFor && formatUtc(t.scheduledFor)) || "as soon as you approve";
+      return `<li style="margin:0 0 6px 0;"><strong>${escapeHtml(providerLabel(t.platform))}</strong> · ${escapeHtml(t.account)} · ${escapeHtml(when)}</li>`;
+    })
+    .join("");
+
+  try {
+    const rendered = renderEmail({
+      preview: `${posts} for ${platformText} ${args.count === 1 ? "is" : "are"} waiting for your approval.`,
+      theme: "warning",
+      heading: "Review and approve your post",
+      bodyHtml: `
+        <p style="margin:0 0 12px 0;">${escapeHtml(prepared)}</p>
+        <ul style="margin:0 0 12px 0;padding-left:18px;">${rows}</ul>
+        <p style="margin:0;">Nothing is published until you approve it. Posts not approved within 7 days are removed.</p>
+      `,
+      primaryCtaLabel: "Review and approve",
+      primaryCtaUrl: args.approvalUrl,
+      footerNote: "You get this email when an API key or AI app prepares posts for accounts you connected. Turn it off in Settings → Notifications.",
+    });
+
+    await sendEmail(to, "A post is waiting for your approval", rendered);
+  } catch (e) {
+    console.error("Failed to send approval email:", e);
+  }
+}
+
 export async function sendAiClipsReady(opts: {
   to: string;
   jobId: string;

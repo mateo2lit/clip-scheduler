@@ -30,6 +30,7 @@ export async function GET(req: Request) {
           notify_post_success: true,
           notify_post_failed: true,
           notify_reconnect: true,
+          notify_approval_needed: true,
         })
         .select()
         .single();
@@ -59,6 +60,7 @@ export async function PUT(req: Request) {
     if (typeof body.notify_post_success === "boolean") updates.notify_post_success = body.notify_post_success;
     if (typeof body.notify_post_failed === "boolean") updates.notify_post_failed = body.notify_post_failed;
     if (typeof body.notify_reconnect === "boolean") updates.notify_reconnect = body.notify_reconnect;
+    if (typeof body.notify_approval_needed === "boolean") updates.notify_approval_needed = body.notify_approval_needed;
 
     // Upsert: update if exists, insert if not
     const { data: existing } = await supabaseAdmin
@@ -87,6 +89,7 @@ export async function PUT(req: Request) {
           notify_post_success: body.notify_post_success ?? true,
           notify_post_failed: body.notify_post_failed ?? true,
           notify_reconnect: body.notify_reconnect ?? true,
+          notify_approval_needed: typeof body.notify_approval_needed === "boolean" ? body.notify_approval_needed : true,
         })
         .select()
         .single();
