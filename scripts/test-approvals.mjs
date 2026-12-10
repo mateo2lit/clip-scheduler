@@ -154,3 +154,252 @@ test("pinterest boards for the right account, and only the signed-in user's own 
   const first = await callRoute(route().GET, { url: "https://clipdash.test/api/pinterest/boards" });
   assert.deepEqual([first.status, first.body.ok, seen.length], [200, true, 2]);
 });
+
+// ---- Approve ----
+
+const tiktok = { privacy_level: "FOLLOWER_OF_CREATOR", allow_comments: true, allow_duet: false, allow_stitch: false, commercial: true, brand_organic: true, brand_content: false, music_consent: true, rights_consent: true };
+const allChoices = { [id(2002)]: { tiktok }, [id(2003)]: { youtube: { privacy_status: "unlisted", made_for_kids: false } }, [id(2004)]: { pinterest: { board_id: "555" } } };
+const CREATOR = { nickname: "tt", privacy_level_options: ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"],
+  comment_disabled: false, duet_disabled: false, stitch_disabled: false, max_video_post_duration_sec: 600, can_post: true };
+/** Platform lookups the approval makes on the server, recorded; `creator` / `boards` override the answers per account id. */
+function platformMocks({ creator = {}, boards = {} } = {}) {
+  const asked = { creator: [], boards: [] };
+  return {
+    asked,
+    mocks: {
+      "@/lib/tiktokCreatorInfo": { fetchTikTokCreatorInfo: async (scope) => {
+        asked.creator.push(scope);
+        const c = creator[scope.accountId];
+        if (c instanceof Error) throw c;
+        return c && c.ok === false ? c : { ok: true, accountId: scope.accountId, info: { ...CREATOR, ...c } };
+      } },
+      "@/lib/pinterestBoards": { fetchPinterestBoards: async (scope) => {
+        asked.boards.push(scope);
+        return boards[scope.accountId] ?? { ok: true, boards: [{ id: "555", name: "Ideas" }] };
+      } },
+    },
+  };
+}
+const approver = (db, { env = PREVIEW, ...platform } = {}) => {
+  const p = platformMocks(platform);
+  return { ...svc(db, env, p.mocks), asked: p.asked };
+};
+const approve = async (db, choices = {}, opts = {}) => {
+  const v = await view(db);
+  return plain(await approver(db, opts).approveGroup(opts.web ?? webActor(), G, { content_version: v.content_version, choices }));
+};
+
+test("approve writes every choice, merged into the stored settings, and schedules the rows", async () => {
+  const db = db0(group());
+  Object.assign(db.tables.scheduled_posts[2], { youtube_settings: { is_short: true, tags: ["a"], contains_synthetic_media: true } });
+  Object.assign(db.tables.scheduled_posts[3], { pinterest_settings: { ai_generated: true, link: "https://example.test" } });
+  const s = approver(db);
+  const v = await view(db);
+  const out = plain(await s.approveGroup(webActor(), G, { content_version: v.content_version, choices: allChoices }));
+  assert.deepEqual(out.approved, [id(2001), id(2002), id(2003), id(2004)]);
+  assert.deepEqual(out.scheduled_for, Object.fromEntries(out.approved.map((x) => [x, iso(NOW + HOUR)])));
+  const byId = Object.fromEntries(db.tables.scheduled_posts.map((x) => [x.id, x]));
+  for (const x of Object.values(byId)) assert.deepEqual([x.status, x.approved_by, x.approved_at, x.needs_choices], ["scheduled", U.me, iso(NOW), []]);
+  assert.deepEqual(byId[id(2002)].tiktok_settings, { cover_timestamp_ms: 1500, privacy_level: "FOLLOWER_OF_CREATOR", allow_comments: true, allow_duet: false, allow_stitch: false, brand_organic_toggle: true, brand_content_toggle: false });
+  assert.equal(byId[id(2002)].privacy_status, "FOLLOWER_OF_CREATOR");
+  assert.deepEqual([byId[id(2003)].privacy_status, byId[id(2003)].youtube_settings], ["unlisted", { is_short: true, tags: ["a"], contains_synthetic_media: true, made_for_kids: false }]);
+  assert.deepEqual(byId[id(2004)].pinterest_settings, { ai_generated: true, link: "https://example.test", board_id: "555" });
+  // Creator info and boards were looked up on the server, for that account of this user.
+  assert.deepEqual(plain(s.asked.creator), [{ teamId: T.team, accountId: A.tt, userId: U.me }]);
+  assert.deepEqual(plain(s.asked.boards), [{ teamId: T.team, accountId: A.pin, userId: U.me }]);
+  const entry = db.tables.api_audit_log.at(-1);
+  assert.deepEqual([entry.action, entry.outcome, entry.target_id, entry.actor_kind, entry.user_id], ["group_approved", "ok", G, "web", U.me]);
+  assert.ok(!String(entry.detail).includes("Hello"));
+});
+
+test("stale content_version: the caption changed after the page loaded", async () => {
+  const db = db0(group());
+  const v = await view(db);
+  db.tables.scheduled_posts[0].description = "Edited by the agent";
+  await assert.rejects(approver(db).approveGroup(webActor(), G, { content_version: v.content_version, choices: allChoices }), code("content_changed", 409));
+  assert.ok(db.tables.scheduled_posts.every((x) => x.status === "pending_approval"));
+});
+
+test("an edit landing between the approver's read and the update: nothing is approved, same 409", async () => {
+  const db = db0(group());
+  const v = await view(db);
+  const realRpc = db.client.rpc;
+  db.client.rpc = async (name, params) => {
+    if (name === "api_approve_rows") {
+      // An API PATCH on the second row commits after approveGroup read the rows and checked
+      // content_version, but before its update: caption changes and pending_since moves.
+      const row = db.tables.scheduled_posts.find((x) => x.id === id(2002));
+      Object.assign(row, { description: "Edited mid-approval", pending_since: iso(NOW + 1) });
+    }
+    return realRpc(name, params);
+  };
+  await assert.rejects(approver(db).approveGroup(webActor(), G, { content_version: v.content_version, choices: allChoices }), code("content_changed", 409));
+  assert.ok(db.tables.scheduled_posts.every((x) => x.status === "pending_approval" && x.approved_at === undefined), "no row approved, not even the untouched ones");
+  assert.ok(!db.tables.api_audit_log.some((x) => x.action === "group_approved"));
+  const call = db.calls.find((c) => c.table === "rpc:api_approve_rows").args[0][1];
+  assert.deepEqual(plain(call.p_rows.map((p) => p.pending_since)), [iso(NOW - HOUR), iso(NOW - HOUR), iso(NOW - HOUR), iso(NOW - HOUR)], "sends the pending_since it read");
+});
+
+test("pending_since goes to the RPC exactly as the database returned it (microseconds, offset), never through Date", async () => {
+  const raw = "2026-12-09 11:00:00.123456+00";
+  const db = db0([r(1, A.bsky, "bluesky", { pending_since: raw })]);
+  await approve(db);
+  const call = db.calls.find((c) => c.table === "rpc:api_approve_rows").args[0][1];
+  assert.deepEqual(Object.keys(call).sort(), ["p_approved_by", "p_rows", "p_team_id"]);
+  assert.deepEqual([call.p_team_id, call.p_approved_by, call.p_rows[0].pending_since], [T.team, U.me, raw]);
+  assert.equal(db.tables.scheduled_posts[0].status, "scheduled");
+});
+
+test("missing choices are named per platform and account; TikTok's are asked even when needs_choices lost them", async () => {
+  const db = db0(group());
+  const v = await view(db);
+  await assert.rejects(approver(db).approveGroup(webActor(), G, { content_version: v.content_version, choices: { [id(2003)]: allChoices[id(2003)], [id(2004)]: allChoices[id(2004)] } }),
+    (e) => e.code === "choices_missing" && /TikTok \(tiktok 25\) still needs: privacy, comments, duet, stitch, disclosure and consent/.test(e.message));
+  await assert.rejects(approver(db).approveGroup(webActor(), G, { content_version: v.content_version, choices: { ...allChoices, [id(2003)]: { youtube: { privacy_status: "public" } } } }),
+    (e) => e.code === "choices_missing" && /YouTube \(youtube 24\) still needs: made for kids/.test(e.message));
+  const db2 = db0([r(2, A.tt, "tiktok", { needs_choices: [] })]);
+  await assert.rejects(approve(db2), (e) => e.code === "choices_missing" && /TikTok/.test(e.message));
+  assert.ok(db.tables.scheduled_posts.concat(db2.tables.scheduled_posts).every((x) => x.status === "pending_approval"));
+});
+
+test("choices are only accepted where a choice is still open, and only for the approver's rows", async () => {
+  const db = db0([r(1, A.bsky, "bluesky"), r(3, A.yt, "youtube", { needs_choices: ["made_for_kids"], privacy_status: "public", title: "T" })]);
+  const bad = [
+    { [id(2003)]: { youtube: { privacy_status: "private", made_for_kids: false } } }, // privacy already set by the API
+    { [id(2001)]: { pinterest: { board_id: "555" } }, [id(2003)]: { youtube: { made_for_kids: false } } }, // not a Pinterest row
+    { [id(2003)]: { youtube: { made_for_kids: false } }, [id(2999)]: { youtube: { made_for_kids: false } } }, // not in this approval
+  ];
+  for (const choices of bad) await assert.rejects(approve(db, choices), code("validation_failed", 400), JSON.stringify(choices));
+  assert.ok(db.tables.scheduled_posts.every((x) => x.status === "pending_approval"));
+  await approve(db, { [id(2003)]: { youtube: { made_for_kids: true } } });
+  assert.deepEqual([db.tables.scheduled_posts[1].privacy_status, db.tables.scheduled_posts[1].youtube_settings], ["public", { made_for_kids: true }]);
+});
+
+test("TikTok choices are checked on the server against that account's creator info and the video length", async () => {
+  const one = () => db0([r(2, A.tt, "tiktok", { needs_choices: ["tiktok"] })]);
+  const c = (over) => ({ [id(2002)]: { tiktok: { ...tiktok, ...over } } });
+  const refused = async (opts, choices, pattern) => {
+    const db = one();
+    await assert.rejects(approve(db, choices, opts), (e) => e.code === "validation_failed" && pattern.test(e.message), String(pattern));
+    assert.equal(db.tables.scheduled_posts[0].status, "pending_approval");
+  };
+  await refused({ creator: { [A.tt]: { privacy_level_options: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"] } } }, c({}), /privacy/i);
+  await refused({ creator: { [A.tt]: { can_post: false } } }, c({}), /not currently eligible/);
+  await refused({ creator: { [A.tt]: { max_video_post_duration_sec: 10 } } }, c({}), /maximum duration of 10s/); // the video is 12.5 s
+  await refused({ creator: { [A.tt]: { ok: false, status: 502, error: "TikTok creator info failed: 500" } } }, c({}), /TikTok creator info failed/);
+  await refused({ creator: { [A.tt]: new Error("refresh failed") } }, c({}), /couldn't load/i);
+  // Comments the account turned off stay off whatever was chosen.
+  const db = one();
+  await approve(db, c({ allow_comments: true, allow_duet: true }), { creator: { [A.tt]: { comment_disabled: true } } });
+  assert.deepEqual([db.tables.scheduled_posts[0].tiktok_settings.allow_comments, db.tables.scheduled_posts[0].tiktok_settings.allow_duet], [false, true]);
+});
+
+test("two TikTok rows get their own choices and their own creator info", async () => {
+  const db = db0([r(2, A.tt, "tiktok", { needs_choices: ["tiktok"] }), r(6, A.tt2, "tiktok", { needs_choices: ["tiktok"] })]);
+  await approve(db, {
+    [id(2002)]: { tiktok: { ...tiktok, privacy_level: "PUBLIC_TO_EVERYONE" } },
+    [id(2006)]: { tiktok: { ...tiktok, privacy_level: "SELF_ONLY", commercial: false, brand_organic: false, allow_stitch: true } } },
+  { creator: { [A.tt2]: { stitch_disabled: true } } });
+  assert.deepEqual(db.tables.scheduled_posts.map((x) => [x.tiktok_settings.privacy_level, x.privacy_status, x.tiktok_settings.brand_organic_toggle, x.tiktok_settings.allow_stitch]),
+    [["PUBLIC_TO_EVERYONE", "PUBLIC_TO_EVERYONE", true, false], ["SELF_ONLY", "SELF_ONLY", false, false]]);
+});
+
+test("a Pinterest board must be one of that account's boards", async () => {
+  const db = db0([r(4, A.pin, "pinterest", { needs_choices: ["board_id"] })]);
+  await assert.rejects(approve(db, { [id(2004)]: { pinterest: { board_id: "999" } } }), (e) => e.code === "validation_failed" && /board/.test(e.message));
+  await assert.rejects(approve(db, { [id(2004)]: { pinterest: { board_id: "555" } } }, { boards: { [A.pin]: { ok: false, status: 502, error: "x" } } }),
+    (e) => e.code === "validation_failed" && /couldn't check/i.test(e.message));
+  assert.equal(db.tables.scheduled_posts[0].status, "pending_approval");
+});
+
+test("approving after the time passed moves it to now; a future time is kept", async () => {
+  const db = db0([r(1, A.bsky, "bluesky", { scheduled_for: iso(NOW - 2 * HOUR) }), r(5, A.ig, "instagram")]);
+  const out = await approve(db);
+  assert.deepEqual(db.tables.scheduled_posts.map((x) => x.scheduled_for), [iso(NOW), iso(NOW + HOUR)]);
+  assert.deepEqual(out.scheduled_for, { [id(2001)]: iso(NOW), [id(2005)]: iso(NOW + HOUR) });
+});
+
+test("only the approver's pending rows: a scheduled sibling and a teammate's pending row are untouched", async () => {
+  const db = db0([r(1, A.bsky, "bluesky"), r(5, A.ig, "instagram", { status: "scheduled", approved_at: null }), r(6, A.mateBsky, "bluesky", { user_id: U.mate })]);
+  const out = await approve(db);
+  assert.deepEqual(out.approved, [id(2001)]);
+  assert.deepEqual(db.tables.scheduled_posts.map((x) => [x.status, x.approved_at ?? null]), [["scheduled", iso(NOW)], ["scheduled", null], ["pending_approval", null]]);
+  // The teammate can't approve the owner's rows, and the owner can't approve the teammate's.
+  const db2 = db0(group());
+  await assert.rejects(approve(db2, allChoices, { web: webActor({ userId: U.mate, role: "member" }) }), code("group_not_found"));
+  const db3 = db0([r(6, A.mateBsky, "bluesky", { user_id: U.mate })]);
+  const v3 = svc(db3);
+  await assert.rejects(v3.approveGroup(webActor(), G, { content_version: "0".repeat(32), choices: {} }), code("group_not_found"));
+  assert.equal(db3.tables.scheduled_posts[0].status, "pending_approval");
+});
+
+test("a post that failed and was sent back to approval by a retry is approvable", async () => {
+  const db = db0([r(5, A.ig, "instagram", { group_id: G, last_error: null, approved_at: null, posted_at: null, scheduled_for: iso(NOW - 10 * 60_000) })]);
+  const out = await approve(db);
+  assert.deepEqual([out.approved, db.tables.scheduled_posts[0].status, db.tables.scheduled_posts[0].scheduled_for], [[id(2005)], "scheduled", iso(NOW)]);
+});
+
+test("caps are re-checked at the approved time, not counting a row against itself", async () => {
+  const full = Array.from({ length: 49 }, (_, n) => ({ id: id(2100 + n), team_id: T.team, platform_account_id: A.bsky, status: "posted", scheduled_for: iso(NOW - (n + 1) * 60_000) }));
+  const db = db0([r(1, A.bsky, "bluesky", { scheduled_for: iso(NOW - HOUR) }), ...full]);
+  await approve(db); // 49 + itself excluded → allowed
+  // r1 at NOW+1h: [NOW−23h, NOW+1h] holds the 49 posted rows plus one scheduled at NOW+30min = 50 → over the cap.
+  const db2 = db0([r(1, A.bsky, "bluesky"), ...full, { id: id(2199), team_id: T.team, platform_account_id: A.bsky, status: "scheduled", scheduled_for: iso(NOW + 30 * 60_000) }]);
+  await assert.rejects(approve(db2), code("cap_reached", 429));
+  assert.equal(db2.tables.scheduled_posts[0].status, "pending_approval");
+});
+
+test("rows approved together count against each other at their new times", async () => {
+  // 49 posted in the last hour; two rows of this group on the same account, one moved to now: the
+  // later one sees 49 + the other = 50 within 24 hours → over (each row alone would fit).
+  const full = Array.from({ length: 49 }, (_, n) => ({ id: id(2100 + n), team_id: T.team, platform_account_id: A.bsky, status: "posted", scheduled_for: iso(NOW - (n + 1) * 60_000) }));
+  const db = db0([r(1, A.bsky, "bluesky", { scheduled_for: iso(NOW - HOUR) }), r(8, A.bsky, "bluesky", { scheduled_for: iso(NOW + 2 * HOUR) }), ...full]);
+  await assert.rejects(approve(db), code("cap_reached"));
+  assert.ok(db.tables.scheduled_posts.slice(0, 2).every((x) => x.status === "pending_approval"));
+  // With 48 posted both fit: 48 + 2 = 50, the cap.
+  const db2 = db0([r(1, A.bsky, "bluesky", { scheduled_for: iso(NOW - HOUR) }), r(8, A.bsky, "bluesky", { scheduled_for: iso(NOW + 2 * HOUR) }), ...full.slice(1)]);
+  assert.equal((await approve(db2)).approved.length, 2);
+});
+
+test("the project YouTube guard is re-checked, counting the approved rows once", async () => {
+  const made = (n) => Array.from({ length: n }, (_, i) => ({ id: id(2300 + i), team_id: T.otherTeam, provider: "youtube", source: "api", status: "scheduled", created_at: iso(NOW - HOUR), scheduled_for: iso(NOW + 48 * HOUR), platform_account_id: id(500 + i) }));
+  const yt = r(3, A.yt, "youtube", { title: "T", needs_choices: [], youtube_settings: { made_for_kids: false } });
+  const db = db0([yt, ...made(79)]); // 79 others + this one = 80: allowed
+  await approve(db);
+  const db2 = db0([yt, ...made(80)]);
+  await assert.rejects(approve(db2), (e) => e.code === "cap_reached" && e.details.scope === "project_youtube" && e.details.count === undefined);
+});
+
+test("X: one X account per group, and not the same video on another X account; never revealing the other post", async () => {
+  const two = db0([r(1, A.x1, "x"), r(2, A.x2, "x")]);
+  await assert.rejects(approve(two), (e) => e.code === "validation_failed" && /one X account/.test(e.message));
+  const elsewhere = { ...r(9, A.x2, "x", { user_id: U.mate }), group_id: id(2998), status: "scheduled" };
+  const db = db0([r(1, A.x1, "x"), elsewhere]);
+  await assert.rejects(approve(db), (e) => e.code === "validation_failed" && /another X account/.test(e.message) && !e.message.includes(id(2009)) && !JSON.stringify(e.details).includes(id(2009)));
+  assert.equal(db.tables.scheduled_posts[0].status, "pending_approval");
+});
+
+test("a row that would fail as it stands is refused with the reason", async () => {
+  const db = db0([r(3, A.yt, "youtube", { title: " ", needs_choices: [], youtube_settings: { made_for_kids: false } })]);
+  await assert.rejects(approve(db), (e) => e.code === "validation_failed" && /YouTube needs a title/.test(e.message));
+});
+
+test("a platform switched off since creation can't be approved", async () => {
+  const db = db0([r(3, A.yt, "youtube", { title: "T" })]);
+  const v = await view(db);
+  await assert.rejects(approver(db, { env: ENV }).approveGroup(webActor(), G, { content_version: v.content_version, choices: {} }), code("platform_disabled", 403));
+  assert.equal(db.tables.scheduled_posts[0].status, "pending_approval");
+});
+
+test("approve route: parses the body, answers the envelope", async () => {
+  const db = db0([r(1, A.bsky, "bluesky")]);
+  const v = await view(db);
+  const route = loadService("src/app/api/approvals/[groupId]/approve/route.ts", db, { env: PREVIEW,
+    mocks: { "@/lib/teamAuth": teamAuthAs({ userId: U.me, teamId: T.team, role: "owner" }), ...platformMocks().mocks } });
+  const bad = await callRoute(route.POST, { method: "POST", params: { groupId: G }, body: { content_version: v.content_version, choices: {}, status: "scheduled" } });
+  assert.deepEqual([bad.status, bad.body.error.code], [400, "validation_failed"]);
+  const ok = await callRoute(route.POST, { method: "POST", params: { groupId: G }, body: { content_version: v.content_version } });
+  assert.deepEqual([ok.status, ok.body.data.approved], [200, [id(2001)]]);
+  const again = await callRoute(route.POST, { method: "POST", params: { groupId: G }, body: { content_version: v.content_version } });
+  assert.deepEqual([again.status, again.body.error.code], [404, "group_not_found"]);
+});

@@ -69,10 +69,23 @@ export async function capCounts(accountId: string, at: Date, excludePostIds: str
   return { before: b.count ?? 0, after: a.count ?? 0 };
 }
 
-/** Throws cap_reached when either 24-hour window around `at` is already at the account's cap. */
-export async function checkAccountCap(account: { id: string; provider: Platform }, at: Date, excludePostIds: string[] = []): Promise<void> {
+/**
+ * Throws cap_reached when either 24-hour window around `at` is already at the account's cap.
+ * `alsoAt`: times of other posts on this account that are not stored at those times yet (posts
+ * approved together with this one); each counts in the windows it falls in.
+ */
+export async function checkAccountCap(
+  account: { id: string; provider: Platform },
+  at: Date,
+  excludePostIds: string[] = [],
+  alsoAt: Date[] = [],
+): Promise<void> {
   const cap = DAILY_CAPS[account.provider];
-  const { before, after } = await capCounts(account.id, at, excludePostIds);
+  const stored = await capCounts(account.id, at, excludePostIds);
+  const t = at.getTime();
+  const within = (lo: number, hi: number) => alsoAt.filter((d) => d.getTime() >= lo && d.getTime() <= hi).length;
+  const before = stored.before + within(t - DAY_MS, t);
+  const after = stored.after + within(t, t + DAY_MS);
   if (before >= cap || after >= cap) {
     throw apiError("cap_reached", {
       scope: "account",
@@ -99,17 +112,20 @@ export const PROJECT_YOUTUBE_API_DAILY_CAP = 80;
 /**
  * Throws cap_reached (scope project_youtube) when adding `newRows` YouTube posts would take the
  * API/MCP-made ones created in the last 24 hours (cap statuses only) over the cap. Rows without a
- * source (website, legacy) never count.
+ * source (website, legacy) never count. `excludePostIds`: stored rows that are among the new ones
+ * (an approval counts its own rows once, as new).
  */
-export async function checkProjectYouTubeGuard(newRows: number, now: Date): Promise<void> {
+export async function checkProjectYouTubeGuard(newRows: number, now: Date, excludePostIds: string[] = []): Promise<void> {
   if (newRows <= 0) return;
-  const { count, error } = await supabaseAdmin
+  let q = supabaseAdmin
     .from("scheduled_posts")
     .select("id", { count: "exact", head: true })
     .eq("provider", "youtube")
     .in("source", ["api", "mcp"])
     .in("status", [...CAP_COUNTED_STATUSES])
     .gte("created_at", new Date(now.getTime() - DAY_MS).toISOString());
+  if (excludePostIds.length) q = q.not("id", "in", `(${excludePostIds.join(",")})`);
+  const { count, error } = await q;
   if (error) throw new Error(`project youtube count failed: ${error.message}`);
   const used = count ?? 0;
   if (used + newRows > PROJECT_YOUTUBE_API_DAILY_CAP) {

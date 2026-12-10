@@ -294,7 +294,7 @@ async function checkDuplicate(teamId: string, uploadId: string, account: Account
  * another (or a disconnected) X account. Team-scoped, like checkDuplicate: another team's posts are
  * never revealed (and an upload is only ever posted by its own team).
  */
-async function checkXAcrossAccounts(teamId: string, uploadId: string, account: AccountRow): Promise<void> {
+export async function checkXAcrossAccounts(teamId: string, uploadId: string, account: { id: string }): Promise<void> {
   const { data, error } = await supabaseAdmin
     .from("scheduled_posts")
     .select("id")

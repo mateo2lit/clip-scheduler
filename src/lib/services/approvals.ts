@@ -9,17 +9,30 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { ONE_ACCOUNT_PER_POST } from "@/lib/accountLimits";
 import { sendApprovalNeededEmail } from "@/lib/email";
+import { fetchPinterestBoards } from "@/lib/pinterestBoards";
+import {
+  aggregateCreatorInfo,
+  tiktokSettingsForAccount,
+  tiktokValidationError,
+  withBrandedContentRule,
+  type TikTokChoices,
+  type TtCreatorInfo,
+} from "@/lib/tiktokChoices";
+import { fetchTikTokCreatorInfo } from "@/lib/tiktokCreatorInfo";
 import { getUploadsBucket } from "@/lib/uploadsBucket";
-import { apiError } from "@/lib/apiV1/errors";
+import { apiError, isApiError } from "@/lib/apiV1/errors";
+import { parseValue, validationError } from "@/lib/apiV1/parse";
+import { publishModeFor } from "@/lib/apiV1/rollout";
 import { stableStringify } from "@/lib/apiV1/stableJson";
 import { approvalUrl } from "@/lib/apiV1/urls";
-import { PLATFORMS, accountDisplayName, type Platform } from "@/lib/apiV1/schemas";
+import { ApproveBody, PLATFORMS, PLATFORM_LABELS, accountDisplayName, type ApproveInput, type Platform } from "@/lib/apiV1/schemas";
 import type { WebActor } from "@/lib/auth/actor";
 import { audit, auditEntryFor } from "./audit";
-import { rateLimit } from "./limits";
+import { checkAccountCap, checkProjectYouTubeGuard, rateLimit } from "./limits";
 import { publishedText, type PublishedText } from "./postPreview";
-import { POST_COLUMNS, rowNeedsChoices, rowSettings, type PostRow } from "./posts";
+import { POST_COLUMNS, checkXAcrossAccounts, rowNeedsChoices, rowSettings, type PostRow } from "./posts";
 
 /** At most one approval email per post group in this window (then again if rows are still pending). */
 const APPROVAL_EMAIL_INTERVAL_MS = 30 * 60_000;
@@ -372,4 +385,214 @@ export async function rejectGroup(web: WebActor, groupId: string): Promise<{ gro
   const n = deleted.length;
   await audit(auditEntryFor(web, "group_rejected", "ok", { type: "post_group", id: groupId }, `${n} post${n === 1 ? "" : "s"} deleted`));
   return { group_id: groupId, deleted };
+}
+
+// ---- Approve ----
+
+export type ApproveResult = { group_id: string; approved: string[]; scheduled_for: Record<string, string> };
+
+type RowChoice = NonNullable<ApproveInput["choices"]>[string];
+type TikTokChoice = NonNullable<RowChoice["tiktok"]>;
+type Settings = Record<string, unknown>;
+
+/** The approver's words for each open choice (choices_missing). */
+const NEED_WORDS: Record<string, string> = {
+  tiktok: "privacy, comments, duet, stitch, disclosure and consent",
+  privacy_status: "privacy",
+  made_for_kids: "made for kids",
+  board_id: "board",
+};
+const wordList = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+const label = (account: ApproverAccount) => `${PLATFORM_LABELS[account.provider]} (${accountDisplayName(account)})`;
+
+/**
+ * Checks a row's choices against what is still open on it: choices_missing for an open one not
+ * made; validation_failed for a choice on something that is not open (already decided when the
+ * post was prepared, or another platform's).
+ */
+function checkChoicesOpen(row: ApprovalRow, account: ApproverAccount, c: RowChoice | undefined): void {
+  const needs = rowNeeds(row);
+  const made: Record<string, boolean> = {
+    tiktok: !!c?.tiktok,
+    privacy_status: c?.youtube?.privacy_status !== undefined,
+    made_for_kids: c?.youtube?.made_for_kids !== undefined,
+    board_id: !!c?.pinterest,
+  };
+  const missing = needs.filter((n) => made[n] === false);
+  if (missing.length > 0) {
+    throw apiError("choices_missing", {
+      platform: PLATFORM_LABELS[account.provider],
+      account: accountDisplayName(account),
+      fields: wordList(missing.map((n) => NEED_WORDS[n] ?? n)),
+      post_id: row.id,
+      missing,
+    });
+  }
+  const path = `choices.${row.id}`;
+  const notOpen = (field: string, what: string) => validationError(`${path}.${field}`, `${label(account)} has no open choice for ${what}; reload the page`);
+  if (c?.tiktok && row.provider !== "tiktok") throw notOpen("tiktok", "TikTok settings");
+  if (c?.pinterest && !needs.includes("board_id")) throw notOpen("pinterest.board_id", "a board");
+  if (c?.youtube && row.provider !== "youtube") throw notOpen("youtube", "YouTube settings");
+  if (c?.youtube?.privacy_status !== undefined && !needs.includes("privacy_status")) throw notOpen("youtube.privacy_status", "privacy");
+  if (c?.youtube?.made_for_kids !== undefined && !needs.includes("made_for_kids")) throw notOpen("youtube.made_for_kids", "made for kids");
+}
+
+/**
+ * The TikTok settings to store for a row, after checking the person's choices on the server with
+ * the composer's own rules (tiktokValidationError, the branded-content rule) against creator info
+ * fetched now for that account, the account's privacy options and the video's length.
+ */
+async function tiktokChoiceSettings(web: WebActor, row: ApprovalRow, account: ApproverAccount, c: TikTokChoice, videoDuration: number | null): Promise<Settings> {
+  let info: TtCreatorInfo | null = null;
+  let creatorError: string | null = null;
+  try {
+    const result = await fetchTikTokCreatorInfo({ teamId: web.teamId, accountId: account.id, userId: web.userId });
+    if (result.ok) info = result.info;
+    else creatorError = result.error;
+  } catch {
+    creatorError = "Clip Dash couldn't load this TikTok account's settings from TikTok. Try again in a minute; if it keeps failing, reconnect the account in Settings.";
+  }
+  const choices: TikTokChoices = {
+    privacyLevel: c.privacy_level,
+    allowComments: c.allow_comments,
+    allowDuet: c.allow_duet,
+    allowStitch: c.allow_stitch,
+    commercialToggle: c.commercial,
+    brandOrganic: c.brand_organic,
+    brandContent: c.brand_content,
+    consentChecked: c.music_consent,
+    contentRightsChecked: c.rights_consent,
+  };
+  const name = accountDisplayName(account);
+  const aggregate = info ? aggregateCreatorInfo([account.id], { [account.id]: info }, () => name) : null;
+  let problem = tiktokValidationError({ creatorError, aggregate, choices, videoDuration });
+  if (!problem && withBrandedContentRule(choices) !== choices) problem = "Branded content can't be private. Choose who can see this post again.";
+  if (!problem && aggregate && !aggregate.privacyOptions.includes(c.privacy_level)) {
+    problem = `This account can't post with that privacy level. Choose one of: ${aggregate.privacyOptions.join(", ")}.`;
+  }
+  if (problem) throw validationError(`choices.${row.id}.tiktok`, `${label(account)}: ${problem}`);
+  return {
+    ...tiktokSettingsForAccount(choices, info),
+    brand_organic_toggle: c.commercial && c.brand_organic,
+    brand_content_toggle: c.commercial && c.brand_content,
+  };
+}
+
+/** The chosen board must be one of the account's boards, as Pinterest lists them now. */
+async function checkPinterestBoard(web: WebActor, row: ApprovalRow, account: ApproverAccount, boardId: string): Promise<void> {
+  const path = `choices.${row.id}.pinterest.board_id`;
+  const result = await fetchPinterestBoards({ teamId: web.teamId, accountId: account.id, userId: web.userId });
+  if (!result.ok) {
+    throw validationError(path, `Clip Dash couldn't check the boards of ${label(account)} with Pinterest. Try again; if it keeps failing, reconnect the account in Settings`);
+  }
+  if (!result.boards.some((b) => b.id === boardId)) throw validationError(path, `this board is not one of ${label(account)}'s boards; choose one from the list`);
+}
+
+/** X's rules: one X account per group; the video not already on another X account (without revealing that post). */
+async function checkXRules(web: WebActor, rows: ApprovalRow[], accounts: Map<string, ApproverAccount>): Promise<void> {
+  const xRows = rows.filter((r) => r.provider === "x");
+  if (xRows.length > 1) throw validationError(xRows[1].id, ONE_ACCOUNT_PER_POST.x);
+  for (const row of xRows) {
+    if (!row.upload_id) continue;
+    try {
+      await checkXAcrossAccounts(web.teamId, row.upload_id, accounts.get(row.platform_account_id!)!);
+    } catch (e) {
+      if (!isApiError(e) || e.code !== "x_duplicate_across_accounts") throw e;
+      throw validationError(
+        row.id,
+        "this video already has a post on another X account in this workspace, and X doesn't allow the same post on more than one account, so this X post can't be approved. Reject it, or cancel the other X post first",
+      );
+    }
+  }
+}
+
+/** The probed length of each upload the rows post (null when unknown). */
+async function uploadDurations(teamId: string, rows: ApprovalRow[]): Promise<Map<string, number | null>> {
+  const ids = [...new Set(rows.map((r) => r.upload_id).filter((x): x is string => !!x))];
+  const out = new Map<string, number | null>();
+  if (ids.length === 0) return out;
+  const { data, error } = await supabaseAdmin.from("uploads").select("id, duration_seconds").eq("team_id", teamId).in("id", ids);
+  if (error) throw new Error(`approval upload lookup failed: ${error.code ?? ""}`.trim());
+  for (const u of (data ?? []) as Array<{ id: string; duration_seconds: number | null }>) out.set(u.id, u.duration_seconds ?? null);
+  return out;
+}
+
+/**
+ * Approves the approver's pending rows of the group, all or nothing. In order: the rows (same
+ * visibility as the view); content_version; per row, the platform not off, nothing that would
+ * fail, every open choice made and no other; TikTok choices against creator info, Pinterest
+ * boards against the account; X's rules; caps at the time each post will go out (a passed time
+ * becomes now; the rows count against each other, not themselves); the project YouTube guard.
+ * Then one api_approve_rows call, conditional on each row still being pending with the exact
+ * pending_since read here: false (something changed) is content_changed and nothing is approved.
+ */
+export async function approveGroup(web: WebActor, groupId: string, input: ApproveInput): Promise<ApproveResult> {
+  const body = parseValue(ApproveBody, input);
+  const { rows, accounts } = await loadApprovable(web, groupId, "approve");
+  if (body.content_version !== contentVersion(rows.map(contentRow))) throw apiError("content_changed");
+  const choices = body.choices ?? {};
+  const ids = rows.map((r) => r.id);
+  const stray = Object.keys(choices).find((k) => !ids.includes(k));
+  if (stray) throw validationError(`choices.${stray}`, "this is not a post waiting for your approval in this group; reload the page");
+  const accountOf = (row: ApprovalRow) => accounts.get(row.platform_account_id!)!;
+
+  for (const row of rows) {
+    const account = accountOf(row);
+    if (publishModeFor(account.provider, web.teamId) === "off") {
+      throw apiError("platform_disabled", { platform: PLATFORM_LABELS[account.provider], account_id: account.id });
+    }
+    const text = publishedText({ provider: account.provider, title: row.title ?? null, description: row.description ?? null, settings: rowSettings(row) });
+    if (text.will_fail) throw validationError(row.id, `${label(account)}: ${text.will_fail}`);
+    checkChoicesOpen(row, account, choices[row.id]);
+  }
+
+  // Each row's write: its exact pending_since, the time it goes out, and the choices merged into its stored settings.
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const durations = await uploadDurations(web.teamId, rows);
+  const writes: Array<Record<string, unknown>> = [];
+  const goesOutAt: Date[] = [];
+  for (const row of rows) {
+    const account = accountOf(row);
+    const c = choices[row.id];
+    const stored = rowSettings(row) ?? {};
+    const scheduledMs = row.scheduled_for ? Date.parse(row.scheduled_for) : NaN;
+    const passed = Number.isNaN(scheduledMs) || scheduledMs <= now;
+    goesOutAt.push(new Date(passed ? now : scheduledMs));
+    const write: Record<string, unknown> = { id: row.id, pending_since: row.pending_since ?? null, ...(passed ? { scheduled_for: nowIso } : {}) };
+    if (c?.tiktok) {
+      const tiktokSettings = await tiktokChoiceSettings(web, row, account, c.tiktok, row.upload_id ? (durations.get(row.upload_id) ?? null) : null);
+      Object.assign(write, { privacy_status: c.tiktok.privacy_level, tiktok_settings: { ...stored, ...tiktokSettings } });
+    }
+    if (c?.youtube) {
+      if (c.youtube.privacy_status !== undefined) write.privacy_status = c.youtube.privacy_status;
+      if (c.youtube.made_for_kids !== undefined) write.youtube_settings = { ...stored, made_for_kids: c.youtube.made_for_kids };
+    }
+    if (c?.pinterest) {
+      await checkPinterestBoard(web, row, account, c.pinterest.board_id);
+      write.pinterest_settings = { ...stored, board_id: c.pinterest.board_id };
+    }
+    writes.push(write);
+  }
+
+  await checkXRules(web, rows, accounts);
+  for (let i = 0; i < rows.length; i++) {
+    const together = goesOutAt.filter((_, j) => j !== i && rows[j].platform_account_id === rows[i].platform_account_id);
+    await checkAccountCap(accountOf(rows[i]), goesOutAt[i], ids, together);
+  }
+  const youtubeApiRows = rows.filter((r) => r.provider === "youtube" && (r.source === "api" || r.source === "mcp")).length;
+  await checkProjectYouTubeGuard(youtubeApiRows, new Date(now), ids);
+
+  const { data, error } = await supabaseAdmin.rpc("api_approve_rows", { p_team_id: web.teamId, p_approved_by: web.userId, p_rows: writes });
+  if (error) throw new Error(`approval write failed: ${error.code ?? ""}`.trim());
+  if (data !== true) throw apiError("content_changed");
+
+  const n = rows.length;
+  const moved = rows.filter((_, i) => writes[i].scheduled_for !== undefined).length;
+  await audit(auditEntryFor(web, "group_approved", "ok", { type: "post_group", id: groupId }, `${n} post${n === 1 ? "" : "s"} approved${moved ? `, ${moved} to post now` : ""}`));
+  return {
+    group_id: groupId,
+    approved: ids,
+    scheduled_for: Object.fromEntries(rows.map((r, i) => [r.id, goesOutAt[i].toISOString()])),
+  };
 }
