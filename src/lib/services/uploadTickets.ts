@@ -3,18 +3,20 @@
 // chooses (`${teamId}/api/${ticketId}.${ext}`; the ticket id becomes the uploads.id). The drop link
 // token is a bearer credential: only its SHA-256 hash is stored, and neither the token, its hash,
 // a signed URL nor a file path is ever logged or audited.
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getUploadsBucket } from "@/lib/uploadsBucket";
-import { apiError } from "@/lib/apiV1/errors";
+import { apiError, isApiError } from "@/lib/apiV1/errors";
 import { keysetPage } from "@/lib/apiV1/cursor";
+import { isApiEnabledForTeam } from "@/lib/apiV1/rollout";
 import { VIDEO_CONTENT_TYPES, VIDEO_EXTENSIONS, type CreateUploadInput, type ListUploadsQuery } from "@/lib/apiV1/schemas";
-import type { Page, UploadTicketCreated, UploadView } from "@/lib/apiV1/responses";
+import type { DropSession, Page, UploadTicketCreated, UploadView } from "@/lib/apiV1/responses";
 import { dropUrl, v1Url } from "@/lib/apiV1/urls";
-import { actorKey, requireMode, type Actor } from "@/lib/auth/actor";
-import { audit, auditEntryFor } from "./audit";
+import { actorKey, requireMode, type Actor, type RequestMeta } from "@/lib/auth/actor";
+import { audit, auditEntryFor, type AuditEntry } from "./audit";
 import { MAX_UPLOAD_BYTES, UPLOAD_TICKET_TTL_SECONDS, enforce, rateLimit, storageUsage } from "./limits";
+import { probeMp4, sniffContainer, type FetchRange, type ProbeResult } from "./videoProbe";
 
 export type TicketRow = {
   id: string;
@@ -203,4 +205,276 @@ export async function listUploads(actor: Actor, query: ListUploadsQuery): Promis
     for (const t of (data ?? []) as TicketRow[]) tickets.set(t.id, t);
   }
   return { uploads: rows.map((r) => uploadView(tickets.get(r.id) ?? null, r)), next_cursor };
+}
+
+// ---- Completing an upload (API and drop page) ----
+
+const HEAD_BYTES = 64;
+const SIGNED_READ_SECONDS = 60;
+const SIZE_TOLERANCE = 1.05;
+const REJECTED_FALLBACK = "it could not be verified as a video";
+const NO_PROBE: ProbeResult = { duration_seconds: null, width: null, height: null };
+
+/** How one caller finishes a ticket: whose storage allowance applies, how expiry reads, how it is audited. */
+type Finisher = {
+  plan: string | null;
+  expiredCode: "ticket_expired" | "drop_link_expired";
+  entry: (action: "upload_completed" | "upload_rejected", outcome: "ok" | "denied", detail: string | null) => AuditEntry;
+};
+
+/** The most bytes a ticket's file may have: the declared size + 5 %, never above 1 GB. */
+const maxBytes = (t: TicketRow) => Math.min(Math.floor(Number(t.declared_size) * SIZE_TOLERANCE), MAX_UPLOAD_BYTES);
+
+/**
+ * Reads bytes start..end (inclusive) through a signed URL. Only a 206 partial response is accepted,
+ * so a server that ignores Range can never make this buffer a whole video.
+ */
+function rangeReader(url: string): FetchRange {
+  return async (start, end) => {
+    const res = await fetch(url, { headers: { Range: `bytes=${start}-${end}` } });
+    if (res.status !== 206) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new Error(`range read refused (${res.status})`);
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length > end - start + 1) throw new Error("range read returned more than asked");
+    return bytes;
+  };
+}
+
+/** The final answer for a completed or failed ticket; null while it can still be completed. */
+async function settledView(ticket: TicketRow): Promise<UploadView | null> {
+  if (ticket.status === "completed") return uploadView(ticket, await loadUpload(ticket.team_id, ticket.id));
+  if (ticket.status === "failed") throw apiError("upload_rejected", { reason: ticket.failure_reason || REJECTED_FALLBACK });
+  return null;
+}
+
+/** Hands a claimed ticket back so the next call can retry (only while it is still "uploaded"). Never throws. */
+async function releaseClaim(ticketId: string): Promise<void> {
+  try {
+    const { error } = await supabaseAdmin.from("upload_tickets").update({ status: "pending" }).eq("id", ticketId).eq("status", "uploaded");
+    if (error) console.error("[api] upload ticket release failed", error.code ?? "");
+  } catch {
+    console.error("[api] upload ticket release failed");
+  }
+}
+
+/** Deletes the object, fails the ticket for good, audits, and throws upload_rejected. */
+async function rejectTicket(ticket: TicketRow, reason: string, f: Finisher): Promise<never> {
+  const removed = await supabaseAdmin.storage.from(getUploadsBucket()).remove([ticket.object_path]);
+  if (removed.error) console.error("[api] rejected upload could not be deleted");
+  const { error } = await supabaseAdmin
+    .from("upload_tickets")
+    .update({ status: "failed", failure_reason: reason })
+    .eq("id", ticket.id)
+    .eq("status", "uploaded");
+  if (error) console.error("[api] upload ticket fail-mark failed", error.code ?? "");
+  await audit(f.entry("upload_rejected", "denied", reason));
+  throw apiError("upload_rejected", { reason });
+}
+
+async function markCompleted(ticket: TicketRow, f: Finisher): Promise<UploadView> {
+  const { error } = await supabaseAdmin
+    .from("upload_tickets")
+    .update({ status: "completed", upload_id: ticket.id, completed_at: new Date().toISOString() })
+    .eq("id", ticket.id)
+    .eq("status", "uploaded");
+  if (error) throw new Error(`upload ticket completion failed: ${error.code ?? ""}`.trim());
+  await audit(f.entry("upload_completed", "ok", null));
+  const [after, upload] = await Promise.all([loadTicket(ticket.team_id, ticket.id), loadUpload(ticket.team_id, ticket.id)]);
+  return uploadView(after ?? ticket, upload);
+}
+
+/** Checks the stored object of a claimed ticket and writes its uploads row. */
+async function verifyAndStore(ticket: TicketRow, f: Finisher): Promise<UploadView> {
+  // A previous run that crashed after writing the uploads row already checked everything.
+  if (await loadUpload(ticket.team_id, ticket.id)) return markCompleted(ticket, f);
+
+  const bucket = supabaseAdmin.storage.from(getUploadsBucket());
+  const info = await bucket.info(ticket.object_path);
+  if (info.error || !info.data) throw apiError("upload_missing_file");
+  const size = Number(info.data.size);
+  if (!Number.isSafeInteger(size) || size < 0) throw new Error("stored object has no size");
+
+  const declared = Number(ticket.declared_size);
+  if (size === 0) return rejectTicket(ticket, "it is empty", f);
+  if (size > Math.floor(declared * SIZE_TOLERANCE)) return rejectTicket(ticket, `it is ${size} bytes, more than the ${declared} bytes declared`, f);
+  if (size > MAX_UPLOAD_BYTES) return rejectTicket(ticket, "it is larger than 1 GB", f);
+
+  const signedRead = await bucket.createSignedUrl(ticket.object_path, SIGNED_READ_SECONDS);
+  if (signedRead.error || !signedRead.data) throw new Error("signed read url failed");
+  const read = rangeReader(signedRead.data.signedUrl);
+  const kind = sniffContainer(await read(0, Math.min(HEAD_BYTES, size) - 1));
+  if (!kind) return rejectTicket(ticket, "it is not an MP4, MOV, M4V or WebM video", f);
+  const ext = extensionOf(ticket.object_path) ?? "";
+  if (kind !== (ext === "webm" ? "webm" : "mp4")) {
+    return rejectTicket(ticket, `the file name ends in .${ext} but the content is ${kind === "webm" ? "a WebM" : "an MP4/MOV"} video`, f);
+  }
+
+  // The real size replaces this ticket's reservation; other open tickets keep theirs.
+  const storage = await storageUsage(ticket.team_id, f.plan);
+  const reservedByOthers = Math.max(storage.reserved_bytes - declared, 0);
+  if (storage.used_bytes + reservedByOthers + size > storage.limit_bytes) {
+    return rejectTicket(ticket, "it would take the workspace over its storage limit", f);
+  }
+
+  const probe = kind === "mp4" ? await probeMp4(size, read) : NO_PROBE;
+  const int = (n: number | null) => (n === null ? null : Math.round(n));
+  const { error } = await supabaseAdmin.from("uploads").insert({
+    id: ticket.id,
+    user_id: ticket.user_id,
+    team_id: ticket.team_id,
+    bucket: getUploadsBucket(),
+    file_path: ticket.object_path,
+    file_size: size,
+    storage_deleted: false,
+    render_status: null,
+    duration_seconds: probe.duration_seconds,
+    width: int(probe.width),
+    height: int(probe.height),
+  });
+  // 23505: a run that took over a stale claim already wrote it.
+  if (error && error.code !== "23505") throw new Error(`upload insert failed: ${error.code ?? ""}`.trim());
+  return markCompleted(ticket, f);
+}
+
+/**
+ * Shared by completeUpload and completeDropUpload: completed → the same upload; failed → the
+ * stored reason; past the 24-hour window → expired. Otherwise claims the ticket atomically
+ * (upload_ticket_claim), verifies the object and creates the uploads row with the ticket's id.
+ */
+async function finishTicket(ticket: TicketRow, f: Finisher): Promise<UploadView> {
+  const settled = await settledView(ticket);
+  if (settled) return settled;
+  if (ticket.status === "expired" || !(Date.parse(ticket.created_at) >= Date.now() - COMPLETE_WINDOW_MS)) throw apiError(f.expiredCode);
+
+  const { data, error } = await supabaseAdmin.rpc("upload_ticket_claim", { p_ticket_id: ticket.id });
+  if (error) throw new Error(`upload ticket claim failed: ${error.code ?? ""}`.trim());
+  const claimed = (Array.isArray(data) ? data[0] : data) as TicketRow | null | undefined;
+  if (!claimed) {
+    const current = await loadTicket(ticket.team_id, ticket.id);
+    const view = current ? await settledView(current) : null;
+    if (view) return view;
+    throw apiError("upload_completing");
+  }
+
+  try {
+    return await verifyAndStore(claimed, f);
+  } catch (err) {
+    // A rejected ticket stays failed; anything else frees the ticket for the next call.
+    if (!(isApiError(err) && err.code === "upload_rejected")) await releaseClaim(ticket.id);
+    throw err;
+  }
+}
+
+/** POST /api/v1/uploads/{id}/complete. */
+export async function completeUpload(actor: Actor, id: string): Promise<UploadView> {
+  requireMode(actor, "complete uploads");
+  if (!isUuid(id)) throw apiError("upload_not_found", { upload_id: id });
+  const ticket = await loadTicket(actor.teamId, id);
+  if (!ticket) throw apiError("upload_not_found", { upload_id: id });
+  return finishTicket(ticket, {
+    plan: actor.plan,
+    expiredCode: "ticket_expired",
+    entry: (action, outcome, detail) => auditEntryFor(actor, action, outcome, { type: "upload", id }, detail),
+  });
+}
+
+// ---- Drop page (no login; the link's token is the credential) ----
+
+const DROP_TOKEN_FORMAT = /^[A-Za-z0-9_-]{43}$/;
+
+/** The token from `Authorization: Drop <token>`; drop_link_invalid when missing. */
+export function dropTokenFrom(req: Request): string {
+  const match = /^Drop\s+(\S+)$/i.exec((req.headers.get("authorization") ?? "").trim());
+  if (!match) throw apiError("drop_link_invalid");
+  return match[1];
+}
+
+function sameHash(a: string, b: string): boolean {
+  const x = Buffer.from(a, "hex");
+  const y = Buffer.from(b, "hex");
+  return x.length === y.length && x.length > 0 && timingSafeEqual(x, y);
+}
+
+/**
+ * The ticket behind a drop token. Per-IP limit first (so guessing is throttled even for unknown
+ * tokens), then the lookup by hash, the team's API access, and the per-ticket limit. Unknown and
+ * malformed tokens get the same drop_link_invalid.
+ */
+async function lookupDropTicket(token: string, meta: RequestMeta): Promise<TicketRow> {
+  if (meta.ip) enforce(await rateLimit(`ip:${meta.ip}`, "drop_ip"), "drop_ip");
+  if (!DROP_TOKEN_FORMAT.test(token)) throw apiError("drop_link_invalid");
+  const hash = createHash("sha256").update(token).digest("hex");
+  const { data, error } = await supabaseAdmin
+    .from("upload_tickets")
+    .select(`${TICKET_COLUMNS}, human_token_hash`)
+    .eq("human_token_hash", hash)
+    .maybeSingle<TicketRow & { human_token_hash: string }>();
+  if (error) throw new Error(`drop link lookup failed: ${error.code ?? ""}`.trim());
+  if (!data || !sameHash(data.human_token_hash, hash)) throw apiError("drop_link_invalid");
+  const { human_token_hash: _hash, ...ticket } = data;
+  if (!isApiEnabledForTeam(ticket.team_id)) throw apiError("api_access_disabled");
+  enforce(await rateLimit(`drop:${ticket.id}`, "drop_ticket"), "drop_ticket");
+  return ticket;
+}
+
+async function loadTeam(teamId: string): Promise<{ name: string; plan: string | null }> {
+  const { data, error } = await supabaseAdmin.from("teams").select("name, plan").eq("id", teamId).maybeSingle<{ name: string | null; plan: string | null }>();
+  if (error) throw new Error(`team lookup failed: ${error.code ?? ""}`.trim());
+  return { name: data?.name ?? "", plan: data?.plan ?? null };
+}
+
+/** Audited as the ticket's key (or OAuth client), marked as coming from the drop page. */
+function dropAuditEntry(ticket: TicketRow, meta: RequestMeta): Finisher["entry"] {
+  const [kind, who] = ticket.actor.split(":");
+  return (action, outcome, detail) => ({
+    teamId: ticket.team_id,
+    userId: ticket.user_id,
+    actorKind: kind === "oauth" ? "oauth" : "api_key",
+    keyId: kind === "key" ? who : null,
+    clientId: kind === "oauth" ? who : null,
+    action,
+    targetType: "upload",
+    targetId: ticket.id,
+    outcome,
+    detail: detail ? `drop_page: ${detail}` : "drop_page",
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+    channel: meta.channel ?? null,
+  });
+}
+
+/** POST /api/drop/session: what the drop page needs, with a fresh signed upload URL unless the file is already there. */
+export async function openDropSession(token: string, meta: RequestMeta): Promise<DropSession> {
+  const ticket = await lookupDropTicket(token, meta);
+  if (ticket.status === "completed") throw apiError("drop_link_used");
+  if (ticket.status === "failed") throw apiError("upload_rejected", { reason: ticket.failure_reason || REJECTED_FALLBACK });
+  if (ticket.status === "expired" || !(Date.parse(ticket.expires_at) > Date.now())) throw apiError("drop_link_expired");
+
+  const team = await loadTeam(ticket.team_id);
+  const bucket = supabaseAdmin.storage.from(getUploadsBucket());
+  const existing = await bucket.info(ticket.object_path);
+  let upload: DropSession["upload"] = null;
+  if (existing.error || !existing.data) {
+    const signed = await bucket.createSignedUploadUrl(ticket.object_path);
+    if (signed.error || !signed.data) throw new Error("signed upload url failed");
+    upload = { url: signed.data.signedUrl, method: "PUT", headers: { "Content-Type": ticket.content_type } };
+  }
+  return {
+    ticket_id: ticket.id,
+    filename: ticket.filename,
+    max_bytes: maxBytes(ticket),
+    team_name: team.name,
+    status: ticket.status,
+    expires_at: toIso(ticket.expires_at)!,
+    upload,
+  };
+}
+
+/** POST /api/drop/complete: as completeUpload, with expiry reported as drop_link_expired. */
+export async function completeDropUpload(token: string, meta: RequestMeta): Promise<UploadView> {
+  const ticket = await lookupDropTicket(token, meta);
+  const team = await loadTeam(ticket.team_id);
+  return finishTicket(ticket, { plan: team.plan, expiredCode: "drop_link_expired", entry: dropAuditEntry(ticket, meta) });
 }
