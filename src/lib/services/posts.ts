@@ -22,65 +22,25 @@ import { GROUP_STATUSES, type Page, type PostGroupView, type PostValidation, typ
 import { approvalUrl } from "@/lib/apiV1/urls";
 import { actorKey, requireMode, type Actor } from "@/lib/auth/actor";
 import { loadActorAccounts, requireActorAccounts, requirePlatformOn, type AccountRow } from "./accounts";
-import { notifyApprovalNeeded } from "./approvals";
+import { notifyWithinLimit } from "./approvalEmail";
 import { audit, auditEntryFor } from "./audit";
 import { withIdempotency } from "./idempotency";
 import { PENDING_APPROVAL_DAYS, RATE_LIMITS, checkAccountCap, checkProjectYouTubeGuard, enforce, postsRemainingToday, rateLimit, rateRemaining } from "./limits";
 import { captionProblem, composedText, publishedText, type ComposedText, type PublishedText } from "./postPreview";
 import { loadTicket, loadUpload, uploadView, type UploadRow } from "./uploadTickets";
+import { POST_COLUMNS, needsChoicesFor, pendingAgain, rowNeedsChoices, rowSettings, skippedApproval, type PostRow, type Settings } from "./postRows";
+
+// This module must not import approvals.ts (approvals.ts imports this one); shared row helpers live
+// in postRows.ts and the approval email in approvalEmail.ts. Re-exported for existing importers:
+export { POST_COLUMNS, NOT_SKIPPED_APPROVAL_FILTER, isMissingColumn, pendingAgain, rowNeedsChoices, rowSettings, skippedApproval, type PostRow } from "./postRows";
+export { notifyWithinLimit } from "./approvalEmail";
 
 // ---- Rows and views (shared with reading, editing and approval) ----
 
-/** Every column a post view needs. Never tokens, never storage paths. */
-export const POST_COLUMNS =
-  "id, group_id, team_id, user_id, upload_id, provider, platform_account_id, status, title, description, privacy_status, scheduled_for, posted_at, last_error, platform_post_id, needs_choices, source, pending_since, approved_at, created_at, youtube_settings, tiktok_settings, instagram_settings, facebook_settings, linkedin_settings, bluesky_settings, x_settings, pinterest_settings";
-
-type Settings = Record<string, unknown>;
-
-export type PostRow = {
-  id: string;
-  group_id: string | null;
-  team_id: string | null;
-  user_id: string | null;
-  upload_id: string | null;
-  provider: string;
-  platform_account_id: string | null;
-  status: string;
-  title: string | null;
-  description: string | null;
-  privacy_status: string | null;
-  scheduled_for: string | null;
-  posted_at: string | null;
-  last_error: string | null;
-  platform_post_id: string | null;
-  needs_choices: string[] | null;
-  source: string | null;
-  pending_since: string | null;
-  /** Set when a person approved the post; null when it skipped approval (or was made on the website). */
-  approved_at?: string | null;
-  created_at: string;
-  youtube_settings?: Settings | null;
-  tiktok_settings?: Settings | null;
-  instagram_settings?: Settings | null;
-  facebook_settings?: Settings | null;
-  linkedin_settings?: Settings | null;
-  bluesky_settings?: Settings | null;
-  x_settings?: Settings | null;
-  pinterest_settings?: Settings | null;
-};
-
 export type GroupStatus = (typeof GROUP_STATUSES)[number];
 
-const isObject = (v: unknown): v is Settings => typeof v === "object" && v !== null && !Array.isArray(v);
 /** A stored timestamp as UTC ISO for display only (never for filters or comparisons). */
 const toIso = (t: string | null | undefined): string | null => (t && !Number.isNaN(Date.parse(t)) ? new Date(t).toISOString() : (t ?? null));
-
-/** The row's own platform settings (`<provider>_settings`), or null. */
-export function rowSettings(row: PostRow): Settings | null {
-  const column = PLATFORM_SETTINGS_COLUMNS[row.provider];
-  const value = column ? (row as unknown as Record<string, unknown>)[column] : null;
-  return isObject(value) ? value : null;
-}
 
 /** A stored status by the name the API uses (the worker's ig_processing is "processing"). */
 const apiStatus = (status: string): string => (status === "ig_processing" ? "processing" : status);
@@ -158,27 +118,6 @@ export function isAutoEligible(actor: Actor, account: { id: string; provider: Pl
   if (actor.mode !== "auto") return false;
   if (actor.allowedAccountIds !== null && !actor.allowedAccountIds.includes(account.id)) return false;
   return publishModeFor(account.provider, actor.teamId) === "auto";
-}
-
-/** What a person must still choose on the approval page (scheduled_posts.needs_choices). */
-function needsChoicesFor(provider: Platform, settings: Settings): string[] {
-  if (provider === "tiktok") return ["tiktok"];
-  if (provider === "youtube") {
-    return [settings.privacy_status === undefined && "privacy_status", settings.made_for_kids === undefined && "made_for_kids"].filter(
-      (x): x is string => !!x,
-    );
-  }
-  if (provider === "pinterest" && settings.board_id === undefined) return ["board_id"];
-  return [];
-}
-
-/** needsChoicesFor a stored row (going back to approval). A stored YouTube row keeps its privacy in its own column. */
-export function rowNeedsChoices(row: PostRow): string[] {
-  const settings = rowSettings(row) ?? {};
-  return needsChoicesFor(
-    row.provider as Platform,
-    row.provider === "youtube" && row.privacy_status ? { ...settings, privacy_status: row.privacy_status } : settings,
-  );
 }
 
 // ---- Field mapping ----
@@ -550,19 +489,6 @@ export async function validatePost(actor: Actor, input: CreatePostInput): Promis
   };
 }
 
-/** How long a create waits for the approval email before answering (the email never fails the request). */
-const NOTIFY_WAIT_MS = 5_000;
-
-export async function notifyWithinLimit(groupId: string, userId: string, keyName: string | null): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<void>((resolve) => { timer = setTimeout(resolve, NOTIFY_WAIT_MS); });
-  try {
-    await Promise.race([notifyApprovalNeeded(groupId, userId, keyName), timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /**
  * Creates one group from the request: every check of planPost, then the posts-per-day bucket,
  * then one insert of all rows. Pending groups are audit-logged and the approver is emailed. The
@@ -768,21 +694,6 @@ async function planEdit(actor: Actor, row: PostRow, account: AccountRow, input: 
   return { values, changed, backToPending };
 }
 
-/** The columns that send a scheduled or failed row back to approval at `nowIso`. */
-export function pendingAgain(row: PostRow, nowIso: string, needs: string[]): Record<string, unknown> {
-  return {
-    status: "pending_approval",
-    pending_since: nowIso,
-    approved_at: null,
-    approved_by: null,
-    needs_choices: needs,
-    // A new request for approval: the 30-minute email throttle starts over.
-    approval_email_sent_at: null,
-    // The approval page works on groups; a website row without one becomes a group of one.
-    group_id: row.group_id ?? row.id,
-  };
-}
-
 /**
  * Changes a post's caption (alias description), title and/or scheduled_for while it is
  * pending_approval or scheduled. See planEdit for the status rules. Nothing to change returns the
@@ -875,22 +786,6 @@ export async function retryPost(actor: Actor, postId: string): Promise<PostView>
 }
 
 // ---- Website retries ----
-
-/** True for an API or MCP post that no person approved (it skipped approval when it was created). */
-export function skippedApproval(row: Pick<PostRow, "source" | "approved_at">): boolean {
-  return (row.source === "api" || row.source === "mcp") && !row.approved_at;
-}
-
-/** A PostgREST or() filter for the rows skippedApproval is false for: website rows and approved rows. */
-export const NOT_SKIPPED_APPROVAL_FILTER = "source.eq.web,approved_at.not.is.null";
-
-/**
- * True for the error a query gets when it names a column the database does not have yet (Postgres
- * 42703 on a read or filter, PostgREST PGRST204 on a write): the Phase 1a migration has not run.
- */
-export function isMissingColumn(error: { code?: string | null } | null | undefined): boolean {
-  return error?.code === "42703" || error?.code === "PGRST204";
-}
 
 /**
  * A Retry on the website of failed posts that skipped approval: each goes to pending_approval at

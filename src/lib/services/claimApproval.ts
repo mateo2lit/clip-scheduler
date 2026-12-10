@@ -10,7 +10,9 @@
 // on the new columns.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { publishModeFor } from "@/lib/apiV1/rollout";
-import { notifyWithinLimit, pendingAgain, rowNeedsChoices, skippedApproval, type PostRow } from "./posts";
+// Leaf modules only, so the posting worker does not load the whole posts service.
+import { notifyWithinLimit } from "./approvalEmail";
+import { pendingAgain, rowNeedsChoices, skippedApproval, type PostRow } from "./postRows";
 
 /** "publish": go on. Anything else: the worker does not publish the row in this run. */
 export type ClaimDecision = "publish" | "pending_approval" | "left_failed" | "not_published";
