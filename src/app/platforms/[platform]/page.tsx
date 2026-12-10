@@ -155,7 +155,7 @@ const PLATFORM_CONTENT: Record<string, {
       "Bluesky is still in a growth phase where early creators are building significant followings with relatively little competition compared to mature platforms.",
     ],
     features: [
-      { label: "Video Posts", detail: "Videos are uploaded as native Bluesky video embeds using the @atproto/api SDK." },
+      { label: "Video Posts", detail: "Videos are uploaded as native Bluesky video embeds using the AT Protocol API." },
       { label: "Caption", detail: "The post description is used as the Bluesky post text." },
       { label: "App Password Auth", detail: "Bluesky uses app passwords instead of OAuth — create one at bsky.app → Settings → App Passwords. Your main password is never stored." },
       { label: "Sync Publishing", detail: "Unlike Instagram, Bluesky posts publish synchronously — no container polling needed." },
