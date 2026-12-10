@@ -43,6 +43,10 @@ export async function POST(req: Request) {
     if (layers !== undefined && !Array.isArray(layers)) {
       return NextResponse.json({ ok: false, error: "overlayConfig.layers must be a list." }, { status: 400 });
     }
+    // The workflow reads fields from every entry, so anything but a plain object would crash it.
+    if ((layers ?? []).some((layer: unknown) => typeof layer !== "object" || layer === null || Array.isArray(layer))) {
+      return NextResponse.json({ ok: false, error: "Each overlay layer must be an object." }, { status: 400 });
+    }
     const hasForeignFile = (layers ?? []).some((layer: any) => {
       const filePath = layer?.filePath;
       if (filePath === undefined || filePath === null || filePath === "") return false;

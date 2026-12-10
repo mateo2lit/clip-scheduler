@@ -38,7 +38,21 @@ test("the team's own brand image and text-only layers go through", async () => {
 });
 
 test("layers that aren't a list are refused", async () => {
-  const out = await burn({ type: "image", filePath: "t2/brand/b.png" });
-  assert.equal(out.status, 400);
-  assert.equal(out.inserted, false);
+  for (const layers of [{ type: "image", filePath: "t2/brand/b.png" }, null, "layers"]) {
+    const out = await burn(layers);
+    assert.equal(out.status, 400, JSON.stringify(layers));
+    assert.deepEqual(out.body, { ok: false, error: "overlayConfig.layers must be a list." });
+    assert.equal(out.inserted, false);
+    assert.equal(out.route.requests.length, 0, "workflow not dispatched");
+  }
+});
+
+test("a layer entry that isn't an object is refused before anything is stored or dispatched", async () => {
+  for (const bad of [null, 42, "image", true, [{ type: "image" }]]) {
+    const out = await burn([{ type: "text", text: "Hi" }, bad]);
+    assert.equal(out.status, 400, JSON.stringify(bad));
+    assert.deepEqual(out.body, { ok: false, error: "Each overlay layer must be an object." });
+    assert.equal(out.inserted, false);
+    assert.equal(out.route.requests.length, 0, "workflow not dispatched");
+  }
 });
