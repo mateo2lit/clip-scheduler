@@ -5,6 +5,8 @@ import { loadTs } from "./harness.mjs";
 import { makeDb, loadService, T, NOW, HOUR, iso, id } from "./apiFixtures.mjs";
 
 const p = () => loadTs("src/lib/services/postPreview.ts");
+// The checks below compare field, limit and length; the unit has its own test.
+const withoutUnit = (r) => { if (!r) return r; const { unit, ...rest } = JSON.parse(JSON.stringify(r)); return rest; };
 const text = (provider, title, description, settings = {}) => JSON.parse(JSON.stringify(p().publishedText({ provider, title, description, settings })));
 
 test("TikTok: one caption from title + description, without the Untitled Clip placeholder", () => {
@@ -29,7 +31,7 @@ test("Facebook, LinkedIn, YouTube and Pinterest send a title and a description",
 });
 
 test("caption limits: X 280, Bluesky 300 graphemes, Instagram/TikTok 2200, LinkedIn 3000, YouTube title 100, Pinterest 100/800", () => {
-  const c = (platform, t) => JSON.parse(JSON.stringify(p().captionProblem(platform, t)));
+  const c = (platform, t) => withoutUnit(p().captionProblem(platform, t));
   assert.deepEqual(c("x", { title: null, caption: "a".repeat(281) }), { field: "caption", limit: 280, length: 281 });
   assert.equal(c("x", { title: null, caption: "a".repeat(280) }), null);
   assert.equal(c("bluesky", { title: null, caption: "👍🏽".repeat(300) }), null);
@@ -62,14 +64,24 @@ test("project guard counts MCP posts and the cap statuses only; legacy rows with
   const l = loadService("src/lib/services/limits.ts", makeDb({ scheduled_posts: [...counted, ...ignored] }));
   assert.equal(l.PROJECT_YOUTUBE_API_DAILY_CAP, 80);
   await l.checkProjectYouTubeGuard(2, new Date(NOW));
-  await assert.rejects(l.checkProjectYouTubeGuard(3, new Date(NOW)), (e) => e.code === "cap_reached" && e.details.count === 78);
+  // Refused at 78 + 3; the details carry no count (other teams' activity is not the caller's to see).
+  await assert.rejects(l.checkProjectYouTubeGuard(3, new Date(NOW)), (e) => e.code === "cap_reached" && JSON.stringify(e.details) === '{"scope":"project_youtube","platform":"YouTube"}');
   // Nothing new to add: never refused, whatever the count.
   await l.checkProjectYouTubeGuard(0, new Date(NOW));
 });
 
 // ---- Fix round 1: mirror the uploaders, not only the worker ----
 
-const c = (platform, t) => JSON.parse(JSON.stringify(p().captionProblem(platform, t)));
+const c = (platform, t) => withoutUnit(p().captionProblem(platform, t));
+
+test("captionProblem reports the unit of the limit it broke", () => {
+  const u = (platform, t) => p().captionProblem(platform, t)?.unit;
+  assert.equal(u("x", { title: null, caption: "😀".repeat(141) }), "x_weighted");
+  assert.equal(u("x", { title: null, caption: `${"a".repeat(200)} https://example.com/${"p".repeat(80)}` }), "utf16");
+  assert.equal(u("bluesky", { title: null, caption: "a".repeat(301) }), "graphemes");
+  assert.equal(u("youtube", { title: "t", caption: "é".repeat(2501) }), "utf8_bytes");
+  assert.equal(u("instagram", { title: null, caption: "a".repeat(2201) }), "utf16");
+});
 
 test("LinkedIn publishes title + caption as one text (3000 limit on the whole), and a media title cut to 200", () => {
   assert.deepEqual(text("linkedin", "T", ""), { title: "T", caption: "T" });

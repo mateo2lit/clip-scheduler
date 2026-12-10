@@ -113,7 +113,8 @@ export async function checkProjectYouTubeGuard(newRows: number, now: Date): Prom
   if (error) throw new Error(`project youtube count failed: ${error.message}`);
   const used = count ?? 0;
   if (used + newRows > PROJECT_YOUTUBE_API_DAILY_CAP) {
-    throw apiError("cap_reached", { scope: "project_youtube", platform: PLATFORM_LABELS.youtube, count: used, cap: PROJECT_YOUTUBE_API_DAILY_CAP });
+    // The count covers every team's posts, so it never goes back to the caller.
+    throw apiError("cap_reached", { scope: "project_youtube", platform: PLATFORM_LABELS.youtube });
   }
 }
 
@@ -172,6 +173,29 @@ export async function rateLimit(actorKey: string, bucket: RateBucket, cost = 1):
     resetAt: new Date(resetMs).toISOString(),
     retryAfter: row.allowed ? 0 : Math.max(Math.ceil((resetMs - Date.now()) / 1000), 1),
   };
+}
+
+/**
+ * What is left of `bucket` in the current window for `actorKey`, read from api_rate_counters
+ * without counting a hit (the window start is computed as api_rate_hit does, from this server's
+ * clock). Null when the counter can't be read. Informational only: never use it to allow a write.
+ */
+export async function rateRemaining(actorKey: string, bucket: RateBucket): Promise<{ remaining: number; resetAt: string } | null> {
+  const { windowSeconds, max } = RATE_LIMITS[bucket];
+  const startMs = Math.floor(Date.now() / 1000 / windowSeconds) * windowSeconds * 1000;
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("api_rate_counters")
+      .select("count")
+      .eq("actor", actorKey)
+      .eq("bucket", bucket)
+      .eq("window_start", new Date(startMs).toISOString())
+      .maybeSingle<{ count: number }>();
+    if (error) return null;
+    return { remaining: Math.max(max - (Number(data?.count) || 0), 0), resetAt: new Date(startMs + windowSeconds * 1000).toISOString() };
+  } catch {
+    return null;
+  }
 }
 
 /** Throws rate_limited for a refused result; its details carry what the 429 headers need. */

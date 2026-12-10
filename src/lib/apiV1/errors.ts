@@ -33,6 +33,28 @@ function rateLabels(d: Details): { bucket: string; window: string } {
   return { bucket: String(bucket), window: String(window) };
 }
 
+/** Why an upload can't be used any more, by details.status (upload_deleted). */
+const UPLOAD_GONE_REASONS: Record<string, string> = {
+  expired: "no video arrived before its upload link expired",
+  failed: "its file was rejected",
+  render_failed: "its video could not be processed",
+};
+
+const num = (v: unknown) => (typeof v === "number" ? v.toLocaleString("en-US") : String(v));
+
+/** caption_too_long in the unit the limit counts (details.unit, from captionProblem). */
+function captionTooLong(d: Details): string {
+  const field = String(d.field);
+  const next = `Shorten it, or give this target its own shorter ${field}.`;
+  if (d.unit === "x_weighted") {
+    return `This ${field} counts as ${num(d.length)} on X (each link counts 23; emoji and many non-Latin characters count 2), and the limit is ${num(d.limit)}. ${next}`;
+  }
+  if (d.unit === "utf8_bytes") {
+    return `${d.platform}'s ${field} is ${num(d.length)} bytes (accented letters take 2, emoji 4), and the limit is ${num(d.limit)} bytes. ${next}`;
+  }
+  return `${d.platform}'s ${field} is ${num(d.length)} characters, and the limit is ${num(d.limit)} characters. ${next}`;
+}
+
 export const API_ERRORS = {
   unauthorized: { status: 401, message: (d) => (UNAUTHORIZED[String(d.reason)] ?? UNAUTHORIZED.invalid)(d) },
   api_access_disabled: {
@@ -71,11 +93,7 @@ export const API_ERRORS = {
     message: (d) =>
       `TikTok's privacy, comment, duet, stitch and branded-content choices are made by the person on the approval page, so the API does not accept ${d.fields}. Remove them and send the request again.`,
   },
-  caption_too_long: {
-    status: 400,
-    message: (d) =>
-      `${d.platform} allows ${d.limit} characters for the ${d.field}, and this one has ${d.length}. Shorten it, or give this target its own shorter caption.`,
-  },
+  caption_too_long: { status: 400, message: (d) => captionTooLong(d) },
   upload_not_found: {
     status: 404,
     message: (d) =>
@@ -84,11 +102,16 @@ export const API_ERRORS = {
   upload_not_ready: {
     status: 409,
     message: (d) =>
-      `Upload ${d.upload_id} has no finished video yet (status: ${d.status}). Upload the file and call POST /api/v1/uploads/${d.upload_id}/complete, then try again.`,
+      d.status === "rendering"
+        ? `The video for upload ${d.upload_id} is still being processed. Try again in a minute.`
+        : `Upload ${d.upload_id} has no finished video yet (status: ${d.status}). Upload the file and call POST /api/v1/uploads/${d.upload_id}/complete, then try again.`,
   },
   upload_deleted: {
     status: 410,
-    message: (d) => `The video for upload ${d.upload_id} has been removed from storage. Upload it again with POST /api/v1/uploads.`,
+    message: (d) =>
+      UPLOAD_GONE_REASONS[String(d.status)]
+        ? `Upload ${d.upload_id} is no longer available: ${UPLOAD_GONE_REASONS[String(d.status)]}. Create a new upload with POST /api/v1/uploads.`
+        : `The video for upload ${d.upload_id} has been removed from storage. Upload it again with POST /api/v1/uploads.`,
   },
   unsupported_file_type: {
     status: 415,

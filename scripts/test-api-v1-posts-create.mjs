@@ -235,7 +235,75 @@ test("the validate route takes read keys and is not a write", async () => {
 test("project guard: the 81st API YouTube post in 24 hours is refused", async () => {
   const rows = Array.from({ length: 80 }, (_, n) => ({ id: id(1400 + n), team_id: T.otherTeam, provider: "youtube", source: "api", status: "posted", created_at: iso(NOW - HOUR), scheduled_for: iso(NOW - 2 * HOUR) }));
   await assert.rejects(posts(makeDb({ scheduled_posts: rows }), { env: PREVIEW }).createPost(testActor(), body({ title: "Launch", targets: [{ account_id: A.yt, settings: { privacy_status: "private", made_for_kids: false } }] })),
-    (e) => e.code === "cap_reached" && e.details.scope === "project_youtube");
+    // Other teams' activity never reaches the caller: no count in the details.
+    (e) => e.code === "cap_reached" && e.details.scope === "project_youtube" && JSON.stringify(Object.keys(e.details).sort()) === '["platform","scope"]');
+});
+
+// ---- Fix round 1 ----
+
+test("another team's upload looks exactly like an unknown one, even when it has X posts", async () => {
+  const foreignX = { id: id(2000), team_id: T.otherTeam, user_id: U.outsider, upload_id: UP.foreign, provider: "x", platform_account_id: id(2001), status: "posted", scheduled_for: iso(NOW - HOUR) };
+  const foreignSame = { ...foreignX, id: id(2002), provider: "bluesky", platform_account_id: A.bsky };
+  const db = makeDb({ scheduled_posts: [foreignX, foreignSame] });
+  const run = async (uploadId) => plain(await posts(db).validatePost(testActor(), body({ upload_id: uploadId, targets: [{ account_id: A.x1 }, { account_id: A.bsky }] })));
+  const foreign = await run(UP.foreign), unknown = await run(id(2999));
+  assert.deepEqual(foreign.errors.map((e) => e.code), ["upload_not_found"]);
+  assert.deepEqual(foreign.targets.map((t) => t.errors), [[], []]);
+  assert.deepEqual(JSON.parse(JSON.stringify(foreign).replaceAll(UP.foreign, "ID")), JSON.parse(JSON.stringify(unknown).replaceAll(id(2999), "ID")));
+  // The duplicate checks are team-scoped: another team's posts on an id never block this team.
+  const scoped = makeDb({ scheduled_posts: [{ ...foreignX, upload_id: UP.ready }, { ...foreignSame, upload_id: UP.ready }] });
+  await posts(scoped).createPost(testActor(), body({ targets: [{ account_id: A.x1 }, { account_id: A.bsky }] }));
+  // …while this team's own duplicates are still caught.
+  await rejects(posts(scoped).createPost(testActor(), body()), "duplicate_post");
+  await rejects(posts(scoped).createPost(testActor(), body({ allow_duplicate: true, targets: [{ account_id: A.x2 }] })), "x_duplicate_across_accounts");
+});
+
+test("upload states: still rendering, failed render, expired or failed ticket", async () => {
+  const up = (n, extra) => ({ id: id(n), team_id: T.team, user_id: U.me, file_path: "x.mp4", file_size: 5, storage_deleted: false, render_status: null, created_at: iso(NOW), ...extra });
+  const ticket = (n, extra) => ({ id: id(n), team_id: T.team, user_id: U.me, status: "pending", filename: "c.mp4", content_type: "video/mp4", declared_size: 5, created_at: iso(NOW), ...extra });
+  const s = posts(makeDb({
+    uploads: [up(2100, { render_status: "rendering" }), up(2101, { render_status: "failed" })],
+    upload_tickets: [ticket(2102, { status: "failed", failure_reason: "not a video" }), ticket(2103, { created_at: iso(NOW - 30 * HOUR) }), ticket(2104, { status: "expired" })],
+  }));
+  await assert.rejects(s.createPost(testActor(), body({ upload_id: id(2100) })), (e) => e.code === "upload_not_ready" && /still being processed\. Try again in a minute/.test(e.message) && !/complete/.test(e.message));
+  for (const n of [2101, 2102, 2103, 2104]) {
+    await assert.rejects(s.createPost(testActor(), body({ upload_id: id(n) })), (e) => e.code === "upload_deleted" && /no longer available/.test(e.message) && /Create a new upload/.test(e.message));
+  }
+});
+
+test("validate with a read key says it cannot create, and reports the key's posts left today without using any", async () => {
+  const db = makeDb();
+  const fresh = plain(await posts(db).validatePost(testActor({ mode: "read" }), body()));
+  assert.ok(fresh.targets[0].warnings.includes("This key can check posts but cannot create them."));
+  assert.ok(!fresh.targets[0].warnings.some((w) => /mode is "read"/.test(w)));
+  assert.equal(fresh.posts_remaining_today, 200);
+  await posts(db).createPost(testActor(), body({ targets: [{ account_id: A.bsky }, { account_id: A.ig }] }));
+  const after = plain(await posts(db).validatePost(testActor(), body({ allow_duplicate: true })));
+  assert.equal(after.posts_remaining_today, 198);
+  assert.equal(plain(await posts(db).validatePost(testActor(), body({ allow_duplicate: true }))).posts_remaining_today, 198);
+  const full = makeDb();
+  await full.client.rpc("api_rate_hit", { p_actor: `key:${KEY.mine}`, p_bucket: "posts", p_window_seconds: 86400, p_max: 200, p_cost: 200 });
+  const v = plain(await posts(full).validatePost(testActor(), body()));
+  assert.deepEqual([v.valid, v.posts_remaining_today, v.errors.map((e) => e.code)], [false, 0, ["rate_limited"]]);
+});
+
+test("caption_too_long names the unit: bytes, X's weighted count, characters", async () => {
+  await assert.rejects(posts(makeDb()).createPost(testActor(), body({ caption: "😀".repeat(141), targets: [{ account_id: A.x1 }] })),
+    (e) => e.code === "caption_too_long" && e.details.unit === "x_weighted" && /counts as 282 on X/.test(e.message) && /limit is 280/.test(e.message));
+  await assert.rejects(posts(makeDb(), { env: PREVIEW }).createPost(testActor(), body({ title: "T", caption: "é".repeat(2501), targets: [{ account_id: A.yt }] })),
+    (e) => e.code === "caption_too_long" && e.details.unit === "utf8_bytes" && /5,002 bytes/.test(e.message) && /limit is 5,000 bytes/.test(e.message));
+  await assert.rejects(posts(makeDb()).createPost(testActor(), body({ caption: "a".repeat(2201), targets: [{ account_id: A.ig }] })),
+    (e) => e.code === "caption_too_long" && /2,201 characters/.test(e.message));
+});
+
+test("YouTube refuses < and > in the title and the description", async () => {
+  const s = posts(makeDb(), { env: PREVIEW });
+  await assert.rejects(s.createPost(testActor(), body({ title: "a <b>", targets: [{ account_id: A.yt }] })),
+    (e) => e.code === "validation_failed" && /targets\.0\.title/.test(e.message) && /YouTube/.test(e.message) && /</.test(e.message));
+  await assert.rejects(s.createPost(testActor(), body({ title: "ok", targets: [{ account_id: A.bsky }, { account_id: A.yt, caption: "1 > 0" }] })),
+    (e) => e.code === "validation_failed" && /targets\.1\.caption/.test(e.message));
+  const v = plain(await s.validatePost(testActor(), body({ title: "<x>", caption: "<y>", targets: [{ account_id: A.yt }, { account_id: A.bsky }] })));
+  assert.deepEqual(v.targets.map((t) => t.errors.map((e) => e.path)), [["targets.0.title", "targets.0.caption"], []]);
 });
 
 test("views: group status rules and post fields", async () => {

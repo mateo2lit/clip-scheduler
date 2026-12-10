@@ -23,7 +23,7 @@ import { requireActorAccounts, type AccountRow } from "./accounts";
 import { notifyApprovalNeeded } from "./approvals";
 import { audit, auditEntryFor } from "./audit";
 import { withIdempotency } from "./idempotency";
-import { checkAccountCap, checkProjectYouTubeGuard, enforce, postsRemainingToday, rateLimit } from "./limits";
+import { RATE_LIMITS, checkAccountCap, checkProjectYouTubeGuard, enforce, postsRemainingToday, rateLimit, rateRemaining } from "./limits";
 import { captionProblem, publishedText, type PublishedText } from "./postPreview";
 import { loadTicket, loadUpload, uploadView, type UploadRow } from "./uploadTickets";
 
@@ -206,18 +206,22 @@ async function usableUpload(teamId: string, uploadId: string): Promise<UploadRow
     const status = uploadView(ticket, null).status;
     // A completed ticket whose uploads row is gone: the video was cleaned up.
     if (status === "completed") throw apiError("upload_deleted", { upload_id: uploadId });
+    // An expired or rejected ticket will never get a video: the caller needs a new upload.
+    if (status === "expired" || status === "failed") throw apiError("upload_deleted", { upload_id: uploadId, status });
     throw apiError("upload_not_ready", { upload_id: uploadId, status });
   }
   if (upload.storage_deleted) throw apiError("upload_deleted", { upload_id: uploadId });
-  if (upload.render_status) throw apiError("upload_not_ready", { upload_id: uploadId, status: upload.render_status });
+  if (upload.render_status === "rendering") throw apiError("upload_not_ready", { upload_id: uploadId, status: "rendering" });
+  if (upload.render_status) throw apiError("upload_deleted", { upload_id: uploadId, status: "render_failed" });
   return upload;
 }
 
-/** duplicate_post when this (upload, account) pair already has a post that did not fail. */
-async function checkDuplicate(uploadId: string, account: AccountRow): Promise<void> {
+/** duplicate_post when this (upload, account) pair already has a post in this team that did not fail. */
+async function checkDuplicate(teamId: string, uploadId: string, account: AccountRow): Promise<void> {
   const { data, error } = await supabaseAdmin
     .from("scheduled_posts")
     .select("id, status")
+    .eq("team_id", teamId)
     .eq("upload_id", uploadId)
     .eq("platform_account_id", account.id)
     .neq("status", "failed")
@@ -230,11 +234,16 @@ async function checkDuplicate(uploadId: string, account: AccountRow): Promise<vo
   }
 }
 
-/** x_duplicate_across_accounts when the upload already has a post that did not fail on another (or a disconnected) X account. */
-async function checkXAcrossAccounts(uploadId: string, account: AccountRow): Promise<void> {
+/**
+ * x_duplicate_across_accounts when the upload already has a post in this team that did not fail on
+ * another (or a disconnected) X account. Team-scoped, like checkDuplicate: another team's posts are
+ * never revealed (and an upload is only ever posted by its own team).
+ */
+async function checkXAcrossAccounts(teamId: string, uploadId: string, account: AccountRow): Promise<void> {
   const { data, error } = await supabaseAdmin
     .from("scheduled_posts")
     .select("id")
+    .eq("team_id", teamId)
     .eq("upload_id", uploadId)
     .eq("provider", "x")
     .neq("status", "failed")
@@ -316,7 +325,10 @@ async function planPost(actor: Actor, input: CreatePostInput, collect: boolean, 
   }
 
   // Targets are checked side by side; in throw mode the lowest-numbered target's problem wins.
-  const settled = await Promise.allSettled(targets.map((tp) => planTarget(actor, input, tp, { collect, scheduledFor, source })));
+  // Without a usable upload of this team, nothing that looks posts up by upload_id may run (it would
+  // reveal another team's posts on that id).
+  const uploadOk = upload !== null;
+  const settled = await Promise.allSettled(targets.map((tp) => planTarget(actor, input, tp, { collect, scheduledFor, source, uploadOk })));
   const failed = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
   if (failed) throw failed.reason;
 
@@ -333,7 +345,7 @@ async function planTarget(
   actor: Actor,
   input: CreatePostInput,
   tp: TargetPlan,
-  ctx: { collect: boolean; scheduledFor: Date | null; source: "api" | "mcp" },
+  ctx: { collect: boolean; scheduledFor: Date | null; source: "api" | "mcp"; uploadOk: boolean },
 ): Promise<void> {
   const account = tp.account;
   if (!account) return;
@@ -350,6 +362,15 @@ async function planTarget(
     throw new ApiError("validation_failed", { first_issue: `${issues[0].path}: ${issues[0].message}`, issues });
   });
   const text = await step(`${at}.title`, () => rowText(provider, target.title ?? input.title, target.caption ?? input.caption, at));
+  if (provider === "youtube" && text) {
+    for (const [field, value] of [["title", text.title], ["caption", text.description]] as const) {
+      if (/[<>]/.test(value)) {
+        await step(`${at}.${field}`, () => {
+          throw validationError(`${at}.${field}`, `YouTube does not accept "<" or ">" in a ${field === "title" ? "title" : "description"}; remove them from this target's ${field}`);
+        });
+      }
+    }
+  }
 
   const stored = settings ? storedSettings(provider, settings, input.ai_generated === true) : null;
   const isStory = provider === "instagram" && stored?.ig_type === "story";
@@ -363,15 +384,17 @@ async function planTarget(
     });
   }
 
-  if (!input.allow_duplicate) await step(`${at}.account_id`, () => checkDuplicate(input.upload_id, account));
-  if (provider === "x") await step(`${at}.account_id`, () => checkXAcrossAccounts(input.upload_id, account));
+  if (ctx.uploadOk) {
+    if (!input.allow_duplicate) await step(`${at}.account_id`, () => checkDuplicate(actor.teamId, input.upload_id, account));
+    if (provider === "x") await step(`${at}.account_id`, () => checkXAcrossAccounts(actor.teamId, input.upload_id, account));
+  }
   if (ctx.scheduledFor) {
     await step(`${at}.account_id`, () => checkAccountCap(account, ctx.scheduledFor!));
     if (ctx.collect) tp.postsRemaining = await postsRemainingToday(account, ctx.scheduledFor);
   }
 
   tp.needsChoices = needsChoicesFor(provider, settings ?? target.settings ?? {});
-  if (!settings || !text || !ctx.scheduledFor || tp.errors.length > 0) return;
+  if (!settings || !text || !ctx.scheduledFor || !ctx.uploadOk || tp.errors.length > 0) return;
 
   const column = PLATFORM_SETTINGS_COLUMNS[provider];
   tp.values = {
@@ -393,6 +416,7 @@ async function planTarget(
 }
 
 const LOW_REMAINING = 5;
+const READ_KEY_WARNING = "This key can check posts but cannot create them.";
 
 /** Plain-language notes for one target: why it waits for approval, what is left to choose, what was not checked. */
 function targetWarnings(
@@ -404,10 +428,11 @@ function targetWarnings(
   if (!account) return [];
   const label = PLATFORM_LABELS[account.provider];
   const out: string[] = [];
+  if (actor.mode === "read") out.push(READ_KEY_WARNING);
   if (!ctx.autoEligible) {
     if (publishModeFor(account.provider, actor.teamId) !== "auto") {
       out.push(`${label} posts made through the API wait until the person who connected the account approves them in Clip Dash.`);
-    } else if (actor.mode !== "auto") {
+    } else if (actor.mode === "prepare") {
       out.push(`This key's mode is "${actor.mode}", so its posts wait until the person who connected the account approves them in Clip Dash.`);
     }
     if (tp.needsChoices.includes("tiktok")) {
@@ -436,9 +461,17 @@ export type CreatePostOptions = { idempotencyKey?: string | null; source?: "api"
 /** Every problem createPost would refuse, per target, plus warnings. Writes nothing; read keys may call it. */
 export async function validatePost(actor: Actor, input: CreatePostInput): Promise<PostValidation> {
   const plan = await planPost(actor, input, true, "api");
+  // The key's posts-per-day bucket, read without using any of it.
+  const left = await rateRemaining(actorKey(actor), "posts");
+  if (left && left.remaining < input.targets.length) {
+    const r = { allowed: false, limit: RATE_LIMITS.posts.max, remaining: left.remaining, resetAt: left.resetAt,
+      retryAfter: Math.max(Math.ceil((Date.parse(left.resetAt) - Date.now()) / 1000), 1) };
+    await check(true, plan.errors, "targets", () => enforce(r, "posts"));
+  }
   return {
     valid: plan.errors.length === 0 && plan.targets.every((t) => t.errors.length === 0),
     will_need_approval: !plan.autoEligible,
+    posts_remaining_today: left ? left.remaining : null,
     errors: plan.errors,
     targets: plan.targets.map((t) => ({
       account_id: t.accountId,

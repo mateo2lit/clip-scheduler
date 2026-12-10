@@ -54,7 +54,7 @@ const LINKEDIN_MEDIA_TITLE_MAX = 200;
  * How a limit counts: utf16 = JavaScript string length (what the uploaders' `.slice(0, n)` cuts);
  * graphemes = user-perceived characters; utf8_bytes; x_weighted = X's weighted count.
  */
-type Unit = "utf16" | "graphemes" | "utf8_bytes" | "x_weighted";
+export type Unit = "utf16" | "graphemes" | "utf8_bytes" | "x_weighted";
 type TextLimit = { readonly field: "title" | "caption"; readonly max: number; readonly unit: Unit };
 const limit = (field: "title" | "caption", max: number, unit: Unit = "utf16"): TextLimit => ({ field, max, unit });
 
@@ -106,13 +106,13 @@ function lengthIn(s: string, unit: Unit): number {
   }
 }
 
-/** The first limit the text breaks (title before caption), or null when it fits. */
-export function captionProblem(platform: Platform, text: PublishedText): { field: "title" | "caption"; limit: number; length: number } | null {
+/** The first limit the text breaks (title before caption) and how that limit counts, or null when it fits. */
+export function captionProblem(platform: Platform, text: PublishedText): { field: "title" | "caption"; limit: number; length: number; unit: Unit } | null {
   for (const l of CAPTION_LIMITS[platform] ?? []) {
     const value = text[l.field];
     if (value === null) continue;
     const length = lengthIn(value, l.unit);
-    if (length > l.max) return { field: l.field, limit: l.max, length };
+    if (length > l.max) return { field: l.field, limit: l.max, length, unit: l.unit };
   }
   return null;
 }

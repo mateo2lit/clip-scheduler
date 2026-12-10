@@ -100,6 +100,8 @@ export const PostGroupViewSchema = z.object({
 export const PostValidationSchema = z.object({
   valid: z.boolean(),
   will_need_approval: z.boolean(),
+  // What is left of this key's posts-per-day allowance (null when it could not be read).
+  posts_remaining_today: z.number().int().nullable(),
   errors: z.array(IssueSchema),
   targets: z.array(
     z.object({

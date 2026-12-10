@@ -263,6 +263,11 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns
       const allowed = used + p_cost <= p_max;
       if (allowed) counters.set(key, used + p_cost);
       const after = allowed ? used + p_cost : used;
+      // Like the SQL function, the counter row exists (count 0) even after a refused first hit.
+      const windowStart = new Date(start * 1000).toISOString();
+      const counterRow = rows("api_rate_counters").find((r) => r.actor === p_actor && r.bucket === p_bucket && r.window_start === windowStart);
+      if (counterRow) counterRow.count = after;
+      else rows("api_rate_counters").push({ actor: p_actor, bucket: p_bucket, window_start: windowStart, count: after });
       return { data: [{ allowed, remaining: Math.max(p_max - after, 0), reset_at: new Date((start + p_window_seconds) * 1000).toISOString() }], error: null };
     }
     if (name === "upload_ticket_claim") {
