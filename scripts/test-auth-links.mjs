@@ -30,6 +30,7 @@ test("next only allows same-site paths", () => {
   assert.equal(read("/settings"), "/settings");
   assert.equal(read("https://evil.example"), null);
   assert.equal(read("//evil.example"), null);
+  assert.equal(read("/\\evil.example"), null);
 });
 
 test("after confirming: next wins, else new users onboard and others go to the dashboard", () => {
