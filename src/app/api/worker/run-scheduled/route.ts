@@ -620,8 +620,10 @@ async function runWorker(req: Request) {
 
   let claimedCount = 0;
 
-  for (const post of duePosts) {
+  for (const duePost of duePosts) {
     if (claimedCount >= MAX_BATCH) break;
+    // Replaced by the row the claim returns: the post is published as it is at claim time.
+    let post = duePost;
     const debugOut: any = debug ? { post: { ...post } } : undefined;
 
     // AI Clips can schedule a post before its captioned video exists. Wait for the render;
@@ -660,7 +662,7 @@ async function runWorker(req: Request) {
         .update({ status: "posting", last_error: null, ig_container_created_at: new Date().toISOString() })
         .eq("id", post.id)
         .in("status", claimStatuses)
-        .select("id");
+        .select("*");
 
       if (claimErr) {
         throw new Error(`Failed to claim post: ${claimErr.message}`);
@@ -679,6 +681,9 @@ async function runWorker(req: Request) {
       }
 
       claimedCount++;
+      // Publish what the row says now, not what the batch read saw: minutes can pass before a
+      // late row is claimed, and an edit approved in that time must go out as approved.
+      post = { ...post, ...claimedRows[0] };
 
       // A render that failed or hung fails the post, through the normal failure path below.
       if (post.upload_id && (post as any).post_type !== "text") {
