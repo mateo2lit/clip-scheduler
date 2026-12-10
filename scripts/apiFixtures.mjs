@@ -87,5 +87,11 @@ export function loadService(rel, db, { env = ENV, mocks = {}, emails = emailMock
     mocks: { "@/lib/supabaseAdmin": { supabaseAdmin: db.client }, "next/server": nextServer, "@/lib/email": emails.module, ...mocks },
   });
 }
+/**
+ * Words about plans, prices, upgrades, subscriptions, billing, renewals and trials, in any common
+ * inflection (renewal, upgraded, subscriptions, trials, billed, pricing, ...). Caller-visible API
+ * text must not match. ("plan" alone, not "planned" or "platform"; a platform's "subscribers" audience is allowed.)
+ */
+export const COMMERCIAL_WORDS = /\b(plans?|pric(?:e|es|ed|ing)|upgrad\w*|subscri(?:be|bed|bes|bing|ption|ptions)|bill(?:s|ed|ing)?|renew\w*|trials?)\b/i;
 /** Values built inside the vm sandbox have that realm's prototypes; compare plain copies. */
 export const plain = (x) => JSON.parse(JSON.stringify(x));

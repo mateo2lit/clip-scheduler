@@ -7,6 +7,8 @@
 // This is a source-consistency check rather than a unit test — the bug lives in the
 // gap between two files, so that is where it has to be caught.
 
+import test from "node:test";
+import assert from "node:assert/strict";
 import fs from "node:fs";
 
 const UPLOADS = "src/app/uploads/page.tsx";
@@ -15,10 +17,9 @@ const PANEL = "src/app/uploads/PostPreviewPanel.tsx";
 const uploads = fs.readFileSync(UPLOADS, "utf8");
 const panel = fs.readFileSync(PANEL, "utf8");
 
-let failures = 0;
+/** One node:test test per check. */
 function check(label, ok, detail = "") {
-  if (!ok) failures++;
-  console.log(`${ok ? "PASS" : "FAIL"}  ${label}${ok || !detail ? "" : `\n        ${detail}`}`);
+  test(label, () => assert.ok(ok, detail || undefined));
 }
 
 // Platforms a user can actually pick on the uploads page.
@@ -50,6 +51,3 @@ for (const p of rendered) {
   check(`${p} preview corresponds to a selectable platform`, selectable.includes(p),
     `PostPreviewPanel renders "${p}" but the uploads page cannot select it`);
 }
-
-console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
-process.exit(failures === 0 ? 0 : 1);

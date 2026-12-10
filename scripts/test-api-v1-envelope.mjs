@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { loadTs, nextServer } from "./harness.mjs";
-import { ENV } from "./apiFixtures.mjs";
+import { ENV, COMMERCIAL_WORDS } from "./apiFixtures.mjs";
 
 const load = (rel) => loadTs(rel, { env: ENV, mocks: { "next/server": nextServer } });
 const SAMPLE = {
@@ -106,6 +106,12 @@ test("isApiError recognises ApiErrors from any module copy, and nothing else", (
   assert.equal(a.isApiError(null), false);
 });
 
+test("the wording check catches the inflections too", () => {
+  for (const w of ["plan", "plans", "price", "pricing", "priced", "upgrade", "upgraded", "upgrades", "subscribe", "subscriptions", "subscribed",
+    "billing", "billed", "bill", "renew", "renewal", "renewed", "trial", "trials"]) assert.match(`Your ${w} here`, COMMERCIAL_WORDS, w);
+  for (const ok of ["platform", "planned", "explain", "subscribers", "notify_subscribers"]) assert.doesNotMatch(ok, COMMERCIAL_WORDS, ok);
+});
+
 test("no code or message an API caller can see mentions plans, pricing, upgrades, subscriptions or billing", () => {
   const { API_ERRORS, ApiError } = load("src/lib/apiV1/errors.ts");
   for (const code of Object.keys(API_ERRORS)) {
@@ -113,7 +119,7 @@ test("no code or message an API caller can see mentions plans, pricing, upgrades
     assert.doesNotMatch(code, /plan|pric|upgrade|subscri|billing|renew|trial/i, `code name ${code}`);
     for (const reason of ["missing", "invalid", "web_session", "revoked", "expired"]) {
       const m = new ApiError(code, { ...SAMPLE, reason }).message;
-      assert.doesNotMatch(m, /\b(plan|plans|pricing|price|upgrade|subscribe|subscription|billing|renew|trial)\b/i, `${code}: ${m}`);
+      assert.doesNotMatch(m, COMMERCIAL_WORDS, `${code}: ${m}`);
     }
   }
   assert.equal(new ApiError("access_paused").status, 403);

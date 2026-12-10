@@ -9,6 +9,8 @@
 // It also covers the bug this shipped with: the TikTok "Label as AI-generated"
 // toggle saved aigc_disclosure but it was never sent, so no label appeared.
 
+import test from "node:test";
+import assert from "node:assert/strict";
 import {
   AI_LABEL_PLATFORMS,
   tiktokPostInfoExtras,
@@ -27,13 +29,9 @@ import {
   parseList,
 } from "../src/lib/postOptions.ts";
 
-let failures = 0;
+/** One node:test test per check, compared as JSON text (key order counts, as before). */
 function check(label, actual, expected) {
-  const a = JSON.stringify(actual);
-  const e = JSON.stringify(expected);
-  const ok = a === e;
-  if (!ok) failures++;
-  console.log(`${ok ? "PASS" : "FAIL"}  ${label}${ok ? "" : `\n        got  ${a}\n        want ${e}`}`);
+  test(label, () => assert.equal(JSON.stringify(actual), JSON.stringify(expected)));
 }
 
 // --- Existing rows send nothing extra ---------------------------------------
@@ -168,6 +166,3 @@ check("pinterest: cover frame in whole seconds", pinterestExtras({ cover_offset_
 
 // --- parseList --------------------------------------------------------------
 check("parseList accepts arrays", parseList(["@a", " b ", 3]), ["a", "b"]);
-
-console.log(failures === 0 ? "\nAll passed." : `\n${failures} failed.`);
-process.exit(failures === 0 ? 0 : 1);

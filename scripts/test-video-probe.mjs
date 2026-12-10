@@ -80,14 +80,23 @@ test("probe: a 90° rotation matrix swaps width and height; a zero-size video tr
 });
 
 test("probe: a crafted stsz with a huge sample_count returns nulls quickly without a large allocation", async () => {
-  const stsz = full("stsz", 0, u32(1), u32(0x7fffffff)); // sample_size != 0, ~2^31 samples declared, no data
+  const stsz = full("stsz", 0, u32(1), u32(0xffffffff)); // sample_size != 0, ~2^32 samples declared, no data
   const hostile = new Uint8Array(Buffer.concat([ftyp(), box("moov", box("trak", box("mdia", box("minf", box("stbl", stsz)))))]));
   assert.ok(hostile.length < 200);
+  // Loaded before the clock starts, so only the probe itself is timed.
+  const { probeMp4 } = probe();
+  let reads = 0;
+  const read = ranged(hostile);
+  const counted = async (start, end) => (reads++, read(start, end));
   const heapBefore = process.memoryUsage().heapUsed;
   const started = Date.now();
-  const out = plain(await probe().probeMp4(hostile.length, ranged(hostile)));
+  const out = plain(await probeMp4(hostile.length, counted));
   assert.deepEqual(out, nulls);
-  assert.ok(Date.now() - started < 1000, "returns quickly");
+  // The work does not grow with the declared count: a few reads, and well under the seconds that
+  // even an empty loop over ~2^32 samples takes. The bound is ~100x the normal time, so a busy
+  // machine cannot make it flake.
+  assert.ok(reads <= 20, `bounded reads (${reads})`);
+  assert.ok(Date.now() - started < 3000, "returns quickly");
   assert.ok(process.memoryUsage().heapUsed - heapBefore < 100 * 1024 * 1024, "no large allocation");
 });
 

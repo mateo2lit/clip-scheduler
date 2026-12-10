@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { loadTs, root, nextServer } from "./harness.mjs";
-import { plain } from "./apiFixtures.mjs";
+import { plain, COMMERCIAL_WORDS } from "./apiFixtures.mjs";
 
 const o = () => loadTs("src/lib/apiV1/openapi.ts", { mocks: { "next/server": nextServer } });
 const doc = () => plain(o().buildOpenApi());
@@ -152,7 +152,7 @@ test("no pattern uses Unicode property escapes; the file-name rule is described 
 });
 
 test("no caller-visible text mentions plans, pricing, upgrades, subscriptions or billing", () => {
-  assert.doesNotMatch(readYaml(), /\b(plan|plans|pricing|price|upgrade|subscribe|subscription|billing|renew|trial)\b/i);
+  assert.doesNotMatch(readYaml(), COMMERCIAL_WORDS);
 });
 
 test("openapi/openapi.yaml is up to date (run: node scripts/generate-openapi.mjs)", () => {

@@ -6,13 +6,16 @@
 // It cost a real debugging session — the user reconnected repeatedly because the
 // message told them to.
 
+import test from "node:test";
+import assert from "node:assert/strict";
 import { humanizePostError } from "../src/lib/postErrorMessages.ts";
 
-let failures = 0;
+/** One node:test test per check: equal to `expected`, or `expected(actual)` is true. */
 function check(label, actual, expected) {
-  const ok = typeof expected === "function" ? expected(actual) : actual === expected;
-  if (!ok) failures++;
-  console.log(`${ok ? "PASS" : "FAIL"}  ${label}${ok ? "" : `\n        got ${JSON.stringify(actual)}`}`);
+  test(label, () => {
+    if (typeof expected === "function") assert.ok(expected(actual), `got ${JSON.stringify(actual)}`);
+    else assert.equal(actual, expected);
+  });
 }
 
 // --- The real production error --------------------------------------------
@@ -150,6 +153,3 @@ for (const provider of ["bluesky", "youtube", null]) {
   check(`a missing upload is explained, not shown raw (${provider})`, humanizePostError(provider, UPLOAD_GONE),
     (s) => !s.includes("upload_id") && !s.includes("00000000") && /video/i.test(s) && /upload it again/i.test(s));
 }
-
-console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
-process.exit(failures === 0 ? 0 : 1);

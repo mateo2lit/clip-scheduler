@@ -5,6 +5,8 @@
 // is approved, deleting one entry must remove every notice, with no stragglers
 // hardcoded elsewhere.
 
+import test from "node:test";
+import assert from "node:assert/strict";
 import {
   PLATFORM_COMING_SOON,
   comingSoonNotice,
@@ -12,11 +14,12 @@ import {
   comingSoonProviders,
 } from "../src/lib/platformAvailability.ts";
 
-let failures = 0;
+/** One node:test test per check: equal to `expected`, or `expected(actual)` is true. */
 function check(label, actual, expected) {
-  const ok = typeof expected === "function" ? expected(actual) : actual === expected;
-  if (!ok) failures++;
-  console.log(`${ok ? "PASS" : "FAIL"}  ${label}${ok ? "" : `\n        got ${JSON.stringify(actual)}`}`);
+  test(label, () => {
+    if (typeof expected === "function") assert.ok(expected(actual), `got ${JSON.stringify(actual)}`);
+    else assert.equal(actual, expected);
+  });
 }
 
 // --- Pinterest Standard access is active ----------------------------------
@@ -52,6 +55,3 @@ for (const [provider, notice] of Object.entries(PLATFORM_COMING_SOON)) {
 const simulated = { ...PLATFORM_COMING_SOON };
 delete simulated.pinterest;
 check("removing the entry clears every notice", Object.keys(simulated).length, 0);
-
-console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
-process.exit(failures === 0 ? 0 : 1);
