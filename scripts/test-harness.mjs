@@ -179,6 +179,10 @@ test("api_approve_rows: an empty list is false; a row without scheduled_for keep
   const db = fakeSupabase({ scheduled_posts: [{ id: "p1", team_id: "t", platform_account_id: "a1", status: "pending_approval", pending_since: since, scheduled_for: stored }] }, { now: NOW });
   const empty = await db.client.rpc("api_approve_rows", { p_team_id: "t", p_approved_by: "u", p_rows: [] });
   assert.equal(empty.data, false);
+  for (const notArray of [null, {}, "x", 3]) {
+    const res = await db.client.rpc("api_approve_rows", { p_team_id: "t", p_approved_by: "u", p_rows: notArray });
+    assert.deepEqual([res.data, res.error], [false, null], "a non-array is false, not an error (as the SQL CASE)");
+  }
   const res = await db.client.rpc("api_approve_rows", { p_team_id: "t", p_approved_by: "u", p_rows: [{ id: "p1", platform_account_id: "a1", pending_since: since }] });
   assert.equal(res.data, true);
   assert.deepEqual([db.tables.scheduled_posts[0].status, db.tables.scheduled_posts[0].scheduled_for], ["scheduled", stored]);

@@ -60,7 +60,10 @@ test("the status guard looks only at check constraints on the status column, and
 
 test("api_approve_rows: empty input is false, a missing scheduled_for keeps the stored time, rows are locked in id order", () => {
   const fn = sql().slice(sql().indexOf("create or replace function api_approve_rows"), sql().indexOf("revoke all on function api_approve_rows"));
-  assert.match(fn, /if p_rows is null or jsonb_typeof\(p_rows\) <> 'array' or jsonb_array_length\(p_rows\) = 0 then\s+return false;/);
+  // A CASE, not OR: Postgres does not promise to evaluate OR left to right, and jsonb_array_length
+  // raises on a non-array, so a non-array p_rows must never reach it.
+  assert.match(fn, /if case\s+when p_rows is null then true\s+when jsonb_typeof\(p_rows\) <> 'array' then true\s+else jsonb_array_length\(p_rows\) = 0\s+end then\s+return false;/);
+  assert.doesNotMatch(fn, /jsonb_typeof\(p_rows\) <> 'array' or jsonb_array_length/);
   assert.match(fn, /scheduled_for\s+= coalesce\(\(r->>'scheduled_for'\)::timestamptz, sp\.scheduled_for\)/);
   assert.match(fn, /for r in select value from jsonb_array_elements\(p_rows\) order by value->>'id' loop/);
 });
@@ -82,4 +85,12 @@ test("anon and authenticated lose every table privilege on the new tables", () =
 test("key modes default to prepare and keys are unique by hash", () => {
   assert.match(sql(), /mode\s+text not null default 'prepare' check \(mode in \('read', 'prepare', 'auto'\)\)/);
   assert.match(sql(), /key_hash\s+text not null unique/);
+});
+
+test("signed-in browsers cannot insert or update scheduled_posts (every write goes through server routes)", () => {
+  const text = sql();
+  assert.match(text, /^revoke insert, update on public\.scheduled_posts from anon, authenticated;$/m);
+  const at = text.indexOf("revoke insert, update on public.scheduled_posts");
+  assert.ok(at > text.indexOf("begin;") && at < text.indexOf("commit;"), "inside the single transaction");
+  assert.match(text.slice(Math.max(0, at - 600), at), /--[^\n]*browser/i, "a comment explains why");
 });

@@ -210,6 +210,12 @@ create index if not exists idx_scheduled_posts_upload_id_api on scheduled_posts 
 create index if not exists idx_scheduled_posts_source_created on scheduled_posts (source, created_at)
   where source <> 'web';
 
+-- 6a. The browser only reads and deletes posts; every insert and update goes through server
+-- routes with the service role. A signed-in browser must not be able to move a post to
+-- 'scheduled' or change content that was already approved, so it loses those two privileges.
+-- (Select and delete are left as they are; the row-level policies still apply to them.)
+revoke insert, update on public.scheduled_posts from anon, authenticated;
+
 -- 6b. Approve a group atomically. Each row is approved only if it is still pending AND its
 -- pending_since equals the value the approver's request read (an API edit in between moves
 -- pending_since) AND it is still on the platform account the approver read (the person who
@@ -229,7 +235,13 @@ declare
   r jsonb;
   n int;
 begin
-  if p_rows is null or jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) = 0 then
+  -- CASE, not OR: Postgres does not promise to evaluate OR left to right, and
+  -- jsonb_array_length raises on a non-array.
+  if case
+       when p_rows is null then true
+       when jsonb_typeof(p_rows) <> 'array' then true
+       else jsonb_array_length(p_rows) = 0
+     end then
     return false;
   end if;
   for r in select value from jsonb_array_elements(p_rows) order by value->>'id' loop
