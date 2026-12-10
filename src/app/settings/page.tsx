@@ -1863,6 +1863,7 @@ export default function SettingsPage() {
                 </button>
               </div>
             </div>
+            {apiTabEnabled && (
             <div className="p-5">
               <div className="flex items-center justify-between">
                 <div>
@@ -1878,6 +1879,7 @@ export default function SettingsPage() {
                 </button>
               </div>
             </div>
+            )}
           </div>
         </section>
         )}

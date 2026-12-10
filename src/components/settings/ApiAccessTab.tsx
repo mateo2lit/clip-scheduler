@@ -4,13 +4,15 @@
 // platform and the activity log. Pure logic lives in src/lib/apiSetupSnippets.ts.
 // A new key is shown once: it lives only in this component's state, is never written to browser
 // storage or logged, and is cleared when its panel closes.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { supabase } from "@/app/login/supabaseClient";
 import { Check, Copy, Key, PencilSimple, Plus } from "@phosphor-icons/react/dist/ssr";
 import {
   EMPTY_KEYS,
   EXPIRY_OPTIONS,
+  NEW_KEY_TEXT_WARNING,
   PLATFORM_NAMES,
+  STALE_ACCOUNT_MESSAGE,
   accountsSummary,
   actionLabel,
   activityUrl,
@@ -22,14 +24,18 @@ import {
   errorCode,
   errorText,
   formFromKey,
+  keyButtonLabel,
   keyState,
   keyUpdateBody,
   keysReducer,
   modeLabel,
   modeOptions,
+  nextFocusIndex,
   outcomeLabel,
   publishModeText,
+  revokePrompt,
   validateKeyForm,
+  withoutRefusedAccount,
   type ActivityEvent,
   type KeyAccount,
   type KeyForm,
@@ -47,6 +53,11 @@ const SMALL =
   "text-xs text-white/50 hover:text-white/80 border border-white/10 bg-white/[0.04] hover:bg-white/10 rounded-full px-2.5 py-1 transition-colors disabled:opacity-40";
 const SMALL_DANGER =
   "text-xs text-red-400/70 hover:text-red-400 border border-red-500/15 bg-red-500/[0.04] hover:bg-red-500/10 rounded-full px-2.5 py-1 transition-colors disabled:opacity-40";
+// The revoke confirmation's buttons: larger targets, apart from each other.
+const CONFIRM_KEEP =
+  "text-sm text-white/80 border border-white/15 bg-white/[0.06] hover:bg-white/10 rounded-full px-4 py-2 transition-colors disabled:opacity-40";
+const CONFIRM_REVOKE =
+  "text-sm text-red-300 border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 rounded-full px-4 py-2 transition-colors disabled:opacity-40";
 const ACTIVITY_PATH = "/api/api-keys/activity";
 const DISABLED_NOTE = "AI & API isn't available for your workspace yet.";
 
@@ -85,19 +96,19 @@ async function copyText(text: string): Promise<boolean> {
   } catch {
     // fall through to the textarea fallback
   }
+  const ta = document.createElement("textarea");
   try {
-    const ta = document.createElement("textarea");
     ta.value = text;
     ta.setAttribute("readonly", "");
     ta.style.position = "fixed";
     ta.style.opacity = "0";
     document.body.appendChild(ta);
     ta.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(ta);
-    return ok;
+    return document.execCommand("copy");
   } catch {
     return false;
+  } finally {
+    ta.remove();
   }
 }
 
@@ -116,6 +127,9 @@ function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) 
           {state === "copied" ? "Copied" : label}
         </span>
       </button>
+      <span className="sr-only" aria-live="polite">
+        {state === "copied" ? "Copied" : ""}
+      </span>
       {state === "failed" && <span className="text-[11px] text-amber-300/80">Couldn&apos;t copy. Select the text and copy it yourself.</span>}
     </span>
   );
@@ -273,7 +287,7 @@ function KeyFormFields({
             {EXPIRY_OPTIONS.map((opt) => (
               <label
                 key={String(opt.value)}
-                className={`cursor-pointer rounded-full border px-3 py-1 text-xs transition-colors ${
+                className={`cursor-pointer rounded-full border px-3 py-1 text-xs transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-white/50 ${
                   form.expiresInDays === opt.value ? "border-white/30 bg-white/10 text-white" : "border-white/10 text-white/55 hover:bg-white/5"
                 }`}
               >
@@ -295,10 +309,41 @@ function KeyFormFields({
   );
 }
 
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 function NewKeyPanel({ apiKey, onClose }: { apiKey: string; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  // Leaving the page while the key is on screen loses it for good: ask first.
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
+
+  // Tab and Shift+Tab stay inside the panel.
+  function keepFocusInside(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key !== "Tab" || !dialogRef.current) return;
+    const controls = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE));
+    const next = nextFocusIndex(controls.length, controls.indexOf(document.activeElement as HTMLElement), e.shiftKey);
+    if (next < 0) return;
+    e.preventDefault();
+    controls[next].focus();
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 sm:items-center">
-      <div role="dialog" aria-modal="true" aria-labelledby="new-key-title" className={`${CARD} w-full max-w-2xl bg-[#0b0b0b] p-5 sm:p-6 space-y-5`}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="new-key-title"
+        onKeyDown={keepFocusInside}
+        className={`${CARD} w-full max-w-2xl bg-[#0b0b0b] p-5 sm:p-6 space-y-5`}
+      >
         <div>
           <h3 id="new-key-title" className="text-base font-semibold">
             Your new API key
@@ -321,6 +366,7 @@ function NewKeyPanel({ apiKey, onClose }: { apiKey: string; onClose: () => void 
         <div>
           <p className="text-xs font-medium text-white/50 mb-2">Set up your AI app with this key</p>
           <SetupSnippets apiKey={apiKey} />
+          <p className="mt-2 text-xs text-amber-300/80">{NEW_KEY_TEXT_WARNING}</p>
         </div>
         <div className="flex justify-end">
           <button type="button" className={PRIMARY} onClick={onClose}>
@@ -345,6 +391,7 @@ export function ApiAccessTab() {
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
+  const createButtonRef = useRef<HTMLButtonElement>(null);
 
   const [editing, setEditing] = useState<{ key: KeyView; form: KeyForm } | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
@@ -429,7 +476,7 @@ export function ApiAccessTab() {
       setLoad("disabled");
       return null;
     }
-    if (code === "account_not_allowed") return "One of the picked accounts is no longer connected to you. Reload the page and pick again.";
+    if (code === "account_not_allowed") return STALE_ACCOUNT_MESSAGE;
     if (code === "api_key_not_found") return "This key was revoked or removed. Reload the page to see the current list.";
     return errorText(r.json, fallback);
   }
@@ -447,6 +494,7 @@ export function ApiAccessTab() {
       const r = await apiFetch("/api/api-keys", { method: "POST", body: v.body });
       if (!r) return;
       if (!r.json?.ok) {
+        if (errorCode(r.json) === "account_not_allowed") setCreateForm((f) => withoutRefusedAccount(f, r.json));
         setCreateError(failure(r, "Couldn't create the key. Try again."));
         return;
       }
@@ -474,6 +522,7 @@ export function ApiAccessTab() {
       const r = await apiFetch(`/api/api-keys/${encodeURIComponent(editing.key.id)}`, { method: "PATCH", body: v.body });
       if (!r) return;
       if (!r.json?.ok) {
+        if (errorCode(r.json) === "account_not_allowed") setEditing((e) => (e ? { key: e.key, form: withoutRefusedAccount(e.form, r.json) } : e));
         setEditError(failure(r, "Couldn't save the changes. Try again."));
         return;
       }
@@ -642,8 +691,9 @@ export function ApiAccessTab() {
                           <button
                             type="button"
                             className={SMALL}
+                            aria-label={keyButtonLabel("Edit", k.name)}
                             onClick={() => {
-                              setEditing({ key: k, form: formFromKey(k) });
+                              setEditing({ key: k, form: formFromKey(k, accounts) });
                               setEditError(null);
                             }}
                           >
@@ -655,6 +705,7 @@ export function ApiAccessTab() {
                         <button
                           type="button"
                           className={SMALL_DANGER}
+                          aria-label={keyButtonLabel("Revoke", k.name)}
                           onClick={() => {
                             setConfirmRevoke(k.id);
                             setRevokeError(null);
@@ -668,12 +719,12 @@ export function ApiAccessTab() {
 
                   {active && confirmRevoke === k.id && (
                     <div className="mt-3 rounded-2xl border border-red-500/20 bg-red-500/[0.05] px-4 py-3">
-                      <p className="text-sm text-red-300">Revoke this key? Anything using it stops working at once.</p>
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        <button type="button" className={SMALL} onClick={() => setConfirmRevoke(null)} disabled={revoking === k.id}>
+                      <p className="text-sm text-red-300 break-words">{revokePrompt(k.name)}</p>
+                      <div className="mt-3 flex flex-wrap gap-3">
+                        <button type="button" className={CONFIRM_KEEP} onClick={() => setConfirmRevoke(null)} disabled={revoking === k.id}>
                           Keep it
                         </button>
-                        <button type="button" className={SMALL_DANGER} onClick={() => void revokeKey(k.id)} disabled={revoking === k.id}>
+                        <button type="button" className={CONFIRM_REVOKE} onClick={() => void revokeKey(k.id)} disabled={revoking === k.id}>
                           {revoking === k.id ? "Revoking…" : "Yes, revoke it"}
                         </button>
                       </div>
@@ -738,7 +789,7 @@ export function ApiAccessTab() {
               {createError}
             </p>
           )}
-          <button type="button" className={PRIMARY} onClick={() => void createKey()} disabled={creating}>
+          <button ref={createButtonRef} type="button" className={PRIMARY} onClick={() => void createKey()} disabled={creating}>
             <span className="inline-flex items-center gap-1.5">
               <Plus className="w-4 h-4" weight="bold" />
               {creating ? "Creating…" : "Create key"}
@@ -756,7 +807,6 @@ export function ApiAccessTab() {
             with your key.
           </p>
           <SetupSnippets apiKey={null} />
-          <p className="text-xs text-white/35">A connector that plugs straight into AI apps is coming separately. Until then, use the text above.</p>
         </div>
       </div>
 
@@ -837,7 +887,16 @@ export function ApiAccessTab() {
         </div>
       </div>
 
-      {createdKey && <NewKeyPanel apiKey={createdKey} onClose={() => setCreatedKey(null)} />}
+      {createdKey && (
+        <NewKeyPanel
+          apiKey={createdKey}
+          onClose={() => {
+            setCreatedKey(null);
+            // Back to where the person was: the Create key button (after the panel has gone).
+            setTimeout(() => createButtonRef.current?.focus(), 0);
+          }}
+        />
+      )}
     </section>
   );
 }

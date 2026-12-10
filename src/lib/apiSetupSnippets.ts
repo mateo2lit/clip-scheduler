@@ -114,7 +114,7 @@ export function modeOptions(publishModes: Record<string, string>): Array<{ value
   const auto =
     autoNames.length === 0
       ? "Like Prepare posts, for platforms that allow publishing without approval. No platform allows this yet, so every post still waits for your approval."
-      : `Like Prepare posts, but ${joinNames(autoNames)} ${autoNames.length === 1 ? "publishes" : "publish"} without your approval. Every other platform still waits for your approval.`;
+      : `Like Prepare posts, but ${joinNames(autoNames)} ${autoNames.length === 1 ? "publishes" : "publish"} without your approval. Every other platform needs your approval or isn't available through the API yet.`;
   return [
     { value: "read", label: MODE_LABELS.read, description: "Can look at your accounts, uploads and posts. Can't create or change anything." },
     { value: "prepare", label: MODE_LABELS.prepare, description: "Can upload videos and prepare posts. Nothing is published until you approve it." },
@@ -207,6 +207,8 @@ export function accountsSummary(allowed: string[] | null, mine: KeyAccount[]): s
   return `${allowed.length} account${allowed.length === 1 ? "" : "s"}`;
 }
 
+type Envelope = { ok?: boolean; error?: unknown } | null | undefined;
+
 export type KeysState = { keys: KeyView[]; activeCount: number; limit: number };
 export const EMPTY_KEYS: KeysState = { keys: [], activeCount: 0, limit: 0 };
 
@@ -262,13 +264,50 @@ const NAME_MAX = 60;
 
 export const emptyKeyForm = (): KeyForm => ({ name: "", mode: DEFAULT_MODE, allAccounts: true, accountIds: [], expiresInDays: null });
 
-export const formFromKey = (key: KeyView): KeyForm => ({
-  name: key.name,
-  mode: key.mode,
-  allAccounts: key.allowed_account_ids === null,
-  accountIds: key.allowed_account_ids ? [...key.allowed_account_ids] : [],
-  expiresInDays: null,
-});
+/**
+ * The edit form for a key. With `mine` (the person's own accounts), allow-list ids that are no longer
+ * among them are dropped, so saving never sends back an account that is gone.
+ */
+export const formFromKey = (key: KeyView, mine?: KeyAccount[]): KeyForm => {
+  const known = mine ? new Set(mine.map((a) => a.id)) : null;
+  return {
+    name: key.name,
+    mode: key.mode,
+    allAccounts: key.allowed_account_ids === null,
+    accountIds: key.allowed_account_ids ? key.allowed_account_ids.filter((id) => !known || known.has(id)) : [],
+    expiresInDays: null,
+  };
+};
+
+export const STALE_ACCOUNT_MESSAGE =
+  "An account you picked is no longer connected to you, so it was taken off the list. Check the accounts and try again.";
+
+/** After account_not_allowed: the form without the refused account (details.account_id); unchanged when none is named. */
+export function withoutRefusedAccount(form: KeyForm, json: Envelope): KeyForm {
+  const e = json?.error;
+  const details = e && typeof e === "object" ? (e as { details?: unknown }).details : undefined;
+  const id = details && typeof details === "object" ? (details as { account_id?: unknown }).account_id : undefined;
+  return typeof id === "string" ? { ...form, accountIds: form.accountIds.filter((a) => a !== id) } : form;
+}
+
+// ── The new-key panel and the key list ──
+
+/**
+ * Where Tab moves focus inside a dialog with `count` focusable controls, from `current` (-1 when
+ * focus is outside the dialog): it wraps at both ends. -1 when there is nothing to focus.
+ */
+export function nextFocusIndex(count: number, current: number, backwards: boolean): number {
+  if (count <= 0) return -1;
+  if (current < 0) return backwards ? count - 1 : 0;
+  return backwards ? (current - 1 + count) % count : (current + 1) % count;
+}
+
+export const NEW_KEY_TEXT_WARNING = "Anyone who sees this text can use the key. Revoke it here if it leaks.";
+
+export const revokePrompt = (name: string): string => `Revoke \u201c${name}\u201d? Anything using it stops working at once.`;
+
+/** The accessible name of a per-key button ("Edit key Night bot"). */
+export const keyButtonLabel = (action: "Edit" | "Revoke", name: string): string => `${action} key ${name}`;
 
 /** The name and account choice, checked the way the server checks them. null = all accounts, never []. */
 function checkCommon(form: KeyForm): { ok: true; name: string; accounts: string[] | null } | { ok: false; error: string } {
@@ -303,8 +342,6 @@ export function keyUpdateBody(key: KeyView, form: KeyForm): { ok: true; body: Up
 }
 
 // ── Errors ──
-
-type Envelope = { ok?: boolean; error?: unknown } | null | undefined;
 
 /** The v1 envelope's error.code, else null (website routes send a plain string). */
 export function errorCode(json: Envelope): string | null {

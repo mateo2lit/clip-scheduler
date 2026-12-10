@@ -95,7 +95,7 @@ test("mode wording: three options, Prepare is the default, Auto names only the p
   assert.equal(opts[2].label, "Auto-publish where allowed");
   assert.match(opts[0].description, /can't create or change anything/i);
   assert.match(opts[2].description, /Bluesky/);
-  assert.match(opts[2].description, /every other platform still waits for your approval/i);
+  assert.match(opts[2].description, /Every other platform needs your approval or isn't available through the API yet\.$/);
   assert.doesNotMatch(opts[2].description, /Instagram|YouTube/);
 
   const two = plain(m.modeOptions({ ...modes, x: "auto" }));
@@ -259,4 +259,71 @@ test("the module is import-free and the tab shows no plan, price or sales wordin
     assert.doesNotMatch(text, /\b(Creator|Team plan|upgrade|pricing|price|\$\d|contact sales)\b/i);
   }
   assert.doesNotMatch(tab, /console\.(log|info|debug)/); // nothing that could print a key
+});
+
+// ── Final fix wave: the Settings tab ──
+
+test("edit form drops allow-list ids that are no longer among the person's accounts", () => {
+  const m = s();
+  const mine = [{ id: "a1", platform: "bluesky", display_name: "me.bsky" }, { id: "a2", platform: "x", display_name: "@me" }];
+  const form = plain(m.formFromKey(key({ allowed_account_ids: ["a1", "gone", "a2"] }), mine));
+  assert.deepEqual(form.accountIds, ["a1", "a2"]);
+  assert.equal(form.allAccounts, false);
+  // Saving it sends the cleaned list (the stale id is not sent back).
+  assert.deepEqual(plain(m.keyUpdateBody(key({ allowed_account_ids: ["a1", "gone", "a2"] }), form)), { ok: true, body: { allowed_account_ids: ["a1", "a2"] } });
+  // All of them gone: nothing is picked, so the form asks for a pick.
+  const none = plain(m.formFromKey(key({ allowed_account_ids: ["gone"] }), mine));
+  assert.deepEqual([none.allAccounts, none.accountIds], [false, []]);
+  assert.deepEqual(plain(m.formFromKey(key({ allowed_account_ids: null }), mine)).allAccounts, true);
+});
+
+test("an account refused on save is taken off the form, with words that say so", () => {
+  const m = s();
+  const form = { ...m.emptyKeyForm(), allAccounts: false, accountIds: ["a1", "a2"] };
+  const out = plain(m.withoutRefusedAccount(form, { ok: false, error: { code: "account_not_allowed", message: "x", details: { account_id: "a2" } } }));
+  assert.deepEqual(out.accountIds, ["a1"]);
+  assert.equal(m.STALE_ACCOUNT_MESSAGE, "An account you picked is no longer connected to you, so it was taken off the list. Check the accounts and try again.");
+  assert.doesNotMatch(m.STALE_ACCOUNT_MESSAGE, /reload/i);
+  // Without an account id: the form is unchanged.
+  assert.deepEqual(plain(m.withoutRefusedAccount(form, { ok: false, error: { code: "account_not_allowed" } })).accountIds, ["a1", "a2"]);
+});
+
+test("focus stays inside the new-key panel: Tab wraps forward and back", () => {
+  const m = s();
+  assert.equal(m.nextFocusIndex(3, 2, false), 0);
+  assert.equal(m.nextFocusIndex(3, 0, true), 2);
+  assert.equal(m.nextFocusIndex(3, 1, false), 2);
+  assert.equal(m.nextFocusIndex(3, 1, true), 0);
+  assert.equal(m.nextFocusIndex(3, -1, false), 0, "focus outside the panel comes back to its first control");
+  assert.equal(m.nextFocusIndex(3, -1, true), 2);
+  assert.equal(m.nextFocusIndex(0, 0, false), -1);
+});
+
+test("revoke and per-key buttons name the key; the panel warns about the key in the text", () => {
+  const m = s();
+  assert.equal(m.revokePrompt("Night bot"), "Revoke \u201cNight bot\u201d? Anything using it stops working at once.");
+  assert.equal(m.keyButtonLabel("Edit", "Night bot"), "Edit key Night bot");
+  assert.equal(m.keyButtonLabel("Revoke", "Night bot"), "Revoke key Night bot");
+  assert.equal(m.NEW_KEY_TEXT_WARNING, "Anyone who sees this text can use the key. Revoke it here if it leaks.");
+});
+
+test("the tab: focus trap, focus back to Create key, leave warning, copy cleanup, labels, live Copied, no connector promise", () => {
+  const tab = fs.readFileSync(path.join(root, "src/components/settings/ApiAccessTab.tsx"), "utf8");
+  assert.match(tab, /nextFocusIndex\(/);
+  assert.match(tab, /addEventListener\("beforeunload"/);
+  assert.match(tab, /createButtonRef\.current\?\.focus\(\)/);
+  assert.match(tab, /finally \{\s*ta\.remove\(\);/);
+  assert.match(tab, /aria-label=\{keyButtonLabel\("Edit", k\.name\)\}/);
+  assert.match(tab, /aria-label=\{keyButtonLabel\("Revoke", k\.name\)\}/);
+  assert.match(tab, /revokePrompt\(k\.name\)/);
+  assert.match(tab, /aria-live="polite"[^>]*>\s*\{state === "copied"/);
+  assert.match(tab, /has-\[:focus-visible\]:ring/);
+  assert.match(tab, /NEW_KEY_TEXT_WARNING/);
+  assert.doesNotMatch(tab, /coming separately/);
+  assert.doesNotMatch(tab, /Reload the page and pick again/);
+});
+
+test("the approval email toggle is shown only when the AI & API tab is on for the workspace", () => {
+  const page = fs.readFileSync(path.join(root, "src/app/settings/page.tsx"), "utf8");
+  assert.match(page, /\{apiTabEnabled && \(\s*<div className="p-5">\s*<div className="flex items-center justify-between">\s*<div>\s*<div className="font-medium">Post needs your approval<\/div>/);
 });
