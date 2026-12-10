@@ -50,3 +50,34 @@ test("env overrides apply per tier; TikTok auto and junk entries are ignored", (
   assert.equal(r.publishModeFor("instagram", T2), "off");
   assert.deepEqual(JSON.parse(JSON.stringify(r.parseModeOverrides("tiktok=auto,linkedin=approval"))), { linkedin: "approval" });
 });
+
+test("override parsing: case-insensitive; a typo on a known platform never leaves it on auto", () => {
+  const mode = (API_PUBLISH_MODE, platform = "bluesky") => load({ API_PUBLISH_MODE }).publishModeFor(platform, T1);
+  assert.equal(mode("bluesky=off"), "off", "a valid entry still applies");
+  assert.equal(mode("Bluesky=OFF"), "off", "keys and values are lowercased");
+  assert.equal(mode(" bluesky = off "), "off");
+  assert.equal(mode("bluesky=of"), "approval", "unrecognised mode: stricter of the default (auto) and approval");
+  assert.equal(mode("bluesky:off"), "approval", "malformed entry for a known platform is downgraded too");
+  assert.equal(mode("bluesky"), "approval");
+  assert.equal(mode("youtube=of", "youtube"), "off", "a default of off stays off (it is already stricter than approval)");
+  assert.equal(mode("myspace=off,bluesky=approval"), "approval", "an unknown platform is ignored; the rest still applies");
+  assert.equal(mode("myspace=off"), "auto", "an unknown platform changes nothing");
+  assert.equal(mode("tiktok=AUTO", "tiktok"), "off", "TikTok is never auto, whatever the case");
+  assert.equal(load({ API_PREVIEW_TEAM_IDS: T1, API_PUBLISH_MODE_PREVIEW: "tiktok=Auto" }).publishModeFor("tiktok", T1), "approval");
+});
+
+test("publishModeFor: a provider outside PLATFORMS is off", () => {
+  const r = load({ API_PUBLISH_MODE: "snapchat=auto", API_PREVIEW_TEAM_IDS: T2 });
+  assert.equal(r.publishModeFor("snapchat", T1), "off");
+  assert.equal(r.publishModeFor("threads", T2), "off");
+  assert.equal(r.publishModeFor("toString", T1), "off");
+});
+
+test("DEFAULT_PUBLISH_MODES is deep-frozen", () => {
+  const r = load({});
+  assert.ok(Object.isFrozen(r.DEFAULT_PUBLISH_MODES) && Object.isFrozen(r.DEFAULT_PUBLISH_MODES.public) && Object.isFrozen(r.DEFAULT_PUBLISH_MODES.preview));
+  assert.throws(() => { r.DEFAULT_PUBLISH_MODES.public.bluesky = "off"; }, TypeError);
+  assert.throws(() => { r.DEFAULT_PUBLISH_MODES.preview = {}; }, TypeError);
+  assert.equal(r.DEFAULT_PUBLISH_MODES.public.bluesky, "auto");
+  assert.equal(r.publishModeFor("bluesky", T1), "auto");
+});

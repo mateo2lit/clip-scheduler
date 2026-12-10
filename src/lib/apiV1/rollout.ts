@@ -3,12 +3,13 @@
 import { PLATFORMS, type Platform } from "./schemas";
 
 export type PublishMode = "off" | "approval" | "auto";
-type ModeTable = Record<Platform, PublishMode>;
+type ModeTable = Readonly<Record<Platform, PublishMode>>;
 
 const PUBLISH_MODES: readonly PublishMode[] = ["off", "approval", "auto"];
 
-export const DEFAULT_PUBLISH_MODES: { public: ModeTable; preview: ModeTable } = {
-  public: {
+/** Deep-frozen: nothing at runtime can loosen a default. */
+export const DEFAULT_PUBLISH_MODES: Readonly<{ public: ModeTable; preview: ModeTable }> = Object.freeze({
+  public: Object.freeze({
     bluesky: "auto",
     instagram: "approval",
     facebook: "approval",
@@ -17,8 +18,8 @@ export const DEFAULT_PUBLISH_MODES: { public: ModeTable; preview: ModeTable } = 
     tiktok: "off",
     linkedin: "off",
     pinterest: "off",
-  },
-  preview: {
+  }),
+  preview: Object.freeze({
     bluesky: "auto",
     instagram: "approval",
     facebook: "approval",
@@ -27,8 +28,11 @@ export const DEFAULT_PUBLISH_MODES: { public: ModeTable; preview: ModeTable } = 
     tiktok: "approval",
     linkedin: "approval",
     pinterest: "approval",
-  },
-};
+  }),
+});
+
+const isPlatform = (p: string): p is Platform => (PLATFORMS as readonly string[]).includes(p);
+const isPublishMode = (m: string): m is PublishMode => (PUBLISH_MODES as readonly string[]).includes(m);
 
 function idList(raw: string | undefined): string[] {
   return (raw ?? "")
@@ -53,23 +57,42 @@ export function isPreviewTeam(teamId: string): boolean {
   return idList(process.env.API_PREVIEW_TEAM_IDS).includes(teamId);
 }
 
-/** "platform=mode,platform=mode" → known platforms and modes only; TikTok can never be auto. */
-export function parseModeOverrides(raw: string | undefined): Partial<ModeTable> {
-  const out: Partial<ModeTable> = {};
+/**
+ * "platform=mode,platform=mode", case-insensitive. Unknown platforms are ignored. A known platform
+ * whose entry is malformed or names no known mode gets the stricter of its default and "approval",
+ * so a typo can never leave it on auto. TikTok can never be auto. Every ignored or downgraded
+ * entry is logged by platform name only (never the raw value).
+ */
+export function parseModeOverrides(raw: string | undefined, defaults: ModeTable = DEFAULT_PUBLISH_MODES.public): Partial<Record<Platform, PublishMode>> {
+  const out: Partial<Record<Platform, PublishMode>> = {};
   for (const entry of (raw ?? "").split(",")) {
-    const [platform, mode] = entry.split("=").map((s) => s.trim());
-    if (!(PLATFORMS as readonly string[]).includes(platform) || !(PUBLISH_MODES as readonly string[]).includes(mode)) continue;
+    const text = entry.trim().toLowerCase();
+    if (!text) continue;
+    const [, platform = "", rest = ""] = /^([a-z]*)(.*)$/s.exec(text) ?? [];
+    if (!isPlatform(platform)) {
+      console.error("[api] ignoring a publish-mode entry for an unrecognised platform");
+      continue;
+    }
+    const mode = /^\s*=\s*([a-z]+)$/.exec(rest)?.[1] ?? "";
+    if (!isPublishMode(mode)) {
+      const downgraded: PublishMode = defaults[platform] === "off" ? "off" : "approval";
+      console.error(`[api] publish mode for ${platform} is not recognised; using ${downgraded}`);
+      out[platform] = downgraded;
+      continue;
+    }
     if (platform === "tiktok" && mode === "auto") {
       console.error("[api] TikTok cannot be auto; ignoring");
       continue;
     }
-    out[platform as Platform] = mode as PublishMode;
+    out[platform] = mode;
   }
   return out;
 }
 
-export function publishModeFor(platform: Platform, teamId: string): PublishMode {
+/** The team's publish mode for a provider; anything outside PLATFORMS is off. */
+export function publishModeFor(platform: string, teamId: string): PublishMode {
+  if (!isPlatform(platform)) return "off";
   const tier = isPreviewTeam(teamId) ? "preview" : "public";
-  const overrides = parseModeOverrides(tier === "preview" ? process.env.API_PUBLISH_MODE_PREVIEW : process.env.API_PUBLISH_MODE);
-  return overrides[platform] ?? DEFAULT_PUBLISH_MODES[tier][platform];
+  const raw = tier === "preview" ? process.env.API_PUBLISH_MODE_PREVIEW : process.env.API_PUBLISH_MODE;
+  return parseModeOverrides(raw, DEFAULT_PUBLISH_MODES[tier])[platform] ?? DEFAULT_PUBLISH_MODES[tier][platform];
 }
