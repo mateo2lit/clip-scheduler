@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { storageLimitBytes } from "@/lib/storageLimits";
+import { getUploadsBucket } from "@/lib/uploadsBucket";
+import { isOwnStoragePath, FOREIGN_PATH_MESSAGE } from "@/lib/ownership";
 
 export const runtime = "nodejs";
 
@@ -28,13 +30,23 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const bucket = typeof body.bucket === "string" ? body.bucket : null;
-    const file_path = typeof body.file_path === "string" ? body.file_path : null;
-    const file_size = typeof body.file_size === "number" && body.file_size > 0 ? body.file_size : null;
+    const bucket = getUploadsBucket();
 
-    if (!bucket || !file_path) {
+    if (body?.bucket !== bucket) {
+      return NextResponse.json({ ok: false, error: "Unknown storage bucket." }, { status: 400 });
+    }
+
+    const file_path = body.file_path;
+    if (!isOwnStoragePath(file_path, { teamId, userId })) {
+      return NextResponse.json({ ok: false, error: FOREIGN_PATH_MESSAGE }, { status: 403 });
+    }
+
+    // Use the size Storage reports for the object, never the size the client declares.
+    const { data: info, error: infoError } = await supabaseAdmin.storage.from(bucket).info(file_path);
+    const file_size = Number(info?.size);
+    if (infoError || !info || !Number.isFinite(file_size) || file_size <= 0) {
       return NextResponse.json(
-        { ok: false, error: "Missing bucket or file_path" },
+        { ok: false, error: "We couldn't find the uploaded file. Please upload it again." },
         { status: 400 }
       );
     }
@@ -50,9 +62,7 @@ export async function POST(req: Request) {
       .not("file_size", "is", null);
 
     const activeBytes = (usageRows ?? []).reduce((sum: number, row: any) => sum + (row.file_size ?? 0), 0);
-    const incomingBytes = file_size ?? 0;
-
-    if (activeBytes + incomingBytes > planLimit) {
+    if (activeBytes + file_size > planLimit) {
       const limitGB = planLimit / (1024 * 1024 * 1024);
       return NextResponse.json(
         { ok: false, error: `Storage limit reached (${limitGB} GB). Delete drafts or wait for posted videos to be cleaned up.` },
