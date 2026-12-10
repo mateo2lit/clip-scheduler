@@ -114,7 +114,16 @@ export function mcpClientSnippets(siteUrl: string, key?: string | null): Array<{
     {
       id: "claude_code",
       label: "Claude Code",
-      text: `claude mcp add --transport http clipdash ${mcp} --header "Authorization: Bearer ${k}"`,
+      // Like Cursor and Codex: the key sits in an environment variable, not on the command line.
+      text: [
+        "macOS or Linux, in a terminal:",
+        `export CLIPDASH_API_KEY=${k}`,
+        `claude mcp add --transport http clipdash ${mcp} --header "Authorization: Bearer $CLIPDASH_API_KEY"`,
+        "",
+        "Windows PowerShell:",
+        `$env:CLIPDASH_API_KEY = "${k}"`,
+        `claude mcp add --transport http clipdash ${mcp} --header "Authorization: Bearer $env:CLIPDASH_API_KEY"`,
+      ].join("\n"),
     },
     {
       id: "grok",

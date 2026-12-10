@@ -1,7 +1,7 @@
 // Run: node --test scripts/test-mcp-route.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ENV, KEY, NOW, HOUR, iso } from "./apiFixtures.mjs";
+import { ENV, KEY, NOW, HOUR, iso, T, U, A, UP } from "./apiFixtures.mjs";
 import { mcpDb, loadMcp, RAW_KEY, MCP_PROTOCOL_PROFILE, SHAPE_ERRORS_OWNED } from "./mcpFixtures.mjs";
 import { post, modern, legacySession, toolCall, MODERN } from "./mcpClient.mjs";
 
@@ -109,6 +109,84 @@ test("rate limit: the 121st tool call in a minute is a rate_limited tool error",
 test("argument errors are validation_failed in Phase 1a's words", { skip: !SHAPE_ERRORS_OWNED }, async () => {
   const result = await toolCall(POST_(), "get_upload", { upload_id: "nope" });
   assert.match(result.content[0].text, /^Error validation_failed: The request is invalid: upload_id: /);
+});
+
+// ── Final fix wave: route hardening ──
+
+const MCP_URL = "https://clipdash.test/api/mcp";
+const BATCH_MESSAGE = "Batch requests are not supported. Send one request at a time.";
+/** Headers of a modern tools/list call, without Content-Length. */
+const listHeaders = () => ({ authorization: `Bearer ${RAW_KEY}`, "content-type": "application/json", accept: "application/json, text/event-stream",
+  "mcp-protocol-version": MODERN, "mcp-method": "tools/list" });
+const listBody = () => JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: {
+  "io.modelcontextprotocol/protocolVersion": MODERN, "io.modelcontextprotocol/clientInfo": { name: "node-test", version: "1.0.0" },
+  "io.modelcontextprotocol/clientCapabilities": {} } } });
+/** A request whose body arrives as a stream (chunked: no Content-Length). */
+const streamed = (stream, headers = listHeaders()) => new Request(MCP_URL, { method: "POST", headers, body: stream, duplex: "half" });
+
+test("a JSON-RPC batch is refused with HTTP 400 before any tool runs", async () => {
+  const db = mcpDb();
+  const call = (n) => ({ jsonrpc: "2.0", id: n, method: "tools/call", params: { name: "create_post", arguments: {} } });
+  const res = await post(POST_(db), [call(1), call(2)], { authorization: `Bearer ${RAW_KEY}` });
+  assert.equal(res.status, 400);
+  assert.deepEqual(res.body, { jsonrpc: "2.0", id: null, error: { code: -32600, message: BATCH_MESSAGE } });
+  assert.equal(db.calls.length, 0, "no key lookup, rate limit or tool ran");
+  // An empty batch too; without a key the door answers first.
+  assert.equal((await post(POST_(db), [], { authorization: `Bearer ${RAW_KEY}` })).status, 400);
+  assert.equal((await post(POST_(db), [call(1)], {})).status, 401);
+});
+
+test("a streamed body with no Content-Length over 256 KiB: 413, and reading stops at the limit", async () => {
+  let pulls = 0;
+  const endless = new ReadableStream({ pull(c) { pulls++; c.enqueue(new Uint8Array(65_536).fill(0x20)); } });
+  const res = await POST_()(streamed(endless));
+  assert.equal(res.status, 413);
+  assert.equal((await res.json()).error.code, -32600);
+  assert.ok(pulls <= 8, `read ${pulls} chunks of 64 KiB`);
+});
+
+test("a streamed body under the limit reaches the library intact", async () => {
+  const text = listBody();
+  const bytes = new TextEncoder().encode(text);
+  const chunks = [bytes.slice(0, 10), bytes.slice(10, 50), bytes.slice(50)];
+  const stream = new ReadableStream({ pull(c) { const next = chunks.shift(); if (next) c.enqueue(next); else c.close(); } });
+  const res = await POST_()(streamed(stream));
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).result.tools.length, TOOL_COUNT);
+});
+
+const P = "00000000-0000-4000-8000-000000006001";
+const G = "00000000-0000-4000-8000-000000006002";
+const stored = (over = {}) => ({ id: P, group_id: G, team_id: T.team, user_id: U.me, upload_id: UP.ready, provider: "instagram",
+  platform_account_id: A.ig, status: "scheduled", title: "", description: "old", privacy_status: "private", scheduled_for: iso(NOW + HOUR),
+  needs_choices: [], source: "mcp", pending_since: null, approved_at: iso(NOW - HOUR), approved_by: U.me, created_at: iso(NOW - 2 * HOUR), ...over });
+
+test("through the route: a read-only key calling a write tool gets forbidden_mode, and nothing is written", async () => {
+  const db = mcpDb({ key: { mode: "read" } });
+  const result = await toolCall(POST_(db), "create_post", { upload_id: UP.ready, caption: "Hi", targets: [{ account_id: A.ig }],
+    schedule: { type: "now" }, idempotency_key: "route-0001-abcdef" });
+  assert.equal(result.isError, true);
+  assert.equal(result.structuredContent.error.code, "forbidden_mode");
+  assert.match(result.content[0].text, /^Error forbidden_mode: /);
+  assert.equal(db.tables.scheduled_posts.length, 0);
+});
+
+test("through the route: update_post, cancel_post and retry_post", async () => {
+  const db = mcpDb({ scheduled_posts: [stored()] });
+  const route = POST_(db);
+  const updated = await toolCall(route, "update_post", { post_id: P, caption: "new" });
+  assert.notEqual(updated.isError, true, updated.content?.[0]?.text);
+  assert.deepEqual([updated.structuredContent.status, updated.structuredContent.caption, db.tables.scheduled_posts[0].description],
+    ["pending_approval", "new", "new"]);
+  const cancelled = await toolCall(route, "cancel_post", { post_id: P });
+  assert.deepEqual(cancelled.structuredContent, { id: P, deleted: true });
+  assert.equal(db.tables.scheduled_posts.length, 0);
+
+  const failed = mcpDb({ scheduled_posts: [stored({ status: "failed", last_error: "boom", scheduled_for: iso(NOW - 30 * HOUR) })] });
+  const retried = await toolCall(POST_(failed), "retry_post", { post_id: P });
+  assert.notEqual(retried.isError, true, retried.content?.[0]?.text);
+  assert.deepEqual([retried.structuredContent.status, failed.tables.scheduled_posts[0].scheduled_for], ["scheduled", iso(NOW)]);
+  assert.ok(failed.tables.api_audit_log.some((r) => r.action === "post_retried" && r.channel === "mcp"));
 });
 
 test("two requests with different keys never share an actor", async () => {

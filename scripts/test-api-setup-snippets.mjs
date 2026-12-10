@@ -341,7 +341,12 @@ test("MCP snippets: the /api/mcp URL, a placeholder key, every client, and why C
     if (c.id !== "chatgpt") assert.match(c.text, /https:\/\/clipdash\.test\/api\/mcp/, c.id);
   }
   const by = Object.fromEntries(list.map((c) => [c.id, c.text]));
-  assert.match(by.claude_code, /^claude mcp add --transport http clipdash https:\/\/clipdash\.test\/api\/mcp --header "Authorization: Bearer cd_live_YOUR_KEY"$/m);
+  // Claude Code reads the key from an environment variable, like Cursor and Codex; the command line itself carries no key.
+  assert.match(by.claude_code, /^export CLIPDASH_API_KEY=cd_live_YOUR_KEY$/m);
+  assert.match(by.claude_code, /^\$env:CLIPDASH_API_KEY = "cd_live_YOUR_KEY"$/m);
+  assert.match(by.claude_code, /^claude mcp add --transport http clipdash https:\/\/clipdash\.test\/api\/mcp --header "Authorization: Bearer \$CLIPDASH_API_KEY"$/m);
+  assert.match(by.claude_code, /^claude mcp add --transport http clipdash https:\/\/clipdash\.test\/api\/mcp --header "Authorization: Bearer \$env:CLIPDASH_API_KEY"$/m);
+  for (const line of by.claude_code.split("\n").filter((l) => l.startsWith("claude mcp add"))) assert.doesNotMatch(line, /cd_live_/);
   assert.match(by.cursor, /"Authorization": "Bearer \$\{env:CLIPDASH_API_KEY\}"/);
   assert.match(by.codex, /bearer_token_env_var = "CLIPDASH_API_KEY"/);
   assert.match(by.chatgpt, /sign-in/);
