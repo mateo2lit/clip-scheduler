@@ -4,6 +4,12 @@ import { getTeamContext } from "@/lib/teamAuth";
 import { storageLimitBytes } from "@/lib/storageLimits";
 import { signKickVideoProxyUrl } from "@/lib/kickProxySignature";
 import { getWorkerSecret } from "@/lib/workerSecret";
+import {
+  BLOCKED_IMPORT_MESSAGE,
+  UNSUPPORTED_IMPORT_MESSAGE,
+  isBlockedImportUrl,
+  isSupportedImportUrl,
+} from "@/lib/blockedImportHosts";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -20,11 +26,9 @@ function detectPlatform(url: string): string {
   return "unknown";
 }
 
-const BLOCKED_DOMAINS = ["instagram.com", "tiktok.com", "facebook.com", "youtube.com", "youtu.be"];
-
-// The repo is public, so workflow inputs end up in public run logs. Never pass a
-// secret here: give the runner a signed link or let it read the job row by job_id.
-async function dispatchGitHubActions(inputs: Record<string, string>) {
+// The repo is public, so workflow inputs end up in public run logs. Send the job id
+// only; the runner reads the URL from the job row and any credential from import_job_secrets.
+async function dispatchImportWorkflow(job_id: string) {
   if (!GITHUB_PAT) throw new Error("GITHUB_PAT not set.");
   const res = await fetch(
     `https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/import-clip.yml/dispatches`,
@@ -35,7 +39,7 @@ async function dispatchGitHubActions(inputs: Record<string, string>) {
         Accept: "application/vnd.github+json",
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ ref: "main", inputs }),
+      body: JSON.stringify({ ref: "main", inputs: { job_id } }),
     }
   );
   if (!res.ok) {
@@ -71,11 +75,13 @@ export async function POST(req: Request) {
     try { new URL(url); } catch {
       return NextResponse.json({ ok: false, error: "Invalid URL." }, { status: 400 });
     }
-    if (BLOCKED_DOMAINS.some((d) => url.includes(d))) {
-      return NextResponse.json(
-        { ok: false, error: "Importing from YouTube, Instagram, TikTok, or Facebook is not supported. Use Twitch or Kick links." },
-        { status: 400 }
-      );
+    // Both checks run before any fetch or insert: the server never touches a blocked
+    // platform, and no job is created that the workflow would refuse.
+    if (isBlockedImportUrl(url)) {
+      return NextResponse.json({ ok: false, error: BLOCKED_IMPORT_MESSAGE }, { status: 400 });
+    }
+    if (!isSupportedImportUrl(url)) {
+      return NextResponse.json({ ok: false, error: UNSUPPORTED_IMPORT_MESSAGE }, { status: 400 });
     }
 
     const { data: uploads } = await supabaseAdmin
@@ -165,19 +171,33 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Failed to create import job." }, { status: 500 });
     }
 
+    const markFailed = async (error: string) => {
+      await supabaseAdmin.from("import_job_secrets").delete().eq("job_id", job.id);
+      await supabaseAdmin.from("import_jobs").update({ status: "failed", error }).eq("id", job.id);
+    };
+
+    // The Kick download link stays out of the dispatch: the runner reads it by job id.
+    if (kickDirectUrl) {
+      const { error: secretErr } = await supabaseAdmin
+        .from("import_job_secrets")
+        .insert({ job_id: job.id, secret: kickDirectUrl });
+      if (secretErr) {
+        await markFailed("Couldn't start the import.");
+        return NextResponse.json({ ok: false, error: "Failed to create import job." }, { status: 500 });
+      }
+    }
+
     // Dispatch GitHub Actions workflow
     if (!GITHUB_PAT) {
       console.warn("GITHUB_PAT not set — workflow not dispatched");
     } else {
-      await dispatchGitHubActions({
-        job_id: job.id,
-        url,
-        team_id: teamId,
-        user_id: userId,
-        ...(kickDirectUrl ? { direct_url: kickDirectUrl } : {}),
-        ...(kickTitle ? { prefetched_title: kickTitle } : {}),
-        ...(kickDuration != null ? { prefetched_duration: String(kickDuration) } : {}),
-      });
+      try {
+        await dispatchImportWorkflow(job.id);
+      } catch (e: any) {
+        console.error("[imports] dispatch failed:", e?.message);
+        await markFailed("Couldn't start the import worker. Try again.");
+        return NextResponse.json({ ok: false, error: "Couldn't start the import worker. Try again." }, { status: 502 });
+      }
     }
 
     return NextResponse.json({ ok: true, jobId: job.id, platform: sourcePlatform });

@@ -10,6 +10,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import * as hosts from "../src/lib/blockedImportHosts.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SECRET = "worker-secret-value-123";
@@ -51,18 +52,25 @@ function loadModule(relative, mocks, { network = [], env = {} } = {}) {
 const env = { WORKER_SECRET: SECRET, GITHUB_PAT: "ghp_test", GITHUB_REPO: "owner/repo", NEXT_PUBLIC_SITE_URL: SITE };
 const signing = () => loadModule("src/lib/kickProxySignature.ts", {}, { env }).exports;
 
+/** Answers every query per table and records each `.insert(payload)` in `inserts[table]`. */
 function fakeDb() {
+  const inserts = {};
   const answers = {
     teams: { data: { plan: "creator", plan_status: "active" }, error: null },
     uploads: { data: [], error: null },
     import_jobs: { data: { id: "job-1" }, error: null },
+    import_job_secrets: { data: null, error: null },
   };
   return {
+    inserts,
     from(table) {
       const chain = new Proxy({}, {
         get(_, prop) {
           if (prop === "then") return (resolve) => resolve(answers[table]);
-          return () => chain;
+          return (...args) => {
+            if (prop === "insert") (inserts[table] ??= []).push(args[0]);
+            return chain;
+          };
         },
       });
       return chain;
@@ -71,12 +79,14 @@ function fakeDb() {
 }
 
 async function importKickClip(clipUrl) {
+  const db = fakeDb();
   const route = loadModule("src/app/api/imports/route.ts", {
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
-    "@/lib/supabaseAdmin": { supabaseAdmin: fakeDb() },
+    "@/lib/supabaseAdmin": { supabaseAdmin: db },
     "@/lib/teamAuth": { getTeamContext: async () => ({ ok: true, ctx: { userId: "user-1", teamId: "team-1" } }) },
     "@/lib/storageLimits": { storageLimitBytes: () => 1e12 },
     "@/lib/kickProxySignature": signing(),
+    "@/lib/blockedImportHosts": hosts,
   }, {
     env,
     network: [
@@ -90,7 +100,11 @@ async function importKickClip(clipUrl) {
   assert.equal(res.status, 200, await res.clone().text());
   const dispatch = route.requests.find((r) => r.url.includes("/actions/workflows/import-clip.yml/dispatches"));
   assert.ok(dispatch, "workflow was dispatched");
-  return { body: dispatch.options.body, inputs: JSON.parse(dispatch.options.body).inputs };
+  return {
+    body: dispatch.options.body,
+    inputs: JSON.parse(dispatch.options.body).inputs,
+    secret: db.inserts.import_job_secrets?.[0]?.secret,
+  };
 }
 
 function assertNoSecret(text) {
@@ -100,10 +114,11 @@ function assertNoSecret(text) {
   assert.ok(!/[?&]token=/.test(text), "dispatch body carries a token= parameter");
 }
 
-test("Kick MP4 import dispatches a signed proxy link, never WORKER_SECRET", async () => {
-  const { body, inputs } = await importKickClip(CDN_MP4);
+test("Kick MP4 import stores a signed proxy link and dispatches the job id only, never WORKER_SECRET", async () => {
+  const { body, inputs, secret } = await importKickClip(CDN_MP4);
+  assert.deepEqual(inputs, { job_id: "job-1" });
   assertNoSecret(body);
-  const link = new URL(inputs.direct_url);
+  const link = new URL(secret);
   assert.equal(link.origin + link.pathname, `${SITE}/api/kick-video-proxy`);
   assert.equal(link.searchParams.get("url"), CDN_MP4);
   const verified = signing().verifyKickVideoProxyParams(link.searchParams);
@@ -111,11 +126,12 @@ test("Kick MP4 import dispatches a signed proxy link, never WORKER_SECRET", asyn
   assert.equal(verified.url, CDN_MP4);
 });
 
-test("Kick HLS import passes the CDN URL straight through, with no secret", async () => {
+test("Kick HLS import stores the CDN URL and dispatches the job id only, with no secret", async () => {
   const hls = "https://clips.kick.example/clip_01ABC/playlist.m3u8";
-  const { body, inputs } = await importKickClip(hls);
+  const { body, inputs, secret } = await importKickClip(hls);
+  assert.deepEqual(inputs, { job_id: "job-1" });
   assertNoSecret(body);
-  assert.equal(inputs.direct_url, hls);
+  assert.equal(secret, hls);
 });
 
 function proxyRequest(query) {
