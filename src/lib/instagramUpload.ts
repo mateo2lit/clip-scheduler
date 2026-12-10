@@ -177,6 +177,20 @@ export async function checkAndPublishInstagramContainer(args: CheckAndPublishArg
     return { status: "error", error: `Instagram media processing failed: ${statusData.status || "Unknown error"}` };
   }
 
+  // PUBLISHED: an earlier run published it but did not get to record that. Publishing again
+  // would fail or post twice. Instagram does not give the media ID from the container, so
+  // the post is marked posted without one.
+  if (statusCode === "PUBLISHED") {
+    return { status: "posted" };
+  }
+
+  // EXPIRED: Instagram dropped the container (not published within 24 hours). Fail now
+  // instead of waiting for the processing timeout. Wording avoids "expired"/"reconnect":
+  // the worker sends a reconnect email for those, and this is not a login problem.
+  if (statusCode === "EXPIRED") {
+    return { status: "error", error: "Instagram dropped the video before it was published. Retry the post." };
+  }
+
   if (statusCode !== "FINISHED") {
     // Still IN_PROGRESS — leave for next cron tick
     return { status: "processing" };
