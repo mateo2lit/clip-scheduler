@@ -57,7 +57,7 @@ test("import-clip.yml checks the Kick direct link before its yt-dlp fallback", (
 });
 
 test("the extractor allow-lists are the supported sources only", () => {
-  // detectPlatform (src/app/api/imports/route.ts:14-21) minus blocked YouTube; ai-clips takes Twitch only.
+  // SUPPORTED_IMPORT_HOSTS (src/lib/blockedImportHosts.ts); ai-clips takes Twitch only.
   assert.equal(constant("IMPORT_EXTRACTORS"), "twitch:.*,kick:.*,reddit,vimeo.*");
   assert.equal(constant("AI_CLIPS_EXTRACTORS"), "twitch:.*");
   assert.equal(constant("DIRECT_EXTRACTORS"), "generic");

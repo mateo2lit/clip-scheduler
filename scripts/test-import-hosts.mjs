@@ -31,16 +31,24 @@ async function postImport(url, network) {
     uploads: () => ({ data: [], error: null }),
     import_jobs: (q) => ({ data: q.ops.includes("insert") ? { id: "job-1" } : null, error: null }),
   });
+  const signed = [];
   const route = loadModule("src/app/api/imports/route.ts", {
     "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db },
     "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "u", role: "member" }),
     "@/lib/storageLimits": { storageLimitBytes: () => 1e12 },
-    "@/lib/kickProxySignature": { signKickVideoProxyUrl: () => "unused" },
+    "@/lib/kickProxySignature": { signKickVideoProxyUrl: (site, cdn) => (signed.push(cdn), `signed:${cdn}`) },
     "@/lib/blockedImportHosts": hosts,
   }, { env: { GITHUB_PAT: "pat", GITHUB_REPO: "owner/repo" }, network });
   const res = await route.exports.POST(new Request("https://clipdash.test/api/imports", { method: "POST", body: JSON.stringify({ url }) }));
-  return { res, body: await res.json(), db, route };
+  return { res, body: await res.json(), db, route, signed };
 }
+
+const inserted = (db, table) => db.queries.filter((q) => q.table === table && q.ops.includes("insert")).map((q) => ({ ...q.payload }));
+const dispatchOk = { inspect: (u) => assert.match(u.pathname, /import-clip\.yml\/dispatches$/), status: 204 };
+const kickProxyAnswer = (clip_url) => ({
+  inspect: (u) => assert.equal(u.pathname, "/api/kick-proxy"),
+  body: { ok: true, clip_url, title: "Big play", duration: 42 },
+});
 
 test("a blocked link is refused before anything is fetched or stored", async () => {
   for (const url of ["https://youtu.be/abc", "https://t.co/abc", "https://x.com/a/status/1"]) {
@@ -86,6 +94,78 @@ test("a Twitch clip whose query mentions youtube.com is imported, and the workfl
     [{ inspect: (u, o) => { assert.match(u.pathname, /import-clip\.yml\/dispatches$/); inputs = JSON.parse(o.body).inputs; }, status: 204 }]);
   assert.equal(res.status, 200);
   assert.deepEqual(inputs, { job_id: "job-1" });
+});
+
+test("the source platform comes from the link's host, never from text elsewhere in it", () => {
+  const cases = {
+    "https://clips.twitch.tv/Abc": "twitch", "https://www.twitch.tv/videos/1?ref=kick.com": "twitch",
+    "https://kick.com/s/clips/clip_1": "kick", "https://KICK.COM./s/clips/clip_1": "kick",
+    "https://www.reddit.com/r/x/comments/1/?ref=kick.com/clips/abc": "reddit", "https://www.reddit.com/r/x?ref=youtube.com": "reddit",
+    "https://player.vimeo.com/video/1?from=kick.com": "vimeo",
+    "https://kick.com.evil.example/clips/1": null, "https://example.com/kick.com/clips/1": null, "ftp://kick.com/clips/1": null, "nope": null,
+  };
+  for (const [u, platform] of Object.entries(cases)) assert.equal(hosts.importSourcePlatform(u), platform, u);
+});
+
+test("a Kick media link must be https on Kick's own CDN and not on a blocked host", () => {
+  assert.deepEqual([...hosts.KICK_MEDIA_HOSTS], ["clips.kick.com"]);
+  for (const u of ["https://clips.kick.com/clip_1/video.mp4", "https://CLIPS.KICK.COM./clip_1/playlist.m3u8"]) {
+    assert.equal(hosts.isKickMediaUrl(u), true, u);
+  }
+  for (const u of ["http://clips.kick.com/clip_1/video.mp4", "https://www.youtube.com/clip.mp4", "https://evil.example/clip.mp4",
+    "https://clips.kick.com.evil.example/v.mp4", "https://kick.com/clip.mp4", "https://clips.kick.example/v.mp4", "not a url"]) {
+    assert.equal(hosts.isKickMediaUrl(u), false, u);
+  }
+});
+
+test("a Reddit link that mentions kick.com or youtube.com is stored as reddit and never calls kick-proxy", async () => {
+  for (const url of ["https://www.reddit.com/r/x/comments/1/?ref=kick.com/clips/abc", "https://www.reddit.com/r/x/comments/1/?ref=youtube.com"]) {
+    const { res, db, route, signed } = await postImport(url, [dispatchOk]);
+    assert.equal(res.status, 200, url);
+    assert.equal(route.requests.length, 1, "only the workflow dispatch");
+    assert.equal(inserted(db, "import_jobs")[0].source_platform, "reddit");
+    assert.equal(inserted(db, "import_job_secrets").length, 0);
+    assert.equal(signed.length, 0);
+  }
+});
+
+test("a real kick.com clip still takes the Kick path and stores the CDN link as the secret", async () => {
+  const hls = "https://clips.kick.com/clip_01ABC/playlist.m3u8";
+  const { res, db, route } = await postImport("https://kick.com/streamer/clips/clip_01ABC", [kickProxyAnswer(hls), dispatchOk]);
+  assert.equal(res.status, 200);
+  assert.equal(route.requests[0].url.pathname, "/api/kick-proxy");
+  assert.equal(inserted(db, "import_jobs")[0].source_platform, "kick");
+  assert.deepEqual(inserted(db, "import_job_secrets"), [{ job_id: "job-1", secret: hls }]);
+});
+
+test("a Kick MP4 on Kick's CDN is signed and stored", async () => {
+  const mp4 = "https://clips.kick.com/clip_01ABC/video.mp4";
+  const { res, db, signed } = await postImport("https://kick.com/streamer/clips/clip_01ABC", [kickProxyAnswer(mp4), dispatchOk]);
+  assert.equal(res.status, 200);
+  assert.deepEqual(signed, [mp4]);
+  assert.deepEqual(inserted(db, "import_job_secrets"), [{ job_id: "job-1", secret: `signed:${mp4}` }]);
+});
+
+test("a kick-proxy result on a blocked, unlisted or plain-http host is refused: nothing signed, stored or dispatched", async () => {
+  for (const cdn of ["https://www.youtube.com/watch.mp4", "https://evil.example/clip.mp4",
+    "https://evil.example/clip/playlist.m3u8", "http://clips.kick.com/clip_01ABC/video.mp4"]) {
+    const { res, body, db, route, signed } = await postImport("https://kick.com/streamer/clips/clip_01ABC", [kickProxyAnswer(cdn)]);
+    assert.equal(res.status, 502, cdn);
+    assert.equal(body.ok, false);
+    assert.match(body.error, /Could not fetch Kick clip info/);
+    assert.equal(route.requests.length, 1, "kick-proxy only, no dispatch");
+    assert.equal(signed.length, 0);
+    assert.equal(inserted(db, "import_job_secrets").length, 0);
+    assert.equal(inserted(db, "import_jobs").length, 0);
+  }
+});
+
+test("the stored link is the normalised href, so the runner's parser sees the same host", async () => {
+  const { res, db } = await postImport("https://twitch.tv\\@youtube.com/watch?v=1", [dispatchOk]);
+  assert.equal(res.status, 200);
+  const job = inserted(db, "import_jobs")[0];
+  assert.equal(job.url, "https://twitch.tv/@youtube.com/watch?v=1");
+  assert.equal(job.source_platform, "twitch");
 });
 
 test("a failed dispatch marks the job failed instead of leaving it pending", async () => {

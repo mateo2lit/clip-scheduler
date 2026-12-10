@@ -7,8 +7,9 @@ import { getWorkerSecret } from "@/lib/workerSecret";
 import {
   BLOCKED_IMPORT_MESSAGE,
   UNSUPPORTED_IMPORT_MESSAGE,
+  importSourcePlatform,
   isBlockedImportUrl,
-  isSupportedImportUrl,
+  isKickMediaUrl,
 } from "@/lib/blockedImportHosts";
 
 export const runtime = "nodejs";
@@ -16,15 +17,6 @@ export const maxDuration = 60;
 
 const GITHUB_PAT = process.env.GITHUB_PAT!;
 const GITHUB_REPO = process.env.GITHUB_REPO || "mateo2lit/clip-scheduler";
-
-function detectPlatform(url: string): string {
-  if (/clips\.twitch\.tv|twitch\.tv\/\w+\/clip/i.test(url)) return "twitch";
-  if (/kick\.com/i.test(url)) return "kick";
-  if (/youtube\.com|youtu\.be/i.test(url)) return "youtube";
-  if (/reddit\.com/i.test(url)) return "reddit";
-  if (/vimeo\.com/i.test(url)) return "vimeo";
-  return "unknown";
-}
 
 // The repo is public, so workflow inputs end up in public run logs. Send the job id
 // only; the runner reads the URL from the job row and any credential from import_job_secrets.
@@ -70,9 +62,12 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const url: string = (body.url || "").trim();
-    if (!url) return NextResponse.json({ ok: false, error: "URL is required." }, { status: 400 });
-    try { new URL(url); } catch {
+    const rawUrl: string = (body.url || "").trim();
+    if (!rawUrl) return NextResponse.json({ ok: false, error: "URL is required." }, { status: 400 });
+    // From here on only the normalised href is used and stored, so the runner's URL
+    // parser and this one cannot disagree about the host.
+    let url: string;
+    try { url = new URL(rawUrl).href; } catch {
       return NextResponse.json({ ok: false, error: "Invalid URL." }, { status: 400 });
     }
     // Both checks run before any fetch or insert: the server never touches a blocked
@@ -80,7 +75,9 @@ export async function POST(req: Request) {
     if (isBlockedImportUrl(url)) {
       return NextResponse.json({ ok: false, error: BLOCKED_IMPORT_MESSAGE }, { status: 400 });
     }
-    if (!isSupportedImportUrl(url)) {
+    // The platform comes from the parsed host only, never from text elsewhere in the link.
+    const sourcePlatform = importSourcePlatform(url);
+    if (!sourcePlatform) {
       return NextResponse.json({ ok: false, error: UNSUPPORTED_IMPORT_MESSAGE }, { status: 400 });
     }
 
@@ -97,8 +94,6 @@ export async function POST(req: Request) {
         { status: 403 }
       );
     }
-
-    const sourcePlatform = detectPlatform(url);
 
     // ── Kick: resolve CDN URL via kick-proxy, build Vercel-proxied direct_url ──
     // GitHub Actions datacenter IPs are blocked by Kick's Cloudflare CDN; Vercel IPs are not.
@@ -126,7 +121,9 @@ export async function POST(req: Request) {
         );
         clearTimeout(t);
         const d = await r.json() as any;
-        if (d.ok && d.clip_url) {
+        // The link is scraped from a web page, so it is only used when it is https on
+        // Kick's own CDN; anything else is treated as no link at all.
+        if (d.ok && typeof d.clip_url === "string" && isKickMediaUrl(d.clip_url)) {
           const cdnUrl: string = d.clip_url;
           const isHLS = cdnUrl.toLowerCase().includes(".m3u8");
           if (isHLS) {
