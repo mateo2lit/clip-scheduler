@@ -17,17 +17,22 @@ import { PLATFORM_COLORS, PLATFORM_LABELS, PlatformIcon } from "@/components/Pla
 import { TikTokPublishControls } from "@/components/tiktok/TikTokPublishControls";
 import { useTikTokCreatorInfo } from "@/components/tiktok/useTikTokCreatorInfo";
 import {
-  PREVIEW_REFRESH_MS,
+  PREVIEW_OK,
   REFRESHED_NOTICE,
   REJECT_CONFIRM,
   YOUTUBE_PRIVACY_OPTIONS,
   afterRefetch,
   approvalReducer,
+  boardsFailure,
   buildApproveRequest,
+  confirmAccepted,
   failureOf,
   goesOutText,
   needsRefresh,
+  previewErrored,
   previewProblem,
+  previewRefetched,
+  refreshTickAllowed,
   rowProblem,
   settingsList,
   videoDurationFor,
@@ -37,7 +42,7 @@ import {
   type ApprovalPageState,
   type FormState,
   type Measured,
-  type PageRow,
+  type PreviewState,
   type RowFormState,
   type TimeOptions,
   type YouTubePrivacy,
@@ -94,9 +99,12 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
   const stateRef = useRef<ApprovalPageState>(state);
   stateRef.current = state;
   const timeOpts = useMemo<TimeOptions>(() => ({ timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }), []);
-  // The preview's own length (TikTok's limit) and a preview URL that failed to load.
+  // The preview's own length (TikTok's limit), its load state, and whether it is playing.
   const [measured, setMeasured] = useState<{ uploadId: string; seconds: number } | null>(null);
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [previewState, setPreviewState] = useState<PreviewState>(PREVIEW_OK);
+  const previewRef = useRef<PreviewState>(previewState);
+  previewRef.current = previewState;
+  const playing = useRef(false);
 
   /**
    * Fetches the view. "refetch" (after a 409, or to renew the preview URL): the same
@@ -114,7 +122,9 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
       const { contentChanged, changed } = afterRefetch(before, view, {});
       viewRef.current = view;
       loadedAt.current = Date.now();
+      playing.current = false;
       setForm((prev) => afterRefetch(before, view, prev).state);
+      setPreviewState((p) => previewRefetched(p, view.upload?.preview_url ?? null));
       if (mode === "initial") dispatch({ type: "loaded", view });
       else dispatch({ type: "loaded", view, contentChanged, changed, notice: contentChanged ? undefined : notice });
     },
@@ -154,28 +164,38 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
 
   const view = state.phase === "ready" ? state.view : null;
 
-  // Renew the signed preview URL before it expires (each new view restarts the timer).
+  // Renew the signed preview URL before it expires; a tick is skipped while the video plays or the
+  // reject confirmation is open (Approve re-fetches on demand).
+  const hasView = view !== null;
   useEffect(() => {
-    if (!view) return;
-    const timer = window.setTimeout(() => void refresh(), Math.max(0, loadedAt.current + PREVIEW_REFRESH_MS - Date.now()));
-    return () => window.clearTimeout(timer);
-  }, [view, refresh]);
+    if (!hasView) return;
+    const timer = window.setInterval(() => {
+      if (needsRefresh(loadedAt.current, Date.now()) && refreshTickAllowed(stateRef.current, playing.current)) void refresh();
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [hasView, refresh]);
 
-  const previewUrl = view?.upload?.preview_url ?? null;
   const measuredNow: Measured = { videoDuration: measured && view?.upload && measured.uploadId === view.upload.id ? measured.seconds : null };
   const onVideoMetadata = useCallback((seconds: number) => {
+    setPreviewState(PREVIEW_OK);
     const uploadId = viewRef.current?.upload?.id;
     if (uploadId && Number.isFinite(seconds) && seconds > 0) setMeasured({ uploadId, seconds });
   }, []);
   const onVideoError = useCallback(
     (url: string) => {
-      setFailedUrl(url);
-      // Most likely the signed URL expired (the tab slept): fetch a new one, at most once a minute.
-      if (Date.now() - loadedAt.current > 60_000) void refresh();
+      playing.current = false;
+      // Fetch the view once (the signed URL may have expired); a second failure means this browser can't play it.
+      const next = previewErrored(previewRef.current, url, viewRef.current?.upload?.preview_url ?? null);
+      previewRef.current = next.state;
+      setPreviewState(next.state);
+      if (next.refetch) void refresh();
     },
     [refresh],
   );
-  const preview = view ? previewProblem(view, previewUrl !== null && failedUrl === previewUrl) : null;
+  const onVideoPlaying = useCallback((isPlaying: boolean) => {
+    playing.current = isPlaying;
+  }, []);
+  const preview = view ? previewProblem(view, previewState) : null;
 
   // Creator info for every TikTok account in the group (one choice set per TikTok row).
   const tiktokAccountIds = useMemo(
@@ -217,8 +237,24 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
     if (answer.failure.kind === "changed") await load("refetch");
   }
 
+  // The reject confirmation: when it opened, and focus moved to "Keep them" on open and back to
+  // Reject on close.
+  const rejectOpenedAt = useRef<number | null>(null);
+  const keepButton = useRef<HTMLButtonElement | null>(null);
+  const rejectButton = useRef<HTMLButtonElement | null>(null);
+  const confirming = state.phase === "ready" && state.confirmingReject;
+  const wasConfirming = useRef(false);
+  useEffect(() => {
+    if (confirming) keepButton.current?.focus();
+    else if (wasConfirming.current) {
+      rejectOpenedAt.current = null;
+      rejectButton.current?.focus();
+    }
+    wasConfirming.current = confirming;
+  }, [confirming]);
+
   async function reject() {
-    if (state.phase !== "ready" || state.busy) return;
+    if (state.phase !== "ready" || state.busy || !state.confirmingReject) return;
     dispatch({ type: "reject_started" });
     const answer = await callApproval<unknown>(`/api/approvals/${encodeURIComponent(groupId)}/reject`, "POST");
     dispatch(answer.ok ? { type: "reject_succeeded" } : { type: "action_failed", failure: answer.failure });
@@ -250,7 +286,7 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
     case "rejected":
       body = (
         <StatusCard icon={<CheckCircle className="mx-auto h-10 w-10 text-white/50" weight="duotone" />} title="Rejected">
-          <p className="mt-2 text-sm text-white/60">Nothing will be posted. The video stays in your uploads.</p>
+          <p className="mt-2 text-sm text-white/60">Nothing will be posted. The video isn&apos;t deleted now.</p>
         </StatusCard>
       );
       break;
@@ -259,7 +295,7 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
       break;
     case "ready": {
       const v = state.view;
-      const rows = v.rows as PageRow[];
+      const rows = v.rows;
       const problems = request?.problems ?? [];
       const blocked = problems.length > 0 || preview !== null;
       const rowById = new Map(rows.map((r) => [r.post_id, r]));
@@ -286,7 +322,7 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
             </p>
           )}
 
-          <VideoPreview upload={v.upload} problem={preview} onMetadata={onVideoMetadata} onError={onVideoError} />
+          <VideoPreview upload={v.upload} problem={preview} onMetadata={onVideoMetadata} onError={onVideoError} onPlaying={onVideoPlaying} />
 
           {rows.map((row) => (
             <RowCard
@@ -338,12 +374,27 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
                     <li key={r.post_id}>{rowLabel(r)}</li>
                   ))}
                 </ul>
+                {/* The safe button comes first, where the Reject button was. */}
                 <div className="flex flex-col gap-3 sm:flex-row">
-                  <button type="button" onClick={() => void reject()} className="min-h-12 rounded-full bg-red-500 px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-red-400">
-                    Yes, delete them
-                  </button>
-                  <button type="button" onClick={() => dispatch({ type: "reject_cancelled" })} className={secondaryButton}>
+                  <button
+                    ref={keepButton}
+                    type="button"
+                    onClick={() => dispatch({ type: "reject_cancelled" })}
+                    disabled={state.busy !== null}
+                    className={secondaryButton}
+                  >
                     Keep them
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      // A tap within 500 ms of opening is the second half of a double tap on Reject.
+                      if (confirmAccepted(rejectOpenedAt.current, Date.now())) void reject();
+                    }}
+                    disabled={state.busy !== null}
+                    className="min-h-12 rounded-full bg-red-500 px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-red-400 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {state.busy === "reject" ? "Rejecting…" : "Yes, delete them"}
                   </button>
                 </div>
               </div>
@@ -357,8 +408,17 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
                 >
                   {state.busy === "approve" ? "Approving…" : state.busy === "reload" ? "Reloading…" : "Approve and schedule"}
                 </button>
-                <button type="button" onClick={() => dispatch({ type: "reject_asked" })} disabled={state.busy !== null} className={secondaryButton}>
-                  {state.busy === "reject" ? "Rejecting…" : "Reject"}
+                <button
+                  ref={rejectButton}
+                  type="button"
+                  onClick={() => {
+                    rejectOpenedAt.current = Date.now();
+                    dispatch({ type: "reject_asked" });
+                  }}
+                  disabled={state.busy !== null}
+                  className={secondaryButton}
+                >
+                  Reject
                 </button>
               </div>
             )}
@@ -379,7 +439,7 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
           </Link>
         </div>
       </nav>
-      <div aria-live="polite" className="mx-auto max-w-2xl px-4 py-8 sm:px-6">
+      <div className="mx-auto max-w-2xl px-4 py-8 sm:px-6">
         {body}
       </div>
     </main>
@@ -435,11 +495,12 @@ function ApprovedCard({ view, result, timeOpts }: { view: ApprovalView; result: 
  * Muted, paused and never autoplayed; the person presses play. Reports the video's own length
  * (TikTok's limit) and a load failure (the signed URL may have expired).
  */
-function VideoPreview({ upload, problem, onMetadata, onError }: {
+function VideoPreview({ upload, problem, onMetadata, onError, onPlaying }: {
   upload: ApprovalUpload | null;
   problem: string | null;
   onMetadata: (seconds: number) => void;
   onError: (url: string) => void;
+  onPlaying: (playing: boolean) => void;
 }) {
   const muteOnMount = useCallback((el: HTMLVideoElement | null) => {
     if (!el) return;
@@ -461,6 +522,9 @@ function VideoPreview({ upload, problem, onMetadata, onError }: {
           preload="metadata"
           onLoadedMetadata={(e) => onMetadata(e.currentTarget.duration)}
           onError={() => onError(url)}
+          onPlay={() => onPlaying(true)}
+          onPause={() => onPlaying(false)}
+          onEnded={() => onPlaying(false)}
           className="mx-auto block max-h-[70vh] w-full bg-black object-contain"
           style={{ aspectRatio: aspect }}
         />
@@ -472,7 +536,7 @@ function VideoPreview({ upload, problem, onMetadata, onError }: {
 
 type RowCardProps = {
   view: ApprovalView;
-  row: PageRow;
+  row: ApprovalRowView;
   rowState: RowFormState | undefined;
   setRow: (postId: string, update: (prev: RowFormState) => RowFormState) => void;
   changed: boolean;
@@ -537,7 +601,8 @@ function RowCard({ view, row, rowState, setRow, changed, problem, videoDuration,
         {row.cover_url ? (
           <div>
             <p className={sectionLabel}>Cover image</p>
-            <img src={row.cover_url} alt={`${platformName(row.platform)} cover image`} className="mt-2 max-h-48 rounded-xl border border-white/10 object-contain" />
+            {/* Short-lived signed URL, used only as the src: never a link, never logged or stored. */}
+            <img src={row.cover_url} alt="Cover image" className="mt-2 max-h-40 max-w-[12rem] rounded-xl border border-white/10 object-contain" />
           </div>
         ) : null}
 
@@ -635,8 +700,8 @@ function YouTubeChoices({ postId, needs, value, setRow }: {
         </label>
       )}
       {needs.includes("made_for_kids") && (
-        <div role="radiogroup" aria-label="Is this video made for kids?" className="space-y-2">
-          <p className={sectionLabel}>Is this video made for kids?</p>
+        <fieldset className="space-y-2">
+          <legend className={sectionLabel}>Is this video made for kids?</legend>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {[
               { v: true, label: "Yes, it's made for kids" },
@@ -644,20 +709,24 @@ function YouTubeChoices({ postId, needs, value, setRow }: {
             ].map((o) => {
               const selected = value?.made_for_kids === o.v;
               return (
-                <button
+                <label
                   key={String(o.v)}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => update({ made_for_kids: o.v })}
-                  className={`min-h-11 rounded-lg border px-3 py-2 text-left text-sm transition-colors ${selected ? "border-blue-500/40 bg-blue-500/10 text-white" : "border-white/10 bg-white/5 text-white/75"}`}
+                  className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm transition-colors ${selected ? "border-blue-500/40 bg-blue-500/10 text-white" : "border-white/10 bg-white/5 text-white/75"}`}
                 >
+                  {/* Nothing is checked until the person picks one. */}
+                  <input
+                    type="radio"
+                    name={`made-for-kids-${postId}`}
+                    checked={selected}
+                    onChange={() => update({ made_for_kids: o.v })}
+                    className="h-4 w-4 shrink-0 accent-blue-400"
+                  />
                   {o.label}
-                </button>
+                </label>
               );
             })}
           </div>
-        </div>
+        </fieldset>
       )}
     </div>
   );
@@ -675,19 +744,32 @@ function PinterestBoardPicker({ accountId, value, onChange }: { accountId: strin
     (async () => {
       const { data: sess } = await supabase.auth.getSession();
       const token = sess.session?.access_token;
-      if (!token) return;
+      if (cancelled) return;
+      if (!token) {
+        goToLogin();
+        return;
+      }
+      let status = 0;
+      let json: unknown = null;
       try {
         const res = await fetch(`/api/pinterest/boards?accountId=${encodeURIComponent(accountId)}`, {
           headers: { Authorization: `Bearer ${token}` },
           cache: "no-store",
         });
-        const json = (await res.json().catch(() => null)) as { ok?: boolean; boards?: Array<{ id: string; name: string }>; error?: unknown } | null;
-        if (cancelled) return;
-        if (json?.ok && Array.isArray(json.boards)) setBoards({ status: "ready", boards: json.boards });
-        else setBoards({ status: "error", message: "Couldn't load this account's Pinterest boards." });
+        status = res.status;
+        json = await res.json().catch(() => null);
       } catch {
-        if (!cancelled) setBoards({ status: "error", message: "Couldn't reach Clip Dash to load the boards." });
+        status = 0;
       }
+      if (cancelled) return;
+      const answer = json as { ok?: boolean; boards?: Array<{ id: string; name: string }> } | null;
+      if (status >= 200 && status < 300 && answer?.ok && Array.isArray(answer.boards)) {
+        setBoards({ status: "ready", boards: answer.boards });
+        return;
+      }
+      const failure = boardsFailure(status, json);
+      if (failure.kind === "signed_out") goToLogin();
+      else setBoards({ status: "error", message: failure.message });
     })();
     return () => {
       cancelled = true;

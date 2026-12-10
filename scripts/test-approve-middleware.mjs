@@ -142,15 +142,74 @@ test("afterRefetch: same content_version keeps the choices; a new one clears the
   assert.equal(f.afterRefetch(null, before, {}).contentChanged, true);
 });
 
-test("approval needs a watchable preview; the view is fetched again before the signed URL expires", () => {
+const upload = (over = {}) => ({ id: "u", preview_url: "https://signed.test/v1", preview_unavailable: null, duration_seconds: null, width: null, height: null, ...over });
+
+test("no preview URL: approval is blocked and the wording says why", () => {
   const f = form();
-  assert.equal(f.previewProblem(viewOf([row({})])), f.PREVIEW_NOT_READY);
-  assert.equal(f.previewProblem(viewOf([row({})], { upload: null })), "The video isn't ready to preview yet. Reload in a minute.");
-  const watchable = viewOf([row({})], { upload: { id: "u", preview_url: "https://signed.test/v", duration_seconds: null, width: null, height: null } });
-  assert.equal(f.previewProblem(watchable), null);
-  assert.equal(f.previewProblem(watchable, true), f.PREVIEW_FAILED, "a video that failed to load blocks approval too");
+  const no = (over) => f.previewProblem(viewOf([row({})], { upload: upload({ preview_url: null, ...over }) }));
+  assert.equal(no({ preview_unavailable: "rendering" }), "This video is still being processed. Reload in a minute.");
+  assert.equal(no({ preview_unavailable: "deleted" }), "This video is no longer available. Reject this post and create it again.");
+  assert.equal(no({ preview_unavailable: "missing" }), "This post's video can't be previewed here.");
+  assert.equal(no({ preview_unavailable: null }), "This post's video can't be previewed here.");
+  assert.equal(f.previewProblem(viewOf([row({})], { upload: null })), "This post's video can't be previewed here.");
+  assert.equal(f.previewProblem(viewOf([row({})], { upload: upload() })), null);
+  assert.equal(f.previewProblem(viewOf([row({})], { upload: upload() }), f.PREVIEW_OK), null);
+});
+
+test("a video that fails to load is fetched again once; a second failure says the browser can't play it", () => {
+  const f = form();
+  const v1 = viewOf([row({})], { upload: upload() });
+  const first = f.previewErrored(f.PREVIEW_OK, "https://signed.test/v1", "https://signed.test/v1");
+  assert.equal(first.refetch, true);
+  assert.match(f.previewProblem(v1, first.state), /didn't load/, "blocked while it is fetched again");
+  // A late error from an old URL changes nothing.
+  const stale = f.previewErrored(first.state, "https://signed.test/old", "https://signed.test/v1");
+  assert.equal(stale.refetch, false);
+  assert.equal(stale.state, first.state);
+  // The fresh URL plays: back to normal, and a later expiry may fetch again.
+  const v2 = viewOf([row({})], { upload: upload({ preview_url: "https://signed.test/v2" }) });
+  const refetched = f.previewRefetched(first.state, "https://signed.test/v2");
+  assert.equal(f.previewProblem(v2, refetched), null);
+  // The fresh URL fails too: unplayable, no more fetching.
+  const second = f.previewErrored(refetched, "https://signed.test/v2", "https://signed.test/v2");
+  assert.equal(second.refetch, false);
+  assert.equal(f.previewProblem(v2, second.state), "This browser can't play this video. Open this link on your phone or in another browser to approve.");
+  assert.equal(f.previewErrored(second.state, "https://signed.test/v2", "https://signed.test/v2").refetch, false, "no loop");
+  // The same URL came back after the re-fetch: it already failed, so it is unplayable here.
+  assert.equal(f.previewProblem(v1, f.previewRefetched(first.state, "https://signed.test/v1")), f.PREVIEW_UNPLAYABLE);
+  // Loading fine (loadedmetadata) resets: PREVIEW_OK has nothing failed.
+  assert.deepEqual(plain(f.PREVIEW_OK), { failedUrl: null, retried: false, unplayable: false });
+});
+
+test("the view is fetched again before the signed URL expires, but not mid-playback or mid-reject", () => {
+  const f = form();
   assert.equal(f.needsRefresh(0, 12 * 60_000), false);
   assert.equal(f.needsRefresh(0, 13 * 60_000), true);
+  const ready = f.approvalReducer({ phase: "loading" }, { type: "loaded", view: viewOf([row({})]) });
+  assert.equal(f.refreshTickAllowed(ready, false), true);
+  assert.equal(f.refreshTickAllowed(ready, true), false, "the video is playing");
+  assert.equal(f.refreshTickAllowed(f.approvalReducer(ready, { type: "reject_asked" }), false), false, "the reject confirmation is open");
+  assert.equal(f.refreshTickAllowed(f.approvalReducer(ready, { type: "approve_started" }), false), false);
+  assert.equal(f.refreshTickAllowed({ phase: "not_found" }, false), false);
+});
+
+test("a reject confirmation is ignored for 500 ms after it opens (no double-tap delete)", () => {
+  const f = form();
+  assert.equal(f.REJECT_CONFIRM_DELAY_MS, 500);
+  assert.equal(f.confirmAccepted(1_000, 1_000), false);
+  assert.equal(f.confirmAccepted(1_000, 1_499), false);
+  assert.equal(f.confirmAccepted(1_000, 1_500), true);
+  assert.equal(f.confirmAccepted(null, 9_999), false, "not open");
+  assert.equal(f.REJECT_CONFIRM, "Delete these posts? The video isn't deleted now.");
+});
+
+test("Pinterest boards: a sign-in failure goes to login; the route's own error text is shown", () => {
+  const f = form();
+  assert.deepEqual(plain(f.boardsFailure(401, { ok: false, error: "Unauthorized" })), { kind: "signed_out" });
+  assert.deepEqual(plain(f.boardsFailure(404, { ok: false, error: "Pinterest not connected" })), { kind: "message", message: "Pinterest not connected" });
+  assert.match(f.boardsFailure(502, null).message, /Couldn't load this account's Pinterest boards/);
+  assert.match(f.boardsFailure(0, null).message, /Couldn't reach Clip Dash/);
+  assert.equal(f.boardsFailure(502, { ok: false, error: "x".repeat(1000) }).message.length <= 300, true, "a long upstream body is cut");
 });
 
 test("TikTok: the preview's own length counts when the server has none or a shorter one", () => {
@@ -225,7 +284,13 @@ test("approvalReducer: load, approve, a changed post, reject with confirmation, 
   assert.equal(f.approvalReducer(r, { type: "reject_cancelled" }).confirmingReject, false);
   r = f.approvalReducer(r, { type: "reject_started" });
   assert.equal(r.busy, "reject");
+  assert.equal(r.confirmingReject, true, "the confirmation stays up (buttons disabled) while rejecting");
+  assert.equal(f.approvalReducer(r, { type: "reject_cancelled" }), r, "can't cancel a reject in flight");
+  const rejectFailed = f.approvalReducer(r, { type: "action_failed", failure: { kind: "message", message: "No" } });
+  assert.equal(rejectFailed.busy, null);
   assert.equal(f.approvalReducer(r, { type: "reject_succeeded" }).phase, "rejected");
+  const unasked = f.approvalReducer({ phase: "loading" }, { type: "loaded", view: v });
+  assert.equal(f.approvalReducer(unasked, { type: "reject_started" }), unasked, "reject only after the confirmation opened");
 
   assert.equal(f.approvalReducer({ phase: "loading" }, { type: "load_failed", failure: { kind: "not_found" } }).phase, "not_found");
   const lf = f.approvalReducer({ phase: "loading" }, { type: "load_failed", failure: { kind: "message", message: "Down" } });
@@ -236,16 +301,39 @@ test("approvalReducer: load, approve, a changed post, reject with confirmation, 
 test("times are shown in the viewer's zone with the zone named; 'now' rows say so", () => {
   const f = form();
   const ny = { timeZone: "America/New_York", locale: "en-US" };
-  assert.equal(f.formatLocalTime("2026-12-11T15:30:00.000Z", ny), "Fri, Dec 11, 2026, 10:30 AM EST");
-  assert.equal(f.formatLocalTime("2026-12-11T15:30:00.000Z", { timeZone: "UTC", locale: "en-US" }), "Fri, Dec 11, 2026, 3:30 PM UTC");
+  // ICU decides the exact punctuation and spacing; the test pins the parts and that only plain spaces are used.
+  const looksLike = (s, day, time, zone) => {
+    assert.equal(/[  ]/.test(s), false, `only plain spaces: ${JSON.stringify(s)}`);
+    for (const part of [day, time, zone, "2026"]) assert.ok(s.includes(part), `${JSON.stringify(s)} has ${part}`);
+  };
+  looksLike(f.formatLocalTime("2026-12-11T15:30:00.000Z", ny), "Fri, Dec 11", "10:30 AM", "EST");
+  looksLike(f.formatLocalTime("2026-12-11T15:30:00.000Z", { timeZone: "UTC", locale: "en-US" }), "Fri, Dec 11", "3:30 PM", "UTC");
   assert.equal(f.formatLocalTime("nope", ny), null);
   assert.equal(f.formatLocalTime(null, ny), null);
   assert.equal(f.whenText(row({ posts_when_approved: "now" }), ny), "As soon as you approve");
-  assert.equal(f.whenText(row({}), ny), "Fri, Dec 11, 2026, 10:30 AM EST");
+  assert.equal(f.whenText(row({}), ny), f.formatLocalTime("2026-12-11T15:30:00.000Z", ny));
   const now = Date.parse("2026-12-11T15:30:00.000Z");
   assert.equal(f.goesOutText("2026-12-11T15:30:00.000Z", now, ny), "Now, usually within a minute or two");
-  assert.equal(f.goesOutText("2026-12-12T15:30:00.000Z", now, ny), "Sat, Dec 12, 2026, 10:30 AM EST");
+  looksLike(f.goesOutText("2026-12-12T15:30:00.000Z", now, ny), "Sat, Dec 12", "10:30 AM", "EST");
   assert.equal(f.goesOutText(undefined, now, ny), "Now, usually within a minute or two");
+});
+
+test("formatLocalTime turns ICU's no-break spaces into plain spaces", () => {
+  const realFormat = Intl.DateTimeFormat;
+  // Simulate an ICU that puts U+202F before AM and U+00A0 elsewhere.
+  const fake = function (...args) {
+    const inner = new realFormat(...args);
+    return { format: (d) => inner.format(d).replace(" AM", " AM").replace(", 2026", ", 2026") };
+  };
+  // The harness sandbox shares this process's Intl object, so patching it here reaches the module.
+  Intl.DateTimeFormat = fake;
+  try {
+    const s = form().formatLocalTime("2026-12-11T15:30:00.000Z", { timeZone: "America/New_York", locale: "en-US" });
+    assert.equal(/[  ]/.test(s), false, JSON.stringify(s));
+    assert.ok(s.includes("10:30 AM"));
+  } finally {
+    Intl.DateTimeFormat = realFormat;
+  }
 });
 
 test("settingsList shows the stored settings in plain words, leaving out what is chosen on the page", () => {

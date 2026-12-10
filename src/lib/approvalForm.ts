@@ -17,12 +17,6 @@ import {
 } from "@/lib/tiktokChoices";
 import type { ApprovalRowView, ApprovalView, ApproveResult } from "@/lib/services/approvals";
 
-/**
- * A row as the page reads it: the server's view plus two fields it will add later (a short-lived
- * cover image, and the board's name for a Pinterest row that already has one). Both optional.
- */
-export type PageRow = ApprovalRowView & { cover_url?: string | null; board_name?: string | null };
-
 export type YouTubePrivacy = "public" | "unlisted" | "private";
 export type RowFormState = {
   tiktok?: TikTokChoices;
@@ -39,8 +33,14 @@ export const YOUTUBE_PRIVACY_OPTIONS: ReadonlyArray<{ value: YouTubePrivacy; lab
 ];
 
 export const CHANGED_NOTICE = "This post changed since you opened it. Please review it again and make your choices again.";
-export const REJECT_CONFIRM = "Delete these posts? The video stays in your uploads.";
-export const PREVIEW_NOT_READY = "The video isn't ready to preview yet. Reload in a minute.";
+export const REJECT_CONFIRM = "Delete these posts? The video isn't deleted now.";
+/** "Yes, delete them" appears where Reject was: a tap this soon after opening is a double tap, not a decision. */
+export const REJECT_CONFIRM_DELAY_MS = 500;
+export const PREVIEW_RENDERING = "This video is still being processed. Reload in a minute.";
+export const PREVIEW_DELETED = "This video is no longer available. Reject this post and create it again.";
+export const PREVIEW_MISSING = "This post's video can't be previewed here.";
+export const PREVIEW_RETRYING = "The video didn't load. Loading it again…";
+export const PREVIEW_UNPLAYABLE = "This browser can't play this video. Open this link on your phone or in another browser to approve.";
 export const REFRESHED_NOTICE = "The page was refreshed so the video can still play. Nothing changed; check it and approve again.";
 /** The signed preview URL lives 15 minutes; the page fetches the view again before that. */
 export const PREVIEW_REFRESH_MS = 13 * 60_000;
@@ -154,17 +154,80 @@ export function buildApproveRequest(view: ApprovalView, state: FormState,
   return { body: { content_version: view.content_version, choices }, problems };
 }
 
-export const PREVIEW_FAILED = "The video couldn't be loaded. Reload in a minute.";
+/**
+ * The preview video's load state. `failedUrl`: the URL that last failed; `retried`: the view was
+ * already fetched again after a failure; `unplayable`: the fresh URL failed too (this browser
+ * can't play the file), so the page stops fetching.
+ */
+export type PreviewState = { failedUrl: string | null; retried: boolean; unplayable: boolean };
+/** Nothing failed (also the state after the video loads its metadata). */
+export const PREVIEW_OK: PreviewState = { failedUrl: null, retried: false, unplayable: false };
 
-/** Approval needs a video the person can watch: no preview (or one that failed to load), no approve. */
-export function previewProblem(view: ApprovalView, videoFailed = false): string | null {
-  if (!view.upload?.preview_url) return PREVIEW_NOT_READY;
-  return videoFailed ? PREVIEW_FAILED : null;
+/**
+ * The video at `url` failed to load. The first failure asks for one re-fetch of the view (the
+ * signed URL may have expired); a failure after that means this browser can't play it. An error
+ * from a URL the page no longer shows changes nothing.
+ */
+export function previewErrored(state: PreviewState, url: string, currentUrl: string | null): { state: PreviewState; refetch: boolean } {
+  if (url !== currentUrl || state.unplayable) return { state, refetch: false };
+  if (state.retried) return { state: { failedUrl: url, retried: true, unplayable: true }, refetch: false };
+  return { state: { failedUrl: url, retried: true, unplayable: false }, refetch: true };
+}
+
+/** The view was fetched again after a failure: the same URL back means it can't be played here. */
+export function previewRefetched(state: PreviewState, newUrl: string | null): PreviewState {
+  if (state.failedUrl && newUrl === state.failedUrl) return { ...state, unplayable: true };
+  return state;
+}
+
+/**
+ * Approval needs a video the person can watch: why it can't be watched (approval stays blocked),
+ * or null. The server's preview_unavailable says why there is no URL.
+ */
+export function previewProblem(view: ApprovalView, preview: PreviewState = PREVIEW_OK): string | null {
+  const upload = view.upload;
+  if (!upload?.preview_url) {
+    if (upload?.preview_unavailable === "rendering") return PREVIEW_RENDERING;
+    if (upload?.preview_unavailable === "deleted") return PREVIEW_DELETED;
+    return PREVIEW_MISSING;
+  }
+  if (preview.unplayable) return PREVIEW_UNPLAYABLE;
+  if (preview.failedUrl === upload.preview_url) return PREVIEW_RETRYING;
+  return null;
 }
 
 /** True once the preview URL is close to expiring: fetch the view again before approving. */
 export function needsRefresh(loadedAtMs: number, nowMs: number): boolean {
   return nowMs - loadedAtMs >= PREVIEW_REFRESH_MS;
+}
+
+/**
+ * Whether the periodic refresh may fetch the view now. Not while the video plays (the new URL
+ * would restart it), the reject confirmation is open, or anything is in flight; Approve
+ * re-fetches on demand anyway.
+ */
+export function refreshTickAllowed(state: ApprovalPageState, videoPlaying: boolean): boolean {
+  return state.phase === "ready" && state.busy === null && !state.confirmingReject && !videoPlaying;
+}
+
+/** Whether a "Yes, delete them" tap at `nowMs` counts, for a confirmation opened at `openedAtMs` (null = not open). */
+export function confirmAccepted(openedAtMs: number | null, nowMs: number): boolean {
+  return openedAtMs !== null && nowMs - openedAtMs >= REJECT_CONFIRM_DELAY_MS;
+}
+
+/**
+ * What a failed board list means: a sign-in failure goes to login; otherwise the boards route's
+ * own error text (it says when to reconnect), cut to a readable length.
+ */
+export function boardsFailure(status: number, body: unknown): { kind: "signed_out" } | { kind: "message"; message: string } {
+  if (status === 401) return { kind: "signed_out" };
+  if (status === 0) return { kind: "message", message: NETWORK_MESSAGE };
+  const error = body && typeof body === "object" ? (body as { error?: unknown }).error : undefined;
+  if (typeof error === "string" && error.trim()) {
+    const text = error.trim();
+    return { kind: "message", message: text.length > 300 ? `${text.slice(0, 299)}…` : text };
+  }
+  return { kind: "message", message: "Couldn't load this account's Pinterest boards. Try again." };
 }
 
 /** A TikTok control change for one row: starts from empty choices, keeps the branded-content rule. */
@@ -310,9 +373,9 @@ export function approvalReducer(state: ApprovalPageState, action: ApprovalPageAc
       if (state.phase !== "ready" || state.busy) return state;
       return { ...state, confirmingReject: true, error: null };
     case "reject_cancelled":
-      return state.phase === "ready" ? { ...state, confirmingReject: false } : state;
+      return state.phase === "ready" && !state.busy ? { ...state, confirmingReject: false } : state;
     case "reject_started":
-      if (state.phase !== "ready" || state.busy) return state;
+      if (state.phase !== "ready" || state.busy || !state.confirmingReject) return state;
       return { ...state, busy: "reject", error: null };
     case "reject_succeeded":
       return { phase: "rejected" };
@@ -325,7 +388,10 @@ export function approvalReducer(state: ApprovalPageState, action: ApprovalPageAc
 
 export type TimeOptions = { timeZone?: string; locale?: string };
 
-/** e.g. "Fri, Dec 11, 2026, 10:30 AM EST", in the viewer's zone (or the given one); null when not a time. */
+/**
+ * e.g. "Fri, Dec 11, 2026, 10:30 AM EST", in the viewer's zone (or the given one); null when not a
+ * time. ICU's narrow and ordinary no-break spaces become plain spaces.
+ */
 export function formatLocalTime(iso: string | null | undefined, opts: TimeOptions = {}): string | null {
   const t = iso ? Date.parse(iso) : NaN;
   if (Number.isNaN(t)) return null;
@@ -338,7 +404,9 @@ export function formatLocalTime(iso: string | null | undefined, opts: TimeOption
     hour: "numeric",
     minute: "2-digit",
     timeZoneName: "short",
-  }).format(new Date(t));
+  })
+    .format(new Date(t))
+    .replace(/[  ]/g, " ");
 }
 
 /** When a row goes out if approved now. */
@@ -426,7 +494,7 @@ function settingValue(key: string, value: unknown): string | null {
  * it was decided before, then each setting with a value. Left out: the text overrides (shown as
  * the published text), whatever the person chooses on the page, and nested objects.
  */
-export function settingsList(row: PageRow): Array<{ label: string; value: string }> {
+export function settingsList(row: ApprovalRowView): Array<{ label: string; value: string }> {
   const needs = row.needs ?? [];
   const skip = new Set(TEXT_KEYS);
   if (row.platform === "tiktok" || needs.includes("tiktok")) for (const k of TIKTOK_IN_CONTROLS) skip.add(k);
