@@ -1,17 +1,5 @@
 import { supabaseAdmin } from "./supabaseAdmin";
 
-type UploadToInstagramArgs = {
-  userId: string;
-  platformAccountId: string;
-  igUserId: string;
-  accessToken: string;
-
-  bucket: string;
-  storagePath: string;
-
-  caption: string;
-};
-
 type CreateContainerArgs = {
   igUserId: string;
   accessToken: string;
@@ -33,10 +21,6 @@ type CheckAndPublishArgs = {
 
 function assertOk(condition: any, message: string): asserts condition {
   if (!condition) throw new Error(message);
-}
-
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function getSignedDownloadUrl(params: {
@@ -228,54 +212,4 @@ export async function checkAndPublishInstagramContainer(args: CheckAndPublishArg
   }
 
   return { status: "posted", instagramMediaId, permalink };
-}
-
-/**
- * Legacy: Full upload flow (create → poll → publish) in a single call.
- * NOT used by the worker anymore — kept for backwards compatibility.
- */
-export async function uploadSupabaseVideoToInstagram(args: UploadToInstagramArgs): Promise<{
-  instagramMediaId: string;
-}> {
-  const {
-    igUserId,
-    accessToken,
-    bucket,
-    storagePath,
-    caption,
-  } = args;
-
-  const { containerId } = await createInstagramContainer({
-    igUserId,
-    accessToken,
-    bucket,
-    storagePath,
-    caption,
-  });
-
-  // Poll container status until FINISHED
-  const maxPolls = 60; // Up to 5 minutes (60 * 5s)
-  const pollInterval = 5000;
-
-  for (let i = 0; i < maxPolls; i++) {
-    await sleep(pollInterval);
-
-    const result = await checkAndPublishInstagramContainer({
-      containerId,
-      igUserId,
-      accessToken,
-    });
-
-    if (result.status === "posted") {
-      return { instagramMediaId: result.instagramMediaId! };
-    }
-
-    if (result.status === "error") {
-      throw new Error(result.error);
-    }
-
-    // processing — keep polling
-  }
-
-  throw new Error("Instagram media processing timed out after 5 minutes");
 }

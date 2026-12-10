@@ -68,48 +68,6 @@ const FAQ_ITEMS = [
   },
 ];
 
-const PRICING_PLANS = {
-  creator: {
-    name: "Creator",
-    eyebrow: "For solo creators",
-    monthly: 9.99,
-    annualMonthly: 8.17,
-    annualTotal: 98,
-    annualSavings: 22,
-    highlight: "Most popular for solo posting",
-    ctaMonthly: "Start free trial",
-    ctaAnnual: "Start free trial",
-    included: [
-      "Unlimited uploads and scheduled posts",
-      "All 8 supported platforms",
-      "Multiple accounts per platform",
-      "AI tag suggestions and analytics",
-      "Unified comments inbox",
-      "Smart queue scheduling",
-    ],
-  },
-  team: {
-    name: "Team",
-    eyebrow: "For editors, brands, and operators",
-    monthly: 19.99,
-    annualMonthly: 16.58,
-    annualTotal: 199,
-    annualSavings: 41,
-    highlight: "Best for teams running multiple channels",
-    ctaMonthly: "Start team trial",
-    ctaAnnual: "Start team trial",
-    included: [
-      "Everything in Creator",
-      "Up to 5 team members",
-      "Shared platform connections",
-      "Role-based permissions",
-      "Shared uploads library and comments inbox",
-      "AI Clips access and team workflows",
-      "Priority email support",
-    ],
-  },
-} as const;
-
 function FaqAccordion() {
   const [open, setOpen] = useState<number | null>(null);
   return (
