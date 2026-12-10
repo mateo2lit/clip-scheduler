@@ -1,4 +1,5 @@
 import { getYouTubeApi, getYouTubeOAuthClient } from "@/lib/youtube";
+import { GRAPH_FACEBOOK, GRAPH_INSTAGRAM } from "@/lib/platformVersions";
 
 export type RecentPost = {
   id: string;
@@ -67,7 +68,7 @@ export async function fetchRecentFacebookPosts(params: {
   sinceIso?: string;
 }): Promise<{ posts: RecentPost[]; error?: string }> {
   try {
-    const url = `https://graph.facebook.com/v21.0/${params.pageId}/posts?fields=id,message,created_time,full_picture&limit=${Math.min(
+    const url = `${GRAPH_FACEBOOK}/${params.pageId}/posts?fields=id,message,created_time,full_picture&limit=${Math.min(
       Math.max(params.maxResults, 1),
       50
     )}&access_token=${encodeURIComponent(params.pageAccessToken)}`;
@@ -108,7 +109,7 @@ export async function fetchRecentInstagramPosts(params: {
   sinceIso?: string;
 }): Promise<{ posts: RecentPost[]; error?: string }> {
   try {
-    const url = `https://graph.instagram.com/v21.0/${params.igUserId}/media?fields=id,caption,timestamp,permalink,media_type,media_url,thumbnail_url&limit=${Math.min(
+    const url = `${GRAPH_INSTAGRAM}/${params.igUserId}/media?fields=id,caption,timestamp,permalink,media_type,media_url,thumbnail_url&limit=${Math.min(
       Math.max(params.maxResults, 1),
       50
     )}&access_token=${encodeURIComponent(params.accessToken)}`;

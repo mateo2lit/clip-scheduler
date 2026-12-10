@@ -1,4 +1,5 @@
 import { getYouTubeOAuthClient, getYouTubeApi } from "@/lib/youtube";
+import { GRAPH_FACEBOOK, GRAPH_INSTAGRAM } from "@/lib/platformVersions";
 
 export type UnifiedComment = {
   id: string;
@@ -160,7 +161,7 @@ export async function fetchFacebookComments(
         const postId = post.platform_post_id;
         if (!postId) return [];
 
-        const url = `https://graph.facebook.com/v21.0/${postId}/comments?fields=from{id,name},message,created_time,like_count&access_token=${encodeURIComponent(pageAccessToken)}`;
+        const url = `${GRAPH_FACEBOOK}/${postId}/comments?fields=from{id,name},message,created_time,like_count&access_token=${encodeURIComponent(pageAccessToken)}`;
         const res = await fetch(url);
         if (!res.ok) {
           const errBody = await res.json().catch(() => ({}));
@@ -230,7 +231,7 @@ export async function fetchInstagramComments(
     if (needsLookup) {
       try {
         const mediaRes = await fetch(
-          `https://graph.instagram.com/v21.0/${igUserId}/media?fields=id,permalink&limit=50&access_token=${encodeURIComponent(accessToken)}`
+          `${GRAPH_INSTAGRAM}/${igUserId}/media?fields=id,permalink&limit=50&access_token=${encodeURIComponent(accessToken)}`
         );
         if (mediaRes.ok) {
           const mediaJson = await mediaRes.json();
@@ -259,7 +260,7 @@ export async function fetchInstagramComments(
 
         if (!mediaId) return [];
 
-        const url = `https://graph.instagram.com/v21.0/${mediaId}/comments?fields=id,text,username,timestamp,like_count&access_token=${encodeURIComponent(accessToken)}`;
+        const url = `${GRAPH_INSTAGRAM}/${mediaId}/comments?fields=id,text,username,timestamp,like_count&access_token=${encodeURIComponent(accessToken)}`;
         const res = await fetch(url);
 
         if (!res.ok) {

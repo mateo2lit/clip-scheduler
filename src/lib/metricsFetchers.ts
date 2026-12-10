@@ -1,4 +1,5 @@
 import { getYouTubeOAuthClient, getYouTubeApi } from "@/lib/youtube";
+import { GRAPH_FACEBOOK, GRAPH_INSTAGRAM } from "@/lib/platformVersions";
 
 export type UnifiedMetric = {
   videoId: string;
@@ -84,7 +85,7 @@ export async function fetchFacebookMetrics(
         const postId = post.platform_post_id;
         if (!postId) return null;
 
-        const url = `https://graph.facebook.com/v21.0/${postId}?fields=shares,comments.summary(true),reactions.summary(true)&access_token=${encodeURIComponent(pageAccessToken)}`;
+        const url = `${GRAPH_FACEBOOK}/${postId}?fields=shares,comments.summary(true),reactions.summary(true)&access_token=${encodeURIComponent(pageAccessToken)}`;
         const res = await fetch(url);
         if (!res.ok) {
           const errBody = await res.json().catch(() => ({}));
@@ -135,12 +136,12 @@ export async function fetchInstagramMetrics(
         }
         if (!mediaId) return null;
 
-        const url = `https://graph.instagram.com/v21.0/${mediaId}/insights?metric=plays,likes,comments&access_token=${encodeURIComponent(accessToken)}`;
+        const url = `${GRAPH_INSTAGRAM}/${mediaId}/insights?metric=plays,likes,comments&access_token=${encodeURIComponent(accessToken)}`;
         const res = await fetch(url);
 
         if (!res.ok) {
           // Fall back to basic fields if insights aren't available
-          const basicUrl = `https://graph.instagram.com/v21.0/${mediaId}?fields=like_count,comments_count&access_token=${encodeURIComponent(accessToken)}`;
+          const basicUrl = `${GRAPH_INSTAGRAM}/${mediaId}?fields=like_count,comments_count&access_token=${encodeURIComponent(accessToken)}`;
           const basicRes = await fetch(basicUrl);
           if (!basicRes.ok) return null;
 

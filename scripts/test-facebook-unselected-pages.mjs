@@ -8,6 +8,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import * as platformVersions from "../src/lib/platformVersions.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -19,7 +20,10 @@ function loadFacebookLib() {
   const exports = {};
   const context = vm.createContext({
     exports, Set, Array, String, process: { env: {} },
-    require(s) { throw new Error(`Unmocked import blocked: ${s}`); },
+    require(s) {
+      if (s === "./platformVersions") return platformVersions;
+      throw new Error(`Unmocked import blocked: ${s}`);
+    },
     async fetch(url) { throw new Error(`Unmocked network call blocked: ${url}`); },
   });
   new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 3000 });

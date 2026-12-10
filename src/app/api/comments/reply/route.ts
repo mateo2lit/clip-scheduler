@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { getYouTubeOAuthClient, getYouTubeApi } from "@/lib/youtube";
+import { GRAPH_FACEBOOK, GRAPH_INSTAGRAM } from "@/lib/platformVersions";
 
 export const runtime = "nodejs";
 
@@ -73,7 +74,7 @@ export async function POST(req: Request) {
         );
       }
 
-      const url = `https://graph.facebook.com/v21.0/${commentId}/comments`;
+      const url = `${GRAPH_FACEBOOK}/${commentId}/comments`;
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -95,7 +96,7 @@ export async function POST(req: Request) {
         );
       }
 
-      const url = `https://graph.instagram.com/v21.0/${commentId}/replies`;
+      const url = `${GRAPH_INSTAGRAM}/${commentId}/replies`;
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

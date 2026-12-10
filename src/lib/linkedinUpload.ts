@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "./supabaseAdmin";
 import type { LinkedInVisibility } from "./postOptions";
+import { LINKEDIN_VERSION_HEADER } from "./platformVersions";
 
 type UploadToLinkedInArgs = {
   userId: string;
@@ -118,7 +119,7 @@ export async function uploadSupabaseVideoToLinkedIn(args: UploadToLinkedInArgs):
   const apiHeaders = {
     Authorization: `Bearer ${accessToken}`,
     "Content-Type": "application/json",
-    "LinkedIn-Version": "202601",
+    ...LINKEDIN_VERSION_HEADER,
     "X-Restli-Protocol-Version": "2.0.0",
   };
 
@@ -328,7 +329,7 @@ export async function postTextToLinkedIn(args: PostTextToLinkedInArgs): Promise<
   const apiHeaders = {
     Authorization: `Bearer ${accessToken}`,
     "Content-Type": "application/json",
-    "LinkedIn-Version": "202601",
+    ...LINKEDIN_VERSION_HEADER,
     "X-Restli-Protocol-Version": "2.0.0",
   };
 

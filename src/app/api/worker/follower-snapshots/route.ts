@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { fetchPublicProfile } from "@/lib/competitorFetchers";
 import { getXAccessToken } from "@/lib/x";
 import { getWorkerSecret, getCronSecret } from "@/lib/workerSecret";
+import { GRAPH_FACEBOOK, GRAPH_INSTAGRAM } from "@/lib/platformVersions";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -60,7 +61,7 @@ async function fetchInstagramFollowers(accessToken: string): Promise<number | nu
   try {
     // Instagram Login tokens only work on graph.instagram.com, not graph.facebook.com.
     const res = await fetch(
-      `https://graph.instagram.com/v21.0/me?fields=followers_count&access_token=${encodeURIComponent(accessToken)}`
+      `${GRAPH_INSTAGRAM}/me?fields=followers_count&access_token=${encodeURIComponent(accessToken)}`
     );
     const data = await res.json();
     return data.followers_count ?? null;
@@ -72,7 +73,7 @@ async function fetchInstagramFollowers(accessToken: string): Promise<number | nu
 async function fetchFacebookFollowers(pageId: string, pageAccessToken: string): Promise<number | null> {
   try {
     const res = await fetch(
-      `https://graph.facebook.com/v21.0/${pageId}?fields=followers_count&access_token=${pageAccessToken}`
+      `${GRAPH_FACEBOOK}/${pageId}?fields=followers_count&access_token=${pageAccessToken}`
     );
     const data = await res.json();
     return data.followers_count ?? null;
