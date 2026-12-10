@@ -62,10 +62,13 @@ jobs:
       JOB_ID: ${{ inputs.job_id }}
 
     steps:
-      # Only the word cleanup module (GTA spelled "G -T -A" etc.); the rest of the repo isn't needed
+      # Only the word cleanup module (GTA spelled "G -T -A" etc.) and the link guard; the rest of
+      # the repo isn't needed
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/ai_clips_words.py
+          sparse-checkout: |
+            scripts/ai_clips_words.py
+            scripts/import_url_guard.py
           sparse-checkout-cone-mode: false
 
       # The job's settings come from its DB row, not from inputs (public). GitHub prints every
@@ -164,8 +167,13 @@ jobs:
           if [ -n "$SOURCE_URL" ]; then
             # Not echoed, and yt-dlp's output goes to a file only: run logs are public.
             echo "Downloading from URL"
+            # Before any download: a blocked host (even after a redirect) or a non-Twitch extractor
+            # stops the job, and the reason goes to /tmp/user_error.txt.
+            python3 -I scripts/import_url_guard.py hosts /tmp/job_source_url.txt || exit 1
+            python3 -I scripts/import_url_guard.py extractor ai-clips /tmp/job_source_url.txt || exit 1
             fetch_source() {
               timeout 480 yt-dlp "$@" \
+                --use-extractors "twitch:.*" \
                 -f "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best" \
                 --merge-output-format mp4 \
                 --max-filesize 2G \
@@ -729,6 +737,8 @@ jobs:
               ERR_MSG="We couldn't download this video. It may be private, age-restricted or region-locked. Upload the video file instead, and we'll use the same settings."
             fi
           fi
+          # The link guard writes a message meant for the user
+          if [ -s /tmp/user_error.txt ]; then ERR_MSG=$(head -c 300 /tmp/user_error.txt); fi
 
           # Also try to delete the source file on failure
           curl -sS -X DELETE \

@@ -6,30 +6,35 @@ on:
       job_id:
         description: "import_jobs row ID"
         required: true
+      # Everything below is legacy. Inputs are public (public repo), so the link, team, user and
+      # Kick direct link are read from the job row instead. They stay declared only so a dispatch
+      # from an older deploy isn't rejected.
       url:
-        description: "Source clip URL"
+        description: "Legacy, ignored: read from the import_jobs row"
         required: false
         default: ""
       team_id:
-        description: "Team ID"
-        required: true
+        description: "Legacy, ignored: read from the import_jobs row"
+        required: false
+        default: ""
       user_id:
-        description: "User ID"
-        required: true
+        description: "Legacy, ignored: read from the import_jobs row"
+        required: false
+        default: ""
       direct_url:
-        description: "Direct video CDN URL (skips yt-dlp, used for Kick)"
+        description: "Legacy, ignored: read from the import_jobs row"
         required: false
         default: ""
       prefetched_title:
-        description: "Pre-fetched title (skips metadata step)"
+        description: "Legacy, ignored: read from the import_jobs row"
         required: false
         default: ""
       prefetched_duration:
-        description: "Pre-fetched duration in seconds"
+        description: "Legacy, ignored: read from the import_jobs row"
         required: false
-        default: "0"
+        default: ""
       raw_ts_path:
-        description: "Supabase Storage path to a pre-downloaded raw .ts file (HLS Kick clips). When set, skips CDN download and only remuxes to MP4."
+        description: "Legacy, ignored: read from the import_jobs row"
         required: false
         default: ""
 
@@ -37,19 +42,20 @@ jobs:
   import:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # The repo is public, so run logs are public. Inputs and secrets reach the scripts
-    # only through env (never ${{ }} inside run:), so a clip title or URL can't inject
-    # shell and the scripts printed in the logs contain no values. Inputs must never
-    # carry secrets: the Kick direct_url is a signed, expiring link.
+    # The repo is public, so run logs are public. The inputs carry the job id only; the link,
+    # team, user, title and duration are read from import_jobs, and the Kick direct link from
+    # import_job_secrets (masked, kept in a file, deleted after the download). Values reach the
+    # scripts only through env or files (never ${{ }} inside run:), so a clip title or URL can't
+    # inject shell and the scripts printed in the logs contain no values.
     env:
       JOB_ID: ${{ inputs.job_id }}
-      SOURCE_URL: ${{ inputs.url }}
-      TEAM_ID: ${{ inputs.team_id }}
-      USER_ID: ${{ inputs.user_id }}
-      DIRECT_URL: ${{ inputs.direct_url }}
-      PREFETCHED_TITLE: ${{ inputs.prefetched_title }}
-      PREFETCHED_DURATION: ${{ inputs.prefetched_duration }}
     steps:
+      # Only the link guard; the rest of the repo isn't needed
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/import_url_guard.py
+          sparse-checkout-cone-mode: false
+
       - name: Install yt-dlp and ffmpeg
         run: |
           echo "=== Install step ===" | tee /tmp/download_log.txt
@@ -68,6 +74,77 @@ jobs:
           pip install --upgrade curl_cffi 2>&1 | tail -3 | tee -a /tmp/download_log.txt || echo "curl_cffi optional install skipped" | tee -a /tmp/download_log.txt
           echo "Install complete" | tee -a /tmp/download_log.txt
 
+      # The job comes from its DB row, not from inputs (public). The link, title and Kick direct
+      # link go to files under /tmp, never to env or GITHUB_ENV (GitHub prints those values in
+      # later steps' log headers); the link and direct link are also masked in case a tool prints them.
+      - name: Load job
+        id: job
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$JOB_ID" =~ ^[0-9a-fA-F-]{36}$ ]]; then echo "Invalid job id"; exit 1; fi
+          REST="$SUPABASE_URL/rest/v1"
+          AUTH=(-H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY")
+
+          curl -sSf "${AUTH[@]}" \
+            "$REST/import_jobs?id=eq.$JOB_ID&select=team_id,user_id,url,title,duration_seconds" \
+            -o /tmp/job.json
+          (umask 077; curl -sSf "${AUTH[@]}" \
+            "$REST/import_job_secrets?job_id=eq.$JOB_ID&select=secret" -o /tmp/secret.json)
+
+          # Writes the link, title and any direct link (mode 600) to files and prints non-secret outputs.
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re, sys
+          UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+          jobs = json.load(open("/tmp/job.json"))
+          secrets = json.load(open("/tmp/secret.json"))
+          if len(jobs) != 1:
+              sys.exit("Job not found")
+          job = jobs[0]
+          team_id = str(job.get("team_id") or "")
+          user_id = str(job.get("user_id") or "")
+          if not UUID.fullmatch(team_id) or not UUID.fullmatch(user_id):
+              sys.exit("Job has no valid team or user")
+
+          url = (job.get("url") or "").replace("\r", "").replace("\n", "")
+          title = re.sub(r"[\r\n]", " ", job.get("title") or "")[:200]
+          try:
+              duration = max(0, int(float(job.get("duration_seconds") or 0)))
+          except (TypeError, ValueError):
+              duration = 0
+
+          with open("/tmp/job_source_url.txt", "w", encoding="utf-8") as f:
+              f.write(url)
+          with open("/tmp/job_title.txt", "w", encoding="utf-8") as f:
+              f.write(title)
+          direct = (secrets[0].get("secret") or "") if secrets else ""
+          direct = direct.replace("\r", "").replace("\n", "")
+          if direct:
+              fd = os.open("/tmp/direct_url", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+              with os.fdopen(fd, "w", encoding="utf-8") as f:
+                  f.write(direct)
+
+          print(f"team_id={team_id}")
+          print(f"user_id={user_id}")
+          print(f"duration={duration}")
+          PY
+
+          if [ -s /tmp/job_source_url.txt ]; then echo "::add-mask::$(cat /tmp/job_source_url.txt)"; fi
+          if [ -s /tmp/direct_url ]; then echo "::add-mask::$(cat /tmp/direct_url)"; fi
+          rm -f /tmp/secret.json
+
+      # Before any download: a blocked host (even after a redirect) or an extractor outside the
+      # supported sources stops the import, and the reason goes to /tmp/user_error.txt.
+      - name: Check the link
+        run: |
+          # Kick jobs carry a server-made direct link and never hand the page URL to yt-dlp.
+          if [ ! -s /tmp/direct_url ]; then
+            python3 -I scripts/import_url_guard.py hosts /tmp/job_source_url.txt
+            python3 -I scripts/import_url_guard.py extractor import /tmp/job_source_url.txt
+          fi
+
       - name: Mark job as fetching
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -82,15 +159,18 @@ jobs:
 
       - name: Get clip metadata
         id: meta
+        env:
+          JOB_DURATION: ${{ steps.job.outputs.duration }}
         run: |
-          if [ -n "$PREFETCHED_TITLE" ]; then
-            # Strip newlines so a title can't add extra lines to GITHUB_OUTPUT
-            echo "title=$(printf '%s' "$PREFETCHED_TITLE" | tr -d '\r\n' | cut -c1-200)" >> $GITHUB_OUTPUT
-            echo "duration=$(printf '%s' "$PREFETCHED_DURATION" | tr -cd '0-9')" >> $GITHUB_OUTPUT
-          else
+          # Strip newlines so a title can't add extra lines to GITHUB_OUTPUT
+          TITLE=$(tr -d '\r\n' < /tmp/job_title.txt | cut -c1-200)
+          if [ -n "$TITLE" ]; then
+            echo "title=${TITLE}" >> $GITHUB_OUTPUT
+            echo "duration=$(printf '%s' "$JOB_DURATION" | tr -cd '0-9')" >> $GITHUB_OUTPUT
+          elif [ ! -s /tmp/direct_url ]; then
             # || true prevents set -eo pipefail from killing the step if yt-dlp fails
             # (e.g. Kick URLs blocked from GitHub Actions datacenter IPs)
-            JSON=$(yt-dlp --dump-json --no-playlist "$SOURCE_URL" 2>/tmp/meta_err.txt | head -1) || true
+            JSON=$(yt-dlp --use-extractors "twitch:.*,kick:.*,reddit,vimeo.*" --dump-json --no-playlist "$(cat /tmp/job_source_url.txt)" 2>/tmp/meta_err.txt | head -1) || true
             if [ -z "$JSON" ]; then
               echo "title=Imported clip" >> $GITHUB_OUTPUT
               echo "duration=0" >> $GITHUB_OUTPUT
@@ -100,6 +180,9 @@ jobs:
               echo "title=${TITLE}" >> $GITHUB_OUTPUT
               echo "duration=${DURATION}" >> $GITHUB_OUTPUT
             fi
+          else
+            echo "title=Imported clip" >> $GITHUB_OUTPUT
+            echo "duration=$(printf '%s' "$JOB_DURATION" | tr -cd '0-9')" >> $GITHUB_OUTPUT
           fi
 
       - name: Mark job as uploading
@@ -121,7 +204,9 @@ jobs:
 
       - name: Download clip
         run: |
-          EFFECTIVE_DIRECT_URL="$DIRECT_URL"
+          # From files written by "Load job", not env: GitHub prints env values in log headers
+          SOURCE_URL=$(cat /tmp/job_source_url.txt)
+          EFFECTIVE_DIRECT_URL=$(cat /tmp/direct_url 2>/dev/null || true)
 
           # ── Kick: direct_url is either a direct CDN URL (clips.kick.com via CloudFront,
           # accessible from GitHub Actions) or a signed Vercel-proxied URL (kick-video-proxy
@@ -164,6 +249,7 @@ jobs:
             fi
           else
             yt-dlp \
+              --use-extractors "twitch:.*,kick:.*,reddit,vimeo.*" \
               --format "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best[ext!=webm]/best" \
               --merge-output-format mp4 \
               --no-playlist \
@@ -172,25 +258,7 @@ jobs:
               2>&1 | tee /tmp/download_log.txt
 
             EXIT_CODE=${PIPESTATUS[0]}
-            if [ "$EXIT_CODE" != "0" ]; then
-              # Fallback pass for YouTube bot-check cases on datacenter IPs.
-              if echo "$SOURCE_URL" | grep -qiE "youtube\.com|youtu\.be"; then
-                echo "Primary yt-dlp pass failed; retrying with alternate YouTube client..." | tee -a /tmp/download_log.txt
-                yt-dlp \
-                  --extractor-args "youtube:player_client=android,web,tv_embedded" \
-                  --format "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best[ext!=webm]/best" \
-                  --merge-output-format mp4 \
-                  --no-playlist \
-                  -o "/tmp/clip.%(ext)s" \
-                  "$SOURCE_URL" \
-                  2>&1 | tee -a /tmp/download_log.txt
-                EXIT_CODE=${PIPESTATUS[0]}
-              fi
-              if [ "$EXIT_CODE" != "0" ]; then
-                echo "yt-dlp exited with code $EXIT_CODE"
-                exit 1
-              fi
-            fi
+            if [ "$EXIT_CODE" != "0" ]; then echo "yt-dlp exited with code $EXIT_CODE"; exit 1; fi
 
             CLIP_FILE=$(ls /tmp/clip.* 2>/dev/null | grep -v '\.txt$' | head -1)
             if [ -z "$CLIP_FILE" ]; then
@@ -206,9 +274,10 @@ jobs:
             # Fallback for non-standard HLS responses: let yt-dlp resolve the direct URL.
             if [ -n "$EFFECTIVE_DIRECT_URL" ]; then
               echo "ffprobe failed on direct download; retrying via yt-dlp..." | tee -a /tmp/download_log.txt
+              python3 -I scripts/import_url_guard.py extractor direct /tmp/direct_url || exit 1
               yt-dlp \
-                --add-header "Referer: https://kick.com/" \
-                --add-header "Origin: https://kick.com" \
+                --use-extractors generic \
+                --add-header "Referer: https://kick.com/" --add-header "Origin: https://kick.com" \
                 --no-playlist \
                 -o "/tmp/clip_retry.%(ext)s" \
                 "$EFFECTIVE_DIRECT_URL" \
@@ -253,10 +322,26 @@ jobs:
           fi
 
           echo "ACTUAL_SIZE=${ACTUAL_SIZE}" >> $GITHUB_ENV
+
+      # The Kick direct link is no longer needed once the download has ended, however it ended.
+      - name: Delete credential
+        if: always()
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          rm -f /tmp/direct_url /tmp/secret.json
+          if [[ "$JOB_ID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+            curl -sS -X DELETE \
+              -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+              "$SUPABASE_URL/rest/v1/import_job_secrets?job_id=eq.$JOB_ID" || true
+          fi
+
       - name: Upload to Supabase Storage
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TEAM_ID: ${{ steps.job.outputs.team_id }}
         run: |
           FILE_PATH="${TEAM_ID}/${JOB_ID}.mp4"
 
@@ -280,6 +365,8 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TEAM_ID: ${{ steps.job.outputs.team_id }}
+          USER_ID: ${{ steps.job.outputs.user_id }}
         run: |
           UPLOAD_ID=$(python3 -c "import uuid; print(uuid.uuid4())")
           NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -315,21 +402,20 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          # Try to get a useful error snippet from logs
-          ERR_MSG="Import failed - the URL may be unsupported, the clip unavailable, or it exceeded the 2 GB limit."
-          for LOG in /tmp/download_log.txt /tmp/meta_err.txt; do
-            if [ -f "$LOG" ] && [ -s "$LOG" ]; then
-              SNIPPET=$(tail -3 "$LOG" | tr '\n' ' ' | sed 's/["\]//g' | cut -c1-250)
-              if [ -n "$SNIPPET" ]; then
-                ERR_MSG="$SNIPPET"
-                break
+          # The link guard writes a message meant for the user; otherwise try the logs.
+          if [ -s /tmp/user_error.txt ]; then
+            ERR_MSG=$(head -c 300 /tmp/user_error.txt)
+          else
+            ERR_MSG="Import failed - the URL may be unsupported, the clip unavailable, or it exceeded the 2 GB limit."
+            for LOG in /tmp/download_log.txt /tmp/meta_err.txt; do
+              if [ -f "$LOG" ] && [ -s "$LOG" ]; then
+                SNIPPET=$(tail -3 "$LOG" | tr '\n' ' ' | sed 's/["\]//g' | cut -c1-250)
+                if [ -n "$SNIPPET" ]; then
+                  ERR_MSG="$SNIPPET"
+                  break
+                fi
               fi
-            fi
-          done
-
-          # Normalize known provider-specific failures into user-friendly messages.
-          if grep -qiE "Sign in to confirm|confirm you're not a bot|confirm youre not a bot" /tmp/download_log.txt 2>/dev/null; then
-            ERR_MSG="YouTube blocked automated download for this video (anti-bot check). Try another video, upload the file directly, or use a public clip URL."
+            done
           fi
 
           curl -sS -X PATCH \
