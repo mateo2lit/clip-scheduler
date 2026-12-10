@@ -174,6 +174,44 @@ test("the stored link is the normalised href, so the runner's parser sees the sa
   assert.equal(job.source_platform, "twitch");
 });
 
+test("an http link on a supported site is upgraded to https before it is checked and stored", async () => {
+  const cases = {
+    "http://clips.twitch.tv/Abc": ["https://clips.twitch.tv/Abc", "twitch"],
+    "HTTP://www.reddit.com/r/x/comments/1/y/": ["https://www.reddit.com/r/x/comments/1/y/", "reddit"],
+    "http://vimeo.com:80/1": ["https://vimeo.com/1", "vimeo"],
+  };
+  for (const [url, [stored, platform]] of Object.entries(cases)) {
+    const { res, body, db } = await postImport(url, [dispatchOk]);
+    assert.equal(res.status, 200, url);
+    assert.equal(body.platform, platform);
+    assert.deepEqual(inserted(db, "import_jobs").map((j) => [j.url, j.source_platform]), [[stored, platform]], url);
+  }
+});
+
+test("an http Kick link is looked up and stored as https", async () => {
+  const hls = "https://clips.kick.com/clip_01ABC/playlist.m3u8";
+  let lookedUp;
+  const { res, db } = await postImport("http://kick.com/streamer/clips/clip_01ABC", [
+    { ...kickProxyAnswer(hls), inspect: (u, o) => { kickProxyAnswer(hls).inspect(u, o); lookedUp = u.searchParams.get("url"); } },
+    dispatchOk,
+  ]);
+  assert.equal(res.status, 200);
+  assert.equal(lookedUp, "https://kick.com/streamer/clips/clip_01ABC");
+  assert.equal(inserted(db, "import_jobs")[0].url, "https://kick.com/streamer/clips/clip_01ABC");
+});
+
+test("an http link on a blocked site keeps the blocked message, and other schemes are still refused", async () => {
+  const blocked = await postImport("http://youtu.be/abc", []);
+  assert.deepEqual(blocked.body, { ok: false, error: hosts.BLOCKED_IMPORT_MESSAGE });
+  for (const url of ["ftp://vimeo.com/1", "file:///etc/passwd", "javascript:alert(1)", "ws://kick.com/clips/1"]) {
+    const { res, body, db, route } = await postImport(url, []);
+    assert.equal(res.status, 400, url);
+    assert.deepEqual(body, { ok: false, error: hosts.UNSUPPORTED_IMPORT_MESSAGE }, url);
+    assert.equal(route.requests.length, 0);
+    assert.ok(!db.queries.some((q) => q.table === "import_jobs"));
+  }
+});
+
 test("a failed dispatch marks the job failed instead of leaving it pending", async () => {
   const { res, db } = await postImport("https://clips.twitch.tv/Abc", [{ status: 500, body: { message: "boom" } }]);
   assert.equal(res.status, 502);

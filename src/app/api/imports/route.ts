@@ -65,9 +65,15 @@ export async function POST(req: Request) {
     const rawUrl: string = (body.url || "").trim();
     if (!rawUrl) return NextResponse.json({ ok: false, error: "URL is required." }, { status: 400 });
     // From here on only the normalised href is used and stored, so the runner's URL
-    // parser and this one cannot disagree about the host.
+    // parser and this one cannot disagree about the host. The runner downloads over
+    // https only, so an http link is upgraded here, before any check; any other scheme
+    // is refused below as an unsupported link.
     let url: string;
-    try { url = new URL(rawUrl).href; } catch {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol === "http:") parsed.protocol = "https:";
+      url = parsed.href;
+    } catch {
       return NextResponse.json({ ok: false, error: "Invalid URL." }, { status: 400 });
     }
     // Both checks run before any fetch or insert: the server never touches a blocked
