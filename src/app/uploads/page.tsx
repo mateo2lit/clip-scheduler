@@ -42,6 +42,16 @@ import {
   pinterestExtras,
 } from "@/lib/postOptions";
 import {
+  aggregateCreatorInfo,
+  creatorErrorText,
+  tiktokSettingsForAccount,
+  tiktokValidationError,
+  withBrandedContentRule,
+  type TikTokChoices,
+} from "@/lib/tiktokChoices";
+import { useTikTokCreatorInfo } from "@/components/tiktok/useTikTokCreatorInfo";
+import { TikTokPublishControls } from "@/components/tiktok/TikTokPublishControls";
+import {
   CaretLeft,
   CaretRight,
   CaretDown,
@@ -506,24 +516,27 @@ export default function UploadsPage() {
   // account's TikTok-side constraints (privacy options, comment/duet/stitch disable flags,
   // max duration) independently. The UI shows a derived aggregate (see ttAggregate below)
   // but submit derives per-account tiktok_settings from the raw map.
-  type TtCreatorInfo = {
-    nickname: string | null;
-    privacy_level_options: string[];
-    comment_disabled: boolean;
-    duet_disabled: boolean;
-    stitch_disabled: boolean;
-    max_video_post_duration_sec: number;
-    can_post: boolean;
-  };
-  const [ttCreatorInfoMap, setTtCreatorInfoMap] = useState<Record<string, TtCreatorInfo>>({});
-  const [ttCreatorLoading, setTtCreatorLoading] = useState(false);
-  const [ttCreatorErrorsMap, setTtCreatorErrorsMap] = useState<Record<string, string>>({});
+  const { infoMap: ttCreatorInfoMap, errorsMap: ttCreatorErrorsMap, loading: ttCreatorLoading, reset: resetTtCreatorInfo } = useTikTokCreatorInfo(selectedAccountIds.tiktok || [], selectedPlatforms.includes("tiktok"), selectedPlatforms);
   const [ttCommercialToggle, setTtCommercialToggle] = useState(false);
   const [ttBrandOrganic, setTtBrandOrganic] = useState(false);
   const [ttBrandContent, setTtBrandContent] = useState(false);
   const [ttConsentChecked, setTtConsentChecked] = useState(false);
   const [ttContentRightsChecked, setTtContentRightsChecked] = useState(false);
-  const [ttDisclosureHover, setTtDisclosureHover] = useState(false);
+  const ttChoices: TikTokChoices = useMemo(() => ({ privacyLevel: ttPrivacyLevel, allowComments: ttAllowComments, allowDuet: ttAllowDuet,
+    allowStitch: ttAllowStitch, commercialToggle: ttCommercialToggle, brandOrganic: ttBrandOrganic, brandContent: ttBrandContent,
+    consentChecked: ttConsentChecked, contentRightsChecked: ttContentRightsChecked }),
+    [ttPrivacyLevel, ttAllowComments, ttAllowDuet, ttAllowStitch, ttCommercialToggle, ttBrandOrganic, ttBrandContent, ttConsentChecked, ttContentRightsChecked]);
+  const onTtChange = (p: Partial<TikTokChoices>) => {
+    if (p.privacyLevel !== undefined) setTtPrivacyLevel(p.privacyLevel);
+    if (p.allowComments !== undefined) setTtAllowComments(p.allowComments);
+    if (p.allowDuet !== undefined) setTtAllowDuet(p.allowDuet);
+    if (p.allowStitch !== undefined) setTtAllowStitch(p.allowStitch);
+    if (p.commercialToggle !== undefined) setTtCommercialToggle(p.commercialToggle);
+    if (p.brandOrganic !== undefined) setTtBrandOrganic(p.brandOrganic);
+    if (p.brandContent !== undefined) setTtBrandContent(p.brandContent);
+    if (p.consentChecked !== undefined) setTtConsentChecked(p.consentChecked);
+    if (p.contentRightsChecked !== undefined) setTtContentRightsChecked(p.contentRightsChecked);
+  };
 
   // Per-platform caption overrides
   const [platformTitleOverrides, setPlatformTitleOverrides] = useState<Record<string, string>>({});
@@ -901,8 +914,7 @@ export default function UploadsPage() {
               // TikTok privacy, comments, duet, and stitch settings must be chosen
               // manually on each upload per TikTok UX requirements — never pre-fill.
               // Reset creator info cache so it re-fetches fresh per account.
-              setTtCreatorInfoMap({});
-              setTtCreatorErrorsMap({});
+              resetTtCreatorInfo();
             } else if (row.platform === "instagram") {
               if (s.igType) setIgType(s.igType);
               if (typeof s.firstComment === "string") setIgFirstComment(s.firstComment);
@@ -1128,133 +1140,24 @@ export default function UploadsPage() {
     loadSession();
   }, []);
 
-  // Fetch TikTok creator info for each selected TikTok account.
-  // Multiple accounts are fetched in parallel; results are cached per-account id so toggling
-  // a checkbox doesn't refetch what we already have. Each account's failure is tracked
-  // independently — one bad token shouldn't block the other account's UI.
-  const selectedTtAccountIdsKey = (selectedAccountIds.tiktok || []).join(",");
-  useEffect(() => {
-    if (!selectedPlatforms.includes("tiktok")) return;
-    const ids = (selectedAccountIds.tiktok || []).filter(Boolean);
-    if (ids.length === 0) return;
-    const missing = ids.filter((id) => !ttCreatorInfoMap[id] && !ttCreatorErrorsMap[id]);
-    if (missing.length === 0) return;
+  // Aggregate creator info across all selected TikTok accounts (rules in src/lib/tiktokChoices.ts).
+  // Account names fall back to the connected account's profile name, then "Account".
+  const ttAccountName = (id: string) => (platformAccountsList.tiktok || []).find((a) => a.id === id)?.profileName || "Account";
+  const ttAggregate = useMemo(
+    () => aggregateCreatorInfo(selectedAccountIds.tiktok || [], ttCreatorInfoMap, ttAccountName),
+    [selectedAccountIds.tiktok, ttCreatorInfoMap, platformAccountsList.tiktok]
+  );
 
-    let cancelled = false;
-
-    async function fetchAll() {
-      setTtCreatorLoading(true);
-      try {
-        const { data: sess } = await supabase.auth.getSession();
-        const token = sess.session?.access_token;
-        if (!token) return;
-
-        await Promise.all(
-          missing.map(async (accountId) => {
-            try {
-              const res = await fetch(`/api/tiktok/creator-info?accountId=${encodeURIComponent(accountId)}`, {
-                headers: { Authorization: `Bearer ${token}` },
-              });
-              const json = await res.json();
-              if (cancelled) return;
-              if (!json.ok) {
-                setTtCreatorErrorsMap((prev) => ({ ...prev, [accountId]: json.error || "Failed to load TikTok creator info" }));
-                return;
-              }
-              setTtCreatorInfoMap((prev) => ({ ...prev, [accountId]: json.creator_info }));
-            } catch (e: any) {
-              if (!cancelled) {
-                setTtCreatorErrorsMap((prev) => ({ ...prev, [accountId]: e?.message || "Failed to load TikTok creator info" }));
-              }
-            }
-          })
-        );
-      } finally {
-        if (!cancelled) setTtCreatorLoading(false);
-      }
-    }
-
-    fetchAll();
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPlatforms, selectedTtAccountIdsKey]);
-
-  // Aggregate creator info across all selected TikTok accounts. Used to drive the single
-  // visible TikTok settings card while staying TikTok-compliant per account:
-  // - privacy_level_options: intersection (the user picks ONE level all accounts support)
-  // - max_video_post_duration_sec: min positive value (most restrictive limit wins)
-  // - can_post: all accounts must be eligible
-  // - comment/duet/stitch: "any disabled" + "all disabled" flags; per-account flags are
-  //   re-derived at submit time so one account's disabled state doesn't suppress another
-  const ttAggregate = useMemo(() => {
-    const ids = (selectedAccountIds.tiktok || []).filter((id) => ttCreatorInfoMap[id]);
-    if (ids.length === 0) return null;
-    const infos = ids.map((id) => ttCreatorInfoMap[id]);
-    const acctList = platformAccountsList.tiktok || [];
-    const nicknameFor = (id: string) => {
-      const info = ttCreatorInfoMap[id];
-      if (info?.nickname) return info.nickname;
-      return acctList.find((a) => a.id === id)?.profileName || "Account";
-    };
-
-    const privacyOptions = infos.reduce<string[]>(
-      (acc, info) => acc.filter((o) => info.privacy_level_options.includes(o)),
-      [...infos[0].privacy_level_options]
-    );
-
-    const anyCommentDisabled = infos.some((i) => i.comment_disabled);
-    const allCommentDisabled = infos.every((i) => i.comment_disabled);
-    const anyDuetDisabled = infos.some((i) => i.duet_disabled);
-    const allDuetDisabled = infos.every((i) => i.duet_disabled);
-    const anyStitchDisabled = infos.some((i) => i.stitch_disabled);
-    const allStitchDisabled = infos.every((i) => i.stitch_disabled);
-
-    const positiveMax = infos.map((i) => i.max_video_post_duration_sec).filter((n) => n > 0);
-    const maxDuration = positiveMax.length > 0 ? Math.min(...positiveMax) : 0;
-
-    const canPost = infos.every((i) => i.can_post);
-
-    // Affected-account name lists for UI hints
-    const namesWith = (pred: (i: TtCreatorInfo) => boolean) =>
-      ids.filter((_, idx) => pred(infos[idx])).map(nicknameFor);
-
-    return {
-      ids,
-      privacyOptions,
-      anyCommentDisabled,
-      allCommentDisabled,
-      anyDuetDisabled,
-      allDuetDisabled,
-      anyStitchDisabled,
-      allStitchDisabled,
-      maxDuration,
-      canPost,
-      nicknames: ids.map(nicknameFor),
-      commentDisabledAccounts: namesWith((i) => i.comment_disabled),
-      duetDisabledAccounts: namesWith((i) => i.duet_disabled),
-      stitchDisabledAccounts: namesWith((i) => i.stitch_disabled),
-      cannotPostAccounts: namesWith((i) => !i.can_post),
-    };
-  }, [selectedAccountIds.tiktok, ttCreatorInfoMap, platformAccountsList.tiktok]);
-
-  // Surface per-account errors as a single string so existing single-banner UI keeps working.
-  // Listing the affected account names lets the user know exactly which one to reconnect.
-  const ttCreatorError = useMemo(() => {
-    const ids = (selectedAccountIds.tiktok || []).filter((id) => ttCreatorErrorsMap[id]);
-    if (ids.length === 0) return null;
-    const acctList = platformAccountsList.tiktok || [];
-    const lines = ids.map((id) => {
-      const name = acctList.find((a) => a.id === id)?.profileName || "Account";
-      return `${name}: ${ttCreatorErrorsMap[id]}`;
-    });
-    return lines.join(" • ");
-  }, [selectedAccountIds.tiktok, ttCreatorErrorsMap, platformAccountsList.tiktok]);
+  // Per-account creator-info errors as one banner line naming each account.
+  const ttCreatorError = useMemo(
+    () => creatorErrorText(selectedAccountIds.tiktok || [], ttCreatorErrorsMap, ttAccountName),
+    [selectedAccountIds.tiktok, ttCreatorErrorsMap, platformAccountsList.tiktok]
+  );
 
   // Enforce branded content constraint: if branded content selected, SELF_ONLY not allowed
   useEffect(() => {
-    if (ttBrandContent && ttPrivacyLevel === "SELF_ONLY") {
-      setTtPrivacyLevel("");
-    }
+    const next = withBrandedContentRule(ttChoices);
+    if (next !== ttChoices) setTtPrivacyLevel(next.privacyLevel);
   }, [ttBrandContent, ttPrivacyLevel]);
 
   // Read video duration from file metadata
@@ -1411,25 +1314,8 @@ export default function UploadsPage() {
   // Compute TikTok validation
   const ttValidationError = useMemo(() => {
     if (!selectedPlatforms.includes("tiktok")) return null;
-    if (ttCreatorError) return ttCreatorError;
-    if (ttAggregate && !ttAggregate.canPost) {
-      const names = ttAggregate.cannotPostAccounts;
-      if (names.length === ttAggregate.ids.length) return "Your TikTok account is not currently eligible to post. Please try again later.";
-      return `These TikTok accounts can't currently post: ${names.join(", ")}. Uncheck them or try again later.`;
-    }
-    if (ttAggregate && ttAggregate.privacyOptions.length === 0) {
-      return `Your selected TikTok accounts have no overlapping privacy options (${ttAggregate.nicknames.join(", ")}). Uncheck one and post separately.`;
-    }
-    if (!ttPrivacyLevel) return "Please select a privacy level for TikTok";
-    if (ttCommercialToggle && !ttBrandOrganic && !ttBrandContent) return "You need to indicate if your content promotes yourself, a third party, or both.";
-    if (ttAggregate && ttAggregate.maxDuration > 0 && videoDuration !== null && videoDuration > ttAggregate.maxDuration) {
-      const suffix = ttAggregate.ids.length > 1 ? ` across your selected TikTok accounts` : ` for your account`;
-      return `Video exceeds TikTok's maximum duration of ${ttAggregate.maxDuration}s${suffix} (video is ${Math.round(videoDuration)}s).`;
-    }
-    if (!ttConsentChecked) return "Agree to TikTok's Music Usage Confirmation to continue";
-    if (!ttContentRightsChecked) return "Confirm your content rights to continue";
-    return null;
-  }, [selectedPlatforms, ttCreatorError, ttAggregate, ttPrivacyLevel, ttCommercialToggle, ttBrandOrganic, ttBrandContent, videoDuration, ttConsentChecked, ttContentRightsChecked]);
+    return tiktokValidationError({ creatorError: ttCreatorError, aggregate: ttAggregate, choices: ttChoices, videoDuration });
+  }, [selectedPlatforms, ttCreatorError, ttAggregate, ttChoices, videoDuration]);
 
   async function extractVideoThumbnail(file: File): Promise<Blob | null> {
     return new Promise((resolve) => {
@@ -2081,16 +1967,8 @@ export default function UploadsPage() {
           // comments off (which is what TikTok would do anyway), while Account B's row
           // respects the user's choice.
           const acctInfo = accountId ? ttCreatorInfoMap[accountId] : null;
-          const effectiveAllowComments = ttAllowComments && !(acctInfo?.comment_disabled);
-          const effectiveAllowDuet = ttAllowDuet && !(acctInfo?.duet_disabled);
-          const effectiveAllowStitch = ttAllowStitch && !(acctInfo?.stitch_disabled);
           body.tiktok_settings = {
-            privacy_level: ttPrivacyLevel,
-            allow_comments: effectiveAllowComments,
-            allow_duet: effectiveAllowDuet,
-            allow_stitch: effectiveAllowStitch,
-            brand_organic_toggle: ttBrandOrganic,
-            brand_content_toggle: ttBrandContent,
+            ...tiktokSettingsForAccount(ttChoices, acctInfo),
             aigc_disclosure: aiGenerated,
             cover_timestamp_ms: secondsToMs(ttCoverSeconds, videoDuration),
             title_override: platformTitleOverrides.tiktok || undefined,
@@ -2375,8 +2253,7 @@ export default function UploadsPage() {
     setTtCommercialToggle(false);
     setTtBrandOrganic(false);
     setTtBrandContent(false);
-    setTtCreatorInfoMap({});
-    setTtCreatorErrorsMap({});
+    resetTtCreatorInfo();
     setTtCoverSeconds("");
     // Reset the extra per-platform options
     setYtPaidPromotion(false);
@@ -3879,195 +3756,13 @@ export default function UploadsPage() {
                   ) : null}
                 </div>
 
-                {ttCreatorError && (
-                  <div className="mx-5 mt-4 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
-                    {ttCreatorError}
-                  </div>
-                )}
-
-                <div className="p-5 space-y-5">
-                  {/* ── Point 1: Who can watch this video ── */}
-                  <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-2">
-                    <p className="text-xs font-semibold text-white/50 uppercase tracking-wider">Who can watch this video</p>
-                    <select
-                      value={ttPrivacyLevel}
-                      onChange={(e) => setTtPrivacyLevel(e.target.value)}
-                      className={`w-full rounded-lg border px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40 ${!ttPrivacyLevel ? "border-amber-500/30 bg-amber-500/5" : "border-white/10 bg-white/5"}`}
-                    >
-                      <option value="" className="bg-neutral-900">Select who can watch...</option>
-                      {ttAggregate ? (
-                        ttAggregate.privacyOptions.map((opt) => (
-                          <option
-                            key={opt}
-                            value={opt}
-                            disabled={ttBrandContent && opt === "SELF_ONLY"}
-                            title={ttBrandContent && opt === "SELF_ONLY" ? "Branded content visibility cannot be set to private" : undefined}
-                            className="bg-neutral-900 disabled:text-white/30"
-                          >
-                            {opt === "SELF_ONLY"
-                              ? `Private${ttBrandContent ? " — unavailable for branded content" : ""}`
-                              : opt === "MUTUAL_FOLLOW_FRIENDS" ? "Friends"
-                              : opt === "FOLLOWER_OF_CREATOR" ? "Followers"
-                              : opt === "PUBLIC_TO_EVERYONE" ? "Everyone"
-                              : opt}
-                          </option>
-                        ))
-                      ) : (
-                        <>
-                          <option value="PUBLIC_TO_EVERYONE" className="bg-neutral-900">Everyone</option>
-                          <option value="MUTUAL_FOLLOW_FRIENDS" className="bg-neutral-900">Friends</option>
-                          <option value="FOLLOWER_OF_CREATOR" className="bg-neutral-900">Followers</option>
-                          <option value="SELF_ONLY" disabled={ttBrandContent} className="bg-neutral-900">
-                            {`Private${ttBrandContent ? " — unavailable for branded content" : ""}`}
-                          </option>
-                        </>
-                      )}
-                    </select>
-                    {ttAggregate && ttAggregate.privacyOptions.length === 0 && (
-                      <p className="text-xs text-red-400/80">Your selected TikTok accounts ({ttAggregate.nicknames.join(", ")}) don&apos;t share any privacy options. Uncheck one and post separately.</p>
-                    )}
-                    {!ttPrivacyLevel && (!ttAggregate || ttAggregate.privacyOptions.length > 0) && <p className="text-xs text-amber-400/70">Required: select who can watch this video</p>}
-                    {ttBrandContent && <p className="text-xs text-amber-400/70">Branded content cannot be set to &quot;Private&quot;</p>}
-                    {ttAggregate && ttAggregate.ids.length > 1 && ttAggregate.privacyOptions.length > 0 && (
-                      <p className="text-xs text-white/40">Shown options are supported by all selected accounts ({ttAggregate.nicknames.join(", ")}).</p>
-                    )}
-                  </div>
-
-                  {/* ── Points 2–4: Interaction settings ── */}
-                  <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-3">
-                    <p className="text-xs font-semibold text-white/50 uppercase tracking-wider">Interaction settings</p>
-
-                    {/* Point 2: Allow Comments */}
-                    <div className={`flex items-center justify-between ${ttAggregate?.allCommentDisabled ? "opacity-40" : ""}`}>
-                      <div>
-                        <p className="text-sm text-white/80">Allow comments</p>
-                        {ttAggregate?.allCommentDisabled && <p className="text-xs text-white/30">Disabled on your TikTok account</p>}
-                        {ttAggregate && !ttAggregate.allCommentDisabled && ttAggregate.anyCommentDisabled && (
-                          <p className="text-xs text-white/30">Disabled at account level for: {ttAggregate.commentDisabledAccounts.join(", ")} — they&apos;ll post with comments off regardless.</p>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        disabled={!!ttAggregate?.allCommentDisabled}
-                        onClick={() => setTtAllowComments((v) => !v)}
-                        className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${ttAllowComments ? "bg-blue-500" : "bg-white/10"} disabled:cursor-not-allowed`}
-                      >
-                        <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${ttAllowComments ? "translate-x-5" : "translate-x-0"}`} />
-                      </button>
-                    </div>
-
-                    {/* Point 3: Allow Duet */}
-                    <div className={ttAggregate?.allDuetDisabled ? "opacity-40" : ""}>
-                      <div className="flex items-center justify-between">
-                        <p className="text-sm text-white/80">Allow Duet</p>
-                        <button
-                          type="button"
-                          disabled={!!ttAggregate?.allDuetDisabled}
-                          onClick={() => setTtAllowDuet((v) => !v)}
-                          className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${ttAllowDuet ? "bg-blue-500" : "bg-white/10"} disabled:cursor-not-allowed`}
-                        >
-                          <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${ttAllowDuet ? "translate-x-5" : "translate-x-0"}`} />
-                        </button>
-                      </div>
-                      {ttAggregate?.allDuetDisabled && <p className="text-xs text-white/30 mt-1">Disabled on your TikTok account</p>}
-                      {ttAggregate && !ttAggregate.allDuetDisabled && ttAggregate.anyDuetDisabled && (
-                        <p className="text-xs text-white/30 mt-1">Disabled at account level for: {ttAggregate.duetDisabledAccounts.join(", ")} — they&apos;ll post with duet off regardless.</p>
-                      )}
-                      {ttAllowDuet && ttPrivacyLevel === "SELF_ONLY" && (
-                        <p className="text-xs text-amber-400/70 mt-1">Duet is not available for private posts — this setting will apply when posting publicly.</p>
-                      )}
-                    </div>
-
-                    {/* Point 4: Allow Stitch */}
-                    <div className={ttAggregate?.allStitchDisabled ? "opacity-40" : ""}>
-                      <div className="flex items-center justify-between">
-                        <p className="text-sm text-white/80">Allow Stitch</p>
-                        <button
-                          type="button"
-                          disabled={!!ttAggregate?.allStitchDisabled}
-                          onClick={() => setTtAllowStitch((v) => !v)}
-                          className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${ttAllowStitch ? "bg-blue-500" : "bg-white/10"} disabled:cursor-not-allowed`}
-                        >
-                          <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${ttAllowStitch ? "translate-x-5" : "translate-x-0"}`} />
-                        </button>
-                      </div>
-                      {ttAggregate?.allStitchDisabled && <p className="text-xs text-white/30 mt-1">Disabled on your TikTok account</p>}
-                      {ttAggregate && !ttAggregate.allStitchDisabled && ttAggregate.anyStitchDisabled && (
-                        <p className="text-xs text-white/30 mt-1">Disabled at account level for: {ttAggregate.stitchDisabledAccounts.join(", ")} — they&apos;ll post with stitch off regardless.</p>
-                      )}
-                      {ttAllowStitch && ttPrivacyLevel === "SELF_ONLY" && (
-                        <p className="text-xs text-amber-400/70 mt-1">Stitch is not available for private posts — this setting will apply when posting publicly.</p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* ── Point 5: Content disclosure ── */}
-                  <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-3">
-                    <p className="text-xs font-semibold text-white/50 uppercase tracking-wider">Content disclosure</p>
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-sm text-white/80">Disclose video content</p>
-                        <p className="text-xs text-white/40 mt-0.5">Turn on if this video promotes a brand, product, or service</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = !ttCommercialToggle;
-                          setTtCommercialToggle(next);
-                          if (!next) { setTtBrandOrganic(false); setTtBrandContent(false); }
-                        }}
-                        className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${ttCommercialToggle ? "bg-blue-500" : "bg-white/10"}`}
-                      >
-                        <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${ttCommercialToggle ? "translate-x-5" : "translate-x-0"}`} />
-                      </button>
-                    </div>
-
-                    {ttCommercialToggle && (
-                      <div
-                        className="relative space-y-2"
-                        onMouseEnter={() => setTtDisclosureHover(true)}
-                        onMouseLeave={() => setTtDisclosureHover(false)}
-                      >
-                        {/* Hover tooltip — shown when toggle is on but neither box is checked */}
-                        {ttDisclosureHover && !ttBrandOrganic && !ttBrandContent && (
-                          <div className="absolute -top-10 left-1/2 -translate-x-1/2 z-50 whitespace-nowrap rounded-lg border border-white/15 bg-neutral-900 px-3 py-1.5 text-xs text-white shadow-xl">
-                            You need to indicate if your content promotes yourself, a third party, or both.
-                            <span className="absolute left-1/2 top-full -translate-x-1/2 border-4 border-transparent border-t-neutral-900" />
-                          </div>
-                        )}
-                        <label className={`flex items-start gap-3 cursor-pointer rounded-xl border p-3 transition-colors ${ttBrandOrganic ? "border-blue-500/40 bg-blue-500/10" : "border-white/10 bg-white/[0.02]"}`}>
-                          <input
-                            type="checkbox"
-                            checked={ttBrandOrganic}
-                            onChange={(e) => setTtBrandOrganic(e.target.checked)}
-                            className="mt-0.5 w-4 h-4 rounded border-white/20 bg-white/5 accent-blue-400 shrink-0"
-                          />
-                          <div>
-                            <p className={`text-sm font-medium ${ttBrandOrganic ? "text-white" : "text-white/80"}`}>Your Brand</p>
-                            <p className="text-xs text-white/40">You are promoting yourself or your own business</p>
-                            <p className="text-xs text-blue-400/70 mt-0.5">Your video will be labeled as &quot;Promotional content&quot;</p>
-                          </div>
-                        </label>
-                        <label className={`flex items-start gap-3 cursor-pointer rounded-xl border p-3 transition-colors ${ttBrandContent ? "border-blue-500/40 bg-blue-500/10" : "border-white/10 bg-white/[0.02]"}`}>
-                          <input
-                            type="checkbox"
-                            checked={ttBrandContent}
-                            onChange={(e) => setTtBrandContent(e.target.checked)}
-                            className="mt-0.5 w-4 h-4 rounded border-white/20 bg-white/5 accent-blue-400 shrink-0"
-                          />
-                          <div>
-                            <p className={`text-sm font-medium ${ttBrandContent ? "text-white" : "text-white/80"}`}>Branded Content</p>
-                            <p className="text-xs text-white/40">You are promoting another brand or a third party (paid partnership)</p>
-                            <p className="text-xs text-blue-400/70 mt-0.5">Your video will be labeled as &quot;Paid partnership&quot;</p>
-                          </div>
-                        </label>
-                        {!ttBrandOrganic && !ttBrandContent && (
-                          <p className="text-xs text-amber-400/70 px-1">Select at least one option above to continue</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
+                <TikTokPublishControls
+                  choices={ttChoices}
+                  onChange={onTtChange}
+                  aggregate={ttAggregate}
+                  creatorError={ttCreatorError}
+                  videoDuration={videoDuration}
+                  aiLabelSlot={<>
                   {/* AI-generated content disclosure */}
                   <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-2">
                     <p className="text-xs font-semibold text-white/50 uppercase tracking-wider">AI-generated content</p>
@@ -4088,72 +3783,8 @@ export default function UploadsPage() {
                       <p className="text-xs text-blue-400/70">TikTok will label this post as AI-generated content. This is the same switch as &quot;Label as AI-generated&quot; in the post details.</p>
                     )}
                   </div>
-
-                  {/* can_post warning */}
-                  {ttAggregate && !ttAggregate.canPost && (
-                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
-                      <p className="text-sm text-amber-300">
-                        {ttAggregate.cannotPostAccounts.length === ttAggregate.ids.length
-                          ? "Your TikTok account is not currently eligible to post. Please try again later."
-                          : `These TikTok accounts can't currently post: ${ttAggregate.cannotPostAccounts.join(", ")}. Uncheck them to continue.`}
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Duration warning */}
-                  {ttAggregate && ttAggregate.maxDuration > 0 && videoDuration !== null && videoDuration > ttAggregate.maxDuration && (
-                    <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3">
-                      <p className="text-sm text-red-300">
-                        Video is {Math.round(videoDuration)}s — exceeds the maximum of {ttAggregate.maxDuration}s
-                        {ttAggregate.ids.length > 1 ? " across your selected TikTok accounts." : " for your TikTok account."}
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Consent checkboxes — required before scheduling */}
-                  <div className="space-y-3">
-                    {/* Checkbox 1: TikTok's required Music Usage Confirmation (exact wording) */}
-                    <label className="flex items-start gap-3 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={ttConsentChecked}
-                        onChange={(e) => setTtConsentChecked(e.target.checked)}
-                        className="mt-0.5 w-4 h-4 rounded border-white/20 bg-white/5 accent-white shrink-0"
-                      />
-                      <span className="text-sm text-white/75">
-                        {ttBrandContent ? (
-                          <>By posting, you agree to TikTok&apos;s{" "}
-                            <a href="https://www.tiktok.com/legal/page/global/bc-policy/en" target="_blank" rel="noopener noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">Branded Content Policy</a>
-                            {" "}and{" "}
-                            <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">Music Usage Confirmation</a>.
-                          </>
-                        ) : (
-                          <>By posting, you agree to TikTok&apos;s{" "}
-                            <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">Music Usage Confirmation</a>.
-                          </>
-                        )}
-                      </span>
-                    </label>
-
-                    {/* Checkbox 2: Content rights confirmation */}
-                    <label className="flex items-start gap-3 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={ttContentRightsChecked}
-                        onChange={(e) => setTtContentRightsChecked(e.target.checked)}
-                        className="mt-0.5 w-4 h-4 rounded border-white/20 bg-white/5 accent-white shrink-0"
-                      />
-                      <span className="text-sm text-white/75">
-                        I confirm I am the creator or authorized rights holder of this content and consent to it being published on TikTok on my behalf.
-                      </span>
-                    </label>
-                  </div>
-
-                  {/* Processing notice */}
-                  <p className="text-xs text-white/30 pt-1">
-                    Content may take a few minutes to appear on your TikTok profile after publishing.
-                  </p>
-
+                  </>}
+                >
                   <MoreOptions platformName="TikTok" changedCount={Number(ttCoverSeconds.trim() !== "")}>
                     <div className="space-y-2">
                       <label className="block text-xs text-white/40">Cover frame</label>
@@ -4189,7 +3820,7 @@ export default function UploadsPage() {
                       </div>
                     )}
                   </div>
-                </div>
+                </TikTokPublishControls>
               </div>
             )}
 

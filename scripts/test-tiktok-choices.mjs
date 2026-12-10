@@ -1,7 +1,9 @@
 // Run: node --test scripts/test-tiktok-choices.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadTs } from "./harness.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { loadTs, root } from "./harness.mjs";
 // Imported natively too: the module must stay import-free, erasable TypeScript.
 import * as native from "../src/lib/tiktokChoices.ts";
 
@@ -44,6 +46,35 @@ test("per-account settings honour account-level disables; branded content can't 
   const s = P(t().tiktokSettingsForAccount({ ...ok, allowComments: true, allowDuet: true, brandOrganic: true }, info({ comment_disabled: true })));
   assert.deepEqual(s, { privacy_level: "PUBLIC_TO_EVERYONE", allow_comments: false, allow_duet: true, allow_stitch: false, brand_organic_toggle: true, brand_content_toggle: false });
   assert.equal(t().withBrandedContentRule({ ...ok, privacyLevel: "SELF_ONLY", brandContent: true }).privacyLevel, "");
+});
+
+test("the required wording moved to the shared component and is not duplicated in the composer", () => {
+  const comp = fs.readFileSync(path.join(root, "src/components/tiktok/TikTokPublishControls.tsx"), "utf8");
+  const page = fs.readFileSync(path.join(root, "src/app/uploads/page.tsx"), "utf8");
+  for (const s of ["Music Usage Confirmation", "Branded Content Policy", "I confirm I am the creator or authorized rights holder", "Who can watch this video", "Select who can watch..."]) {
+    assert.ok(comp.includes(s), s);
+    assert.ok(!page.includes(s), `${s} still in the composer`);
+  }
+  assert.match(page, /<TikTokPublishControls\b/);
+  assert.match(page, /useTikTokCreatorInfo\(/);
+  for (const key of ["privacy_level", "allow_comments", "allow_duet", "allow_stitch", "brand_organic_toggle", "brand_content_toggle"]) {
+    assert.match(fs.readFileSync(path.join(root, "src/lib/tiktokChoices.ts"), "utf8"), new RegExp(key));
+  }
+  assert.match(page, /tiktokSettingsForAccount\(ttChoices, acctInfo\)/);
+  assert.match(page, /aigc_disclosure: aiGenerated/);
+});
+
+test("the composer runs its TikTok rules through the shared module (the table below is what it does)", () => {
+  const page = fs.readFileSync(path.join(root, "src/app/uploads/page.tsx"), "utf8");
+  assert.match(page, /aggregateCreatorInfo\(selectedAccountIds\.tiktok \|\| \[\], ttCreatorInfoMap, ttAccountName\)/);
+  assert.match(page, /creatorErrorText\(selectedAccountIds\.tiktok \|\| \[\], ttCreatorErrorsMap, ttAccountName\)/);
+  assert.match(page, /tiktokValidationError\(\{ creatorError: ttCreatorError, aggregate: ttAggregate, choices: ttChoices, videoDuration \}\)/);
+  assert.match(page, /withBrandedContentRule\(ttChoices\)/);
+  assert.match(page, /body\.privacy_status = platform === "tiktok" \? ttPrivacyLevel : ytVisibility;/);
+  // No second copy of the rules or of the fetch is left behind.
+  for (const gone of ["const effectiveAllowComments", "privacy_level_options.includes", "/api/tiktok/creator-info", "type TtCreatorInfo", "Please select a privacy level for TikTok"]) {
+    assert.ok(!page.includes(gone), `${gone} still in the composer`);
+  }
 });
 
 // ---------------------------------------------------------------------------------------------
