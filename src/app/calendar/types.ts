@@ -12,6 +12,7 @@ export type ScheduledPost = {
   group_id: string | null;
   thumbnail_path: string | null;
   platform_account_id: string | null;
+  user_id?: string | null;
 };
 
 export type PostGroup = {

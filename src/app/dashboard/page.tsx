@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/app/login/supabaseClient";
+import { groupCount } from "@/lib/postGroupStatus";
 import {
   ArrowUp,
   ArrowDown,
@@ -113,9 +114,10 @@ export default function DashboardPage() {
           .select("id", { count: "exact", head: true })
           .eq("team_id", teamId)
           .eq("status", "draft"),
+        // Groups, as the Scheduled page counts them (a group of several posts is one approval).
         supabase
           .from("scheduled_posts")
-          .select("id", { count: "exact", head: true })
+          .select("id, group_id")
           .eq("team_id", teamId)
           .eq("status", "pending_approval"),
       ]);
@@ -126,7 +128,7 @@ export default function DashboardPage() {
         scheduled: scheduledRes.count ?? 0,
         posted: postedRes.count ?? 0,
         drafts: draftsRes.count ?? 0,
-        pending: pendingRes.count ?? 0,
+        pending: groupCount(pendingRes.data ?? []),
       });
       setLoading(false);
 

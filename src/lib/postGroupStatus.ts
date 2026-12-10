@@ -14,3 +14,39 @@ export function scheduledGroupStatus(statuses: string[]): ScheduledGroupStatus {
   if (statuses.some((s) => s === "posting" || s === "ig_processing")) return "posting";
   return "scheduled";
 }
+
+/**
+ * Whether `userId` may approve the group: one of its posts waiting for approval is theirs (an API
+ * key reaches only its own user's accounts, so the post's user_id is the person who connected the
+ * account). Everyone else sees that it waits, without the approve link.
+ */
+export function canApproveGroup(posts: ReadonlyArray<{ status: string; user_id?: string | null }>, userId: string | null): boolean {
+  return !!userId && posts.some((p) => p.status === "pending_approval" && p.user_id === userId);
+}
+
+/** The cancel confirmation: posts waiting for approval are deleted, not "cancelled". */
+export function cancelConfirmText(statuses: string[]): string {
+  const many = statuses.length > 1;
+  if (statuses.some((s) => s === "pending_approval")) {
+    return many ? "Delete these posts that are waiting for approval?" : "Delete this post that is waiting for approval?";
+  }
+  return many ? "Cancel these scheduled posts?" : "Cancel this scheduled post?";
+}
+
+/** How many groups the rows make (a row without a group is its own). */
+export function groupCount(rows: ReadonlyArray<{ id: string; group_id: string | null }>): number {
+  return new Set(rows.map((r) => r.group_id || r.id)).size;
+}
+
+/** Any failed post needs attention, even in a group that also waits for approval. */
+export function needsAttention(statuses: string[]): boolean {
+  return statuses.some((s) => s === "failed");
+}
+
+export const WAITING_SECTION_LABEL = "Waiting for approval";
+
+/** A group waiting for approval whose time has passed: it goes out only once approved, not "soon". */
+export function overdueWaiting(status: string, scheduledFor: string, nowMs: number): boolean {
+  const at = Date.parse(scheduledFor);
+  return status === "pending_approval" && Number.isFinite(at) && at < nowMs;
+}

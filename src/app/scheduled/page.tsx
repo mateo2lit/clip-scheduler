@@ -5,7 +5,15 @@ import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
 import { WAITING_FOR_CAPTIONS, CAPTIONS_FAILED } from "@/app/ai-clips/waitCopy";
 import { postStatusChanges } from "@/lib/postStatusChanges";
-import { scheduledGroupStatus, type ScheduledGroupStatus } from "@/lib/postGroupStatus";
+import {
+  WAITING_SECTION_LABEL,
+  canApproveGroup,
+  cancelConfirmText,
+  needsAttention,
+  overdueWaiting,
+  scheduledGroupStatus,
+  type ScheduledGroupStatus,
+} from "@/lib/postGroupStatus";
 import { CaretLeft, Clock, PencilSimple, Warning, CheckCircle, FilmSlate } from "@phosphor-icons/react/dist/ssr";
 import { humanizePostError } from "@/lib/postErrorMessages";
 import { PlatformIcon } from "@/components/PlatformIcon";
@@ -23,6 +31,7 @@ type ScheduledPost = {
   group_id: string | null;
   thumbnail_path?: string | null;
   upload_id?: string | null;
+  user_id?: string | null;
 };
 
 type PostGroup = {
@@ -205,6 +214,7 @@ export default function ScheduledPage() {
   const [renderStatuses, setRenderStatuses] = useState<Record<string, string | null>>({});
   const [loading, setLoading] = useState(true);
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
+  const [sessionUserId, setSessionUserId] = useState<string | null>(null);
   const [retrying, setRetrying] = useState<string | null>(null);
   const [canceling, setCanceling] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; type: "success" | "error" } | null>(null);
@@ -234,7 +244,7 @@ export default function ScheduledPage() {
     const gen = ++fetchGenRef.current;
     const { data } = await supabase
       .from("scheduled_posts")
-      .select("id, title, description, provider, scheduled_for, status, created_at, last_error, group_id, thumbnail_path, upload_id")
+      .select("id, title, description, provider, scheduled_for, status, created_at, last_error, group_id, thumbnail_path, upload_id, user_id")
       .eq("team_id", teamIdRef.current)
       .in("status", ["scheduled", "pending_approval", "posting", "ig_processing", "failed"])
       .order("scheduled_for", { ascending: true });
@@ -307,6 +317,7 @@ export default function ScheduledPage() {
       }
 
       setSessionEmail(auth.session.user.email ?? null);
+      setSessionUserId(auth.session.user.id ?? null);
 
       const token = auth.session.access_token;
       try {
@@ -380,7 +391,7 @@ export default function ScheduledPage() {
   }
 
   async function handleCancel(groupId: string, postIds: string[]) {
-    if (!confirm(`Cancel ${postIds.length > 1 ? "these scheduled posts" : "this scheduled post"}?`)) return;
+    if (!confirm(cancelConfirmText(posts.filter((p) => postIds.includes(p.id)).map((p) => p.status)))) return;
     setCanceling(groupId);
     fetchGenRef.current++;
     try {
@@ -446,7 +457,8 @@ export default function ScheduledPage() {
     }
   }
 
-  const failedGroups = groups.filter((g) => g.groupStatus === "failed" || g.groupStatus === "partial_failure").length;
+  // Any failed post needs attention, also in a group that waits for approval.
+  const failedGroups = groups.filter((g) => needsAttention(g.posts.map((p) => p.status))).length;
   const pendingGroups = groups.filter((g) => g.groupStatus === "pending_approval").length;
   const autoGroups = groups.length - pendingGroups;
   const platformCount = new Set(groups.flatMap((g) => g.posts.map((p) => p.provider || "unknown"))).size;
@@ -454,7 +466,8 @@ export default function ScheduledPage() {
   // Group by date label
   const byDate: { label: string; groups: PostGroup[] }[] = [];
   for (const group of groups) {
-    const label = getScheduledGroupLabel(group.scheduled_for);
+    // A group waiting for approval goes out only once approved: never "Posting Soon".
+    const label = overdueWaiting(group.groupStatus, group.scheduled_for, Date.now()) ? WAITING_SECTION_LABEL : getScheduledGroupLabel(group.scheduled_for);
     const existing = byDate.find((d) => d.label === label);
     if (existing) existing.groups.push(group);
     else byDate.push({ label, groups: [group] });
@@ -743,8 +756,8 @@ export default function ScheduledPage() {
                                     Edit
                                   </button>
                                 )}
-                                {group.groupStatus === "pending_approval" && (
-                                  // Changed and approved on the approval page; no Edit here.
+                                {group.groupStatus === "pending_approval" && canApproveGroup(group.posts, sessionUserId) && (
+                                  // Changed and approved on the approval page, by the person who connected the accounts; no Edit here.
                                   <Link
                                     href={`/approve/${group.groupId}`}
                                     className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20 transition-colors"

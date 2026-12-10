@@ -89,3 +89,52 @@ test("a pending post that disappears (rejected or expired) is not announced as f
   assert.deepEqual([...out.vanished], ["a"]); // the page then announces only rows the database shows as posted
   assert.deepEqual([...postStatusChanges(m({ a: "pending_approval" }), m({ a: "scheduled" }), new Set()).newlyFailed], []);
 });
+
+// ── Final fix wave: who may approve, cancelling, counts and sections ──
+
+test("only the person who connected the accounts is offered Review and approve", () => {
+  const g = loadTs("src/lib/postGroupStatus.ts");
+  const posts = [{ status: "pending_approval", user_id: "me" }, { status: "scheduled", user_id: "mate" }];
+  assert.equal(g.canApproveGroup(posts, "me"), true);
+  assert.equal(g.canApproveGroup(posts, "mate"), false, "a teammate's scheduled row in the group does not make them the approver");
+  assert.equal(g.canApproveGroup(posts, null), false);
+  assert.equal(g.canApproveGroup([{ status: "scheduled", user_id: "me" }], "me"), false);
+  const page = src("src/app/scheduled/page.tsx");
+  assert.match(page, /\.select\("id, title, description, provider, scheduled_for, status, created_at, last_error, group_id, thumbnail_path, upload_id, user_id"\)/);
+  assert.match(page, /canApproveGroup\(group\.posts, sessionUserId\) && \(/);
+  const cal = src("src/app/calendar/page.tsx");
+  assert.match(cal, /\.select\("id, title, description, provider, scheduled_for, status, group_id, thumbnail_path, platform_account_id, user_id"\)/);
+  assert.match(src("src/app/calendar/components/PostPopover.tsx"), /canApproveGroup\(group\.posts, userId\) && \(/);
+});
+
+test("cancelling a post that waits for approval says so", () => {
+  const g = loadTs("src/lib/postGroupStatus.ts");
+  assert.equal(g.cancelConfirmText(["pending_approval"]), "Delete this post that is waiting for approval?");
+  assert.equal(g.cancelConfirmText(["pending_approval", "scheduled"]), "Delete these posts that are waiting for approval?");
+  assert.equal(g.cancelConfirmText(["scheduled"]), "Cancel this scheduled post?");
+  assert.equal(g.cancelConfirmText(["scheduled", "scheduled"]), "Cancel these scheduled posts?");
+  assert.match(src("src/app/scheduled/page.tsx"), /confirm\(cancelConfirmText\(/);
+  assert.match(src("src/app/calendar/components/PostPopover.tsx"), /confirm\(cancelConfirmText\(/);
+});
+
+test("the dashboard counts groups waiting for approval, as the Scheduled page does", () => {
+  const g = loadTs("src/lib/postGroupStatus.ts");
+  assert.equal(g.groupCount([{ id: "1", group_id: "g" }, { id: "2", group_id: "g" }, { id: "3", group_id: null }]), 2);
+  const page = src("src/app/dashboard/page.tsx");
+  assert.match(page, /\.select\("id, group_id"\)\s*\.eq\("team_id", teamId\)\s*\.eq\("status", "pending_approval"\)/);
+  assert.match(page, /pending: groupCount\(pendingRes\.data \?\? \[\]\)/);
+});
+
+test("a pending group past its time is not 'Posting Soon'; a group with a failed post needs attention even while another waits", () => {
+  const g = loadTs("src/lib/postGroupStatus.ts");
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  assert.equal(g.overdueWaiting("pending_approval", "2026-12-10T11:00:00Z", now), true);
+  assert.equal(g.overdueWaiting("pending_approval", "2026-12-10T13:00:00Z", now), false);
+  assert.equal(g.overdueWaiting("scheduled", "2026-12-10T11:00:00Z", now), false);
+  assert.equal(g.WAITING_SECTION_LABEL, "Waiting for approval");
+  assert.equal(g.needsAttention(["failed", "pending_approval"]), true);
+  assert.equal(g.needsAttention(["scheduled", "pending_approval"]), false);
+  const page = src("src/app/scheduled/page.tsx");
+  assert.match(page, /groups\.filter\(\(g\) => needsAttention\(g\.posts\.map\(\(p\) => p\.status\)\)\)\.length/);
+  assert.match(page, /overdueWaiting\(group\.groupStatus, group\.scheduled_for, Date\.now\(\)\) \? WAITING_SECTION_LABEL : getScheduledGroupLabel\(group\.scheduled_for\)/);
+});

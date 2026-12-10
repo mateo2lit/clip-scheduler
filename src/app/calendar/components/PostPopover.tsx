@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { PostGroup, PROVIDER_META, STATUS_META, thumbnailUrl, formatTime } from "../types";
 import { ProviderIcon } from "./ProviderIcon";
+import { canApproveGroup, cancelConfirmText } from "@/lib/postGroupStatus";
 import { X as XIcon } from "@phosphor-icons/react/dist/ssr";
 
 type Props = {
@@ -10,13 +11,15 @@ type Props = {
   anchorRect: DOMRect;
   supabaseUrl: string;
   token: string;
+  /** The signed-in user: only the person who connected the accounts gets "Review and approve". */
+  userId: string | null;
   onClose: () => void;
   onRescheduled: (groupId: string, newIso: string) => void;
   onCancelled: (groupId: string) => void;
   onRetried: (groupId: string, toApproval: string[]) => void;
 };
 
-export function PostPopover({ group, anchorRect, supabaseUrl, token, onClose, onRescheduled, onCancelled, onRetried }: Props) {
+export function PostPopover({ group, anchorRect, supabaseUrl, token, userId, onClose, onRescheduled, onCancelled, onRetried }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [rescheduling, setRescheduling] = useState(false);
   const [newDateTime, setNewDateTime] = useState(() => {
@@ -62,9 +65,9 @@ export function PostPopover({ group, anchorRect, supabaseUrl, token, onClose, on
   }
 
   async function handleCancel() {
-    if (!confirm("Cancel this scheduled post?")) return;
-    setLoading(true);
     const scheduledPosts = group.posts.filter(p => p.status === "scheduled" || p.status === "pending_approval");
+    if (!confirm(cancelConfirmText(scheduledPosts.map(p => p.status)))) return;
+    setLoading(true);
     const results = await Promise.all(
       scheduledPosts.map(post =>
         fetch(`/api/scheduled-posts/${post.id}`, {
@@ -143,7 +146,9 @@ export function PostPopover({ group, anchorRect, supabaseUrl, token, onClose, on
           )}
           {group.status === "pending_approval" && (
             <>
+              {canApproveGroup(group.posts, userId) && (
               <a href={`/approve/${group.groupId}`} className="block w-full rounded-lg bg-amber-500/90 px-3 py-2 text-xs font-medium text-black hover:bg-amber-400 transition-colors text-center">Review and approve</a>
+              )}
               <button onClick={handleCancel} disabled={loading} className="w-full rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2 text-xs text-red-400 hover:bg-red-500/10 transition-colors text-left disabled:opacity-50">Cancel post</button>
             </>
           )}
