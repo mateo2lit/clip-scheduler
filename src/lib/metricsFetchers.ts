@@ -123,6 +123,23 @@ export async function fetchFacebookMetrics(
 
 // ── Instagram ───────────────────────────────────────────────────────
 
+/** Lifetime media insights by metric name, or null when Instagram refuses the request. */
+async function fetchInstagramInsights(
+  mediaId: string,
+  metrics: string[],
+  accessToken: string
+): Promise<Record<string, number> | null> {
+  const url = `${GRAPH_INSTAGRAM}/${mediaId}/insights?metric=${metrics.join(",")}&access_token=${encodeURIComponent(accessToken)}`;
+  const res = await fetch(url);
+  if (!res.ok) return null;
+  const json = await res.json();
+  const byName: Record<string, number> = {};
+  for (const d of json.data ?? []) {
+    byName[d.name] = d.values?.[0]?.value ?? d.total_value?.value ?? 0;
+  }
+  return byName;
+}
+
 export async function fetchInstagramMetrics(
   posts: PostInfo[],
   accessToken: string
@@ -136,40 +153,35 @@ export async function fetchInstagramMetrics(
         }
         if (!mediaId) return null;
 
-        const url = `${GRAPH_INSTAGRAM}/${mediaId}/insights?metric=plays,likes,comments&access_token=${encodeURIComponent(accessToken)}`;
-        const res = await fetch(url);
+        // "views" replaced "plays" (removed from every API version on 2025-04-21) and is valid
+        // for Reels, feed posts and Stories. likes/comments are not Story metrics, and one
+        // metric the media type doesn't support fails the whole call.
+        const insights = await fetchInstagramInsights(mediaId, ["views", "likes", "comments"], accessToken);
+        let views = insights?.views ?? 0;
+        let likes = insights?.likes ?? 0;
+        let comments = insights?.comments ?? 0;
 
-        if (!res.ok) {
-          // Fall back to basic fields if insights aren't available
+        if (!insights) {
+          // Degrade per number: views on its own, likes and comments from the media's fields.
           const basicUrl = `${GRAPH_INSTAGRAM}/${mediaId}?fields=like_count,comments_count&access_token=${encodeURIComponent(accessToken)}`;
-          const basicRes = await fetch(basicUrl);
-          if (!basicRes.ok) return null;
-
-          const basicJson = await basicRes.json();
-          return {
-            videoId: mediaId,
-            platform: "instagram" as const,
-            title: post.title ?? "Untitled",
-            views: 0,
-            likes: basicJson.like_count ?? 0,
-            comments: basicJson.comments_count ?? 0,
-            postedAt: post.posted_at ?? new Date().toISOString(),
-          };
-        }
-
-        const json = await res.json();
-        const insightsMap: Record<string, number> = {};
-        for (const d of json.data ?? []) {
-          insightsMap[d.name] = d.values?.[0]?.value ?? 0;
+          const [viewsOnly, basicRes] = await Promise.all([
+            fetchInstagramInsights(mediaId, ["views"], accessToken),
+            fetch(basicUrl),
+          ]);
+          const basicJson = basicRes.ok ? await basicRes.json() : null;
+          if (!viewsOnly && !basicJson) return null;
+          views = viewsOnly?.views ?? 0;
+          likes = basicJson?.like_count ?? 0;
+          comments = basicJson?.comments_count ?? 0;
         }
 
         return {
           videoId: mediaId,
           platform: "instagram" as const,
           title: post.title ?? "Untitled",
-          views: insightsMap.plays ?? 0,
-          likes: insightsMap.likes ?? 0,
-          comments: insightsMap.comments ?? 0,
+          views,
+          likes,
+          comments,
           postedAt: post.posted_at ?? new Date().toISOString(),
         };
       })
