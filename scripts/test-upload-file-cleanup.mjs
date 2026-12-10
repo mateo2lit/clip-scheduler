@@ -109,6 +109,7 @@ async function nightlyRun(statuses, {
     "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db },
     "@/lib/facebook": {}, "@/lib/instagram": {}, "@/lib/x": {}, "@/lib/linkedin": {}, "@/lib/blueskyUpload": {},
     "@/lib/pinterest": {}, "@/lib/email": { sendReconnectEmail: async () => {} },
+    "@/lib/services/apiCleanup": { runApiCleanup: async () => ({ tickets_expired: 0, uploads_deleted: 0, groups_expired: 0, posts_expired: 0, rate_rows_pruned: 0, idempotency_rows_pruned: 0, audit_rows_pruned: 0, errors: [] }) },
   }, { env: { WORKER_SECRET: "s" } });
   await route.exports.GET(new Request("https://clipdash.test/api/worker/refresh-tokens?token=s"));
   return { db, removed: db.storageCalls.filter((c) => c.op === "remove") };

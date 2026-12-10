@@ -76,6 +76,7 @@ test("nightly cleanup: a pending row blocks the 7-day deletion of its upload's f
       "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: d.client },
       "@/lib/facebook": {}, "@/lib/instagram": {}, "@/lib/x": {}, "@/lib/linkedin": {}, "@/lib/blueskyUpload": {},
       "@/lib/pinterest": {}, "@/lib/email": { sendReconnectEmail: async () => {} },
+      "@/lib/services/apiCleanup": { runApiCleanup: async () => ({ errors: [] }) },
     }, { env: { WORKER_SECRET: "s" } });
     await route.exports.GET(new Request("https://clipdash.test/api/worker/refresh-tokens?token=s"));
     return d;

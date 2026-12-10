@@ -11,6 +11,7 @@ import {
 import { refreshPinterestToken } from "@/lib/pinterest";
 import { sendReconnectEmail } from "@/lib/email";
 import { getWorkerSecret, getCronSecret } from "@/lib/workerSecret";
+import { runApiCleanup } from "@/lib/services/apiCleanup";
 
 const RECONNECT_EMAIL_THROTTLE_MS = 24 * 60 * 60 * 1000; // 24 hours
 
@@ -373,11 +374,22 @@ async function runRefresh(req: Request) {
     // Non-fatal — don't let cleanup failure affect the token refresh response
   }
 
+  // API cleanup (expired approvals, unfinished upload tickets, unused API uploads, old rate/
+  // idempotency/audit rows). Each of its steps catches its own failure; this guard is for anything else.
+  let apiCleanup: unknown;
+  try {
+    apiCleanup = await runApiCleanup();
+  } catch {
+    console.error("[api-cleanup] failed");
+    apiCleanup = { errors: ["api_cleanup"] };
+  }
+
   return NextResponse.json({
     ok: true,
     refreshed: results.filter((r) => r.ok).length,
     failed: results.filter((r) => !r.ok).length,
     results,
+    api_cleanup: apiCleanup,
   });
 }
 
