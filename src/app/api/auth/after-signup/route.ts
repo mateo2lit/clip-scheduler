@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { hasClientIdClaim, OAUTH_TOKEN_REFUSED_MESSAGE } from "@/lib/jwtClaims";
+import { API_KEY_REFUSED_MESSAGE, hasClientIdClaim, isApiKeyToken, OAUTH_TOKEN_REFUSED_MESSAGE } from "@/lib/jwtClaims";
 
 export const runtime = "nodejs";
 
@@ -15,6 +15,14 @@ export async function POST(req: Request) {
     if (!token) {
       return NextResponse.json(
         { ok: false, error: "Missing Authorization token" },
+        { status: 401 }
+      );
+    }
+
+    // API keys work only on /api/v1; never send one to Supabase Auth.
+    if (isApiKeyToken(token)) {
+      return NextResponse.json(
+        { ok: false, error: API_KEY_REFUSED_MESSAGE },
         { status: 401 }
       );
     }

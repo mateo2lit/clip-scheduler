@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { hasClientIdClaim, OAUTH_TOKEN_REFUSED_MESSAGE } from "@/lib/jwtClaims";
+import { API_KEY_REFUSED_MESSAGE, hasClientIdClaim, isApiKeyToken, OAUTH_TOKEN_REFUSED_MESSAGE } from "@/lib/jwtClaims";
 
 type TeamContext = {
   userId: string;
@@ -20,11 +20,11 @@ export async function getTeamContext(req: Request): Promise<TeamContextResult> {
     : "";
 
   // API keys work only on /api/v1 (and /api/mcp); refuse them before asking Supabase.
-  if (token.startsWith("cd_live_")) {
+  if (isApiKeyToken(token)) {
     return {
       ok: false,
       error: NextResponse.json(
-        { ok: false, error: "API keys work only on /api/v1. Sign in to use the website." },
+        { ok: false, error: API_KEY_REFUSED_MESSAGE },
         { status: 401 }
       ),
     };

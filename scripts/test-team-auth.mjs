@@ -64,3 +64,33 @@ test("requireUserIdFromRequest refuses an OAuth-client token", async () => {
     { headers: { authorization: `Bearer ${jwt({ sub: "u" })}` } }));
   assert.equal(ok.ok, true);
 });
+
+const API_KEY = `cd_live_${"A".repeat(43)}`;
+const API_KEY_REFUSED = { ok: false, error: "API keys work only on /api/v1. Sign in to use the website." };
+
+test("after-signup refuses an API key without sending it to Supabase Auth", async () => {
+  const db = fakeDb({});
+  db.auth.getUser = async () => { throw new Error("must not be called"); };
+  const route = loadModule("src/app/api/auth/after-signup/route.ts",
+    { "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db }, "@/lib/jwtClaims": jwtClaims });
+  const res = await route.exports.POST(new Request("https://x", { method: "POST", headers: { authorization: `Bearer ${API_KEY}` } }));
+  assert.equal(res.status, 401);
+  assert.deepEqual(await res.json(), API_KEY_REFUSED);
+  assert.equal(db.queries.length, 0);
+});
+
+test("requireUserIdFromRequest refuses an API key without sending it to Supabase Auth", async () => {
+  const getUser = async () => { throw new Error("must not be called"); };
+  const mod = loadModule("src/lib/supabaseServer.ts",
+    { "@supabase/supabase-js": { createClient: () => ({ auth: { getUser } }) }, "@/lib/jwtClaims": jwtClaims },
+    { env: { SUPABASE_URL: "https://db.invalid", SUPABASE_SERVICE_ROLE_KEY: "k" } });
+  const out = await mod.exports.requireUserIdFromRequest(new Request("https://x", { headers: { authorization: `Bearer ${API_KEY}` } }));
+  assert.deepEqual({ ...out }, { ok: false, status: 401, error: API_KEY_REFUSED.error });
+});
+
+test("getTeamContext refuses an API key with the same message", async () => {
+  const r = await contextFor(API_KEY);
+  assert.equal(r.ok, false);
+  assert.equal(r.error.status, 401);
+  assert.deepEqual(await r.error.json(), API_KEY_REFUSED);
+});

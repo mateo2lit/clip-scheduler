@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { callRoute } from "./harness.mjs";
-import { makeDb, loadService, testActor, plain } from "./apiFixtures.mjs";
+import { makeDb, loadService, testActor, plain, ENV } from "./apiFixtures.mjs";
 
 function handlerModule(db, actorImpl = async () => testActor()) {
   return loadService("src/lib/apiV1/handler.ts", db, { mocks: { "@/lib/auth/actor": { resolveActor: actorImpl, actorKey: (a) => `key:${a.keyId}`,
@@ -143,4 +143,53 @@ test("publicRoute passes rest-channel request meta and no rate headers", async (
   assert.deepEqual([res.status, res.body.data.id, res.headers.get("x-ratelimit-limit")], [200, "x1", null]);
   const rid = res.headers.get("x-request-id");
   assert.deepEqual([metaCalls, meta.requestId, meta.channel], [[[rid, "rest"]], rid, "rest"]);
+});
+
+// ---- Fix round 1 ----
+
+const downDb = () => {
+  const db = makeDb();
+  db.client.rpc = async () => ({ data: null, error: { message: "connection refused" } });
+  return db;
+};
+
+test("any method other than GET/HEAD counts as a write unless the route says write: false", async () => {
+  const { apiRoute } = handlerModule(makeDb());
+  const route = apiRoute({}, async () => ({ data: {} }));
+  for (let i = 0; i < 30; i++) assert.equal((await callRoute(route, { method: "POST" })).status, 200);
+  const res = await callRoute(route, { method: "DELETE" });
+  assert.deepEqual([res.status, res.headers.get("x-ratelimit-limit")], [429, "30"]);
+  assert.equal((await callRoute(route)).status, 200);
+});
+
+test("limiter down: undeclared POST/PATCH/DELETE get 503; GET/HEAD and write: false go through; write: true refuses a GET", async () => {
+  const { apiRoute } = handlerModule(downDb());
+  let runs = 0;
+  const undeclared = apiRoute({}, async () => { runs += 1; return { data: {} }; });
+  for (const method of ["POST", "PATCH", "PUT", "DELETE"]) {
+    const res = await callRoute(undeclared, { method });
+    assert.deepEqual([res.status, res.body.error.code], [503, "rate_limit_unavailable"], method);
+  }
+  assert.equal(runs, 0);
+  assert.equal((await callRoute(undeclared)).status, 200);
+  assert.equal((await callRoute(undeclared, { method: "HEAD" })).status, 200);
+  assert.equal((await callRoute(apiRoute({ write: false }, async () => ({ data: {} })), { method: "POST" })).status, 200);
+  assert.equal((await callRoute(apiRoute({ write: true }, async () => ({ data: {} })))).status, 503);
+});
+
+test("GET /api/v1/me and /api/v1/accounts stay reads (limiter down → 200)", async () => {
+  for (const [rel, svc] of [["src/app/api/v1/me/route.ts", { getWorkspace: async () => ({ me: 1 }) }], ["src/app/api/v1/accounts/route.ts", { listAccounts: async () => [] }]]) {
+    const route = loadService(rel, downDb(), { mocks: { "@/lib/services/accounts": svc, "@/lib/auth/actor": { resolveActor: async () => testActor(), actorKey: (a) => `key:${a.keyId}`,
+      requestMeta: () => ({ ip: null, userAgent: null, requestId: "r" }) } } });
+    const res = await callRoute(route.GET);
+    assert.equal(res.status, 200, rel);
+  }
+});
+
+test("publicRoute refuses everything with api_access_disabled when no team has API access", async () => {
+  let runs = 0;
+  const { publicRoute } = loadService("src/lib/apiV1/handler.ts", makeDb(), { env: { ...ENV, API_ACCESS_TEAM_IDS: "" } });
+  const res = await callRoute(publicRoute(async () => { runs += 1; return { data: {} }; }), { method: "POST" });
+  assert.deepEqual([res.status, res.body.error.code, runs], [403, "api_access_disabled", 0]);
+  assert.ok(res.headers.get("x-request-id"));
 });

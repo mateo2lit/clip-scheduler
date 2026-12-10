@@ -7,6 +7,7 @@ import { apiError, type ApiErrorCode } from "@/lib/apiV1/errors";
 import { isApiEnabledForTeam } from "@/lib/apiV1/rollout";
 import { hashApiKey } from "@/lib/services/apiKeys";
 import { audit } from "@/lib/services/audit";
+import { rateLimit } from "@/lib/services/limits";
 
 export type ActorMode = "read" | "prepare" | "auto";
 
@@ -97,8 +98,20 @@ export async function resolveActor(req: Request, channel: "rest" | "mcp" = "rest
   if (keyErr) throw new Error(`api key lookup failed: ${keyErr.code ?? ""}`.trim());
   if (!key) throw apiError("unauthorized", { reason: "invalid" });
 
+  // A refused key can be retried in a loop, and rate limits only start after resolveActor succeeds,
+  // so denial rows are capped per key (denied_audit bucket). Refused or unavailable → no row; the
+  // caller's error is the same either way, and this bucket never produces a 429 or rate headers.
+  const shouldAuditDenial = async (): Promise<boolean> => {
+    try {
+      const r = await rateLimit(`key:${key.id}`, "denied_audit");
+      return r.allowed && !r.unchecked;
+    } catch {
+      return false;
+    }
+  };
+
   const deny = async (detail: string, code: ApiErrorCode, details?: Record<string, unknown>): Promise<never> => {
-    await audit({
+    if (await shouldAuditDenial()) await audit({
       teamId: key.team_id,
       userId: key.user_id,
       actorKind: "api_key",
@@ -116,8 +129,10 @@ export async function resolveActor(req: Request, channel: "rest" | "mcp" = "rest
 
   const now = Date.now();
   if (key.revoked_at) return deny("key_revoked", "unauthorized", { reason: "revoked" });
-  if (key.expires_at && Date.parse(key.expires_at) <= now) {
-    return deny("key_expired", "unauthorized", { reason: "expired", expires_at: new Date(key.expires_at).toISOString() });
+  // An unparseable expires_at counts as expired (fail closed).
+  if (key.expires_at && !(Date.parse(key.expires_at) > now)) {
+    const parsed = Date.parse(key.expires_at);
+    return deny("key_expired", "unauthorized", { reason: "expired", expires_at: Number.isNaN(parsed) ? "an unknown date" : new Date(parsed).toISOString() });
   }
   if (!isApiEnabledForTeam(key.team_id)) return deny("api_access_disabled", "api_access_disabled");
 

@@ -6,6 +6,7 @@ import { resolveActor, actorKey, requestMeta, webActorFrom, type Actor, type Req
 import { getTeamContext } from "@/lib/teamAuth";
 import { rateLimit, enforce, type RateResult } from "@/lib/services/limits";
 import { apiError, isApiError } from "./errors";
+import { isApiEnabledForAnyone } from "./rollout";
 import { ok, fail } from "./envelope";
 
 export type HandlerResult = { data: unknown; status?: number; headers?: Record<string, string> };
@@ -41,9 +42,13 @@ function errorResponse(err: unknown, requestId: string, headers: Record<string, 
   return fail(err, { requestId, headers });
 }
 
+const READ_METHODS = new Set(["GET", "HEAD"]);
+
 /**
  * An API-key route: resolves the actor on the "rest" channel, counts the request against `all`
- * (and `write` when opts.write), then runs the handler. Refusals stop before the handler.
+ * (and `write` for writes), then runs the handler. Refusals stop before the handler. A request is
+ * a write unless its method is GET/HEAD, or the route declares `write: false`; `write: true`
+ * makes any method a write.
  */
 export function apiRoute<P extends Record<string, string> = Record<string, never>>(
   opts: { write?: boolean },
@@ -58,7 +63,8 @@ export function apiRoute<P extends Record<string, string> = Record<string, never
       const all = await rateLimit(key, "all");
       results.push(all);
       enforce(all, "all");
-      if (opts.write) {
+      const isWrite = opts.write ?? !READ_METHODS.has(req.method.toUpperCase());
+      if (isWrite) {
         const write = await rateLimit(key, "write");
         results.push(write);
         enforce(write, "write");
@@ -93,13 +99,17 @@ export function sessionRoute<P extends Record<string, string> = Record<string, n
   };
 }
 
-/** A route without an API key (drop page endpoints). No actor and no rate limits: callers limit themselves. */
+/**
+ * A route without an API key (drop page endpoints). No actor and no rate limits: callers limit
+ * themselves. Refuses everything with api_access_disabled while no team has API access.
+ */
 export function publicRoute<P extends Record<string, string> = Record<string, never>>(
   handler: (ctx: { req: Request; params: P; requestId: string; meta: RequestMeta }) => Promise<HandlerResult>,
 ): RouteFn<P> {
   return async (req, ctx) => {
     const requestId = randomUUID();
     try {
+      if (!isApiEnabledForAnyone()) throw apiError("api_access_disabled");
       const meta = requestMeta(req, requestId, "rest");
       const out = await handler({ req, params: ctx?.params ?? ({} as P), requestId, meta });
       return ok(out.data, { status: out.status, requestId, headers: out.headers });

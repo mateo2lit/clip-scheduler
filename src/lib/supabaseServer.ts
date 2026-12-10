@@ -1,6 +1,6 @@
 // src/lib/supabaseServer.ts
 import { createClient } from "@supabase/supabase-js";
-import { hasClientIdClaim, OAUTH_TOKEN_REFUSED_MESSAGE } from "@/lib/jwtClaims";
+import { API_KEY_REFUSED_MESSAGE, hasClientIdClaim, isApiKeyToken, OAUTH_TOKEN_REFUSED_MESSAGE } from "@/lib/jwtClaims";
 
 const supabaseUrl =
   process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -33,6 +33,11 @@ export async function requireUserIdFromRequest(req: Request) {
 
   if (!token) {
     return { ok: false as const, status: 401, error: "Missing Authorization token" };
+  }
+
+  // API keys work only on /api/v1; never send one to Supabase Auth.
+  if (isApiKeyToken(token)) {
+    return { ok: false as const, status: 401, error: API_KEY_REFUSED_MESSAGE };
   }
 
   const { data, error } = await supabaseServer.auth.getUser(token);

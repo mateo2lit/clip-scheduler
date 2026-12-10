@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { loadTs, nextServer } from "./harness.mjs";
+import { loadTs, nextServer, callRoute } from "./harness.mjs";
 import { makeDb, loadService, plain, T, U, A, KEY, NOW, HOUR, iso, ENV } from "./apiFixtures.mjs";
 
 const RAW = `cd_live_${"A".repeat(43)}`;
@@ -123,3 +123,52 @@ test("getTeamContext refuses API keys before asking Supabase", async () => {
   assert.equal(out.error.status, 401);
   assert.match((await out.error.json()).error, /API keys work only on \/api\/v1/);
 });
+
+// ---- Fix round 1 ----
+
+test("denial audit rows are capped at 10 per key per hour; the 11th denial gets the same error and no row", async () => {
+  const db = makeDb({ api_keys: [keyRow({ revoked_at: iso(NOW - HOUR) })] });
+  const errors = [];
+  for (let i = 0; i < 11; i++) await resolve(db, `Bearer ${RAW}`).catch((e) => errors.push(e));
+  assert.equal(errors.length, 11);
+  assert.equal(db.tables.api_audit_log.length, 10);
+  const shape = (e) => [e.name, e.code, e.status, e.message, JSON.stringify(e.details)];
+  assert.deepEqual(shape(errors[10]), shape(errors[0]));
+  assert.deepEqual([errors[10].code, errors[10].details.reason], ["unauthorized", "revoked"]);
+});
+
+test("denial audit: limiter unavailable → no row, same error", async () => {
+  const db = makeDb({ api_keys: [keyRow()] });
+  db.tables.teams[0].plan_status = "canceled";
+  db.client.rpc = async () => ({ data: null, error: { message: "connection refused" } });
+  await assert.rejects(resolve(db, `Bearer ${RAW}`), code("access_paused"));
+  db.client.rpc = async () => { throw new Error("network down"); };
+  await assert.rejects(resolve(db, `Bearer ${RAW}`), code("access_paused"));
+  assert.equal(db.tables.api_audit_log.length, 0);
+});
+
+test("an unparseable expires_at counts as expired", async () => {
+  const db = makeDb({ api_keys: [keyRow({ expires_at: "not-a-date" })] });
+  await assert.rejects(resolve(db, `Bearer ${RAW}`), code("unauthorized", "expired"));
+  assert.equal(db.tables.api_audit_log[0].detail, "key_expired");
+});
+
+test("last_used_at older than a minute is refreshed", async () => {
+  const db = makeDb({ api_keys: [keyRow({ last_used_at: iso(NOW - 61_000) })] });
+  await resolve(db, `Bearer ${RAW}`);
+  assert.equal(db.tables.api_keys[0].last_used_at, iso(NOW));
+});
+
+for (const table of ["team_members", "teams"]) {
+  test(`a database error on the ${table} lookup fails closed as internal_error`, async () => {
+    const db = makeDb({ api_keys: [keyRow()] });
+    const from = db.client.from;
+    const broken = { select: () => broken, eq: () => broken, maybeSingle: async () => ({ data: null, error: { code: "57014", message: "timeout" } }) };
+    db.client.from = (t) => (t === table ? broken : from(t));
+    let resolved = false;
+    const { apiRoute } = loadService("src/lib/apiV1/handler.ts", db);
+    const res = await callRoute(apiRoute({}, async () => { resolved = true; return { data: {} }; }), { headers: { authorization: `Bearer ${RAW}` } });
+    assert.deepEqual([res.status, res.body.error.code, resolved], [500, "internal_error", false]);
+    assert.equal(db.tables.api_audit_log.length, 0);
+  });
+}

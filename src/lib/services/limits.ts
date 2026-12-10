@@ -91,6 +91,8 @@ export const RATE_LIMITS = {
   drop_ticket: { windowSeconds: 3600, max: 30 },
   drop_ip: { windowSeconds: 3600, max: 120 },
   approval_email: { windowSeconds: 86400, max: 20 },
+  // Caps audit rows for refused keys (key:<keyId>); never surfaces as a 429 or a header.
+  denied_audit: { windowSeconds: 3600, max: 10 },
 } as const satisfies Record<string, Rl>;
 export type RateBucket = keyof typeof RATE_LIMITS;
 
