@@ -91,6 +91,11 @@ export function mb(bytes: number): string {
   return (bytes / 1_048_576).toFixed(1);
 }
 
+/** "A", "A and B", "A, B and C". */
+export function listWords(items: readonly string[]): string {
+  return items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
 /** "1 post", "2 posts": the count and the word, singular only for exactly one. */
 export function count(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
