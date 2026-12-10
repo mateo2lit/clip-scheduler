@@ -1,5 +1,6 @@
 // src/lib/supabaseServer.ts
 import { createClient } from "@supabase/supabase-js";
+import { hasClientIdClaim, OAUTH_TOKEN_REFUSED_MESSAGE } from "@/lib/jwtClaims";
 
 const supabaseUrl =
   process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -41,6 +42,11 @@ export async function requireUserIdFromRequest(req: Request) {
       status: 401,
       error: "Invalid or expired session",
     };
+  }
+
+  // Tokens issued to OAuth clients (client_id claim) are not website sessions.
+  if (hasClientIdClaim(token)) {
+    return { ok: false as const, status: 401, error: OAUTH_TOKEN_REFUSED_MESSAGE };
   }
 
   return { ok: true as const, userId: data.user.id };
