@@ -82,6 +82,9 @@ export const PostViewSchema = z.object({
   source: z.enum(["web", "api", "mcp"]),
   read_only: z.boolean(),
   created_at: z.string(),
+  // Notes for the caller about this post (why it waits for approval, what the approval page will ask, …).
+  // Filled in when the post is created; empty when a stored post is read back.
+  warnings: z.array(z.string()),
 });
 
 export const GROUP_STATUSES = ["pending_approval", "scheduled", "in_progress", "posted", "partially_failed", "failed", "draft"] as const;
@@ -89,6 +92,7 @@ export const GROUP_STATUSES = ["pending_approval", "scheduled", "in_progress", "
 export const PostGroupViewSchema = z.object({
   group_id: z.uuid(),
   status: z.enum(GROUP_STATUSES),
+  approval_required: z.boolean(), // true while any post of the group waits for approval (then approval_url is set)
   approval_url: z.string().nullable(),
   posts: z.array(PostViewSchema),
 });

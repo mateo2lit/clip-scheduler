@@ -169,13 +169,13 @@ export async function createUploadTicket(actor: Actor, input: CreateUploadInput)
   };
 }
 
-async function loadTicket(teamId: string, id: string): Promise<TicketRow | null> {
+export async function loadTicket(teamId: string, id: string): Promise<TicketRow | null> {
   const { data, error } = await supabaseAdmin.from("upload_tickets").select(TICKET_COLUMNS).eq("id", id).eq("team_id", teamId).maybeSingle<TicketRow>();
   if (error) throw new Error(`upload ticket lookup failed: ${error.code ?? ""}`.trim());
   return data;
 }
 
-async function loadUpload(teamId: string, id: string): Promise<UploadRow | null> {
+export async function loadUpload(teamId: string, id: string): Promise<UploadRow | null> {
   const { data, error } = await supabaseAdmin.from("uploads").select(UPLOAD_COLUMNS).eq("id", id).eq("team_id", teamId).maybeSingle<UploadRow>();
   if (error) throw new Error(`upload lookup failed: ${error.code ?? ""}`.trim());
   return data;
