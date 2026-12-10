@@ -1,12 +1,84 @@
 // Limits for the API. Callers never see plan names.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { apiError } from "@/lib/apiV1/errors";
+import { PLATFORM_LABELS, type Platform } from "@/lib/apiV1/schemas";
+import { storageLimitBytes } from "@/lib/storageLimits";
 
 export const MAX_UPLOAD_BYTES = 1_073_741_824;
 export const UPLOAD_TICKET_TTL_SECONDS = 7200;
 export const PENDING_APPROVAL_DAYS = 7;
 /** Active (not revoked, not expired) API keys per team. */
 export const API_KEY_LIMITS = { creator: 2, team: 10 } as const;
+
+const DAY_MS = 86_400_000;
+
+// ---- Storage ----
+
+/**
+ * used = files still in storage; reserved = upload tickets from the last 24 h whose file has not
+ * been completed yet (their declared size); limit = the workspace's storage allowance.
+ */
+export async function storageUsage(teamId: string, plan: string | null): Promise<{ used_bytes: number; reserved_bytes: number; limit_bytes: number }> {
+  const since = new Date(Date.now() - DAY_MS).toISOString();
+  const [uploads, tickets] = await Promise.all([
+    supabaseAdmin.from("uploads").select("file_size").eq("team_id", teamId).eq("storage_deleted", false).not("file_size", "is", null),
+    supabaseAdmin.from("upload_tickets").select("declared_size").eq("team_id", teamId).in("status", ["pending", "uploaded"]).gte("created_at", since),
+  ]);
+  if (uploads.error || tickets.error) throw new Error(`storage usage failed: ${(uploads.error ?? tickets.error)!.message}`);
+  const sum = (rows: Array<Record<string, unknown>> | null, col: string) => (rows ?? []).reduce((n, r) => n + (Number(r[col]) || 0), 0);
+  return { used_bytes: sum(uploads.data, "file_size"), reserved_bytes: sum(tickets.data, "declared_size"), limit_bytes: storageLimitBytes(plan) };
+}
+
+// ---- Per-account caps (rolling 24 h, both sides of the post's time) ----
+
+export const DAILY_CAPS: Readonly<Record<Platform, number>> = Object.freeze({
+  instagram: 50,
+  facebook: 30,
+  tiktok: 15,
+  youtube: 10,
+  x: 50,
+  linkedin: 25,
+  pinterest: 25,
+  bluesky: 50,
+});
+export const CAP_COUNTED_STATUSES = ["pending_approval", "scheduled", "posting", "ig_processing", "posted"] as const;
+
+/** Posts on the account in [at − 24 h, at] and in [at, at + 24 h], leaving out excludePostIds. */
+export async function capCounts(accountId: string, at: Date, excludePostIds: string[] = []): Promise<{ before: number; after: number }> {
+  const t = at.getTime();
+  const lo = new Date(t - DAY_MS).toISOString(), mid = at.toISOString(), hi = new Date(t + DAY_MS).toISOString();
+  const base = () => {
+    let q = supabaseAdmin.from("scheduled_posts").select("id", { count: "exact", head: true })
+      .eq("platform_account_id", accountId).in("status", [...CAP_COUNTED_STATUSES]);
+    if (excludePostIds.length) q = q.not("id", "in", `(${excludePostIds.join(",")})`);
+    return q;
+  };
+  const [b, a] = await Promise.all([base().gte("scheduled_for", lo).lte("scheduled_for", mid), base().gte("scheduled_for", mid).lte("scheduled_for", hi)]);
+  if (b.error || a.error) throw new Error(`cap count failed: ${(b.error ?? a.error)!.message}`);
+  return { before: b.count ?? 0, after: a.count ?? 0 };
+}
+
+/** Throws cap_reached when either 24-hour window around `at` is already at the account's cap. */
+export async function checkAccountCap(account: { id: string; provider: Platform }, at: Date, excludePostIds: string[] = []): Promise<void> {
+  const cap = DAILY_CAPS[account.provider];
+  const { before, after } = await capCounts(account.id, at, excludePostIds);
+  if (before >= cap || after >= cap) {
+    throw apiError("cap_reached", {
+      scope: "account",
+      platform: PLATFORM_LABELS[account.provider],
+      account_id: account.id,
+      count: Math.max(before, after),
+      at: at.toISOString(),
+      cap,
+    });
+  }
+}
+
+/** The cap minus the busier of the two windows around `now`, never below 0. */
+export async function postsRemainingToday(account: { id: string; provider: Platform }, now: Date): Promise<number> {
+  const { before, after } = await capCounts(account.id, now);
+  return Math.max(DAILY_CAPS[account.provider] - Math.max(before, after), 0);
+}
 
 // ---- Rate limits (fixed windows, per actor key; table api_rate_counters via api_rate_hit) ----
 
