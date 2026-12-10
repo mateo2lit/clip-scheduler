@@ -201,14 +201,17 @@ export async function loadWorker(db, overrides = {}) {
 
 export const workerReq = () => new Request("https://clipdash.test/api/worker/run-scheduled?token=s", { method: "POST" });
 
-/** A `fakeDb` shaped for the worker: due posts, processing posts, one account, one upload, sibling rows. */
+/**
+ * A `fakeDb` shaped for the worker: due posts, processing posts, one account, one upload, sibling rows.
+ * `rowsForUpload` is the list of rows for the upload, or a function returning the whole response.
+ */
 export function workerDb({ due = [], igProcessing = [], account = null, upload = {}, rowsForUpload = [], rowsForGroup = [] } = {}) {
   return fakeDb({
     scheduled_posts: (q) => {
       if (q.payload) return q.payload.status === "posting" ? { data: [{ id: eqArg(q, "id") }] } : { data: [] };
       if (eqArg(q, "status") === "ig_processing") return { data: igProcessing };
       if (q.ops.includes("lte")) return { data: due };
-      if (eqArg(q, "upload_id")) return { data: rowsForUpload };
+      if (eqArg(q, "upload_id")) return typeof rowsForUpload === "function" ? rowsForUpload(q) : { data: rowsForUpload };
       if (eqArg(q, "group_id")) return { data: rowsForGroup };
       return { data: [] };
     },

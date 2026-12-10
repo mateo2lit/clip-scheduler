@@ -41,6 +41,49 @@ test("the file is deleted once every post of the upload, in every group, is post
   assert.equal(out.markedDeleted, true);
 });
 
+test("nothing is deleted when the rows for the upload can't be read", async () => {
+  for (const data of [null, [{ status: "posted" }]]) {
+    // The error alone decides, even if some rows came back with it.
+    const out = await publishWith(() => ({ data, error: { message: "read failed" } }));
+    assert.deepEqual(out.removed, [], JSON.stringify(data));
+    assert.equal(out.markedDeleted, false);
+  }
+});
+
+test("nothing is deleted when the read of rows for the upload comes back empty", async () => {
+  const out = await publishWith([]);
+  assert.deepEqual(out.removed, []);
+  assert.equal(out.markedDeleted, false);
+});
+
+async function finishProcessing(rowsForUpload) {
+  const processing = duePost({
+    provider: "bluesky", status: "ig_processing", ig_container_id: "job1", ig_container_created_at: new Date().toISOString(),
+  });
+  const db = workerDb({ igProcessing: [processing], account: teamAccount({ platform_user_id: "did:plc:x" }), rowsForUpload });
+  const w = await loadWorker(db);
+  await w.exports.GET(workerReq());
+  return {
+    published: w.calls.bluesky.length,
+    removed: db.storageCalls.filter((c) => c.op === "remove").map((c) => ({ bucket: c.bucket, paths: [...c.args[0]] })),
+    markedDeleted: db.queries.some((q) => q.table === "uploads" && q.payload?.storage_deleted === true),
+  };
+}
+
+test("a post finishing processing keeps the file while another row for the upload isn't posted", async () => {
+  const out = await finishProcessing([{ status: "posted" }, { status: "scheduled" }]);
+  assert.equal(out.published, 1);
+  assert.deepEqual(out.removed, []);
+  assert.equal(out.markedDeleted, false);
+});
+
+test("a post finishing processing deletes the file once every row for the upload is posted", async () => {
+  const out = await finishProcessing([{ status: "posted" }, { status: "posted" }]);
+  assert.equal(out.published, 1);
+  assert.deepEqual(out.removed, [{ bucket: "clips", paths: ["t/x.mp4"] }]);
+  assert.equal(out.markedDeleted, true);
+});
+
 test("an upload with an empty bucket still uses the worker's old fallback", async () => {
   const out = await publishWith([{ status: "posted" }], { upload: { bucket: "" } });
   assert.deepEqual(out.removed, [{ bucket: "uploads", paths: ["t/x.mp4"] }]);
