@@ -58,6 +58,11 @@ export function actorKey(actor: Actor): string {
   return actor.kind === "api_key" ? `key:${actor.keyId}` : `oauth:${actor.clientId}:${actor.userId}`;
 }
 
+/** Throws forbidden_mode for read-only keys; `action` completes "it cannot …" ("create uploads"). */
+export function requireMode(actor: Actor, action: string): void {
+  if (actor.mode === "read") throw apiError("forbidden_mode", { action });
+}
+
 /** ip = first x-forwarded-for entry; channel only when given. */
 export function requestMeta(req: Request, requestId: string, channel?: "rest" | "mcp"): RequestMeta {
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null;
