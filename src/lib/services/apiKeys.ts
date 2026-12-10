@@ -15,7 +15,7 @@ import {
 } from "@/lib/apiV1/schemas";
 import type { ActorMode, WebActor } from "@/lib/auth/actor";
 import { API_KEY_LIMITS } from "./limits";
-import { audit, type AuditAction, type AuditEntry } from "./audit";
+import { audit, auditEntryFor, type AuditAction } from "./audit";
 
 export type ApiKeyView = {
   id: string;
@@ -69,23 +69,8 @@ function toView(row: KeyRow, web: WebActor): ApiKeyView {
   };
 }
 
-function keyAudit(web: WebActor, action: AuditAction, keyId: string, detail: string | null = null): AuditEntry {
-  return {
-    teamId: web.teamId,
-    userId: web.userId,
-    actorKind: "web",
-    keyId,
-    clientId: null,
-    action,
-    targetType: "api_key",
-    targetId: keyId,
-    outcome: "ok",
-    detail,
-    ip: web.ip,
-    userAgent: web.userAgent,
-    channel: null,
-  };
-}
+const keyAudit = (web: WebActor, action: AuditAction, keyId: string, detail: string | null = null) =>
+  audit(auditEntryFor(web, action, "ok", { type: "api_key", id: keyId }, detail));
 
 const isOwnerOrAdmin = (web: WebActor) => web.role === "owner" || web.role === "admin";
 
@@ -187,7 +172,7 @@ export async function createApiKey(web: WebActor, input: CreateApiKeyInput): Pro
     .single();
   if (error || !data) throw dbFailure("key insert", error ?? {});
 
-  await audit(keyAudit(web, "key_created", data.id, `mode ${input.mode}`));
+  await keyAudit(web, "key_created", data.id, `mode ${input.mode}`);
   return { key, api_key: toView(data, web) };
 }
 
@@ -223,7 +208,7 @@ export async function updateApiKey(web: WebActor, id: string, input: UpdateApiKe
   if (error) throw dbFailure("key update", error);
   if (!data) throw apiError("api_key_not_found");
 
-  await audit(keyAudit(web, "key_updated", id, Object.keys(patch).join(", ")));
+  await keyAudit(web, "key_updated", id, Object.keys(patch).join(", "));
   return toView(data, web);
 }
 
@@ -240,7 +225,7 @@ export async function revokeApiKey(web: WebActor, id: string): Promise<{ id: str
   const { data, error } = await revoke.select("id, revoked_at").maybeSingle();
   if (error) throw dbFailure("key revoke", error);
   if (data) {
-    await audit(keyAudit(web, "key_revoked", id));
+    await keyAudit(web, "key_revoked", id);
     return { id, revoked_at: new Date(data.revoked_at).toISOString() };
   }
 

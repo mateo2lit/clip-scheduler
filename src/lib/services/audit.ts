@@ -1,6 +1,9 @@
 // Audit log for the API and the key/approval pages (table api_audit_log, kept 90 days).
 // Never stores or logs a key, a key hash or a token.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { keysetPage } from "@/lib/apiV1/cursor";
+import type { Page } from "@/lib/apiV1/responses";
+import type { Actor, WebActor } from "@/lib/auth/actor";
 
 export type AuditAction =
   | "request_denied"
@@ -35,21 +38,113 @@ export type AuditEntry = {
   channel?: "rest" | "mcp" | null; // stored in api_audit_log.channel; null = website or nightly worker
 };
 
+export type AuditView = {
+  id: string;
+  at: string;
+  action: AuditAction;
+  outcome: string;
+  target_type: string | null;
+  target_id: string | null;
+  key_name: string | null;
+  detail: string | null;
+  channel: "rest" | "mcp" | null;
+};
+
+/** Writes one row. Never throws: a failed audit write must not fail the request it describes. */
 export async function audit(entry: AuditEntry): Promise<void> {
-  const { error } = await supabaseAdmin.from("api_audit_log").insert({
-    team_id: entry.teamId,
-    user_id: entry.userId ?? null,
-    actor_kind: entry.actorKind,
-    key_id: entry.keyId ?? null,
-    client_id: entry.clientId ?? null,
-    action: entry.action,
-    target_type: entry.targetType ?? null,
-    target_id: entry.targetId ?? null,
-    outcome: entry.outcome,
-    detail: entry.detail ?? null,
-    channel: entry.channel ?? null,
-    ip: entry.ip ?? null,
-    user_agent: entry.userAgent ?? null,
-  });
-  if (error) console.error("[api-audit] write failed", error.code ?? "");
+  try {
+    const { error } = await supabaseAdmin.from("api_audit_log").insert({
+      team_id: entry.teamId,
+      user_id: entry.userId ?? null,
+      actor_kind: entry.actorKind,
+      key_id: entry.keyId ?? null,
+      client_id: entry.clientId ?? null,
+      action: entry.action,
+      target_type: entry.targetType ?? null,
+      target_id: entry.targetId ?? null,
+      outcome: entry.outcome,
+      detail: entry.detail ?? null,
+      channel: entry.channel ?? null,
+      ip: entry.ip ?? null,
+      user_agent: entry.userAgent ?? null,
+    });
+    if (error) console.error("[api-audit] write failed", error.code ?? "");
+  } catch (e) {
+    console.error("[api-audit] write failed", e instanceof Error ? e.message : "");
+  }
+}
+
+/** The entry for something `actor` did. keyId/clientId only for API actors; channel = actor.channel ?? null. */
+export function auditEntryFor(
+  actor: Actor | WebActor,
+  action: AuditAction,
+  outcome: AuditEntry["outcome"],
+  target?: { type: NonNullable<AuditEntry["targetType"]>; id: string } | null,
+  detail?: string | null,
+): AuditEntry {
+  return {
+    teamId: actor.teamId,
+    userId: actor.userId,
+    actorKind: actor.kind,
+    keyId: actor.kind === "web" ? null : (actor.keyId ?? null),
+    clientId: actor.kind === "web" ? null : (actor.clientId ?? null),
+    action,
+    targetType: target?.type ?? null,
+    targetId: target?.id ?? null,
+    outcome,
+    detail: detail ?? null,
+    ip: actor.ip,
+    userAgent: actor.userAgent,
+    channel: actor.channel ?? null,
+  };
+}
+
+type AuditRow = {
+  id: string;
+  created_at: string;
+  key_id: string | null;
+  action: AuditAction;
+  outcome: string;
+  target_type: string | null;
+  target_id: string | null;
+  detail: string | null;
+  channel: "rest" | "mcp" | null;
+};
+const AUDIT_COLUMNS = "id, created_at, key_id, action, outcome, target_type, target_id, detail, channel";
+
+/**
+ * The team's activity, newest first: owners and admins see every event, members only their own.
+ * `before` is the opaque next_cursor of the previous page; limit defaults to 50, at most 100.
+ */
+export async function listAudit(web: WebActor, query: { before?: string; limit?: number }): Promise<Page<AuditView, "events">> {
+  const limit = Math.min(Math.max(Math.trunc(query.limit ?? 50) || 50, 1), 100);
+  const teamWide = web.role === "owner" || web.role === "admin";
+  const base = () => {
+    const q = supabaseAdmin.from("api_audit_log").select(AUDIT_COLUMNS).eq("team_id", web.teamId);
+    return teamWide ? q : q.eq("user_id", web.userId);
+  };
+  const { rows, next_cursor } = await keysetPage<AuditRow>(base, { limit, cursor: query.before ?? null, field: "before" });
+
+  const keyIds = [...new Set(rows.map((r) => r.key_id).filter((k): k is string => !!k))];
+  const names = new Map<string, string>();
+  if (keyIds.length > 0) {
+    const { data, error } = await supabaseAdmin.from("api_keys").select("id, name").eq("team_id", web.teamId).in("id", keyIds);
+    if (error) throw new Error(`audit key names failed: ${error.message}`);
+    for (const k of data ?? []) names.set(k.id, k.name);
+  }
+
+  return {
+    events: rows.map((r) => ({
+      id: r.id,
+      at: new Date(r.created_at).toISOString(),
+      action: r.action,
+      outcome: r.outcome,
+      target_type: r.target_type ?? null,
+      target_id: r.target_id ?? null,
+      key_name: r.key_id ? (names.get(r.key_id) ?? null) : null,
+      detail: r.detail ?? null,
+      channel: r.channel ?? null,
+    })),
+    next_cursor,
+  };
 }
