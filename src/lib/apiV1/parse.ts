@@ -1,0 +1,39 @@
+import type { z } from "zod";
+import { ApiError, type Issue } from "./errors";
+
+export type { Issue };
+
+/** One Issue per zod problem; the path is dotted ("targets.0.account_id"), or "body" for the value itself. */
+export function zodIssues(error: z.ZodError): Issue[] {
+  return error.issues.map((issue) => ({
+    code: issue.code,
+    message: issue.message,
+    path: issue.path.map(String).join(".") || "body",
+  }));
+}
+
+function validationFailed(issues: Issue[]): ApiError {
+  const first = issues[0];
+  return new ApiError("validation_failed", { first_issue: `${first.path}: ${first.message}`, issues });
+}
+
+/** Validates a plain value (request bodies, query objects, MCP tool arguments); throws validation_failed. */
+export function parseValue<S extends z.ZodType>(schema: S, value: unknown): z.infer<S> {
+  const result = schema.safeParse(value);
+  if (!result.success) throw validationFailed(zodIssues(result.error));
+  return result.data;
+}
+
+export async function parseJson<S extends z.ZodType>(req: Request, schema: S): Promise<z.infer<S>> {
+  let value: unknown;
+  try {
+    value = JSON.parse(await req.text());
+  } catch {
+    throw validationFailed([{ code: "invalid_json", message: "must be valid JSON", path: "body" }]);
+  }
+  return parseValue(schema, value);
+}
+
+export function parseQuery<S extends z.ZodType>(req: Request, schema: S): z.infer<S> {
+  return parseValue(schema, Object.fromEntries(new URL(req.url).searchParams));
+}
