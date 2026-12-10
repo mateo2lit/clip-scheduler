@@ -91,6 +91,32 @@ export async function postsRemainingToday(account: { id: string; provider: Platf
   return Math.max(DAILY_CAPS[account.provider] - Math.max(before, after), 0);
 }
 
+// ---- Project-wide YouTube guard (API quota protection, all teams) ----
+
+/** YouTube posts made through the API or MCP, across every team, per rolling 24 hours. */
+export const PROJECT_YOUTUBE_API_DAILY_CAP = 80;
+
+/**
+ * Throws cap_reached (scope project_youtube) when adding `newRows` YouTube posts would take the
+ * API/MCP-made ones created in the last 24 hours (cap statuses only) over the cap. Rows without a
+ * source (website, legacy) never count.
+ */
+export async function checkProjectYouTubeGuard(newRows: number, now: Date): Promise<void> {
+  if (newRows <= 0) return;
+  const { count, error } = await supabaseAdmin
+    .from("scheduled_posts")
+    .select("id", { count: "exact", head: true })
+    .eq("provider", "youtube")
+    .in("source", ["api", "mcp"])
+    .in("status", [...CAP_COUNTED_STATUSES])
+    .gte("created_at", new Date(now.getTime() - DAY_MS).toISOString());
+  if (error) throw new Error(`project youtube count failed: ${error.message}`);
+  const used = count ?? 0;
+  if (used + newRows > PROJECT_YOUTUBE_API_DAILY_CAP) {
+    throw apiError("cap_reached", { scope: "project_youtube", platform: PLATFORM_LABELS.youtube, count: used, cap: PROJECT_YOUTUBE_API_DAILY_CAP });
+  }
+}
+
 // ---- Rate limits (fixed windows, per actor key; table api_rate_counters via api_rate_hit) ----
 
 type Rl = { windowSeconds: number; max: number };
