@@ -3,6 +3,11 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getStripe, getPlanFromPriceId } from "@/lib/stripe";
 import Stripe from "stripe";
 
+/** Supabase reports a failed write in `error` rather than throwing; surface it as a 500 so Stripe retries. */
+function check(result: { error: { message?: string } | null }, what: string) {
+  if (result.error) throw new Error(`${what}: ${result.error.message ?? "database error"}`);
+}
+
 export async function POST(req: Request) {
   const body = await req.text();
   const sig = req.headers.get("stripe-signature");
@@ -41,29 +46,37 @@ export async function POST(req: Request) {
           ? new Date(subscription.trial_end * 1000).toISOString()
           : null;
 
-        await supabaseAdmin
-          .from("teams")
-          .update({
-            stripe_subscription_id: subscription.id,
-            plan,
-            plan_status: subscription.status === "trialing" ? "trialing" : "active",
-            trial_ends_at: trialEnd,
-          })
-          .eq("id", teamId);
+        check(
+          await supabaseAdmin
+            .from("teams")
+            .update({
+              stripe_subscription_id: subscription.id,
+              plan,
+              plan_status: subscription.status === "trialing" ? "trialing" : "active",
+              trial_ends_at: trialEnd,
+            })
+            .eq("id", teamId),
+          "checkout team update",
+        );
 
         break;
       }
 
       case "customer.subscription.updated": {
-        const subscription = event.data.object as Stripe.Subscription;
+        // Stripe does not guarantee event order, so apply the subscription as it is now
+        // rather than this event's snapshot; a late, older event then rewrites the current state.
+        const eventSubscription = event.data.object as Stripe.Subscription;
+        const subscription = await getStripe().subscriptions.retrieve(eventSubscription.id);
         const customerId = subscription.customer as string;
 
-        const { data: team } = await supabaseAdmin
+        const { data: team, error: teamError } = await supabaseAdmin
           .from("teams")
           .select("id")
           .eq("stripe_customer_id", customerId)
           .single();
 
+        // PGRST116 = no single matching team: nothing to update, as before.
+        if (teamError && teamError.code !== "PGRST116") check({ error: teamError }, "subscription team lookup");
         if (!team) break;
 
         const priceId = subscription.items.data[0]?.price?.id;
@@ -92,15 +105,18 @@ export async function POST(req: Request) {
           ? new Date(subscription.trial_end * 1000).toISOString()
           : null;
 
-        await supabaseAdmin
-          .from("teams")
-          .update({
-            stripe_subscription_id: subscription.id,
-            plan,
-            plan_status: planStatus,
-            trial_ends_at: trialEnd,
-          })
-          .eq("id", team.id);
+        check(
+          await supabaseAdmin
+            .from("teams")
+            .update({
+              stripe_subscription_id: subscription.id,
+              plan,
+              plan_status: planStatus,
+              trial_ends_at: trialEnd,
+            })
+            .eq("id", team.id),
+          "subscription team update",
+        );
 
         break;
       }
@@ -109,13 +125,16 @@ export async function POST(req: Request) {
         const subscription = event.data.object as Stripe.Subscription;
         const customerId = subscription.customer as string;
 
-        await supabaseAdmin
-          .from("teams")
-          .update({
-            plan: "none",
-            plan_status: "canceled",
-          })
-          .eq("stripe_customer_id", customerId);
+        check(
+          await supabaseAdmin
+            .from("teams")
+            .update({
+              plan: "none",
+              plan_status: "canceled",
+            })
+            .eq("stripe_customer_id", customerId),
+          "subscription deleted team update",
+        );
 
         break;
       }
@@ -124,17 +143,20 @@ export async function POST(req: Request) {
         const invoice = event.data.object as Stripe.Invoice;
         const customerId = invoice.customer as string;
 
-        await supabaseAdmin
-          .from("teams")
-          .update({ plan_status: "past_due" })
-          .eq("stripe_customer_id", customerId);
+        check(
+          await supabaseAdmin
+            .from("teams")
+            .update({ plan_status: "past_due" })
+            .eq("stripe_customer_id", customerId),
+          "payment failed team update",
+        );
 
         break;
       }
     }
   } catch (err: any) {
     console.error("Webhook handler error:", err);
-    return NextResponse.json({ error: "Webhook handler failed" }, { status: 500 });
+    return NextResponse.json({ ok: false, error: "Webhook handler failed" }, { status: 500 });
   }
 
   return NextResponse.json({ received: true });
