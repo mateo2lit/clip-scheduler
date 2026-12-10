@@ -6,8 +6,8 @@ on:
       job_id:
         description: "ai_clip_jobs row ID"
         required: true
-      # Everything below except team_id and user_id is legacy. Inputs are public (public repo),
-      # so the source link and the user's prompt are read from the ai_clip_jobs row instead.
+      # Everything below is legacy. Inputs are public (public repo), so the team, the user, the
+      # source link and the user's prompt are read from the ai_clip_jobs row instead.
       # They stay declared only so a dispatch from an older deploy isn't rejected.
       source_file_path:
         description: "Legacy, leave empty: read from the job row"
@@ -22,11 +22,13 @@ on:
         required: false
         default: ""
       team_id:
-        description: "Team ID"
-        required: true
+        description: "Legacy, leave empty: read from the job row"
+        required: false
+        default: ""
       user_id:
-        description: "User ID"
-        required: true
+        description: "Legacy, leave empty: read from the job row"
+        required: false
+        default: ""
       clip_count:
         description: "Legacy, leave empty: read from the job row"
         required: false
@@ -52,8 +54,10 @@ jobs:
   generate:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # One run per job. One active job per team is enforced by the routes that create jobs
+    # (ai-clips/prepare, prepare-url and prepare-large refuse while one is unfinished).
     concurrency:
-      group: ai-clips-team-${{ inputs.team_id }}
+      group: ai-clips-job-${{ inputs.job_id }}
       cancel-in-progress: false
     # The repo is public, so run logs are public. Inputs and secrets reach the scripts
     # only through env (never ${{ }} inside run:), so a pasted URL or a moment prompt

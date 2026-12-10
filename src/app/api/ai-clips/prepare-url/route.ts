@@ -129,9 +129,9 @@ export async function POST(req: Request) {
 
     // Dispatch workflow immediately (no file upload needed)
     if (GITHUB_PAT) {
-      // IDs only: inputs are public, and the link and prompt are the user's. The workflow reads
-      // them from the row inserted above.
-      await dispatchWorkflow({ job_id: jobId, team_id: teamId, user_id: userId });
+      // The job id only: inputs are public, and the link and prompt are the user's. The workflow
+      // reads them, and the team and user, from the row inserted above.
+      await dispatchWorkflow({ job_id: jobId });
     } else {
       console.warn("GITHUB_PAT not set — ai-clips workflow not dispatched");
     }

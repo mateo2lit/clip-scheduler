@@ -32,7 +32,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   try {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;
-    const { teamId, userId } = result.ctx;
+    const { teamId } = result.ctx;
 
     // Fetch job and verify ownership
     const { data: job } = await supabaseAdmin
@@ -78,8 +78,8 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     // Dispatch GitHub Actions workflow
     if (GITHUB_PAT) {
       try {
-        // IDs only: inputs are public. The workflow reads the rest from the job row.
-        await dispatchWorkflow({ job_id: job.id, team_id: teamId, user_id: userId });
+        // The job id only: inputs are public. The workflow reads the rest from the job row.
+        await dispatchWorkflow({ job_id: job.id });
       } catch (dispatchErr) {
         // No workflow will ever advance this job. Roll back to pending so the
         // browser's abandon call (which only touches browser-owned statuses) can close it.

@@ -76,12 +76,29 @@ function load(relative, db) {
 function assertIdsOnly(body) {
   assert.ok(!body.includes(URL_IN) && !body.includes("twitch"), `dispatch carries the link: ${body}`);
   assert.ok(!body.includes(PROMPT), `dispatch carries the prompt: ${body}`);
+  assert.ok(!body.includes("team-1") && !body.includes("user-1"), `dispatch carries the team or user: ${body}`);
   const { inputs } = JSON.parse(body);
-  assert.deepEqual(Object.keys(inputs).sort(), ["job_id", "team_id", "user_id"]);
-  assert.equal(inputs.team_id, "team-1");
-  assert.equal(inputs.user_id, "user-1");
+  // The job id only: the runner reads the team and user from the job row.
+  assert.deepEqual({ ...inputs }, { job_id: inputs.job_id });
   return inputs;
 }
+
+const workflow = () => fs.readFileSync(path.join(root, ".github/workflows/ai-clips.yml"), "utf8").replace(/\r\n/g, "\n");
+
+test("ai-clips.yml never reads the team or user inputs, and runs one job per job id", () => {
+  const yml = workflow();
+  assert.ok(!/inputs\.(team_id|user_id)/.test(yml), "ai-clips.yml still reads inputs.team_id or inputs.user_id");
+  assert.match(yml, /^\s+group: ai-clips-job-\$\{\{ inputs\.job_id \}\}\s*$/m);
+});
+
+test("ai-clips.yml still declares the old team and user inputs, optional, so an older deploy's dispatch is accepted", () => {
+  const yml = workflow();
+  for (const name of ["team_id", "user_id"]) {
+    const block = yml.match(new RegExp(`^      ${name}:\\n((?:        .*\\n)+)`, "m"));
+    assert.ok(block, `${name} is no longer declared`);
+    assert.match(block[1], /required: false/, `${name} is still required`);
+  }
+});
 
 test("prepare-url stores the link and prompt on the job row and dispatches IDs only", async () => {
   const db = fakeDb({
