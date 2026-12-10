@@ -50,6 +50,7 @@ import {
   type TikTokChoices,
 } from "@/lib/tiktokChoices";
 import { useTikTokCreatorInfo } from "@/components/tiktok/useTikTokCreatorInfo";
+import { JOB_TOO_LONG_MESSAGE, jobPollTimedOut, mayDeleteEditedDraft, pollStartFor } from "@/lib/uploadPageRules";
 import { TikTokPublishControls } from "@/components/tiktok/TikTokPublishControls";
 import {
   CaretLeft,
@@ -587,6 +588,9 @@ export default function UploadsPage() {
   const [burnUploadId, setBurnUploadId] = useState<string | null>(null);
   const [burnError, setBurnError] = useState<string | null>(null);
   const [burnProgress, setBurnProgress] = useState(0);
+  // When polling began for the current conversion / burn job (kept across its status changes).
+  const conversionPollStart = useRef<{ jobId: string; startedAt: number } | null>(null);
+  const burnPollStart = useRef<{ jobId: string; startedAt: number } | null>(null);
 
   // Instagram specific
   const [igType, setIgType] = useState<InstagramType>("reel");
@@ -1220,7 +1224,15 @@ export default function UploadsPage() {
   // Poll vertical conversion job status
   useEffect(() => {
     if (!conversionJobId || conversionStatus === "done" || conversionStatus === "failed") return;
+    conversionPollStart.current = pollStartFor(conversionPollStart.current, conversionJobId, Date.now());
+    const { startedAt } = conversionPollStart.current;
     const interval = setInterval(async () => {
+      if (jobPollTimedOut(startedAt, Date.now())) {
+        clearInterval(interval);
+        setConversionStatus("failed");
+        setConversionError(JOB_TOO_LONG_MESSAGE);
+        return;
+      }
       try {
         const { data: sess } = await supabase.auth.getSession();
         const token = sess.session?.access_token;
@@ -1245,7 +1257,15 @@ export default function UploadsPage() {
   // Poll overlay burn job status
   useEffect(() => {
     if (!burnJobId || burnStatus === "done" || burnStatus === "failed") return;
+    burnPollStart.current = pollStartFor(burnPollStart.current, burnJobId, Date.now());
+    const { startedAt } = burnPollStart.current;
     const interval = setInterval(async () => {
+      if (jobPollTimedOut(startedAt, Date.now())) {
+        clearInterval(interval);
+        setBurnStatus("failed");
+        setBurnError(JOB_TOO_LONG_MESSAGE);
+        return;
+      }
       try {
         const { data: sess } = await supabase.auth.getSession();
         const token = sess.session?.access_token;
@@ -2061,8 +2081,9 @@ export default function UploadsPage() {
         throw new Error(errors.join("\n"));
       }
 
-      // All (or some) posts created — now safe to delete the old draft
-      if (draftEditGroupId) {
+      // Every post created: now safe to delete the old draft. On a partial failure it stays, so no
+      // platform's settings are lost.
+      if (draftEditGroupId && mayDeleteEditedDraft(totalPostsToCreate, errors.length)) {
         await fetch(`/api/scheduled-posts?groupId=${encodeURIComponent(draftEditGroupId)}`, {
           method: "DELETE",
           headers: { Authorization: `Bearer ${token}` },
