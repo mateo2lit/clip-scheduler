@@ -22,6 +22,13 @@ const registry = [
 const call = async (db, name, args, actor = async () => mcpActor()) => plain(await server(db).callTool(registry, name, args, actor));
 const consume = (db, bucket, max, window = 60) => db.client.rpc("api_rate_hit", { p_actor: `key:${KEY.mine}`, p_bucket: bucket, p_window_seconds: window, p_max: max, p_cost: max });
 
+test("structuredContent over the data budget (64 KiB less the text's share) is internal_error, not a result over 64 KiB", async () => {
+  const big = [{ name: "big_thing", title: "Big thing", description: "Returns a lot.", annotations: hints, write: false, errors: [],
+    input: z.strictObject({}), output: z.object({ blob: z.string() }), run: async () => ({ data: { blob: "b".repeat(60_000) }, text: "漢".repeat(2_000) }) }];
+  const out = plain(await server(makeDb()).callTool(big, "big_thing", {}, async () => mcpActor()));
+  assert.deepEqual([out.isError, out.structuredContent.error.code], [true, "internal_error"]);
+});
+
 test("a call runs the tool and returns structuredContent plus text", async () => {
   const out = await call(makeDb(), "read_thing", { id: UP.ready });
   assert.deepEqual(out, { content: [{ type: "text", text: `Thing ${UP.ready}.` }], structuredContent: { id: UP.ready } });

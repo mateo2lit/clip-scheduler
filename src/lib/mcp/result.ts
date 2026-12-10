@@ -17,8 +17,17 @@ export function jsonBytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
+/**
+ * The most the text block can add to a result: MCP_MAX_TEXT_CHARS code units at 6 bytes each (the
+ * worst case in JSON, a control character escaped as \u00XX), plus the content wrapper around it.
+ */
+export const MCP_TEXT_RESERVE_BYTES =
+  MCP_MAX_TEXT_CHARS * 6 + jsonBytes({ content: [{ type: "text", text: "" }], structuredContent: null }) - jsonBytes(null);
+/** structuredContent's share of MCP_MAX_RESULT_BYTES: what is left after the text's reserve, so both always fit together. */
+export const MCP_MAX_DATA_BYTES = MCP_MAX_RESULT_BYTES - MCP_TEXT_RESERVE_BYTES;
+
 /** The first `n` UTF-16 code units of `text`, one fewer when the cut would split a surrogate pair. */
-function headOf(text: string, n: number): string {
+export function headOf(text: string, n: number): string {
   const code = text.charCodeAt(n - 1);
   return text.slice(0, code >= 0xd800 && code <= 0xdbff ? n - 1 : n);
 }
@@ -43,15 +52,16 @@ function shortenTexts(value: unknown, max: number): unknown {
 }
 
 /**
- * The result unchanged while it fits MCP_MAX_RESULT_BYTES (UTF-8 bytes); otherwise a copy whose
- * captions, titles and descriptions longer than SHORTENED_TEXT_CHARS are cut (shorter still if
- * needed), with text_shortened: true. Still over budget throws (the dispatcher answers internal_error).
+ * The result unchanged while it fits MCP_MAX_DATA_BYTES (UTF-8 bytes; the rest of the 64 KiB is the
+ * text block's); otherwise a copy whose captions, titles and descriptions longer than
+ * SHORTENED_TEXT_CHARS are cut (shorter still if needed), with text_shortened: true. Still over
+ * budget throws (the dispatcher answers internal_error).
  */
 export function fitResult<T extends Record<string, unknown>>(data: T): T {
-  if (jsonBytes(data) <= MCP_MAX_RESULT_BYTES) return data;
+  if (jsonBytes(data) <= MCP_MAX_DATA_BYTES) return data;
   for (const max of [SHORTENED_TEXT_CHARS, ...FALLBACK_SHORTENED_CHARS]) {
     const fitted = { ...(shortenTexts(data, max) as T), text_shortened: true };
-    if (jsonBytes(fitted) <= MCP_MAX_RESULT_BYTES) return fitted;
+    if (jsonBytes(fitted) <= MCP_MAX_DATA_BYTES) return fitted;
   }
   throw new Error("mcp result over budget");
 }

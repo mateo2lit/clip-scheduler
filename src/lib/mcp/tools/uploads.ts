@@ -5,10 +5,9 @@ import { completeUpload, createUploadTicket, getUpload, listUploads } from "@/li
 import { CreateUploadBody, ListQuery } from "@/lib/apiV1/schemas";
 import { ListUploadsResponse, UploadTicketCreatedSchema, UploadViewSchema, type UploadView } from "@/lib/apiV1/responses";
 import { defineTool, type AnyMcpTool } from "../types";
-import { count, mb } from "../views";
+import { count, listText, mb } from "../views";
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
-const MAX_TEXT_LINES = 25;
 
 const UploadIdInput = z.strictObject({ upload_id: z.uuid() });
 
@@ -57,11 +56,11 @@ export const listUploadsTool = defineTool({
   run: async (actor, { cursor, limit }) => {
     const page = await listUploads(actor, { cursor, limit });
     if (page.uploads.length === 0) return { data: page, text: "No usable uploads. create_upload starts one." };
-    const lines = page.uploads.slice(0, MAX_TEXT_LINES).map((u) =>
+    const lines = page.uploads.map((u) =>
       `- ${u.filename} · id ${u.id}${u.size_bytes !== null ? ` · ${mb(u.size_bytes)} MB` : ""}${measures(u)} · uploaded ${u.created_at}`,
     );
     const head = `${count(page.uploads.length, "usable upload")}${page.next_cursor ? "; more with cursor" : ""}:`;
-    return { data: page, text: [head, ...lines].join("\n") };
+    return { data: page, text: listText(head, lines, "uploads") };
   },
 });
 

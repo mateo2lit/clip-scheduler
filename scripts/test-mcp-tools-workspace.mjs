@@ -1,7 +1,7 @@
 // Run: node --test scripts/test-mcp-tools-workspace.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadService, plain, A, T } from "./apiFixtures.mjs";
+import { loadService, plain, A, T, U, NOW, HOUR, iso, id } from "./apiFixtures.mjs";
 import { mcpDb, mcpActor, toolHarness } from "./mcpFixtures.mjs";
 
 const tools = (db) => toolHarness(db, "src/lib/mcp/tools/workspace.ts", "WORKSPACE_TOOLS");
@@ -38,6 +38,38 @@ test("no accounts: the text says where accounts come from", async () => {
   const out = await tools(mcpDb())("list_accounts", {}, mcpActor({ allowedAccountIds: ["00000000-0000-4000-8000-000000009999"] }));
   assert.deepEqual(out.structuredContent.accounts, []);
   assert.match(out.content[0].text, /^No accounts are available to this key\./);
+});
+
+// ── Final fix wave (tasks 5-8 review) ──
+
+test("list_accounts text with 30 accounts: whole lines within 2,000 characters, then how many more", async () => {
+  const many = Array.from({ length: 30 }, (_, n) => ({ id: id(5000 + n), provider: "bluesky", user_id: U.me, team_id: T.team,
+    profile_name: `Bluesky account number ${n} with a longer name`, label: null, expiry: null, last_reconnect_email_at: null,
+    access_token: "SECRET-ACCESS", refresh_token: "SECRET-REFRESH", page_access_token: null }));
+  const out = await tools(mcpDb({ platform_accounts: many }))("list_accounts", {});
+  const text = out.content[0].text;
+  assert.ok(out.structuredContent.accounts.length >= 30);
+  assert.ok(text.length <= 2_000, String(text.length));
+  const lines = text.split("\n").filter((l) => l.startsWith("- "));
+  for (const l of lines) assert.match(l, / more posts in 24 h$/, "no line was cut");
+  assert.equal(text.split("\n").at(-1), `… and ${out.structuredContent.accounts.length - lines.length} more in structuredContent.accounts`);
+});
+
+test("list_accounts text: label and needs reconnecting", async () => {
+  const db = mcpDb();
+  const ig = db.tables.platform_accounts.find((a) => a.id === A.ig);
+  Object.assign(ig, { label: "Brand", expiry: iso(NOW - HOUR) });
+  const out = await tools(db)("list_accounts", {});
+  const acct = out.structuredContent.accounts.find((a) => a.id === A.ig);
+  assert.deepEqual([acct.label, acct.needs_reconnect], ["Brand", true]);
+  const line = out.content[0].text.split("\n").find((l) => l.includes(`id ${A.ig}`));
+  assert.match(line, /^- Instagram · .* \(Brand\) · id /);
+  assert.match(line, / · needs reconnecting on the Clip Dash website$/);
+});
+
+test("get_workspace text: the key's expiry and 'limited to N accounts'", async () => {
+  const out = await tools(mcpDb())("get_workspace", {}, mcpActor({ allowedAccountIds: [A.ig, A.bsky], keyExpiresAt: iso(NOW + 24 * HOUR) }));
+  assert.match(out.content[0].text, new RegExp(`in prepare mode, limited to 2 accounts, expires ${iso(NOW + 24 * HOUR).replace(/[.]/g, "\\.")}\\. Storage:`));
 });
 
 test("arguments are refused, so identity can't be passed in", async () => {

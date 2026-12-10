@@ -7,10 +7,9 @@ import { PLATFORM_SETTINGS, YOUTUBE_TRANSLATION_KEYS } from "@/lib/apiV1/platfor
 import { PostGroupViewSchema, PostValidationSchema, PostViewSchema, type PostGroupView, type PostView } from "@/lib/apiV1/responses";
 import { fitResult } from "../result";
 import { defineTool, type AnyMcpTool } from "../types";
-import { GROUP_STATUS_WORDS, PostSummarySchema, count, postLine, postStatusWords, toPostSummary } from "../views";
+import { GROUP_STATUS_WORDS, PostSummarySchema, count, listText, postLine, postStatusWords, toPostSummary } from "../views";
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
-const MAX_TEXT_LINES = 25;
 
 /** Allowed `settings` keys per platform, from Phase 1a's schemas; YouTube's translation keys are refused by the API. */
 const SETTINGS_KEYS_TEXT = (Object.keys(PLATFORM_SETTINGS) as Platform[])
@@ -39,8 +38,9 @@ export const POST_FIELD_DOCS: Record<string, string> = {
   allow_duplicate: "true posts a video again to an account that already has a post of it.",
 };
 
-/** The approval sentence; it always comes last in a text. */
-export const approvalSentence = (url: string | null) => `Nothing is published until it is approved at ${url}.`;
+/** The approval sentence (without a link when the post has no approval_url). */
+export const approvalSentence = (url: string | null) =>
+  url ? `Nothing is published until it is approved at ${url}.` : "Nothing is published until it is approved.";
 
 export const listPostsTool = defineTool({
   name: "list_posts",
@@ -62,7 +62,7 @@ export const listPostsTool = defineTool({
     const data = { posts, next_cursor: page.next_cursor };
     if (posts.length === 0) return { data, text: "No posts found." };
     const head = `${count(posts.length, "post")}${page.next_cursor ? "; more with cursor" : ""}:`;
-    return { data, text: [head, ...posts.slice(0, MAX_TEXT_LINES).map((p) => postLine(p))].join("\n") };
+    return { data, text: listText(head, posts.map((p) => postLine(p)), "posts") };
   },
 });
 
@@ -80,13 +80,11 @@ function postText(p: PostView): string {
   );
 }
 
+/** The header, the approval sentence right after it (so the text cap never drops it), then one whole line per post. */
 function groupText(g: PostGroupView): string {
-  const lines = g.posts.slice(0, MAX_TEXT_LINES).map((p) => postLine(p, p.published_text.will_fail ? ` · will fail: ${p.published_text.will_fail}` : ""));
-  return [
-    `Post group ${g.group_id} is ${GROUP_STATUS_WORDS[g.status]}:`,
-    ...lines,
-    ...(g.approval_required ? [approvalSentence(g.approval_url)] : []),
-  ].join("\n");
+  const lines = g.posts.map((p) => postLine(p, p.published_text.will_fail ? ` · will fail: ${p.published_text.will_fail}` : ""));
+  const head = [`Post group ${g.group_id} is ${GROUP_STATUS_WORDS[g.status]}:`, ...(g.approval_required ? [approvalSentence(g.approval_url)] : [])].join("\n");
+  return listText(head, lines, "group.posts");
 }
 
 export const getPostTool = defineTool({

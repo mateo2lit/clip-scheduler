@@ -704,6 +704,11 @@ async function planEdit(actor: Actor, row: PostRow, account: AccountRow, input: 
  * post as it is, without writing.
  */
 export async function updatePost(actor: Actor, postId: string, input: UpdatePostInput): Promise<PostView> {
+  return (await editPost(actor, postId, input)).post;
+}
+
+/** updatePost, plus what it changed ("text", "scheduled_for"); [] when there was nothing to change and nothing was written. */
+export async function editPost(actor: Actor, postId: string, input: UpdatePostInput): Promise<{ post: PostView; changed: string[] }> {
   requireMode(actor, "change posts");
   // A second pass only when the row changed between the read and the write (decided again on its new
   // state). The write matches the status, title and description that were read, so a concurrent
@@ -711,7 +716,7 @@ export async function updatePost(actor: Actor, postId: string, input: UpdatePost
   for (let attempt = 0; attempt < 2; attempt++) {
     const { row, account } = await loadVisiblePost(actor, postId);
     const plan = await planEdit(actor, row, account, input);
-    if (!plan) return toPostView(row);
+    if (!plan) return { post: toPostView(row), changed: [] };
     let q = supabaseAdmin.from("scheduled_posts").update(plan.values).eq("id", row.id).eq("team_id", actor.teamId).eq("status", row.status);
     q = row.title == null ? q.is("title", null) : q.eq("title", row.title);
     q = row.description == null ? q.is("description", null) : q.eq("description", row.description);
@@ -721,7 +726,7 @@ export async function updatePost(actor: Actor, postId: string, input: UpdatePost
     if (!updated) continue;
     await audit(auditEntryFor(actor, "post_updated", "ok", { type: "post", id: row.id }, `${plan.changed.join(", ")}; ${apiStatus(updated.status)}`));
     if (plan.backToPending && updated.group_id) await notifyWithinLimit(updated.group_id, actor.keyName);
-    return toPostView(updated);
+    return { post: toPostView(updated), changed: plan.changed };
   }
   throw await conflictError(actor, postId, "post_not_editable");
 }

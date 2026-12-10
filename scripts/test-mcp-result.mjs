@@ -104,8 +104,27 @@ test("the budget counts UTF-8 bytes: CJK and emoji captions under 64 Ki characte
   assert.equal(cjk.text_shortened, true);
   assert.ok(utf8(cjk) <= MCP_MAX_RESULT_BYTES);
   assert.ok(cjk.posts[0].caption.length < 1_001 && cjk.posts[0].caption.endsWith("…"));
-  const ascii = { posts: [{ caption: "c".repeat(60_000) }], text_shortened: false };
+  const { MCP_MAX_DATA_BYTES } = load("src/lib/mcp/result.ts");
+  const ascii = { posts: [{ caption: "c".repeat(MCP_MAX_DATA_BYTES - 100) }], text_shortened: false };
+  assert.ok(utf8(ascii) <= MCP_MAX_DATA_BYTES);
   assert.deepEqual(plain(fitResult(ascii)), ascii, "exactly the bytes it has, no more");
+});
+
+test("the data budget leaves room for the largest text: structuredContent and text fit 64 KiB together", () => {
+  const r = load("src/lib/mcp/result.ts");
+  assert.ok(r.MCP_MAX_DATA_BYTES < r.MCP_MAX_RESULT_BYTES);
+  // Over the data budget but under 64 KiB on its own: shortened, because the text needs its share.
+  const near = { posts: [{ caption: "c".repeat(r.MCP_MAX_RESULT_BYTES - 1_000) }], text_shortened: false };
+  assert.ok(utf8(near) <= r.MCP_MAX_RESULT_BYTES && utf8(near) > r.MCP_MAX_DATA_BYTES);
+  assert.equal(plain(r.fitResult(near)).text_shortened, true);
+  // The largest data with the costliest text (control characters are escaped as \u00XX in JSON).
+  const pad = "c".repeat(r.MCP_MAX_DATA_BYTES - utf8({ blob: "" }));
+  const data = { blob: pad };
+  assert.equal(utf8(data), r.MCP_MAX_DATA_BYTES);
+  for (const unit of ["\u0001", "漢", "😀", "\""]) {
+    const whole = plain(r.toolSuccess(data, unit.repeat(5_000)));
+    assert.ok(utf8(whole) <= r.MCP_MAX_RESULT_BYTES, `${JSON.stringify(unit)}: ${utf8(whole)}`);
+  }
 });
 
 test("shortening never splits a surrogate pair", () => {

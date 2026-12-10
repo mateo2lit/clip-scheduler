@@ -80,6 +80,84 @@ test("validate_post: read keys may check; nothing is written; problems are insid
   assert.equal(db.calls.some((c) => c.table === "rpc:api_rate_hit" && c.args[0][1].p_bucket === "posts"), false); // the allowance is read, not spent
 });
 
+// ── Final fix wave (tasks 5-8 review) ──
+
+const UUID_LINE = /id [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}( |$)/;
+
+test("list_posts text: whole lines only, within 2,000 characters, then how many more are in structuredContent", async () => {
+  const many = Array.from({ length: 25 }, (_, n) => row(100 + n, { group_id: id(3600 + n) }));
+  const out = await tools(mcpDb({ scheduled_posts: many }))("list_posts", { limit: 25 });
+  const text = out.content[0].text;
+  assert.equal(out.structuredContent.posts.length, 25);
+  assert.ok(text.length <= 2_000, String(text.length));
+  const lines = text.split("\n");
+  const postLines = lines.filter((l) => l.startsWith("- "));
+  assert.ok(postLines.length > 0 && postLines.length < 25);
+  for (const l of postLines) assert.match(l, UUID_LINE);
+  assert.equal(lines.at(-1), `… and ${25 - postLines.length} more in structuredContent.posts`);
+  for (const l of postLines) assert.match(l, /approve at https:\/\/clipdash\.test\/approve\/[0-9a-f-]{36}$/, "no line was cut");
+});
+
+test("list_posts: paging with next_cursor, and the platform and since filters", async () => {
+  const db = mcpDb({ scheduled_posts: [
+    row(1, { created_at: iso(NOW - 3 * HOUR), group_id: id(3701) }),
+    row(2, { provider: "x", platform_account_id: A.x1, created_at: iso(NOW - 2 * HOUR), group_id: id(3702) }),
+    row(3, { created_at: iso(NOW - HOUR), group_id: id(3703) }),
+  ] });
+  const first = await tools(db)("list_posts", { limit: 2 });
+  assert.deepEqual(first.structuredContent.posts.map((p) => p.id), [id(3003), id(3002)]);
+  assert.ok(first.structuredContent.next_cursor);
+  assert.match(first.content[0].text, /^2 posts; more with cursor:/);
+  const second = await tools(db)("list_posts", { limit: 2, cursor: first.structuredContent.next_cursor });
+  assert.deepEqual([second.structuredContent.posts.map((p) => p.id), second.structuredContent.next_cursor], [[id(3001)], null]);
+  assert.deepEqual((await tools(db)("list_posts", { platform: "x" })).structuredContent.posts.map((p) => p.id), [id(3002)]);
+  assert.deepEqual((await tools(db)("list_posts", { since: iso(NOW - 2 * HOUR - 1) })).structuredContent.posts.map((p) => p.id), [id(3003), id(3002)]);
+  assert.equal((await tools(db)("list_posts", { since: iso(NOW + HOUR) })).content[0].text, "No posts found.");
+});
+
+test("get_post by group: the approval sentence comes right after the header", async () => {
+  const db = mcpDb({ scheduled_posts: [row(1), row(2, { provider: "x", platform_account_id: A.x1 })] });
+  const lines = (await tools(db)("get_post", { group_id: G })).content[0].text.split("\n");
+  assert.match(lines[0], /^Post group .* is waiting for approval:$/);
+  assert.equal(lines[1], `Nothing is published until it is approved at https://clipdash.test/approve/${G}.`);
+  assert.match(lines[2], /^- waiting for approval · /);
+});
+
+test("validate_post: 'No approval would be needed.' for an auto key on Bluesky; whole-post problems are listed", async () => {
+  const ok = await tools(mcpDb())("validate_post", { upload_id: UP.ready, caption: "Hi", schedule: { type: "now" }, targets: [{ account_id: A.bsky }] },
+    mcpActor({ mode: "auto" }));
+  assert.deepEqual([ok.structuredContent.valid, ok.structuredContent.approval_required], [true, false]);
+  assert.match(ok.content[0].text, /^Valid\. No approval would be needed\./);
+  const bad = await tools(mcpDb())("validate_post", { upload_id: UP.deleted, caption: "Hi", schedule: { type: "now" }, targets: [{ account_id: A.ig }] });
+  assert.equal(bad.structuredContent.valid, false);
+  assert.ok(bad.structuredContent.errors.length > 0);
+  const e = bad.structuredContent.errors[0];
+  assert.ok(bad.content[0].text.includes(`Problems with the whole post: ${e.path}: ${e.message}`));
+});
+
+test("caption_preview never splits a surrogate pair; a summary has exactly PostSummarySchema's fields", () => {
+  const views = loadMcp("src/lib/mcp/views.ts", mcpDb());
+  const full = { id: id(1), group_id: G, platform: "instagram", account_id: A.ig, status: "pending_approval", scheduled_for: null, posted_at: null,
+    error: null, post_url: null, approval_required: true, approval_url: null, needs_choices: [], source: "mcp", read_only: false, created_at: iso(NOW),
+    caption: "a".repeat(139) + "😀".repeat(10), title: null, published_text: { title: null, caption: "", truncated: false, will_fail: null }, warnings: [] };
+  const s = views.toPostSummary(full);
+  assert.equal(s.caption_preview, "a".repeat(139) + "…");
+  assert.doesNotMatch(s.caption_preview, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  assert.deepEqual(Object.keys(s).sort(), Object.keys(views.PostSummarySchema.shape).sort());
+  assert.equal(views.toPostSummary({ ...full, caption: "short" }).caption_preview, "short");
+});
+
+test("no 'approved at null': the approval sentence and a post line without an approval_url", () => {
+  const { approvalSentence } = loadMcp("src/lib/mcp/tools/postsRead.ts", mcpDb());
+  const { postLine } = loadMcp("src/lib/mcp/views.ts", mcpDb());
+  assert.equal(approvalSentence(null), "Nothing is published until it is approved.");
+  assert.equal(approvalSentence("https://clipdash.test/approve/g"), "Nothing is published until it is approved at https://clipdash.test/approve/g.");
+  const line = postLine({ id: id(1), platform: "x", status: "pending_approval", scheduled_for: null, post_url: null, approval_required: true,
+    approval_url: null, needs_choices: [], error: null });
+  assert.doesNotMatch(line, /null/);
+  assert.match(line, /^- waiting for approval · X · id /);
+});
+
 test("the settings field doc follows Phase 1a's PLATFORM_SETTINGS, without the keys the API refuses", () => {
   const docs = loadMcp("src/lib/mcp/tools/postsRead.ts", mcpDb()).POST_FIELD_DOCS["targets.settings"];
   assert.match(docs, /tiktok: cover_timestamp_ms/);

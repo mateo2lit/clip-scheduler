@@ -80,6 +80,50 @@ test("get_upload: a completed upload whose video is still being processed is not
   assert.match(out.content[0].text, /is completed but cannot be used in a post right now/);
 });
 
+// ── Final fix wave (tasks 5-8 review) ──
+
+const ticket = (n, over = {}) => ({ id: id(4700 + n), team_id: T.team, user_id: U.me, actor: "key:x", object_path: `${T.team}/api/${id(4700 + n)}.mp4`,
+  filename: `clip-${n}.mp4`, declared_size: 1_000, content_type: "video/mp4", status: "pending", failure_reason: null, upload_id: null,
+  human_token_hash: null, expires_at: iso(NOW + HOUR), claimed_at: null, completed_at: null, created_at: iso(NOW - HOUR), ...over });
+
+test("get_upload: failed, expired and uploaded each say what happened and what to do next", async () => {
+  const db = mcpDb({ upload_tickets: [
+    ticket(1, { status: "failed", failure_reason: "The file is not a video" }),
+    ticket(2, { status: "expired", expires_at: iso(NOW - 3 * HOUR), created_at: iso(NOW - 5 * HOUR) }),
+    ticket(3, { status: "uploaded", claimed_at: iso(NOW) }),
+  ] });
+  const failed = await tools(db)("get_upload", { upload_id: id(4701) });
+  assert.equal(failed.structuredContent.status, "failed");
+  assert.equal(failed.content[0].text, `Upload ${id(4701)} failed: The file is not a video. create_upload starts a new upload.`);
+  const expired = await tools(db)("get_upload", { upload_id: id(4702) });
+  assert.equal(expired.structuredContent.status, "expired");
+  assert.equal(expired.content[0].text, `Upload ${id(4702)} expired before a file arrived. create_upload starts a new upload.`);
+  const uploaded = await tools(db)("get_upload", { upload_id: id(4703) });
+  assert.equal(uploaded.structuredContent.status, "uploaded");
+  assert.equal(uploaded.content[0].text, `Upload ${id(4703)} is being checked; this usually takes a few seconds.`);
+});
+
+test("list_uploads with nothing usable says how to start one", async () => {
+  const db = mcpDb();
+  db.tables.uploads = db.tables.uploads.filter((u) => u.team_id !== T.team);
+  const out = await tools(db)("list_uploads", {});
+  assert.deepEqual(out.structuredContent, { uploads: [], next_cursor: null });
+  assert.equal(out.content[0].text, "No usable uploads. create_upload starts one.");
+});
+
+test("list_uploads text: whole lines only, within 2,000 characters, then how many more are in structuredContent", async () => {
+  const uploads = Array.from({ length: 25 }, (_, n) => ({ id: id(4800 + n), team_id: T.team, user_id: U.me, bucket: "clips",
+    file_path: `${T.team}/${"long-name-".repeat(12)}${n}.mp4`, file_size: 5, storage_deleted: false, render_status: null, created_at: iso(NOW - n * 1000) }));
+  const out = await tools(mcpDb({ uploads }))("list_uploads", { limit: 25 });
+  const text = out.content[0].text;
+  assert.equal(out.structuredContent.uploads.length, 25);
+  assert.ok(text.length <= 2_000, String(text.length));
+  const lines = text.split("\n").filter((l) => l.startsWith("- "));
+  assert.ok(lines.length > 0 && lines.length < 25);
+  for (const l of lines) assert.match(l, / · uploaded \S+Z$/, "no line was cut");
+  assert.equal(text.split("\n").at(-1), `… and ${25 - lines.length} more in structuredContent.uploads`);
+});
+
 test("list_uploads: page size 1-25, default 10, cursor passed through", async () => {
   const db = mcpDb({ uploads: [{ id: id(45), team_id: T.team, user_id: U.mate, bucket: "clips", file_path: `${T.team}/later.mp4`,
     file_size: 5, storage_deleted: false, render_status: null, created_at: iso(NOW) }] }); // set every column listUploads filters on (fake-db caveats)

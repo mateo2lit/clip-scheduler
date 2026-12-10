@@ -6,7 +6,7 @@ import { actorKey, type Actor } from "@/lib/auth/actor";
 import { rateLimit, enforce } from "@/lib/services/limits";
 import { parseValue } from "@/lib/apiV1/parse";
 import { ApiError } from "@/lib/apiV1/errors";
-import { toolSuccess, jsonSchemaOf, jsonBytes, MCP_MAX_RESULT_BYTES } from "./result";
+import { toolSuccess, jsonSchemaOf, jsonBytes, MCP_MAX_DATA_BYTES } from "./result";
 import { toolError } from "./errors";
 import type { AnyMcpTool, ToolAnnotations, ToolCallResult } from "./types";
 import { getWorkspaceTool, listAccountsTool } from "./tools/workspace";
@@ -98,7 +98,8 @@ export async function callTool(
       console.error("[mcp] output schema mismatch", tool.name, paths);
       return toolError(new ApiError("internal_error", { request_id: actor.requestId }), actor.requestId);
     }
-    if (jsonBytes(checked.data) > MCP_MAX_RESULT_BYTES) {
+    // The data's share of the 64 KiB result; the capped text always fits in the rest.
+    if (jsonBytes(checked.data) > MCP_MAX_DATA_BYTES) {
       console.error("[mcp] result over budget", tool.name);
       return toolError(new ApiError("internal_error", { request_id: actor.requestId }), actor.requestId);
     }

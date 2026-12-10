@@ -4,11 +4,9 @@ import { getWorkspace, listAccounts } from "@/lib/services/accounts";
 import { ListAccountsResponse, WorkspaceSchema } from "@/lib/apiV1/responses";
 import { PLATFORM_LABELS } from "@/lib/apiV1/schemas";
 import { defineTool, type AnyMcpTool } from "../types";
-import { count, gb } from "../views";
+import { count, gb, listText } from "../views";
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
-/** Account lines shown in the text; the rest are only in structuredContent. */
-const MAX_TEXT_LINES = 25;
 
 export const getWorkspaceTool = defineTool({
   name: "get_workspace",
@@ -53,14 +51,12 @@ export const listAccountsTool = defineTool({
         text: "No accounts are available to this key. Accounts are connected on the Clip Dash website, and a key reaches only accounts its own user connected.",
       };
     }
-    const lines = accounts.slice(0, MAX_TEXT_LINES).map((a) =>
+    const lines = accounts.map((a) =>
       `- ${PLATFORM_LABELS[a.platform]} · ${a.display_name}${a.label ? ` (${a.label})` : ""} · id ${a.id} · ` +
       `${a.publish_mode === "auto" ? "publishes without approval" : "waits for approval"} · ${a.posts_remaining_today} more posts in 24 h` +
       `${a.needs_reconnect ? " · needs reconnecting on the Clip Dash website" : ""}`,
     );
-    const more = accounts.length - lines.length;
-    if (more > 0) lines.push(`… and ${more} more in structuredContent.accounts`);
-    return { data: { accounts }, text: [`${count(accounts.length, "account")} available to this key:`, ...lines].join("\n") };
+    return { data: { accounts }, text: listText(`${count(accounts.length, "account")} available to this key:`, lines, "accounts") };
   },
 });
 

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { emailMock, ENV, T, U, A, UP, KEY, NOW, HOUR, iso, id } from "./apiFixtures.mjs";
-import { mcpDb, mcpActor, toolHarness } from "./mcpFixtures.mjs";
+import { mcpDb, mcpActor, toolHarness, loadMcp } from "./mcpFixtures.mjs";
 
 const tools = (db, emails = emailMock()) => toolHarness(db, "src/lib/mcp/tools/postsWrite.ts", "POST_WRITE_TOOLS", { emails });
 const args = (over = {}) => ({ upload_id: UP.ready, caption: "Hello", targets: [{ account_id: A.ig }], schedule: { type: "now" },
@@ -142,6 +142,67 @@ test("retry_post: failed only; scheduled for now and one post of the key's allow
   assert.ok(db.calls.some((c) => c.table === "rpc:api_rate_hit" && c.args[0][1].p_bucket === "posts"));
   const no = await tools(mcpDb({ scheduled_posts: [stored()] }))("retry_post", { post_id: P });
   assert.equal(no.structuredContent.error.code, "post_not_retryable");
+});
+
+// ── Final fix wave (tasks 5-8 review) ──
+
+test("create_post: a post that will fail says so first, on its own line, so the text cap never drops it (YouTube with no title)", async () => {
+  // create_post itself refuses a YouTube target with no title, so the service is stubbed with a group
+  // whose YouTube post has none (as the stored row's published_text reports it), after posts with long notes.
+  const G2 = id(3900);
+  const view = (n, platform, over = {}) => ({ id: id(3900 + n), group_id: G2, platform, status: "pending_approval", scheduled_for: null,
+    approval_required: true, approval_url: `https://clipdash.test/approve/${G2}`, warnings: [], published_text: { will_fail: null }, ...over });
+  const willFail = "YouTube needs a title, and this post has none, so publishing it would fail. Give it a title.";
+  const posts = [
+    ...Array.from({ length: 8 }, (_, n) => view(n + 1, "instagram", { warnings: [`Waits for approval. ${"w".repeat(300)}`] })),
+    view(9, "youtube", { warnings: ["Waits for approval."], published_text: { will_fail: willFail } }),
+  ];
+  const group = { group_id: G2, status: "pending_approval", approval_required: true, approval_url: `https://clipdash.test/approve/${G2}`, posts };
+  const tool = loadMcp("src/lib/mcp/tools/postsWrite.ts", mcpDb(), { mocks: { "@/lib/services/posts": { createPost: async () => ({ group, replayed: false }) } } }).createPostTool;
+  const { text } = await tool.run(mcpActor(), args());
+  const lines = text.split("\n");
+  assert.equal(lines[1], `- YouTube · id ${id(3909)}: will fail as it stands: ${willFail} Waits for approval.`);
+  assert.equal(lines.filter((l) => l.includes(`id ${id(3909)}`)).length, 1, "one line per post");
+  assert.ok(text.length <= 2_000, String(text.length));
+  assert.match(lines.at(-1), /^… and \d+ more in structuredContent\.group\.posts$/);
+});
+
+test("create_post: an auto key with a set time is scheduled for that time, without approval", async () => {
+  const at = iso(NOW + 5 * HOUR);
+  const out = await tools(mcpDb())("create_post", args({ targets: [{ account_id: A.bsky }], schedule: { type: "at", at } }), mcpActor({ mode: "auto" }));
+  assert.deepEqual([out.structuredContent.group.status, out.structuredContent.waiting_for_approval, out.structuredContent.group.posts[0].scheduled_for],
+    ["scheduled", false, at]);
+  assert.match(out.content[0].text, new RegExp(`, scheduled for ${at.replace(/[.]/g, "\\.")}\\. No approval is needed for these accounts\\.$`));
+});
+
+test("update_post on a website draft: post_not_editable, and the hint says cancel_post can delete it", async () => {
+  const out = await tools(mcpDb({ scheduled_posts: [stored({ status: "draft", source: "web", approved_at: null, approved_by: null })] }))("update_post", { post_id: P, caption: "new" });
+  assert.equal(out.structuredContent.error.code, "post_not_editable");
+  assert.match(out.content[0].text, /cancel_post deletes it/);
+});
+
+test("update_post that changes nothing says so", async () => {
+  const db = mcpDb({ scheduled_posts: [stored()] });
+  const out = await tools(db)("update_post", { post_id: P, caption: "old" });
+  assert.equal(out.structuredContent.status, "scheduled");
+  assert.match(out.content[0].text, new RegExp(`^Post ${P}: nothing changed; it is scheduled for `));
+  assert.equal(db.tables.scheduled_posts[0].approved_at, iso(NOW - HOUR), "nothing was written");
+});
+
+test("update_post and retry_post results are kept within the result budget", async () => {
+  const long = "漢".repeat(30_000); // a Facebook caption may be this long; caption + published text = ~180 KB
+  const fb = (over) => stored({ provider: "facebook", platform_account_id: A.fb, description: long, ...over });
+  const edited = await tools(mcpDb({ scheduled_posts: [fb()] }))("update_post", { post_id: P, scheduled_for: iso(NOW + 2 * HOUR) });
+  assert.notEqual(edited.isError, true, edited.content[0].text);
+  assert.equal(edited.structuredContent.text_shortened, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(edited), "utf8") <= 65_536);
+  const retried = await tools(mcpDb({ scheduled_posts: [fb({ status: "failed", last_error: "boom", scheduled_for: iso(NOW - 30 * HOUR) })] }))("retry_post", { post_id: P });
+  assert.notEqual(retried.isError, true, retried.content[0].text);
+  assert.equal(retried.structuredContent.text_shortened, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(retried), "utf8") <= 65_536);
+  // A small result is unchanged and says it was not shortened.
+  const small = await tools(mcpDb({ scheduled_posts: [stored()] }))("update_post", { post_id: P, caption: "new" });
+  assert.deepEqual([small.structuredContent.caption, small.structuredContent.text_shortened], ["new", false]);
 });
 
 test("retry_post: a post that skipped approval and cannot skip it now goes back to approval, and the approver is emailed", async () => {
