@@ -88,6 +88,8 @@ export default function CommentsPage() {
   autoRefreshRef.current = autoRefresh;
   const authTokenRef = useRef(authToken);
   authTokenRef.current = authToken;
+  const dateRangeRef = useRef(dateRange);
+  dateRangeRef.current = dateRange;
   const commentListRef = useRef<HTMLDivElement>(null);
 
   const isRead = (id: string) => Boolean(readCommentIds[id]);
@@ -128,10 +130,9 @@ export default function CommentsPage() {
     });
   }, []);
 
-  const fetchComments = useCallback(async (token: string, range?: DateRange) => {
+  const fetchComments = useCallback(async (token: string, range: DateRange) => {
     try {
-      const r = range || "7d";
-      const res = await fetch(`/api/comments?range=${r}`, {
+      const res = await fetch(`/api/comments?range=${range}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       const json = await res.json();
@@ -195,7 +196,7 @@ export default function CommentsPage() {
         const token = authTokenRef.current;
         if (token) {
           setIsRefreshing(true);
-          fetchComments(token).finally(() => setIsRefreshing(false));
+          fetchComments(token, dateRangeRef.current).finally(() => setIsRefreshing(false));
         }
       }
     }, 1000);
