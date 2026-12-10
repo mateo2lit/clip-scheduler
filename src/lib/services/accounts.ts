@@ -62,21 +62,45 @@ export async function requireActorAccounts(actor: Actor, ids: string[]): Promise
   });
 }
 
-/** The nightly refresh failed (a reconnect email went out), or a Meta/LinkedIn/Pinterest token has expired. */
+/** The nightly refresh only renews tokens this close to expiry, so only then can its failure flag be current. */
+const REFRESH_WINDOW_MS = 7 * 86_400_000;
+
+/**
+ * True when (a) a Meta/LinkedIn/Pinterest token's expiry has passed, or (b) the nightly refresh
+ * failed (last_reconnect_email_at is set) and the expiry is missing, unparseable or under 7 days away.
+ * The flag is cleared only by a later successful nightly refresh, never by an OAuth reconnect, so a
+ * flag next to an expiry 7+ days ahead belongs to a token that has since been replaced and is ignored.
+ * By platform:
+ * - Instagram, Facebook, LinkedIn, Pinterest: long-lived tokens; both (a) and (b).
+ * - X: 2-hour access tokens renewed every night, so the expiry alone means nothing; (b) only.
+ * - Bluesky: the nightly refresh clears its expiry to null; (b) only, i.e. the flag counts until a refresh succeeds.
+ * - YouTube, TikTok: refreshed when posting; the nightly job never flags them; never true.
+ */
 export function needsReconnect(row: AccountRow, nowMs: number): boolean {
-  if (row.last_reconnect_email_at) return true;
-  if (!EXPIRING_TOKEN_PROVIDERS.includes(row.provider) || !row.expiry) return false;
-  const expiresMs = Date.parse(row.expiry);
-  return !Number.isNaN(expiresMs) && expiresMs <= nowMs;
+  const expiresMs = row.expiry ? Date.parse(row.expiry) : NaN;
+  const hasExpiry = !Number.isNaN(expiresMs);
+  if (EXPIRING_TOKEN_PROVIDERS.includes(row.provider) && hasExpiry && expiresMs <= nowMs) return true;
+  return !!row.last_reconnect_email_at && (!hasExpiry || expiresMs - nowMs < REFRESH_WINDOW_MS);
 }
 
-/** The actor's accounts, minus platforms that are off for this team. "auto" only when both the platform and the key are auto. */
+/** Platform, then display name, then id (plain code-unit order, so it never depends on locale). */
+const byPlatformNameId = (a: ApiAccount, b: ApiAccount) =>
+  a.platform !== b.platform
+    ? (a.platform < b.platform ? -1 : 1)
+    : a.display_name !== b.display_name
+      ? (a.display_name < b.display_name ? -1 : 1)
+      : (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/**
+ * The actor's accounts, minus platforms that are off for this team, sorted by platform, display
+ * name, id. "auto" only when both the platform and the key are auto.
+ */
 export async function listAccounts(actor: Actor): Promise<ApiAccount[]> {
   const now = new Date();
   const visible = (await loadActorAccounts(actor))
     .map((account) => ({ account, mode: publishModeFor(account.provider, actor.teamId) }))
     .filter(({ mode }) => mode !== "off");
-  return Promise.all(
+  const accounts: ApiAccount[] = await Promise.all(
     visible.map(async ({ account, mode }) => ({
       id: account.id,
       platform: account.provider,
@@ -87,6 +111,7 @@ export async function listAccounts(actor: Actor): Promise<ApiAccount[]> {
       posts_remaining_today: await postsRemainingToday(account, now),
     })),
   );
+  return accounts.sort(byPlatformNameId);
 }
 
 /** The workspace, its storage and this key's settings and limits. No plan or billing fields. */

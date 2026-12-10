@@ -92,6 +92,10 @@ test("activity pages with limit and passes next_cursor back as before, across eq
   }
   assert.deepEqual(seen, [id(803), id(802), id(801), id(804), id(805)]);
 
+  // An empty ?limit= is the default page size (50), not 1.
+  const blank = await callRoute(route.GET, { url: "https://clipdash.test/api/api-keys/activity?limit=&before=" });
+  assert.deepEqual([blank.status, blank.body.data.events.length, blank.body.data.next_cursor], [200, 5, null]);
+
   const bad = await callRoute(route.GET, { url: "https://clipdash.test/api/api-keys/activity?before=2026-12-09T00:00:00Z" });
   assert.deepEqual([bad.status, bad.body.error.code, bad.body.error.details.issues[0].path], [400, "validation_failed", "before"]);
 });

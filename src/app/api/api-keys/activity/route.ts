@@ -9,6 +9,6 @@ export const dynamic = "force-dynamic";
 export const GET = sessionRoute(async ({ req, web }) => {
   const params = new URL(req.url).searchParams;
   const before = params.get("before") || undefined;
-  const limit = params.get("limit");
-  return { data: await listAudit(web, { before, limit: limit === null ? undefined : Number(limit) }) };
+  const limit = params.get("limit") || undefined; // absent or empty = the default page size
+  return { data: await listAudit(web, { before, limit: limit === undefined ? undefined : Number(limit) }) };
 });
