@@ -4,7 +4,10 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+// Named nodeCrypto so loadModule's sandbox keeps the global (web) `crypto`.
+import nodeCrypto from "node:crypto";
 import ts from "typescript";
+import * as zod from "zod";
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -234,3 +237,82 @@ export const duePost = (over = {}) => ({
 });
 
 export const teamAccount = (over = {}) => ({ id: "a1", refresh_token: "r", access_token: "a", team_id: "t", user_id: "u", ...over });
+
+// ── loadTs: Phase 1a loader ─────────────────────────────────────────────────
+// Compiles a project TS module and everything it imports from the project into one vm sandbox.
+// External packages must be mocked, except zod and node:crypto, which are passed through.
+// Network calls throw unless `fetch` is given.
+const PASS_THROUGH = { "node:crypto": nodeCrypto, crypto: nodeCrypto, zod };
+const tsCompiled = new Map();
+
+function compileTs(rel) {
+  if (!tsCompiled.has(rel)) {
+    const source = fs.readFileSync(path.join(root, rel), "utf8");
+    tsCompiled.set(rel, ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+      fileName: rel,
+    }).outputText);
+  }
+  return tsCompiled.get(rel);
+}
+
+function resolveProject(from, spec) {
+  let base;
+  if (spec.startsWith("@/")) base = path.posix.join("src", spec.slice(2));
+  else if (spec.startsWith("./") || spec.startsWith("../")) base = path.posix.join(path.posix.dirname(from), spec);
+  else return null;
+  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`]) {
+    const abs = path.join(root, candidate);
+    if (fs.existsSync(abs) && fs.statSync(abs).isFile()) return candidate;
+  }
+  throw new Error(`Cannot resolve ${spec} from ${from}`);
+}
+
+export function fixedDate(nowMs) {
+  return class FixedDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [nowMs])); }
+    static now() { return nowMs; }
+  };
+}
+
+export function loadTs(rel, { mocks = {}, env = {}, now, fetch } = {}) {
+  const cache = new Map();
+  const shared = {
+    Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, Buffer, AbortController,
+    setTimeout, clearTimeout, structuredClone, Intl, crypto: globalThis.crypto, atob, btoa,
+    Date: now === undefined ? Date : fixedDate(now),
+    process: { env: { ...env } },
+    console: { error() {}, warn() {}, log() {}, info() {} },
+    fetch: fetch ?? (() => { throw new Error("Unmocked network call blocked"); }),
+  };
+  const run = (file) => {
+    if (cache.has(file)) return cache.get(file).exports;
+    const module = { exports: {} };
+    cache.set(file, module);
+    const context = vm.createContext({
+      ...shared, module, exports: module.exports,
+      require(spec) {
+        if (Object.hasOwn(mocks, spec)) return mocks[spec];
+        if (Object.hasOwn(PASS_THROUGH, spec)) return PASS_THROUGH[spec];
+        const target = resolveProject(file, spec);
+        if (target) return run(target);
+        throw new Error(`Unmocked import blocked: ${spec}`);
+      },
+    });
+    new vm.Script(compileTs(file), { filename: file }).runInContext(context, { timeout: 5000 });
+    return module.exports;
+  };
+  return run(rel);
+}
+
+// nextServer comes from Phase 0 (its NextResponse.json is what these tests use).
+
+export async function callRoute(handler, { method = "GET", url = "https://clipdash.test/", headers = {}, body, params = {} } = {}) {
+  const init = { method, headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers } };
+  if (body !== undefined) init.body = typeof body === "string" ? body : JSON.stringify(body);
+  const res = await handler(new Request(url, init), { params });
+  const text = await res.text();
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch { json = text; }
+  return { status: res.status, headers: res.headers, body: json };
+}
