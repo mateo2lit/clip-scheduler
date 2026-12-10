@@ -231,6 +231,9 @@ async function runWorker(req: Request) {
       .select("id, user_id, team_id, upload_id, provider, ig_container_id, ig_container_created_at, instagram_settings, youtube_settings, bluesky_settings, group_id, title, description, platform_account_id")
       .eq("status", "ig_processing")
       .in("provider", ["instagram", "tiktok", "youtube", "bluesky"])
+      // Oldest first (a row with no start time counts as oldest), so no row waits behind newer ones.
+      .order("ig_container_created_at", { ascending: true, nullsFirst: true })
+      .order("id", { ascending: true })
       .limit(5);
 
     if (!igErr && igPosts && igPosts.length > 0) {
