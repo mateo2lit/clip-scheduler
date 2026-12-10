@@ -44,7 +44,8 @@
     "remark-frontmatter": "^5.0.0",
     "remark-gfm": "^4.0.1",
     "resend": "^6.9.2",
-    "stripe": "^20.3.1"
+    "stripe": "^20.3.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/mdx": "^2.0.13",
