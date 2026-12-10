@@ -11,7 +11,7 @@ import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { ONE_ACCOUNT_PER_POST } from "@/lib/accountLimits";
 import { sendApprovalNeededEmail } from "@/lib/email";
-import { fetchPinterestBoards } from "@/lib/pinterestBoards";
+import { findPinterestBoard } from "@/lib/pinterestBoards";
 import {
   aggregateCreatorInfo,
   tiktokSettingsForAccount,
@@ -171,6 +171,8 @@ export type ApprovalRowView = {
   needs: string[];
   /** The cover image published with the post (short-lived signed URL), or null when there is none. */
   cover_url: string | null;
+  /** True when the post has a cover image that can't be shown here (approval is refused until it can). */
+  cover_unavailable: boolean;
   /** The name of the Pinterest board already set on the row, when Pinterest lists it. */
   board_name: string | null;
 };
@@ -375,10 +377,14 @@ function contentRow(r: ApprovalRow, uploads: Map<string, UploadInfo>): ContentRo
 }
 const versionOf = (a: Approvable) => contentVersion(a.rows.map((r) => contentRow(r, a.uploads)));
 
-/** What the approver must choose for a row: the stored needs plus anything the row lacks now (TikTok: always "tiktok"). */
-function rowNeeds(row: ApprovalRow): string[] {
+/**
+ * What the approver must choose for a row: the stored needs plus anything the row lacks now
+ * (TikTok: always "tiktok"), plus "board_id" when the board stored on the row is no longer one of
+ * the account's boards (`boardAbsent`).
+ */
+function rowNeeds(row: ApprovalRow, boardAbsent = false): string[] {
   const needs = Array.isArray(row.needs_choices) ? [...row.needs_choices] : [];
-  for (const n of rowNeedsChoices(row)) if (!needs.includes(n)) needs.push(n);
+  for (const n of [...rowNeedsChoices(row), ...(boardAbsent ? ["board_id"] : [])]) if (!needs.includes(n)) needs.push(n);
   return needs;
 }
 
@@ -394,10 +400,12 @@ const storedBoardId = (row: ApprovalRow): string | null => {
   return typeof b === "string" || typeof b === "number" ? String(b) : null;
 };
 
-function rowView(row: ApprovalRow, account: ApproverAccount, nowMs: number, extra: { cover_url: string | null; board_name: string | null }): ApprovalRowView {
+type RowExtra = { needs: string[]; cover_url: string | null; cover_unavailable: boolean; board_name: string | null };
+
+function rowView(row: ApprovalRow, account: ApproverAccount, nowMs: number, extra: RowExtra): ApprovalRowView {
   const provider = row.provider as Platform;
   const settings = rowSettings(row);
-  const needs = rowNeeds(row);
+  const needs = extra.needs;
   const privacyChosenHere = provider === "tiktok" || needs.includes("privacy_status");
   return {
     post_id: row.id,
@@ -413,6 +421,7 @@ function rowView(row: ApprovalRow, account: ApproverAccount, nowMs: number, extr
     settings: settings ? { ...settings } : {},
     needs,
     cover_url: extra.cover_url,
+    cover_unavailable: extra.cover_unavailable,
     board_name: extra.board_name,
   };
 }
@@ -442,20 +451,32 @@ async function uploadPreview(rows: ApprovalRow[], uploads: Map<string, UploadInf
   return { id: u.id, preview_url: previewUrl, preview_unavailable: null, duration_seconds: u.duration_seconds, width: u.width, height: u.height };
 }
 
-/** The row's cover image, signed for a short time, only when its path is in the team's (or its creator's) own storage. */
-async function coverUrl(web: WebActor, row: ApprovalRow, uploads: Map<string, UploadInfo>): Promise<string | null> {
+/**
+ * The row's cover image, signed for a short time, only when its path is in the team's (or its
+ * creator's) own storage. `unavailable`: the row has a cover that can't be shown (foreign path or
+ * signing failed), so it can't be approved.
+ */
+async function cover(web: WebActor, row: ApprovalRow, uploads: Map<string, UploadInfo>): Promise<{ url: string | null; unavailable: boolean }> {
   const path = row.thumbnail_path;
-  if (!path || !isOwnStoragePath(path, { teamId: web.teamId, userId: row.user_id ?? "" })) return null;
-  return signedUrl(bucketOf(row.upload_id ? uploads.get(row.upload_id) : undefined), path, PREVIEW_URL_SECONDS);
+  if (!path) return { url: null, unavailable: false };
+  if (!isOwnStoragePath(path, { teamId: web.teamId, userId: row.user_id ?? "" })) return { url: null, unavailable: true };
+  const url = await signedUrl(bucketOf(row.upload_id ? uploads.get(row.upload_id) : undefined), path, PREVIEW_URL_SECONDS);
+  return { url, unavailable: url === null };
 }
 
-/** The account's Pinterest boards, or null when they can't be read right now (never throws). */
-async function boardsOf(web: WebActor, accountId: string): Promise<Array<{ id: string; name: string }> | null> {
+/** How long the view waits for Pinterest (a board name only) and the approval (a board check). */
+const VIEW_BOARD_TIMEOUT_MS = 4_000;
+const APPROVE_BOARD_TIMEOUT_MS = 8_000;
+type BoardCheck = { status: "found"; name: string } | { status: "absent" } | { status: "failed" };
+
+/** Whether `boardId` is one of the account's Pinterest boards (paged, time-bounded). Never throws. */
+async function lookupBoard(web: WebActor, accountId: string, boardId: string, timeoutMs: number): Promise<BoardCheck> {
   try {
-    const result = await fetchPinterestBoards({ teamId: web.teamId, accountId, userId: web.userId });
-    return result.ok ? result.boards : null;
+    const r = await findPinterestBoard({ teamId: web.teamId, accountId, userId: web.userId }, boardId, { timeoutMs });
+    if (!r.ok) return { status: "failed" };
+    return r.board ? { status: "found", name: r.board.name } : { status: "absent" };
   } catch {
-    return null;
+    return { status: "failed" };
   }
 }
 
@@ -474,10 +495,17 @@ export async function getApprovalView(web: WebActor, groupId: string): Promise<A
   const approvable = await loadApprovable(web, groupId, "view");
   const { rows, accounts, uploads } = approvable;
   const now = Date.now();
-  const extras = await Promise.all(rows.map(async (r) => {
+  const extras = await Promise.all(rows.map(async (r): Promise<RowExtra> => {
     const boardId = storedBoardId(r);
-    const boards = boardId ? await boardsOf(web, r.platform_account_id!) : null;
-    return { cover_url: await coverUrl(web, r, uploads), board_name: boards?.find((b) => b.id === boardId)?.name ?? null };
+    // A stored board the account no longer has opens the board choice; a failed lookup only hides the name.
+    const board: BoardCheck | null = boardId ? await lookupBoard(web, r.platform_account_id!, boardId, VIEW_BOARD_TIMEOUT_MS) : null;
+    const c = await cover(web, r, uploads);
+    return {
+      needs: rowNeeds(r, board?.status === "absent"),
+      cover_url: c.url,
+      cover_unavailable: c.unavailable,
+      board_name: board?.status === "found" ? board.name : null,
+    };
   }));
   const [upload, by] = await Promise.all([uploadPreview(rows, uploads), createdBy(web.teamId, rows)]);
   return {
@@ -538,8 +566,7 @@ const label = (account: ApproverAccount) => `${PLATFORM_LABELS[account.provider]
  * made; validation_failed for a choice on something that is not open (already decided when the
  * post was prepared, or another platform's).
  */
-function checkChoicesOpen(row: ApprovalRow, account: ApproverAccount, c: RowChoice | undefined): void {
-  const needs = rowNeeds(row);
+function checkChoicesOpen(row: ApprovalRow, account: ApproverAccount, c: RowChoice | undefined, needs: string[]): void {
   const made: Record<string, boolean> = {
     tiktok: !!c?.tiktok,
     privacy_status: c?.youtube?.privacy_status !== undefined,
@@ -633,11 +660,13 @@ async function tiktokChoiceSettings(web: WebActor, row: ApprovalRow, account: Ap
   };
 }
 
-/** The board (chosen now, or set through the API) must be one of the account's boards, as Pinterest lists them now. */
-async function checkPinterestBoard(web: WebActor, account: ApproverAccount, boardId: string, path: string): Promise<void> {
-  const boards = await boardsOf(web, account.id);
-  if (!boards) throw validationError(path, `${label(account)}: We couldn't check that board right now. Try again.`);
-  if (!boards.some((b) => b.id === boardId)) throw validationError(path, `this board is not one of ${label(account)}'s boards; choose one from the list`);
+const boardCheckFailed = (account: ApproverAccount, path: string) => validationError(path, `${label(account)}: We couldn't check that board right now. Try again.`);
+
+/** A board chosen on the page must be one of the account's boards, as Pinterest lists them now. */
+async function checkChosenBoard(web: WebActor, account: ApproverAccount, boardId: string, path: string): Promise<void> {
+  const check = await lookupBoard(web, account.id, boardId, APPROVE_BOARD_TIMEOUT_MS);
+  if (check.status === "failed") throw boardCheckFailed(account, path);
+  if (check.status === "absent") throw validationError(path, `this board is not one of ${label(account)}'s boards; choose one from the list`);
 }
 
 /** X's rules: one X account per group; the video not already on another X account (without revealing that post). */
@@ -674,9 +703,10 @@ async function checkVideos(teamId: string, rows: ApprovalRow[]): Promise<void> {
 /**
  * Approves the approver's pending rows of the group, all or nothing. In order: the rows (same
  * visibility as the view); content_version (text, settings, time, cover, video file); each video
- * still usable; per row, the platform not off, nothing that would fail, every open choice made and
- * no other; TikTok choices against creator info and the video's length, Pinterest boards (chosen or
- * stored) against the account; duplicates and X's rules; caps at the time each post will go out (a
+ * still usable; per row, the platform not off, nothing that would fail, a cover that can be shown,
+ * a stored board still the account's (else the board becomes a choice), every open choice made and
+ * no other; TikTok choices against creator info and the video's length, a chosen board against the
+ * account; duplicates and X's rules; caps at the time each post will go out (a
  * passed time becomes now; the rows count against each other, not themselves); the project YouTube
  * guard. Then one api_approve_rows call, conditional on each row still being pending on the same
  * account with the exact pending_since read here: false (something changed) is content_changed and
@@ -701,7 +731,18 @@ export async function approveGroup(web: WebActor, groupId: string, input: Approv
     }
     const text = publishedText({ provider: account.provider, title: row.title ?? null, description: row.description ?? null, settings: rowSettings(row) });
     if (text.will_fail) throw validationError(row.id, `${label(account)}: ${text.will_fail}`);
-    checkChoicesOpen(row, account, choices[row.id]);
+    if ((await cover(web, row, uploads)).unavailable) {
+      throw validationError(row.id, `${label(account)}: this post's cover image can't be shown here, so it can't be approved. Reject it and create it again`);
+    }
+    // A board stored on the row (set through the API) must still be the account's; if it is gone, the board is a choice to make.
+    const boardId = storedBoardId(row);
+    let boardAbsent = false;
+    if (boardId && !rowNeeds(row).includes("board_id")) {
+      const check = await lookupBoard(web, account.id, boardId, APPROVE_BOARD_TIMEOUT_MS);
+      if (check.status === "failed") throw boardCheckFailed(account, row.id);
+      boardAbsent = check.status === "absent";
+    }
+    checkChoicesOpen(row, account, choices[row.id], rowNeeds(row, boardAbsent));
   }
 
   // Each row's write: its account, its exact pending_since, the time it goes out, and the choices merged into its stored settings.
@@ -732,11 +773,8 @@ export async function approveGroup(web: WebActor, groupId: string, input: Approv
       if (c.youtube.made_for_kids !== undefined) write.youtube_settings = { ...stored, made_for_kids: c.youtube.made_for_kids };
     }
     if (c?.pinterest) {
-      await checkPinterestBoard(web, account, c.pinterest.board_id, `choices.${row.id}.pinterest.board_id`);
+      await checkChosenBoard(web, account, c.pinterest.board_id, `choices.${row.id}.pinterest.board_id`);
       write.pinterest_settings = { ...stored, board_id: c.pinterest.board_id };
-    } else {
-      const boardId = storedBoardId(row);
-      if (boardId) await checkPinterestBoard(web, account, boardId, row.id);
     }
     writes.push(write);
   }

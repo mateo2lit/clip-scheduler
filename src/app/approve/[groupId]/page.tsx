@@ -31,6 +31,7 @@ import {
   needsRefresh,
   previewErrored,
   previewProblem,
+  previewRefetchNow,
   previewRefetched,
   refreshTickAllowed,
   rowProblem,
@@ -105,6 +106,8 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
   const previewRef = useRef<PreviewState>(previewState);
   previewRef.current = previewState;
   const playing = useRef(false);
+  // A preview re-fetch a video error asked for, waiting until nothing is in flight (previewRefetchNow).
+  const pendingRefetch = useRef(false);
 
   /**
    * Fetches the view. "refetch" (after a 409, or to renew the preview URL): the same
@@ -119,6 +122,7 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
       }
       const before = viewRef.current;
       const view = answer.data;
+      pendingRefetch.current = false; // this fetch brought a fresh preview URL
       const { contentChanged, changed } = afterRefetch(before, view, {});
       viewRef.current = view;
       loadedAt.current = Date.now();
@@ -188,10 +192,23 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
       const next = previewErrored(previewRef.current, url, viewRef.current?.upload?.preview_url ?? null);
       previewRef.current = next.state;
       setPreviewState(next.state);
-      if (next.refetch) void refresh();
+      if (next.refetch) {
+        pendingRefetch.current = true;
+        if (previewRefetchNow(true, stateRef.current)) {
+          pendingRefetch.current = false;
+          void refresh();
+        }
+      }
     },
     [refresh],
   );
+  // Runs a deferred preview re-fetch once the approve/reject in flight or the reject confirmation is over.
+  useEffect(() => {
+    if (previewRefetchNow(pendingRefetch.current, state)) {
+      pendingRefetch.current = false;
+      void refresh();
+    }
+  }, [state, refresh]);
   const onVideoPlaying = useCallback((isPlaying: boolean) => {
     playing.current = isPlaying;
   }, []);

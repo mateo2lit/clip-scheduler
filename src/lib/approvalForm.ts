@@ -44,6 +44,13 @@ export const PREVIEW_UNPLAYABLE = "This browser can't play this video. Open this
 export const REFRESHED_NOTICE = "The page was refreshed so the video can still play. Nothing changed; check it and approve again.";
 /** The signed preview URL lives 15 minutes; the page fetches the view again before that. */
 export const PREVIEW_REFRESH_MS = 13 * 60_000;
+export const COVER_UNAVAILABLE = "This post's cover image can't be shown here.";
+/** The page's own words for approve errors whose API text is written for an API caller. */
+export const PAGE_ERROR_WORDS: Readonly<Record<string, string>> = {
+  duplicate_post: "This video is already scheduled for this account. Reject this post, or cancel the other one first.",
+  upload_deleted: "This post's video is no longer available. Reject this post and create it again.",
+  upload_not_ready: "This video is still being processed. Try again in a minute.",
+};
 const NETWORK_MESSAGE = "Couldn't reach Clip Dash. Check your connection, then try again.";
 const GENERIC_MESSAGE = "Something went wrong. Try again in a moment.";
 
@@ -106,6 +113,7 @@ function rowDecision(view: ApprovalView, row: ApprovalRowView, state: RowFormSta
   creatorInfo: Record<string, TtCreatorInfo>, creatorErrors: Record<string, string>, measured: Measured): RowDecision {
   const willFail = row.published_text?.will_fail;
   if (willFail) return { problem: willFail, choice: null };
+  if (row.cover_unavailable) return { problem: COVER_UNAVAILABLE, choice: null };
   const needs = row.needs ?? [];
   if (needs.includes("tiktok")) return tiktokDecision(view, row, state?.tiktok ?? EMPTY_TIKTOK_CHOICES, creatorInfo, creatorErrors, measured);
 
@@ -194,6 +202,15 @@ export function previewProblem(view: ApprovalView, preview: PreviewState = PREVI
   if (preview.unplayable) return PREVIEW_UNPLAYABLE;
   if (preview.failedUrl === upload.preview_url) return PREVIEW_RETRYING;
   return null;
+}
+
+/**
+ * Whether the one re-fetch a video error asked for (`pending`) may run now. It waits while an approve
+ * or reject is in flight or the reject confirmation is open, so it is neither lost nor closes the
+ * confirmation; the page runs it as soon as that is over.
+ */
+export function previewRefetchNow(pending: boolean, state: ApprovalPageState): boolean {
+  return pending && state.phase === "ready" && state.busy === null && !state.confirmingReject;
 }
 
 /** True once the preview URL is close to expiring: fetch the view again before approving. */
@@ -292,6 +309,7 @@ export function failureOf(status: number, body: unknown): ApprovalFailure {
   const code = typeof envelope?.code === "string" ? envelope.code : null;
   if (status === 404 || code === "group_not_found" || code === "nothing_pending") return { kind: "not_found" };
   if (code === "content_changed") return { kind: "changed" };
+  if (code && Object.hasOwn(PAGE_ERROR_WORDS, code)) return { kind: "message", message: PAGE_ERROR_WORDS[code] };
   if (code === "validation_failed") {
     const issues = (envelope?.details as { issues?: unknown } | undefined)?.issues;
     const messages = Array.isArray(issues)

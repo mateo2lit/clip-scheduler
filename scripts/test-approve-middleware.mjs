@@ -358,3 +358,31 @@ test("settingsList shows the stored settings in plain words, leaving out what is
   assert.deepEqual(plain(f.settingsList(row({ platform: "pinterest", settings: { board_id: "9" } }))), [{ label: "Board", value: "Board selected" }]);
   assert.deepEqual(plain(f.settingsList(row({ platform: "pinterest", board_name: "Recipes", settings: { board_id: "9" } }))), [{ label: "Board", value: "Recipes" }]);
 });
+
+test("the page's own words for a duplicate, a gone video and a video still processing", () => {
+  const f = form();
+  const env = (code) => ({ ok: false, error: { code, message: "API caller text: resend with allow_duplicate", details: {} } });
+  assert.deepEqual(plain(f.failureOf(409, env("duplicate_post"))), { kind: "message", message: "This video is already scheduled for this account. Reject this post, or cancel the other one first." });
+  assert.deepEqual(plain(f.failureOf(410, env("upload_deleted"))), { kind: "message", message: "This post's video is no longer available. Reject this post and create it again." });
+  assert.deepEqual(plain(f.failureOf(409, env("upload_not_ready"))), { kind: "message", message: "This video is still being processed. Try again in a minute." });
+});
+
+test("a row whose cover can't be shown blocks Approve", () => {
+  const f = form();
+  const v = viewOf([row({ cover_unavailable: true })]);
+  const out = plain(f.buildApproveRequest(v, {}, {}, {}));
+  assert.deepEqual(out.problems.map((p) => p.message), ["This post's cover image can't be shown here."]);
+});
+
+test("the preview re-fetch after a video error waits until nothing is in flight and the reject confirmation is closed", () => {
+  const f = form();
+  const ready = f.approvalReducer({ phase: "loading" }, { type: "loaded", view: viewOf([row({})]) });
+  assert.equal(f.previewRefetchNow(true, ready), true);
+  assert.equal(f.previewRefetchNow(false, ready), false, "nothing pending");
+  assert.equal(f.previewRefetchNow(true, f.approvalReducer(ready, { type: "approve_started" })), false, "approve in flight: wait");
+  const confirming = f.approvalReducer(ready, { type: "reject_asked" });
+  assert.equal(f.previewRefetchNow(true, confirming), false, "reject confirmation open: wait");
+  assert.equal(f.previewRefetchNow(true, f.approvalReducer(confirming, { type: "reject_started" })), false);
+  assert.equal(f.previewRefetchNow(true, f.approvalReducer(confirming, { type: "reject_cancelled" })), true, "runs once it is closed");
+  assert.equal(f.previewRefetchNow(true, { phase: "approved", view: viewOf([row({})]), result: {} }), false);
+});

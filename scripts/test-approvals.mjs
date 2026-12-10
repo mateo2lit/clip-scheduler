@@ -175,9 +175,12 @@ function platformMocks({ creator = {}, boards = {} } = {}) {
         if (c instanceof Error) throw c;
         return c && c.ok === false ? c : { ok: true, accountId: scope.accountId, info: { ...CREATOR, ...c } };
       } },
-      "@/lib/pinterestBoards": { fetchPinterestBoards: async (scope) => {
+      "@/lib/pinterestBoards": { findPinterestBoard: async (scope, boardId) => {
         asked.boards.push(scope);
-        return boards[scope.accountId] ?? { ok: true, boards: [{ id: "555", name: "Ideas" }] };
+        const c = boards[scope.accountId];
+        if (c instanceof Error) throw c;
+        if (c && c.ok === false) return c;
+        return { ok: true, board: (c?.boards ?? [{ id: "555", name: "Ideas" }]).find((b) => b.id === boardId) ?? null };
       } },
     },
   };
@@ -498,14 +501,13 @@ test("a Pinterest board set by the API is checked at approval too, and its name 
   const db = stored();
   const v = await plain(await approver(db).getApprovalView(webActor(), G));
   assert.equal(v.rows[0].board_name, "Ideas");
-  await assert.rejects(approve(stored(), {}, { boards: { [A.pin]: { ok: true, boards: [{ id: "777", name: "Other" }] } } }), (e) => e.code === "validation_failed" && /board/.test(e.message));
   assert.equal((await approve(stored())).approved.length, 1);
 });
 
 test("a boards lookup that throws is a clear refusal, not a 500", async () => {
   const db = db0([r(4, A.pin, "pinterest", { needs_choices: ["board_id"] })]);
   const v = await view(db);
-  const s = svc(db, PREVIEW, { ...platformMocks().mocks, "@/lib/pinterestBoards": { fetchPinterestBoards: async () => { throw new SyntaxError("Unexpected token <"); } } });
+  const s = svc(db, PREVIEW, { ...platformMocks().mocks, "@/lib/pinterestBoards": { findPinterestBoard: async () => { throw new SyntaxError("Unexpected token <"); } } });
   await assert.rejects(s.approveGroup(webActor(), G, { content_version: v.content_version, choices: { [id(2004)]: { pinterest: { board_id: "555" } } } }),
     (e) => e.code === "validation_failed" && /We couldn't check that board right now\. Try again\./.test(e.message));
 });
@@ -541,4 +543,69 @@ test("a duplicate scheduled after the pending post was created still refuses the
   assert.equal(db.tables.scheduled_posts[0].status, "pending_approval");
   const tie = db0([r(1, A.bsky, "bluesky"), { ...later, created_at: r(1, A.bsky, "bluesky").created_at }]);
   assert.equal((await approve(tie)).approved.length, 1);
+});
+
+// ---- Fix round 3 ----
+
+test("board lookup for validation pages through the account's boards (bookmark cursor), at most 5 pages; the composer's call is still one page", async () => {
+  const db = makeDb();
+  const urls = [];
+  const pages = (count, foundOn) => async (url) => {
+    urls.push(url);
+    const n = urls.length;
+    const items = [{ id: n === foundOn ? "4242" : `${n}00`, name: `Board ${n}` }];
+    return Response.json({ items, bookmark: n < count ? `bm${n}` : null });
+  };
+  const lib = (fetch) => loadTs("src/lib/pinterestBoards.ts", { mocks: { "@/lib/supabaseAdmin": { supabaseAdmin: db.client } }, fetch });
+  const scope = { teamId: T.team, accountId: A.pin, userId: U.me };
+  assert.deepEqual(plain(await lib(pages(3, 2)).findPinterestBoard(scope, "4242")), { ok: true, board: { id: "4242", name: "Board 2" } });
+  assert.deepEqual(urls, ["https://api.pinterest.com/v5/boards?page_size=50", "https://api.pinterest.com/v5/boards?page_size=50&bookmark=bm1"]);
+  urls.length = 0;
+  assert.deepEqual(plain(await lib(pages(99, 0)).findPinterestBoard(scope, "4242")), { ok: true, board: null });
+  assert.equal(urls.length, 5, "bounded at 5 pages");
+  urls.length = 0;
+  assert.deepEqual(plain(await lib(pages(3, 2)).fetchPinterestBoards({ teamId: T.team })), { ok: true, boards: [{ id: "100", name: "Board 1" }] });
+  assert.equal(urls.length, 1);
+  const failed = await lib(async () => { throw new DOMException("timed out", "TimeoutError"); }).findPinterestBoard(scope, "4242");
+  assert.equal(failed.ok, false);
+});
+
+test("a stored board found beyond the first page validates", async () => {
+  const db = db0([r(4, A.pin, "pinterest", { needs_choices: [], pinterest_settings: { board_id: "4242" } })]);
+  const boards = { [A.pin]: { ok: true, boards: [{ id: "4242", name: "Page two board" }] } };
+  assert.equal((await approve(db, {}, { boards })).approved.length, 1);
+});
+
+test("a stored board the account no longer has opens the board choice instead of a dead end", async () => {
+  const stored = () => db0([r(4, A.pin, "pinterest", { needs_choices: [], pinterest_settings: { board_id: "999", ai_generated: true } })]);
+  const db = stored();
+  const s = approver(db);
+  const v = plain(await s.getApprovalView(webActor(), G));
+  assert.deepEqual([v.rows[0].needs, v.rows[0].board_name], [["board_id"], null]);
+  await assert.rejects(s.approveGroup(webActor(), G, { content_version: v.content_version, choices: {} }), (e) => e.code === "choices_missing" && /board/.test(e.message));
+  await s.approveGroup(webActor(), G, { content_version: v.content_version, choices: { [id(2004)]: { pinterest: { board_id: "555" } } } });
+  assert.deepEqual(db.tables.scheduled_posts[0].pinterest_settings, { board_id: "555", ai_generated: true });
+  // A failed lookup does not open the choice: it refuses.
+  const db2 = stored();
+  await assert.rejects(approve(db2, {}, { boards: { [A.pin]: { ok: false, status: 502, error: "timeout" } } }),
+    (e) => e.code === "validation_failed" && /We couldn't check that board right now\. Try again\./.test(e.message));
+  await assert.rejects(approve(db2, { [id(2004)]: { pinterest: { board_id: "555" } } }, { boards: { [A.pin]: new Error("network") } }),
+    (e) => e.code === "validation_failed" && /We couldn't check that board right now/.test(e.message));
+  assert.equal(db2.tables.scheduled_posts[0].status, "pending_approval");
+});
+
+test("the view's board-name lookup never fails the view", async () => {
+  const db = db0([r(4, A.pin, "pinterest", { needs_choices: [], pinterest_settings: { board_id: "555" } })]);
+  const s = svc(db, PREVIEW, { ...platformMocks().mocks, "@/lib/pinterestBoards": { findPinterestBoard: async () => { throw new Error("hung up"); } } });
+  const v = plain(await s.getApprovalView(webActor(), G));
+  assert.deepEqual([v.rows[0].board_name, v.rows[0].needs], [null, []]);
+});
+
+test("a cover that can't be shown blocks approval", async () => {
+  const db = db0([r(1, A.bsky, "bluesky", { thumbnail_path: `${T.otherTeam}/theirs.jpg` }), r(5, A.ig, "instagram", { thumbnail_path: `${T.team}/ok.jpg` }), r(8, A.fb, "facebook")]);
+  const v = await view(db);
+  assert.deepEqual(v.rows.map((x) => x.cover_unavailable), [true, false, false]);
+  await assert.rejects(approver(db).approveGroup(webActor(), G, { content_version: v.content_version, choices: {} }),
+    (e) => e.code === "validation_failed" && /cover image can't be shown/.test(e.message));
+  assert.ok(db.tables.scheduled_posts.every((x) => x.status === "pending_approval"));
 });
