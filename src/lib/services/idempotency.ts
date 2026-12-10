@@ -8,6 +8,8 @@ import { validationError } from "@/lib/apiV1/parse";
 import { stableStringify } from "@/lib/apiV1/stableJson";
 
 export const IDEMPOTENCY_TTL_MS = 24 * 3_600_000;
+/** A row still unfinished after this long belongs to a run that was killed (Vercel stops functions at 300 s). */
+export const IDEMPOTENCY_ABANDONED_MS = 10 * 60_000;
 const MAX_KEY_LENGTH = 255;
 
 export type IdempotencyScope = { teamId: string; actorId: string }; // actorId = actorKey(actor)
@@ -41,39 +43,60 @@ export async function withIdempotency<T>(
     .eq("team_id", scope.teamId).eq("actor_id", scope.actorId).eq("key", key).lt("created_at", cutoff);
   if (expired.error) throw dbFailure("idempotency cleanup", expired.error);
 
-  const inserted = await table()
-    .insert({ team_id: scope.teamId, actor_id: scope.actorId, key, request_hash: hash })
-    .select("id")
-    .single();
-
-  if (inserted.error) {
+  let rowId: string | null = null;
+  for (let attempt = 0; rowId === null; attempt++) {
+    const inserted = await table()
+      .insert({ team_id: scope.teamId, actor_id: scope.actorId, key, request_hash: hash })
+      .select("id")
+      .single();
+    if (!inserted.error) {
+      rowId = (inserted.data as { id: string }).id;
+      break;
+    }
     if (inserted.error.code !== "23505") throw dbFailure("idempotency insert", inserted.error);
-    const existing = await table().select("request_hash, status_code, response")
+
+    const existing = await table().select("id, request_hash, status_code, response, created_at")
       .eq("team_id", scope.teamId).eq("actor_id", scope.actorId).eq("key", key).maybeSingle();
     if (existing.error) throw dbFailure("idempotency lookup", existing.error);
-    const row = existing.data as { request_hash: string; status_code: number | null; response: unknown } | null;
-    if (row && row.request_hash !== hash) throw apiError("idempotency_conflict");
+    const row = existing.data as
+      | { id: string; request_hash: string; status_code: number | null; response: unknown; created_at: string }
+      | null;
     // No row: the first request just failed and freed the key; a retry in a moment runs it again.
-    if (!row || row.status_code === null) throw apiError("idempotency_in_progress");
+    if (!row) throw apiError("idempotency_in_progress");
+    if (row.status_code === null) {
+      const abandonedBefore = Date.now() - IDEMPOTENCY_ABANDONED_MS;
+      if (attempt > 0 || !(Date.parse(row.created_at) < abandonedBefore)) {
+        if (row.request_hash !== hash) throw apiError("idempotency_conflict");
+        throw apiError("idempotency_in_progress");
+      }
+      // The run that owned this row was killed and never finished: free the key (only if it is
+      // still that unfinished row) and try again as a fresh request.
+      const freed = await table().delete().eq("id", row.id).is("status_code", null)
+        .lt("created_at", new Date(abandonedBefore).toISOString());
+      if (freed.error) throw dbFailure("idempotency abandoned cleanup", freed.error);
+      continue;
+    }
+    if (row.request_hash !== hash) throw apiError("idempotency_conflict");
     return { result: row.response as T, replayed: true };
   }
 
-  const rowId = (inserted.data as { id: string }).id;
   let result: T;
   try {
     result = await run();
   } catch (e) {
     const freed = await table().delete().eq("id", rowId);
-    if (freed.error) console.error("idempotency: could not free the key after a failed run", freed.error.code ?? "");
+    if (freed.error) console.error("idempotency: free_after_run_failed", freed.error.code ?? "");
     throw e;
   }
 
   // The work is done, so failing to store the result must not turn it into an error for the caller.
-  // Free the key instead of leaving it "in progress" for 24 hours; a retry then meets duplicate_post.
-  const stored = await table().update({ status_code: 201, response: result }).eq("id", rowId);
-  if (stored.error) {
-    console.error("idempotency: could not store the result", stored.error.code ?? "");
-    await table().delete().eq("id", rowId);
+  // Try twice; then free the key instead of leaving it "in progress"; a retry then meets duplicate_post.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const stored = await table().update({ status_code: 201, response: result }).eq("id", rowId);
+    if (!stored.error) return { result, replayed: false };
+    console.error("idempotency: store_failed", stored.error.code ?? "");
   }
+  const freed = await table().delete().eq("id", rowId);
+  if (freed.error) console.error("idempotency: free_after_store_failed", freed.error.code ?? "");
   return { result, replayed: false };
 }
