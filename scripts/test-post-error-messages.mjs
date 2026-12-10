@@ -144,5 +144,12 @@ const USER_MSG =`Facebook video upload failed: 400 {"error":{"message":"(#100) I
   `"error_user_title":"Video too short","error_user_msg":"Your video must be at least 1 second long."}}`;
 check("Meta's own message is shown when it gives one", humanizePostError("facebook", USER_MSG), "Facebook: Your video must be at least 1 second long.");
 
+// The worker's own error for a post whose upload row is gone carries an internal id; it must never be shown raw.
+const UPLOAD_GONE = "Upload row not found for upload_id=00000000-0000-4000-8000-000000000041";
+for (const provider of ["bluesky", "youtube", null]) {
+  check(`a missing upload is explained, not shown raw (${provider})`, humanizePostError(provider, UPLOAD_GONE),
+    (s) => !s.includes("upload_id") && !s.includes("00000000") && /video/i.test(s) && /upload it again/i.test(s));
+}
+
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

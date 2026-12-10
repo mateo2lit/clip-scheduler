@@ -30,6 +30,12 @@ export function humanizePostError(
   const r = raw.toLowerCase();
   const name = label(provider);
 
+  // ── Clip Dash's own errors ─────────────────────────────────────────────────
+  // The worker's "Upload row not found for upload_id=<id>": the video was deleted.
+  if (r.includes("upload row not found")) {
+    return "The video for this post is no longer available — upload it again";
+  }
+
   // ── Auth / token errors ────────────────────────────────────────────────────
   if (
     r.includes("session has been revoked") ||

@@ -25,7 +25,9 @@ test("an auto-eligible scheduled row stays scheduled after a caption edit (Blues
   const bsky = row({ provider: "bluesky", platform_account_id: A.bsky });
   const db = makeDb({ scheduled_posts: [bsky] }); const emails = emailMock();
   const out = plain(await svc(db, emails).updatePost(testActor({ mode: "auto" }), P, { caption: "new" }));
-  assert.deepEqual([out.status, db.tables.scheduled_posts[0].description, db.tables.scheduled_posts[0].approved_at], ["scheduled", "new", iso(NOW - HOUR)]);
+  // Still scheduled, but no person has seen the new text, so it no longer counts as approved.
+  assert.deepEqual([out.status, db.tables.scheduled_posts[0].description, db.tables.scheduled_posts[0].approved_at, db.tables.scheduled_posts[0].approved_by],
+    ["scheduled", "new", null, null]);
   assert.equal(emails.sent.length, 0);
   // the same edit with a Prepare key, or with Bluesky switched to approval, goes back to pending
   const db2 = makeDb({ scheduled_posts: [bsky] });
@@ -51,10 +53,11 @@ test("a time-only change stays scheduled, re-checks caps and the past rule", asy
   const capped = makeDb({ scheduled_posts: [row(), ...full] });
   await assert.rejects(svc(capped).updatePost(testActor(), P, { scheduled_for: iso(busyAt) }), (e) => e.code === "cap_reached");
   assert.equal(capped.tables.scheduled_posts[0].scheduled_for, iso(NOW + HOUR));
-  // A time change on a pending row keeps its status and its pending_since.
+  // A time change on a pending row keeps its status but restarts pending_since, so an approval page
+  // opened before the change can't write its old time back.
   const pending = makeDb({ scheduled_posts: [row({ status: "pending_approval", pending_since: iso(NOW - HOUR) })] });
   await svc(pending).updatePost(testActor(), P, { scheduled_for: iso(NOW + 2 * HOUR) });
-  assert.deepEqual([pending.tables.scheduled_posts[0].status, pending.tables.scheduled_posts[0].pending_since], ["pending_approval", iso(NOW - HOUR)]);
+  assert.deepEqual([pending.tables.scheduled_posts[0].status, pending.tables.scheduled_posts[0].pending_since], ["pending_approval", iso(NOW)]);
 });
 
 test("posting, posted and failed rows can't be edited or cancelled", async () => {
@@ -74,9 +77,11 @@ test("cancel deletes a pending or scheduled row and logs it", async () => {
 });
 
 test("retry: failed only, back to scheduled without approval; not when the file is gone or the platform is off", async () => {
-  const db = makeDb({ scheduled_posts: [row({ status: "failed", last_error: "boom" })] });
+  const db = makeDb({ scheduled_posts: [row({ status: "failed", last_error: "boom", scheduled_for: iso(NOW - 30 * HOUR) })] });
   const out = plain(await svc(db).retryPost(testActor(), P));
-  assert.deepEqual([out.status, db.tables.scheduled_posts[0].last_error], ["scheduled", null]);
+  // It goes out now, so it is counted (caps) at now; the key's posts-per-day allowance is spent.
+  assert.deepEqual([out.status, out.approval_required, db.tables.scheduled_posts[0].last_error, db.tables.scheduled_posts[0].scheduled_for], ["scheduled", false, null, iso(NOW)]);
+  assert.deepEqual(db.tables.api_rate_counters.filter((c) => c.bucket === "posts").map((c) => c.count), [1]);
   assert.equal(db.tables.api_audit_log.at(-1).action, "post_retried");
   await assert.rejects(svc(makeDb({ scheduled_posts: [row()] })).retryPost(testActor(), P), (e) => e.code === "post_not_retryable");
   await assert.rejects(svc(makeDb({ scheduled_posts: [row({ status: "failed", upload_id: UP.deleted })] })).retryPost(testActor(), P), (e) => e.code === "upload_deleted");
@@ -211,10 +216,94 @@ test("a concurrent claim is reported as a conflict, never as success", async () 
 
 test("retry re-checks the account cap and the project YouTube guard", async () => {
   const busy = Array.from({ length: 50 }, (_, n) => row({ id: id(1800 + n), group_id: id(1900), scheduled_for: iso(NOW - (n + 1) * 60_000) }));
-  await assert.rejects(svc(makeDb({ scheduled_posts: [row({ status: "failed" }), ...busy] })).retryPost(testActor(), P), code("cap_reached"));
+  // Its old time is far from the busy hour, but it would go out now.
+  await assert.rejects(svc(makeDb({ scheduled_posts: [row({ status: "failed", scheduled_for: iso(NOW - 40 * HOUR) }), ...busy] })).retryPost(testActor(), P), code("cap_reached"));
+  // Two retries in a row count against each other: 49 + the first retry fill the cap.
+  const P2 = id(1703);
+  const twice = makeDb({ scheduled_posts: [
+    row({ status: "failed", scheduled_for: iso(NOW - 40 * HOUR) }), row({ id: P2, status: "failed", scheduled_for: iso(NOW - 40 * HOUR) }), ...busy.slice(1),
+  ] });
+  assert.equal(plain(await svc(twice).retryPost(testActor(), P)).status, "scheduled");
+  await assert.rejects(svc(twice).retryPost(testActor(), P2), code("cap_reached"));
+  assert.equal(twice.tables.scheduled_posts.find((r) => r.id === P2).status, "failed");
   const ytRows = Array.from({ length: 80 }, (_, n) => ({ id: id(2000 + n), team_id: T.otherTeam, provider: "youtube", source: "api", status: "posted",
     platform_account_id: id(3000 + n), scheduled_for: iso(NOW - HOUR), created_at: iso(NOW - HOUR) }));
   const yt = row({ status: "failed", provider: "youtube", platform_account_id: A.yt, title: "V" });
   await assert.rejects(svc(makeDb({ scheduled_posts: [yt, ...ytRows] }), emailMock(), PREVIEW).retryPost(testActor(), P),
     (e) => e.code === "cap_reached" && e.details.scope === "project_youtube");
+});
+
+test("retry of a post no person approved: scheduled only if it could still skip approval now", async () => {
+  // Published on its own (an Auto key, Bluesky on auto): source api, approved_at null.
+  const auto = row({ provider: "bluesky", platform_account_id: A.bsky, status: "failed", last_error: "boom", approved_at: null, approved_by: null,
+    scheduled_for: iso(NOW - 30 * HOUR), approval_email_sent_at: iso(NOW - 60_000) });
+  const still = makeDb({ scheduled_posts: [auto] }); const quiet = emailMock();
+  assert.equal(plain(await svc(still, quiet).retryPost(testActor({ mode: "auto" }), P)).status, "scheduled");
+  assert.equal(quiet.sent.length, 0);
+
+  // The operator switched Bluesky to approval since: back to approval, with the email.
+  const switched = makeDb({ scheduled_posts: [auto] }); const emails = emailMock();
+  const out = plain(await svc(switched, emails, { ...ENV, API_PUBLISH_MODE: "bluesky=approval" }).retryPost(testActor({ mode: "auto" }), P));
+  const r = switched.tables.scheduled_posts[0];
+  assert.deepEqual([out.status, out.approval_required, out.approval_url], ["pending_approval", true, `https://clipdash.test/approve/${G}`]);
+  assert.deepEqual([r.status, r.pending_since, r.last_error, r.scheduled_for, r.needs_choices], ["pending_approval", iso(NOW), null, iso(NOW), []]);
+  assert.deepEqual(emails.sent.map((m) => m.name), ["sendApprovalNeededEmail"]);
+  assert.equal(switched.tables.api_audit_log.at(-1).action, "post_retried");
+
+  // The key was downgraded to prepare: back to approval too.
+  const downgraded = makeDb({ scheduled_posts: [auto] });
+  assert.equal(plain(await svc(downgraded).retryPost(testActor(), P)).status, "pending_approval");
+
+  // A person approved it (or it was made on the website): retried as before.
+  const approved = makeDb({ scheduled_posts: [{ ...auto, approved_at: iso(NOW - 31 * HOUR), approved_by: U.me }] });
+  assert.equal(plain(await svc(approved).retryPost(testActor(), P)).status, "scheduled");
+  const web = makeDb({ scheduled_posts: [{ ...auto, source: "web" }] });
+  assert.equal(plain(await svc(web).retryPost(testActor(), P)).status, "scheduled");
+
+  // TikTok always needs its per-post choices again.
+  const tt = makeDb({ scheduled_posts: [row({ provider: "tiktok", platform_account_id: A.tt, status: "failed", approved_at: null, approved_by: null })] });
+  await svc(tt, emailMock(), PREVIEW).retryPost(testActor({ mode: "auto" }), P);
+  assert.deepEqual([tt.tables.scheduled_posts[0].status, tt.tables.scheduled_posts[0].needs_choices], ["pending_approval", ["tiktok"]]);
+});
+
+test("back to pending after an edit: needs_choices recomputed as at creation", async () => {
+  const tt = makeDb({ scheduled_posts: [row({ provider: "tiktok", platform_account_id: A.tt, tiktok_settings: { privacy_level: "SELF_ONLY" } })] });
+  await svc(tt, emailMock(), PREVIEW).updatePost(testActor(), P, { caption: "new" });
+  assert.deepEqual(tt.tables.scheduled_posts[0].needs_choices, ["tiktok"]);
+  const ytRow = (settings) => row({ provider: "youtube", platform_account_id: A.yt, title: "V", privacy_status: "public", youtube_settings: settings });
+  const yt = makeDb({ scheduled_posts: [ytRow({ made_for_kids: false })] });
+  await svc(yt, emailMock(), PREVIEW).updatePost(testActor(), P, { caption: "new" });
+  assert.deepEqual([yt.tables.scheduled_posts[0].status, yt.tables.scheduled_posts[0].needs_choices], ["pending_approval", []]);
+  const ytMissing = makeDb({ scheduled_posts: [ytRow(null)] });
+  await svc(ytMissing, emailMock(), PREVIEW).updatePost(testActor(), P, { caption: "new" });
+  assert.deepEqual(ytMissing.tables.scheduled_posts[0].needs_choices, ["made_for_kids"]);
+  const pin = makeDb({ scheduled_posts: [row({ provider: "pinterest", platform_account_id: A.pin, title: "P", pinterest_settings: { board_id: "123" } })] });
+  await svc(pin, emailMock(), PREVIEW).updatePost(testActor(), P, { caption: "new" });
+  assert.deepEqual(pin.tables.scheduled_posts[0].needs_choices, []);
+});
+
+/** Another PATCH changes the text between this one's read and its write (on every write when `always`). */
+function textChangesBeforeWrite(db, text, always = false) {
+  let done = false;
+  const from = db.client.from;
+  db.client.from = (table) => {
+    const q = from(table);
+    if (table !== "scheduled_posts") return q;
+    return new Proxy(q, { get(target, prop) {
+      if (prop === "update" && (always || !done)) { done = true; db.tables.scheduled_posts[0].description = always ? `${text} ${Math.random()}` : text; }
+      return target[prop];
+    } });
+  };
+}
+
+test("two PATCHes: a later one never restores the text an earlier one replaced", async () => {
+  const db = makeDb({ scheduled_posts: [row({ status: "pending_approval", pending_since: iso(NOW - HOUR) })] });
+  textChangesBeforeWrite(db, "theirs");
+  await svc(db).updatePost(testActor(), P, { title: "Mine" });
+  assert.deepEqual([db.tables.scheduled_posts[0].title, db.tables.scheduled_posts[0].description], ["Mine", "theirs"]);
+  // Still changing after the second look: a conflict that says to read again, not "can no longer be changed".
+  const busy = makeDb({ scheduled_posts: [row({ status: "pending_approval", pending_since: iso(NOW - HOUR) })] });
+  textChangesBeforeWrite(busy, "theirs", true);
+  await assert.rejects(svc(busy).updatePost(testActor(), P, { title: "Mine" }),
+    (e) => e.code === "post_not_editable" && /changed while you were editing/.test(e.message) && !/no longer/.test(e.message));
 });

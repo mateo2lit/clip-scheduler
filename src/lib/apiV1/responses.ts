@@ -83,6 +83,7 @@ export const PostViewSchema = z.object({
   error: z.string().nullable(),
   platform_post_id: z.string().nullable(),
   post_url: z.string().nullable(),
+  approval_required: z.boolean(), // true while the post waits for approval (then approval_url is set)
   approval_url: z.string().nullable(),
   needs_choices: z.array(z.string()),
   source: z.enum(["web", "api", "mcp"]),

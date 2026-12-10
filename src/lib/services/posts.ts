@@ -33,7 +33,7 @@ import { loadTicket, loadUpload, uploadView, type UploadRow } from "./uploadTick
 
 /** Every column a post view needs. Never tokens, never storage paths. */
 export const POST_COLUMNS =
-  "id, group_id, team_id, user_id, upload_id, provider, platform_account_id, status, title, description, privacy_status, scheduled_for, posted_at, last_error, platform_post_id, needs_choices, source, pending_since, created_at, youtube_settings, tiktok_settings, instagram_settings, facebook_settings, linkedin_settings, bluesky_settings, x_settings, pinterest_settings";
+  "id, group_id, team_id, user_id, upload_id, provider, platform_account_id, status, title, description, privacy_status, scheduled_for, posted_at, last_error, platform_post_id, needs_choices, source, pending_since, approved_at, created_at, youtube_settings, tiktok_settings, instagram_settings, facebook_settings, linkedin_settings, bluesky_settings, x_settings, pinterest_settings";
 
 type Settings = Record<string, unknown>;
 
@@ -56,6 +56,8 @@ export type PostRow = {
   needs_choices: string[] | null;
   source: string | null;
   pending_since: string | null;
+  /** Set when a person approved the post; null when it skipped approval (or was made on the website). */
+  approved_at?: string | null;
   created_at: string;
   youtube_settings?: Settings | null;
   tiktok_settings?: Settings | null;
@@ -110,6 +112,7 @@ export function toPostView(row: PostRow, warnings: string[] = []): PostView {
     error: row.status === "failed" ? humanizePostError(row.provider, row.last_error) : null,
     platform_post_id: row.platform_post_id ?? null,
     post_url: getPostUrl(row.provider, row.platform_post_id ?? null, { youtubeIsShort: row.youtube_settings?.is_short === true }),
+    approval_required: row.status === "pending_approval",
     approval_url: row.status === "pending_approval" && row.group_id ? approvalUrl(row.group_id) : null,
     needs_choices: Array.isArray(row.needs_choices) ? [...row.needs_choices] : [],
     source: row.source === "api" || row.source === "mcp" ? row.source : "web",
@@ -167,6 +170,15 @@ function needsChoicesFor(provider: Platform, settings: Settings): string[] {
   }
   if (provider === "pinterest" && settings.board_id === undefined) return ["board_id"];
   return [];
+}
+
+/** needsChoicesFor a stored row (going back to approval). A stored YouTube row keeps its privacy in its own column. */
+function rowNeedsChoices(row: PostRow): string[] {
+  const settings = rowSettings(row) ?? {};
+  return needsChoicesFor(
+    row.provider as Platform,
+    row.provider === "youtube" && row.privacy_status ? { ...settings, privacy_status: row.privacy_status } : settings,
+  );
 }
 
 // ---- Field mapping ----
@@ -714,28 +726,39 @@ async function planEdit(actor: Actor, row: PostRow, account: AccountRow, input: 
   }
   if (changed.length === 0) return null;
 
-  // A time-only change never changes the status. A text change restarts a pending row's clock, and
-  // takes a scheduled row back to approval unless it could have skipped approval at creation.
+  // Any edit of a pending row restarts its pending_since: its 7-day clock, and the value an approval
+  // page loaded earlier must match (so that page cannot write back an old time or approve old text).
+  // On a scheduled row a time change keeps the status; a text change takes it back to approval
+  // unless it could skip approval now, as at creation (then it is no longer "approved" by anyone).
   let backToPending = false;
-  if (changed.includes("text")) {
-    const nowIso = new Date(now).toISOString();
-    if (row.status === "pending_approval") {
-      values.pending_since = nowIso;
-    } else if (!isAutoEligible(actor, account, row.needs_choices ?? [])) {
+  const nowIso = new Date(now).toISOString();
+  if (row.status === "pending_approval") {
+    values.pending_since = nowIso;
+  } else if (changed.includes("text")) {
+    const needs = rowNeedsChoices(row);
+    if (isAutoEligible(actor, account, needs)) {
+      Object.assign(values, { approved_at: null, approved_by: null });
+    } else {
       backToPending = true;
-      Object.assign(values, {
-        status: "pending_approval",
-        pending_since: nowIso,
-        approved_at: null,
-        approved_by: null,
-        // A new request for approval: the 30-minute email throttle starts over.
-        approval_email_sent_at: null,
-        // The approval page works on groups; a website row without one becomes a group of one.
-        group_id: row.group_id ?? row.id,
-      });
+      Object.assign(values, pendingAgain(row, nowIso, needs));
     }
   }
   return { values, changed, backToPending };
+}
+
+/** The columns that send a scheduled or failed row back to approval at `nowIso`. */
+function pendingAgain(row: PostRow, nowIso: string, needs: string[]): Record<string, unknown> {
+  return {
+    status: "pending_approval",
+    pending_since: nowIso,
+    approved_at: null,
+    approved_by: null,
+    needs_choices: needs,
+    // A new request for approval: the 30-minute email throttle starts over.
+    approval_email_sent_at: null,
+    // The approval page works on groups; a website row without one becomes a group of one.
+    group_id: row.group_id ?? row.id,
+  };
 }
 
 /**
@@ -745,18 +768,17 @@ async function planEdit(actor: Actor, row: PostRow, account: AccountRow, input: 
  */
 export async function updatePost(actor: Actor, postId: string, input: UpdatePostInput): Promise<PostView> {
   requireMode(actor, "change posts");
-  // A second pass only when the row changed between the read and the write (decided again on its new state).
+  // A second pass only when the row changed between the read and the write (decided again on its new
+  // state). The write matches the status, title and description that were read, so a concurrent
+  // claim, approval or other edit is never overwritten with text computed from an older read.
   for (let attempt = 0; attempt < 2; attempt++) {
     const { row, account } = await loadVisiblePost(actor, postId);
     const plan = await planEdit(actor, row, account, input);
     if (!plan) return toPostView(row);
-    const { data, error } = await supabaseAdmin
-      .from("scheduled_posts")
-      .update(plan.values)
-      .eq("id", row.id)
-      .eq("team_id", actor.teamId)
-      .eq("status", row.status)
-      .select(POST_COLUMNS);
+    let q = supabaseAdmin.from("scheduled_posts").update(plan.values).eq("id", row.id).eq("team_id", actor.teamId).eq("status", row.status);
+    q = row.title == null ? q.is("title", null) : q.eq("title", row.title);
+    q = row.description == null ? q.is("description", null) : q.eq("description", row.description);
+    const { data, error } = await q.select(POST_COLUMNS);
     if (error) throw new Error(`post update failed: ${error.code ?? ""}`.trim());
     const updated = ((data ?? []) as PostRow[])[0];
     if (!updated) continue;
@@ -786,10 +808,12 @@ export async function cancelPost(actor: Actor, postId: string): Promise<{ id: st
 }
 
 /**
- * Puts a failed post back to scheduled (no new approval: the same content was approved or
- * auto-eligible) after checking the platform is not off, the video is still there, the account's
- * cap now and, for YouTube, the project guard. Its scheduled_for is kept, so the worker picks it
- * up on its next run.
+ * Retries a failed post now: scheduled_for becomes now (the time it really goes out, which the
+ * caps count). Checks that the platform is not off, the video is still there, the account's cap and
+ * (YouTube) the project guard at now, then spends one post of the key's posts-per-day allowance.
+ * A post a person approved, or one made on the website, goes back to scheduled without a new
+ * approval. An API post that skipped approval goes to scheduled only if it could skip it now
+ * (isAutoEligible); otherwise it goes to pending_approval and the approver is emailed.
  */
 export async function retryPost(actor: Actor, postId: string): Promise<PostView> {
   requireMode(actor, "retry posts");
@@ -805,12 +829,18 @@ export async function retryPost(actor: Actor, postId: string): Promise<PostView>
     throw e;
   }
   const now = new Date();
+  const nowIso = now.toISOString();
   await checkAccountCap(account, now, [row.id]);
   if (account.provider === "youtube") await checkProjectYouTubeGuard(1, now);
 
+  const needs = rowNeedsChoices(row);
+  const skippedApproval = (row.source === "api" || row.source === "mcp") && !row.approved_at;
+  const toPending = skippedApproval && !isAutoEligible(actor, account, needs);
+  enforce(await rateLimit(actorKey(actor), "posts"), "posts");
+
   const { data, error } = await supabaseAdmin
     .from("scheduled_posts")
-    .update({ status: "scheduled", last_error: null })
+    .update({ last_error: null, scheduled_for: nowIso, ...(toPending ? pendingAgain(row, nowIso, needs) : { status: "scheduled" }) })
     .eq("id", row.id)
     .eq("team_id", actor.teamId)
     .eq("status", "failed")
@@ -818,6 +848,7 @@ export async function retryPost(actor: Actor, postId: string): Promise<PostView>
   if (error) throw new Error(`post retry failed: ${error.code ?? ""}`.trim());
   const updated = ((data ?? []) as PostRow[])[0];
   if (!updated) throw await conflictError(actor, row.id, "post_not_retryable");
-  await audit(auditEntryFor(actor, "post_retried", "ok", { type: "post", id: row.id }));
+  await audit(auditEntryFor(actor, "post_retried", "ok", { type: "post", id: row.id }, apiStatus(updated.status)));
+  if (toPending && updated.group_id) await notifyWithinLimit(updated.group_id, actor.userId, actor.keyName);
   return toPostView(updated);
 }
