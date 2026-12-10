@@ -11,8 +11,8 @@ Usage:
 hosts:     the link must be on a supported host; redirects are followed by hand and every hop is
            checked before it is requested, so a blocked host is never contacted.
 kick:      the server-made Kick direct link. It must be on Kick's media CDN (KICK_MEDIA_HOSTS), or be
-           our signed /api/kick-video-proxy link for such a URL, and every redirect hop must be on the
-           CDN. The resolved URL is written to <final-url-file> (mode 600) for curl to fetch as-is.
+           our signed /api/kick-video-proxy link on one of SITE_HOSTS for such a URL, and every
+           redirect hop must be on the CDN. The resolved URL is written to <final-url-file> (mode 600) for curl to fetch as-is.
 extractor: asks yt-dlp, restricted to the profile's extractors, which extractor takes the link.
 
 Every hop must be https with a plain DNS host name (no user info, port, escapes, IP literal or
@@ -52,6 +52,11 @@ BLOCKED_HOSTS = (
 SUPPORTED_HOSTS = ("twitch.tv", "kick.com", "reddit.com", "vimeo.com")
 
 KICK_MEDIA_HOSTS = ("clips.kick.com",)
+
+# Hosts our signed /api/kick-video-proxy links may be on (exact match, https only). The owner must
+# confirm this against the production NEXT_PUBLIC_SITE_URL: a mismatch fails closed, so Kick MP4
+# imports stop with UNCHECKED_MESSAGE until the right host is listed here.
+SITE_HOSTS = ("clipdash.org", "www.clipdash.org", "clip-scheduler.vercel.app")
 
 KICK_PROXY_PATH = "/api/kick-video-proxy"
 
@@ -132,13 +137,14 @@ def kick_media_hop(url):
 
 
 def kick_first_hop(url):
-    """A Kick CDN URL, or our signed proxy link whose `url` parameter is a Kick CDN URL."""
+    """A Kick CDN URL, or our signed proxy link (on a SITE_HOSTS host, exactly) whose `url` parameter
+    is a Kick CDN URL."""
     request_url, host = checked_hop(url)
     if matches_host(host, KICK_MEDIA_HOSTS):
         return request_url, host
     parts = urllib.parse.urlsplit(request_url)
     inner = urllib.parse.parse_qs(parts.query, keep_blank_values=True).get("url", [])
-    if parts.path != KICK_PROXY_PATH or len(inner) != 1:
+    if host not in SITE_HOSTS or parts.path != KICK_PROXY_PATH or len(inner) != 1:
         raise Unchecked()
     kick_media_hop(inner[0])
     return request_url, host

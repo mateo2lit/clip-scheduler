@@ -20,6 +20,8 @@ test("the guard's lists and message match the server's", () => {
   assert.deepEqual(tuple("BLOCKED_HOSTS"), [...BLOCKED_IMPORT_HOSTS]);
   assert.deepEqual(tuple("SUPPORTED_HOSTS"), [...SUPPORTED_IMPORT_HOSTS]);
   assert.deepEqual(tuple("KICK_MEDIA_HOSTS"), [...KICK_MEDIA_HOSTS]);
+  // Must match the production NEXT_PUBLIC_SITE_URL host (owner to confirm); a mismatch fails closed.
+  assert.deepEqual(tuple("SITE_HOSTS"), ["clipdash.org", "www.clipdash.org", "clip-scheduler.vercel.app"]);
   assert.deepEqual(tuple("BLOCKED_EXTRACTOR_PREFIXES"), ["Youtube", "TikTok", "Instagram", "Facebook", "Twitter"]);
   assert.equal(constant("BLOCKED_MESSAGE"), BLOCKED_IMPORT_MESSAGE);
 });
@@ -253,6 +255,22 @@ test("hosts and kick modes refuse unsafe hops before contacting them", { skip: !
     assert.ok(!fs.existsSync(finalFile), "no final URL is written for a refused link");
     assert.deepEqual(run("kick", proxy, { [`clipdash.org${proxy.slice("https://clipdash.org".length)}`]: [302, "https://clipdash.org/other"] }),
       { code: 4, connections: ["clipdash.org"] });
+    // The proxy link's own host is pinned to SITE_HOSTS (exact match).
+    const proxyQuery = `?url=${encodeURIComponent("https://clips.kick.com/v.mp4")}&exp=1&sig=ab`;
+    for (const site of ["clipdash.org", "www.clipdash.org", "clip-scheduler.vercel.app"]) {
+      assert.deepEqual(run("kick", `https://${site}/api/kick-video-proxy${proxyQuery}`,
+        { [`${site}/api/kick-video-proxy${proxyQuery}`]: [206, null] }), { code: 0, connections: [site] }, site);
+    }
+    for (const bad of [
+      `https://evil.example/api/kick-video-proxy${proxyQuery}`,
+      `https://preview.clipdash.org/api/kick-video-proxy${proxyQuery}`,
+      `https://other-app.vercel.app/api/kick-video-proxy${proxyQuery}`,
+      `https://clipdash.org/api/kick-video-proxy/extra${proxyQuery}`,
+      `https://clipdash.org/api/kick-proxy${proxyQuery}`,
+      `http://clipdash.org/api/kick-video-proxy${proxyQuery}`,
+    ]) {
+      assert.deepEqual(run("kick", bad), { code: 4, connections: [] }, bad);
+    }
     for (const bad of [
       "https://kick.com/streamer/clips/clip_1",
       "https://evil.example/clip.mp4",
