@@ -52,10 +52,19 @@ export function seedWorkspace(extra = {}) {
 export const UNIQUE = {
   api_keys: [["key_hash"]], api_idempotency: [["team_id", "actor_id", "key"]],
   upload_tickets: [["object_path"], ["human_token_hash"]], uploads: [["id"]],
+  api_rate_counters: [["actor", "bucket", "window_start"]],
+};
+/** Columns of the tables supabase/migrations/20261209_api_v1.sql creates; legacy tables stay permissive. */
+export const COLUMNS = {
+  api_keys: ["id", "team_id", "user_id", "name", "key_prefix", "key_hash", "mode", "allowed_account_ids", "expires_at", "last_used_at", "revoked_at", "created_at"],
+  upload_tickets: ["id", "team_id", "user_id", "actor", "object_path", "filename", "declared_size", "content_type", "status", "failure_reason", "upload_id", "human_token_hash", "expires_at", "claimed_at", "completed_at", "created_at"],
+  api_rate_counters: ["actor", "bucket", "window_start", "count"],
+  api_idempotency: ["id", "team_id", "actor_id", "key", "request_hash", "status_code", "response", "created_at"],
+  api_audit_log: ["id", "team_id", "user_id", "actor_kind", "key_id", "client_id", "action", "target_type", "target_id", "outcome", "detail", "channel", "ip", "user_agent", "created_at"],
 };
 export function makeDb(extra = {}, opts = {}) {
   return fakeSupabase(seedWorkspace(extra), {
-    now: NOW, unique: UNIQUE,
+    now: NOW, unique: UNIQUE, columns: COLUMNS,
     users: { [U.me]: { id: U.me, email: "owner@example.test" }, [U.mate]: { id: U.mate, email: "mate@example.test" } },
     ...opts,
   });

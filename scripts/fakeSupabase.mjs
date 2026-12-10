@@ -1,69 +1,193 @@
 // In-memory Supabase stand-in for scripts/test-*.mjs (not a test itself).
-import crypto from "node:crypto";
+// Follows SQL NULL rules and PostgREST's error shapes closely enough that code which is wrong
+// against the real database fails here too. Unsupported builder calls throw.
 
-const CMP = {
-  eq: (v, x) => v === x, neq: (v, x) => v !== x,
-  gt: (v, x) => v !== null && v > x, gte: (v, x) => v !== null && v >= x,
-  lt: (v, x) => v !== null && v < x, lte: (v, x) => v !== null && v <= x,
-  in: (v, xs) => xs.includes(v),
-  is: (v, x) => (x === null ? v === null : v === x),
-};
+const isNull = (v) => v === null || v === undefined;
 const norm = (v) => (v === undefined ? null : v);
 
+// SQL three-valued logic collapsed to "matches or not": a comparison involving NULL never matches.
+// Only `is` can match NULL.
+const CMP = {
+  eq: (v, x) => !isNull(v) && !isNull(x) && v === x,
+  neq: (v, x) => !isNull(v) && !isNull(x) && v !== x,
+  gt: (v, x) => !isNull(v) && !isNull(x) && v > x,
+  gte: (v, x) => !isNull(v) && !isNull(x) && v >= x,
+  lt: (v, x) => !isNull(v) && !isNull(x) && v < x,
+  lte: (v, x) => !isNull(v) && !isNull(x) && v <= x,
+  in: (v, xs) => !isNull(v) && xs.some((x) => !isNull(x) && x === v),
+  is: (v, x) => (x === null ? isNull(v) : v === x),
+};
+
+/** A value from a PostgREST filter string, typed like the column value it is compared with. */
+function cast(raw, sample) {
+  if (raw === "null") return null;
+  if (typeof sample === "number" && raw !== "" && !Number.isNaN(Number(raw))) return Number(raw);
+  if (typeof sample === "boolean" && (raw === "true" || raw === "false")) return raw === "true";
+  return raw;
+}
+
+/** "(a,b)" → ["a", "b"]; anything else is not what PostgREST accepts. */
+function listString(col, v) {
+  if (typeof v !== "string" || !/^\(.*\)$/.test(v)) {
+    throw new Error(`fakeSupabase: not(${col}, "in", …) needs the PostgREST list string "(a,b)", not ${Array.isArray(v) ? "an array" : typeof v}`);
+  }
+  return v.slice(1, -1).split(",").filter(Boolean);
+}
+
+/** Splits "a.eq.1,b.in.(x,y)" on commas outside parentheses. */
+function splitTerms(expr) {
+  const out = [];
+  let depth = 0, cur = "";
+  for (const ch of expr) {
+    if (ch === "(") depth++;
+    if (ch === ")") depth--;
+    if (ch === "," && depth === 0) { out.push(cur); cur = ""; } else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
+/** or("col.op.val,col.not.op.val,…") → [{ col, test(row) }]. */
 function orTerms(expr) {
-  return expr.split(",").map((term) => {
-    const [col, op, ...rest] = term.split(".");
-    const raw = rest.join(".");
-    const val = raw === "null" ? null : raw;
+  return splitTerms(expr).map((term) => {
+    const parts = term.split(".");
+    const col = parts[0];
+    const negate = parts[1] === "not";
+    const op = negate ? parts[2] : parts[1];
+    const raw = parts.slice(negate ? 3 : 2).join(".");
     if (!CMP[op]) throw new Error(`fakeSupabase: unsupported or() operator ${op}`);
-    return (row) => CMP[op](norm(row[col]), val);
+    const test = (row) => {
+      const v = norm(row[col]);
+      const x = op === "in" ? raw.replace(/^\(|\)$/g, "").split(",").filter(Boolean).map((r) => cast(r, v)) : cast(raw, v);
+      if (!negate) return CMP[op](v, x);
+      return op === "is" ? !CMP.is(v, x) : !isNull(v) && !CMP[op](v, x);
+    };
+    return { col, test };
   });
 }
 
-export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, objects = {}, users = {}, sessions = {} } = {}) {
+const singleError = (n) => ({ code: "PGRST116", details: `The result contains ${n} rows`, hint: null, message: "Cannot coerce the result to a single JSON object" });
+// postgrest-js 2.93.3 builds this one itself for a GET with maybeSingle() and more than one row.
+const maybeSingleError = (n) => ({ code: "PGRST116", details: `Results contain ${n} rows, application/vnd.pgrst.object+json requires 1 row`, hint: null, message: "JSON object requested, multiple (or no) rows returned" });
+const uniqueError = (table, cols) => ({ code: "23505", details: null, hint: null, message: `duplicate key value violates unique constraint (${table}: ${cols.join(", ")})` });
+
+// The SQL functions' parameters (supabase/migrations/20261209_api_v1.sql). PostgREST matches rpc
+// calls by parameter names: a missing required name or an unknown one finds no function.
+const RPC_PARAMS = {
+  api_rate_hit: { required: ["p_actor", "p_bucket", "p_window_seconds", "p_max"], optional: ["p_cost"] },
+  upload_ticket_claim: { required: ["p_ticket_id"], optional: [] },
+  api_approve_rows: { required: ["p_team_id", "p_approved_by", "p_rows"], optional: [] },
+};
+
+/**
+ * @param seed     { table: rows[] }
+ * @param options  now: start of the clock (each inserted row takes the next millisecond);
+ *                 unique: { table: [[col, …], …] }; columns: { table: [col, …] } (tables listed
+ *                 here refuse unknown columns, others accept anything); objects, users, sessions.
+ */
+export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns = {}, objects = {}, users = {}, sessions = {} } = {}) {
+  const known = (table) => (columns[table] ? new Set(columns[table]) : null);
+  for (const [t, list] of Object.entries(seed)) {
+    const cols = known(t);
+    for (const r of cols ? list : []) {
+      const bad = Object.keys(r).find((c) => !cols.has(c));
+      if (bad) throw new Error(`fakeSupabase: seed row for ${t} has unknown column ${bad}`);
+    }
+  }
   const tables = Object.fromEntries(Object.entries(seed).map(([t, rows]) => [t, rows.map((r) => ({ ...r }))]));
   const calls = [];
   const counters = new Map();
   const storage = { objects: new Map(Object.entries(objects)), removed: [], signedUploads: [] };
   const rows = (t) => (tables[t] ??= []);
-  const iso = () => new Date(now).toISOString();
+  let clock = now;
+  let seq = 0;
+  const iso = () => new Date(clock).toISOString();
+  const nextId = () => `00000000-0000-4000-a000-${(++seq).toString(16).padStart(12, "0")}`;
+
+  const unknownColumn = (cols, names) => names.find((c) => cols && !cols.has(c));
+  const missingColumn = (table, c) => ({ code: "PGRST204", details: null, hint: null, message: `Could not find the '${c}' column of '${table}' in the schema cache` });
+  const undefinedColumn = (table, c) => ({ code: "42703", details: null, hint: null, message: `column ${table}.${c} does not exist` });
+
+  /** First unique violation among `changed` rows against `others` and each other, or null. NULLs never collide. */
+  function uniqueViolation(table, changed, others) {
+    for (const cols of unique[table] ?? []) {
+      for (const r of changed) {
+        if (cols.some((c) => isNull(r[c]))) continue;
+        if ([...others, ...changed.filter((x) => x !== r)].some((e) => cols.every((c) => norm(e[c]) === norm(r[c])))) return uniqueError(table, cols);
+      }
+    }
+    return null;
+  }
 
   function from(table) {
-    const q = { table, op: "select", args: [], filters: [], orders: [], limit: null, range: null, values: null, count: false, head: false, returning: false, single: null };
+    const q = { table, op: "select", args: [], filters: [], filterCols: [], orders: [], limit: null, range: null, values: null, count: false, head: false, returning: false, single: null };
     calls.push(q);
-    const finish = (list) => {
-      if (q.head) return { data: null, error: null, count: list.length };
+    const cols = known(table);
+    const fail = (error) => ({ data: null, error, count: null });
+    const finish = (list, total = list.length) => {
+      const count = q.count ? total : null;
+      if (q.head) return { data: null, error: null, count };
       const data = list.map((r) => structuredClone(r));
-      if (q.single === "single") return data.length === 1 ? { data: data[0], error: null } : { data: null, error: { code: "PGRST116", message: "JSON object requested, multiple (or no) rows returned" } };
-      if (q.single === "maybe") return { data: data[0] ?? null, error: null };
-      return { data: q.op === "select" || q.returning ? data : null, error: null, count: q.count ? list.length : null };
+      if (q.single === "single") return data.length === 1 ? { data: data[0], error: null, count } : fail(singleError(data.length));
+      if (q.single === "maybe") {
+        if (data.length > 1) return fail(q.op === "select" ? maybeSingleError(data.length) : singleError(data.length));
+        return { data: data[0] ?? null, error: null, count };
+      }
+      return { data: q.op === "select" || q.returning ? data : null, error: null, count };
     };
+    // PostgREST refuses (and rolls back) a singular mutation that does not hit exactly one row.
+    const singularRefused = (n) => (q.single === "single" && n !== 1) || (q.single === "maybe" && n > 1);
     const exec = () => {
+      const badFilter = unknownColumn(cols, q.filterCols);
+      if (badFilter) return fail(undefinedColumn(table, badFilter));
       const all = rows(table);
       if (q.op === "insert") {
-        // Clone like update does: values built in a vm sandbox keep that realm's prototypes otherwise.
-        const list = (Array.isArray(q.values) ? q.values : [q.values]).map((v) => ({ id: crypto.randomUUID(), created_at: iso(), ...structuredClone(v) }));
-        for (const r of list) {
-          for (const cols of unique[table] ?? []) {
-            if ([...all, ...list.filter((x) => x !== r)].some((e) => cols.every((c) => norm(e[c]) === norm(r[c])))) {
-              return { data: null, error: { code: "23505", message: `duplicate key value violates unique constraint (${table}: ${cols.join(", ")})` } };
-            }
-          }
+        const values = Array.isArray(q.values) ? q.values : [q.values];
+        for (const v of values) {
+          const bad = unknownColumn(cols, Object.keys(v));
+          if (bad) return fail(missingColumn(table, bad));
         }
+        // Clone like update does: values built in a vm sandbox keep that realm's prototypes otherwise.
+        const list = values.map((v, i) => ({
+          ...(!cols || cols.has("id") ? { id: nextId() } : {}),
+          ...(!cols || cols.has("created_at") ? { created_at: new Date(clock + i).toISOString() } : {}),
+          ...structuredClone(v),
+        }));
+        const dup = uniqueViolation(table, list, all);
+        if (dup) return fail(dup);
+        if (singularRefused(list.length)) return finish(list);
+        clock += list.length;
         all.push(...list);
         return finish(list);
       }
       const hit = all.filter((r) => q.filters.every((f) => f(r)));
-      if (q.op === "update") { hit.forEach((r) => Object.assign(r, structuredClone(q.values))); return finish(hit); }
-      if (q.op === "delete") { tables[table] = all.filter((r) => !hit.includes(r)); return finish(hit); }
-      let list = [...hit];
-      for (const [col, asc] of [...q.orders].reverse()) {
-        list.sort((a, b) => (norm(a[col]) === norm(b[col]) ? 0 : (norm(a[col]) ?? "") < (norm(b[col]) ?? "") ? (asc ? -1 : 1) : (asc ? 1 : -1)));
+      if (q.op === "update") {
+        const bad = unknownColumn(cols, Object.keys(q.values));
+        if (bad) return fail(missingColumn(table, bad));
+        const next = hit.map((r) => ({ ...r, ...structuredClone(q.values) }));
+        const dup = uniqueViolation(table, next, all.filter((r) => !hit.includes(r)));
+        if (dup) return fail(dup);
+        if (singularRefused(hit.length)) return finish(next);
+        hit.forEach((r, i) => Object.assign(r, next[i]));
+        return finish(hit);
       }
-      if (q.head) return finish(list);
+      if (q.op === "delete") {
+        if (singularRefused(hit.length)) return finish(hit);
+        tables[table] = all.filter((r) => !hit.includes(r));
+        return finish(hit);
+      }
+      let list = [...hit];
+      for (const [col, asc, nullsFirst] of [...q.orders].reverse()) {
+        list.sort((a, b) => {
+          const x = norm(a[col]), y = norm(b[col]);
+          if (x === null || y === null) return x === y ? 0 : (x === null) === nullsFirst ? -1 : 1;
+          return x === y ? 0 : (x < y) === asc ? -1 : 1;
+        });
+      }
+      const total = list.length;
       if (q.range) list = list.slice(q.range[0], q.range[1] + 1);
       if (q.limit !== null) list = list.slice(0, q.limit);
-      return finish(list);
+      return finish(list, total);
     };
     const api = new Proxy({}, {
       get(_, prop) {
@@ -77,14 +201,31 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, objects
             case "insert": case "update": q.op = prop; q.values = a[0]; break;
             case "delete": q.op = "delete"; q.count = !!a[0]?.count; break; // .delete({ count: "exact" })
             case "eq": case "neq": case "gt": case "gte": case "lt": case "lte": case "in": case "is":
+              q.filterCols.push(a[0]);
               q.filters.push((r) => CMP[prop](norm(r[a[0]]), a[1])); break;
             case "not": {
-              const val = a[1] === "in" ? String(a[2]).replace(/[()]/g, "").split(",").filter(Boolean) : a[2];
-              q.filters.push((r) => !CMP[a[1]](norm(r[a[0]]), val)); break;
+              const [col, op, x] = a;
+              if (!CMP[op]) throw new Error(`fakeSupabase: unsupported not() operator ${op}`);
+              const list = op === "in" ? listString(col, x) : null;
+              q.filterCols.push(col);
+              q.filters.push((r) => {
+                const v = norm(r[col]);
+                if (op === "is") return !CMP.is(v, x);
+                return !isNull(v) && !CMP[op](v, list ? list.map((s) => cast(s, v)) : x);
+              });
+              break;
             }
-            case "or": { const terms = orTerms(a[0]); q.filters.push((r) => terms.some((t) => t(r))); break; }
-            case "contains": q.filters.push((r) => a[1].every((v) => (r[a[0]] ?? []).includes(v))); break;
-            case "order": q.orders.push([a[0], a[1]?.ascending !== false]); break;
+            case "or": {
+              const terms = orTerms(a[0]);
+              q.filterCols.push(...terms.map((t) => t.col));
+              q.filters.push((r) => terms.some((t) => t.test(r))); break;
+            }
+            case "contains":
+              q.filterCols.push(a[0]);
+              q.filters.push((r) => !isNull(r[a[0]]) && a[1].every((v) => r[a[0]].includes(v))); break;
+            case "order":
+              q.filterCols.push(a[0]);
+              q.orders.push([a[0], a[1]?.ascending !== false, a[1]?.nullsFirst ?? a[1]?.ascending === false]); break;
             case "limit": q.limit = a[0]; break;
             case "range": q.range = a; break;
             case "single": q.single = "single"; break;
@@ -98,11 +239,25 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, objects
     return api;
   }
 
+  function rpcSignatureError(name, params) {
+    const sig = RPC_PARAMS[name];
+    const names = Object.keys(params ?? {});
+    if (sig && sig.required.every((p) => names.includes(p)) && names.every((p) => sig.required.includes(p) || sig.optional.includes(p))) return null;
+    return {
+      code: "PGRST202",
+      details: `Searched for the function public.${name} with parameters ${[...names].sort().join(", ")} or with a single unnamed json/jsonb parameter, but no matches were found in the schema cache.`,
+      hint: null,
+      message: `Could not find the function public.${name}(${names.join(", ")}) in the schema cache`,
+    };
+  }
+
   async function rpc(name, params) {
     calls.push({ table: `rpc:${name}`, op: "rpc", args: [["rpc", params]] });
+    const signatureError = rpcSignatureError(name, params);
+    if (signatureError) return { data: null, error: signatureError };
     if (name === "api_rate_hit") {
       const { p_actor, p_bucket, p_window_seconds, p_max, p_cost = 1 } = params;
-      const start = Math.floor(now / 1000 / p_window_seconds) * p_window_seconds;
+      const start = Math.floor(clock / 1000 / p_window_seconds) * p_window_seconds;
       const key = `${p_actor}|${p_bucket}|${start}`;
       const used = counters.get(key) ?? 0;
       const allowed = used + p_cost <= p_max;
@@ -112,23 +267,33 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, objects
     }
     if (name === "upload_ticket_claim") {
       const t = rows("upload_tickets").find((r) => r.id === params.p_ticket_id
-        && (r.status === "pending" || (r.status === "uploaded" && Date.parse(r.claimed_at) < now - 5 * 60_000)));
+        && (r.status === "pending" || (r.status === "uploaded" && Date.parse(r.claimed_at) < clock - 5 * 60_000)));
       if (t) Object.assign(t, { status: "uploaded", claimed_at: iso() });
       return { data: t ? [structuredClone(t)] : [], error: null };
     }
-    if (name === "api_approve_rows") {
-      // All-or-nothing, like the SQL function: check every row first, then write.
-      const targets = params.p_rows.map((p) => [p, rows("scheduled_posts").find((r) => r.id === p.id && r.team_id === params.p_team_id
-        && r.status === "pending_approval" && r.pending_since === p.pending_since)]);
-      if (targets.some(([, r]) => !r)) return { data: false, error: null };
-      for (const [p, r] of targets) {
-        Object.assign(r, { status: "scheduled", approved_at: iso(), approved_by: params.p_approved_by, needs_choices: [], scheduled_for: p.scheduled_for });
-        if (p.privacy_status != null) r.privacy_status = p.privacy_status;
-        for (const col of ["youtube_settings", "tiktok_settings", "pinterest_settings"]) if (col in p) r[col] = structuredClone(p[col]);
-      }
-      return { data: true, error: null };
+    return approveRows(params);
+  }
+
+  // api_approve_rows: like the SQL loop, each row must still be pending when its turn comes
+  // (so an id passed twice fails), pending_since compares as a timestamp, and any failure
+  // rolls everything back and returns false.
+  function approveRows(params) {
+    const sameInstant = (a, b) => !isNull(a) && !isNull(b) && Date.parse(a) === Date.parse(b);
+    const approved = new Set();
+    const targets = [];
+    for (const p of params.p_rows) {
+      const r = rows("scheduled_posts").find((x) => x.id === p.id && x.team_id === params.p_team_id
+        && x.status === "pending_approval" && sameInstant(x.pending_since, p.pending_since));
+      if (!r || approved.has(r)) return { data: false, error: null };
+      approved.add(r);
+      targets.push([p, r]);
     }
-    return { data: null, error: { message: `fakeSupabase: unknown rpc ${name}` } };
+    for (const [p, r] of targets) {
+      Object.assign(r, { status: "scheduled", approved_at: iso(), approved_by: params.p_approved_by, needs_choices: [], scheduled_for: p.scheduled_for ?? null });
+      if (p.privacy_status != null) r.privacy_status = p.privacy_status;
+      for (const col of ["youtube_settings", "tiktok_settings", "pinterest_settings"]) if (col in p) r[col] = structuredClone(p[col]);
+    }
+    return { data: true, error: null };
   }
 
   const bucketApi = (bucket) => ({
