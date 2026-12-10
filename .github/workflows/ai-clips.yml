@@ -90,10 +90,18 @@ jobs:
           INPUT_MOMENT_PROMPT: ${{ inputs.moment_prompt }}
         run: |
           python3 - <<'PYEOF'
-          import json, os, urllib.parse, urllib.request, uuid
+          import json, os, re, sys, urllib.parse, urllib.request, uuid
+
+          def mask(value):
+              # The runner unescapes %25, %0D and %0A in a mask, so % is escaped first. A value with a
+              # line break is refused, not masked: the part after the break would be printed.
+              if "\r" in value or "\n" in value:
+                  sys.exit("Refusing to mask a multi-line value")
+              if value:
+                  print("::add-mask::" + value.replace("%", "%25"), flush=True)
 
           env = os.environ
-          cols = "source_url,source_file_path,source_bucket,clip_count,genre,clip_length,auto_hook,moment_prompt"
+          cols = "team_id,user_id,source_url,source_file_path,source_bucket,clip_count,genre,clip_length,auto_hook,moment_prompt"
           req = urllib.request.Request(
               f"{env['SUPABASE_URL']}/rest/v1/ai_clip_jobs?id=eq.{urllib.parse.quote(env['JOB_ID'])}&select={cols}",
               headers={"Authorization": f"Bearer {env['SUPABASE_SERVICE_ROLE_KEY']}",
@@ -104,6 +112,16 @@ jobs:
           if not rows:
               raise RuntimeError("ai_clip_jobs row not found")
           row = rows[0]
+
+          # The team and user come from the row, masked before any later step prints its env header
+          # (GITHUB_ENV values, and SOURCE_FILE_PATH starts with the team id).
+          uuid_re = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+          team_id = str(row.get("team_id") or "")
+          user_id = str(row.get("user_id") or "")
+          if not uuid_re.fullmatch(team_id) or not uuid_re.fullmatch(user_id):
+              raise RuntimeError("ai_clip_jobs row has no valid team or user")
+          mask(team_id)
+          mask(user_id)
 
           def pick(col, default):
               v = row.get(col)
@@ -124,11 +142,12 @@ jobs:
               # A missing auto_hook has always meant on
               "AUTO_HOOK": pick("auto_hook", "true"),
               "MOMENT_PROMPT": pick("moment_prompt", ""),
+              "TEAM_ID": team_id,
+              "USER_ID": user_id,
           }
           url = values.pop("SOURCE_URL").replace("\r", "").replace("\n", "")
           prompt = values.pop("MOMENT_PROMPT")
-          if url:
-              print(f"::add-mask::{url}", flush=True)
+          mask(url)
           with open("/tmp/job_source_url.txt", "w", encoding="utf-8") as f:
               f.write(url)
           with open("/tmp/job_moment_prompt.txt", "w", encoding="utf-8") as f:
@@ -485,8 +504,7 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          TEAM_ID: ${{ inputs.team_id }}
-          USER_ID: ${{ inputs.user_id }}
+          # TEAM_ID and USER_ID come from "Load job settings" (GITHUB_ENV, masked)
           JOB_ID: ${{ inputs.job_id }}
         run: |
           python3 - <<'PYEOF'

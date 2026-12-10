@@ -76,7 +76,10 @@ jobs:
 
       # The job comes from its DB row, not from inputs (public). The link, title and Kick direct
       # link go to files under /tmp, never to env or GITHUB_ENV (GitHub prints those values in
-      # later steps' log headers); the link and direct link are also masked in case a tool prints them.
+      # later steps' log headers). The link, the direct link and the team and user ids (later steps
+      # get those through env) are masked before any later step runs.
+      # Only a pending Twitch/Kick/Reddit/Vimeo job is touched: a Drive/Dropbox job id sent here, or
+      # a job that already ran, is refused and left as it is (/tmp/job_not_ours), credential included.
       - name: Load job
         id: job
         env:
@@ -89,15 +92,30 @@ jobs:
           AUTH=(-H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY")
 
           curl -sSf "${AUTH[@]}" \
-            "$REST/import_jobs?id=eq.$JOB_ID&select=team_id,user_id,url,title,duration_seconds" \
+            "$REST/import_jobs?id=eq.$JOB_ID&select=team_id,user_id,url,title,duration_seconds,status,source_platform" \
             -o /tmp/job.json
           (umask 077; curl -sSf "${AUTH[@]}" \
             "$REST/import_job_secrets?job_id=eq.$JOB_ID&select=secret" -o /tmp/secret.json)
 
-          # Writes the link, title and any direct link (mode 600) to files and prints non-secret outputs.
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          # Writes the link, title and any direct link (mode 600) to files, masks what later steps
+          # could print, and writes non-secret outputs. Its stdout carries only ::add-mask:: commands.
+          python3 - <<'PY'
           import json, os, re, sys
           UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+          def mask(value):
+              # The runner unescapes %25, %0D and %0A in a mask, so % is escaped first. Line breaks are
+              # stripped before any value gets here; a value that still had one is not masked but
+              # refused, because the part after the break would be printed in the log.
+              if "\r" in value or "\n" in value:
+                  sys.exit("Refusing to mask a multi-line value")
+              if value:
+                  print("::add-mask::" + value.replace("%", "%25"), flush=True)
+
+          def not_ours(reason):
+              open("/tmp/job_not_ours", "w").write(reason)
+              sys.exit(reason)
+
           jobs = json.load(open("/tmp/job.json"))
           secrets = json.load(open("/tmp/secret.json"))
           if len(jobs) != 1:
@@ -107,6 +125,18 @@ jobs:
           user_id = str(job.get("user_id") or "")
           if not UUID.fullmatch(team_id) or not UUID.fullmatch(user_id):
               sys.exit("Job has no valid team or user")
+          mask(team_id)
+          mask(user_id)
+
+          if job.get("status") != "pending":
+              not_ours("Job is not pending; it is left as it is")
+          platform = job.get("source_platform")
+          if platform not in ("twitch", "kick", "reddit", "vimeo"):
+              if platform in ("gdrive", "dropbox"):
+                  not_ours("Not a clip import job")
+              open("/tmp/user_error.txt", "w").write(
+                  "Only Twitch, Kick, Reddit and Vimeo links can be imported. Upload the video file instead.")
+              sys.exit("Unsupported source")
 
           url = (job.get("url") or "").replace("\r", "").replace("\n", "")
           title = re.sub(r"[\r\n]", " ", job.get("title") or "")[:200]
@@ -114,25 +144,24 @@ jobs:
               duration = max(0, int(float(job.get("duration_seconds") or 0)))
           except (TypeError, ValueError):
               duration = 0
+          direct = (secrets[0].get("secret") or "") if secrets else ""
+          direct = direct.replace("\r", "").replace("\n", "")
+          mask(url)
+          mask(direct)
 
           with open("/tmp/job_source_url.txt", "w", encoding="utf-8") as f:
               f.write(url)
           with open("/tmp/job_title.txt", "w", encoding="utf-8") as f:
               f.write(title)
-          direct = (secrets[0].get("secret") or "") if secrets else ""
-          direct = direct.replace("\r", "").replace("\n", "")
           if direct:
               fd = os.open("/tmp/direct_url", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
               with os.fdopen(fd, "w", encoding="utf-8") as f:
                   f.write(direct)
 
-          print(f"team_id={team_id}")
-          print(f"user_id={user_id}")
-          print(f"duration={duration}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"team_id={team_id}\nuser_id={user_id}\nduration={duration}\n")
           PY
 
-          if [ -s /tmp/job_source_url.txt ]; then echo "::add-mask::$(cat /tmp/job_source_url.txt)"; fi
-          if [ -s /tmp/direct_url ]; then echo "::add-mask::$(cat /tmp/direct_url)"; fi
           rm -f /tmp/secret.json
 
       # Before any download: a blocked host (even after a redirect) or an extractor outside the
@@ -162,36 +191,32 @@ jobs:
         env:
           JOB_DURATION: ${{ steps.job.outputs.duration }}
         run: |
-          # Strip newlines so a title can't add extra lines to GITHUB_OUTPUT
+          # The title goes to a file, never to GITHUB_OUTPUT: a later step's env would print it in
+          # the public log header. Line breaks are stripped either way.
           TITLE=$(tr -d '\r\n' < /tmp/job_title.txt | cut -c1-200)
-          if [ -n "$TITLE" ]; then
-            echo "title=${TITLE}" >> $GITHUB_OUTPUT
-            echo "duration=$(printf '%s' "$JOB_DURATION" | tr -cd '0-9')" >> $GITHUB_OUTPUT
-          elif [ ! -s /tmp/direct_url ]; then
+          DURATION=$(printf '%s' "$JOB_DURATION" | tr -cd '0-9')
+          if [ -z "$TITLE" ] && [ ! -s /tmp/direct_url ]; then
             # || true prevents set -eo pipefail from killing the step if yt-dlp fails
             # (e.g. Kick URLs blocked from GitHub Actions datacenter IPs)
             JSON=$(yt-dlp --use-extractors "twitch:.*,kick:.*,reddit,vimeo.*" --dump-json --no-playlist "$(cat /tmp/job_source_url.txt)" 2>/tmp/meta_err.txt | head -1) || true
-            if [ -z "$JSON" ]; then
-              echo "title=Imported clip" >> $GITHUB_OUTPUT
-              echo "duration=0" >> $GITHUB_OUTPUT
-            else
-              TITLE=$(echo "$JSON" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('title','Imported clip')[:200].replace('\"','').replace(\"'\",\"\"))" 2>/dev/null || echo "Imported clip")
+            if [ -n "$JSON" ]; then
+              TITLE=$(echo "$JSON" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('title','Imported clip')[:200].replace('\"','').replace(\"'\",\"\").replace('\r',' ').replace('\n',' '))" 2>/dev/null || true)
               DURATION=$(echo "$JSON" | python3 -c "import sys,json; d=json.load(sys.stdin); print(int(d.get('duration') or 0))" 2>/dev/null || echo "0")
-              echo "title=${TITLE}" >> $GITHUB_OUTPUT
-              echo "duration=${DURATION}" >> $GITHUB_OUTPUT
             fi
-          else
-            echo "title=Imported clip" >> $GITHUB_OUTPUT
-            echo "duration=$(printf '%s' "$JOB_DURATION" | tr -cd '0-9')" >> $GITHUB_OUTPUT
           fi
+          if [ -z "$TITLE" ]; then TITLE="Imported clip"; fi
+          printf '%s' "$TITLE" | tr -d '\r\n' | cut -c1-200 > /tmp/meta_title.txt
+          echo "duration=$(printf '%s' "$DURATION" | tr -cd '0-9')" >> $GITHUB_OUTPUT
 
       - name: Mark job as uploading
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          META_TITLE: ${{ steps.meta.outputs.title }}
           META_DURATION: ${{ steps.meta.outputs.duration }}
         run: |
+          # From the file written by "Get clip metadata", not env (env values are printed in log headers)
+          META_TITLE=$(cat /tmp/meta_title.txt 2>/dev/null || true)
+          if [ -z "$META_TITLE" ]; then META_TITLE="Imported clip"; fi
           DURATION=$(printf '%s' "$META_DURATION" | tr -cd '0-9')
           BODY=$(jq -nc --arg t "$META_TITLE" --argjson d "${DURATION:-0}" \
             '{status:"uploading",title:$t,duration_seconds:$d,updated_at:(now|todate)}')
@@ -204,9 +229,23 @@ jobs:
 
       - name: Download clip
         run: |
+          # Masks a value read at run time; % first, because the runner unescapes %25, %0D and %0A.
+          mask_value() {
+            case "$1" in *$'\r'*|*$'\n'*) echo "Refusing to mask a multi-line value"; exit 1 ;; esac
+            if [ -n "$1" ]; then echo "::add-mask::$(printf '%s' "$1" | sed 's/%/%25/g')"; fi
+          }
+
           # From files written by "Load job", not env: GitHub prints env values in log headers
           SOURCE_URL=$(cat /tmp/job_source_url.txt)
-          EFFECTIVE_DIRECT_URL=$(cat /tmp/direct_url 2>/dev/null || true)
+          EFFECTIVE_DIRECT_URL=""
+          if [ -s /tmp/direct_url ]; then
+            # Every hop must be on Kick's media CDN (or be our signed proxy link for a CDN URL).
+            # The guard writes the URL it resolved, and curl fetches exactly that, following no
+            # further redirects, so nothing is fetched from a host the guard did not check.
+            python3 -I scripts/import_url_guard.py kick /tmp/direct_url /tmp/direct_url_final || exit 1
+            EFFECTIVE_DIRECT_URL=$(cat /tmp/direct_url_final)
+            mask_value "$EFFECTIVE_DIRECT_URL"
+          fi
 
           # ── Kick: direct_url is either a direct CDN URL (clips.kick.com via CloudFront,
           # accessible from GitHub Actions) or a signed Vercel-proxied URL (kick-video-proxy
@@ -214,7 +253,7 @@ jobs:
           # byte-range segment downloads natively against the CloudFront CDN.
           if [ -n "$EFFECTIVE_DIRECT_URL" ]; then
             echo "Using direct CDN URL" | tee -a /tmp/download_log.txt
-            HTTP_STATUS=$(curl -L --max-time 600 --retry 2 \
+            HTTP_STATUS=$(curl --proto =https --max-redirs 0 --max-time 600 --retry 2 \
               -H "Referer: https://kick.com/" \
               -o /tmp/clip_source \
               -w "%{http_code}" \
@@ -255,9 +294,8 @@ jobs:
               --no-playlist \
               -o "/tmp/clip.%(ext)s" \
               "$SOURCE_URL" \
-              2>&1 | tee /tmp/download_log.txt
-
-            EXIT_CODE=${PIPESTATUS[0]}
+              >> /tmp/download_log.txt 2>&1 && EXIT_CODE=0 || EXIT_CODE=$?
+            # yt-dlp's output stays in the file: it names the clip, and run logs are public.
             if [ "$EXIT_CODE" != "0" ]; then echo "yt-dlp exited with code $EXIT_CODE"; exit 1; fi
 
             CLIP_FILE=$(ls /tmp/clip.* 2>/dev/null | grep -v '\.txt$' | head -1)
@@ -274,14 +312,18 @@ jobs:
             # Fallback for non-standard HLS responses: let yt-dlp resolve the direct URL.
             if [ -n "$EFFECTIVE_DIRECT_URL" ]; then
               echo "ffprobe failed on direct download; retrying via yt-dlp..." | tee -a /tmp/download_log.txt
-              python3 -I scripts/import_url_guard.py extractor direct /tmp/direct_url || exit 1
+              # Re-check the hosts right before the fallback, then the extractor, on the URL yt-dlp gets.
+              python3 -I scripts/import_url_guard.py kick /tmp/direct_url /tmp/direct_url_final || exit 1
+              EFFECTIVE_DIRECT_URL=$(cat /tmp/direct_url_final)
+              mask_value "$EFFECTIVE_DIRECT_URL"
+              python3 -I scripts/import_url_guard.py extractor direct /tmp/direct_url_final || exit 1
               yt-dlp \
                 --use-extractors generic \
                 --add-header "Referer: https://kick.com/" --add-header "Origin: https://kick.com" \
                 --no-playlist \
                 -o "/tmp/clip_retry.%(ext)s" \
                 "$EFFECTIVE_DIRECT_URL" \
-                2>&1 | tee -a /tmp/download_log.txt
+                >> /tmp/download_log.txt 2>&1 || true
               RETRY_FILE=$(ls /tmp/clip_retry.* 2>/dev/null | grep -v '\.txt$' | head -1)
               if [ -n "$RETRY_FILE" ] && [ -s "$RETRY_FILE" ]; then
                 cp "$RETRY_FILE" /tmp/clip_source
@@ -309,8 +351,8 @@ jobs:
             /tmp/clip.mp4 -y \
             2>>/tmp/download_log.txt
           if [ ! -s /tmp/clip.mp4 ]; then
+            # The log is not printed: it holds yt-dlp's output, and run logs are public.
             echo "Transcode failed - output missing" | tee -a /tmp/download_log.txt
-            tail -10 /tmp/download_log.txt
             exit 1
           fi
 
@@ -330,8 +372,9 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          rm -f /tmp/direct_url /tmp/secret.json
-          if [[ "$JOB_ID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+          rm -f /tmp/direct_url /tmp/direct_url_final /tmp/secret.json
+          # A job "Load job" refused (another workflow's, or not pending) keeps its credential.
+          if [ ! -f /tmp/job_not_ours ] && [[ "$JOB_ID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
             curl -sS -X DELETE \
               -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
               "$SUPABASE_URL/rest/v1/import_job_secrets?job_id=eq.$JOB_ID" || true
@@ -402,7 +445,11 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          # The link guard writes a message meant for the user; otherwise try the logs.
+          if ! [[ "$JOB_ID" =~ ^[0-9a-fA-F-]{36}$ ]]; then exit 0; fi
+          # A job "Load job" refused (another workflow's, or not pending) is left as it is.
+          if [ -f /tmp/job_not_ours ]; then exit 0; fi
+          # The link guard writes a message meant for the user; otherwise try the logs. The log
+          # text goes only into the job row (the user's own link), never to this public run log.
           if [ -s /tmp/user_error.txt ]; then
             ERR_MSG=$(head -c 300 /tmp/user_error.txt)
           else
@@ -418,8 +465,9 @@ jobs:
             done
           fi
 
+          # status=neq.done: a re-run of a finished job must not mark it failed.
           curl -sS -X PATCH \
-            "${SUPABASE_URL}/rest/v1/import_jobs?id=eq.${JOB_ID}" \
+            "${SUPABASE_URL}/rest/v1/import_jobs?id=eq.${JOB_ID}&status=neq.done" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: application/json" \
