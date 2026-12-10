@@ -157,15 +157,20 @@ function renderEmail(args: RenderEmailArgs) {
   return { html, text };
 }
 
-async function sendEmail(to: string, subject: string, rendered: { html: string; text: string }) {
-  if (!resend) return;
-  await resend.emails.send({
+/**
+ * True only when Resend accepted the message. Resend reports refusals as `{ error }` rather than
+ * throwing; a throw still propagates (callers that ignore the result behave as before).
+ */
+async function sendEmail(to: string, subject: string, rendered: { html: string; text: string }): Promise<boolean> {
+  if (!resend) return false;
+  const result = await resend.emails.send({
     from: FROM_EMAIL,
     to,
     subject,
     html: rendered.html,
     text: rendered.text,
   });
+  return Boolean(result && !result.error && result.data);
 }
 
 export async function sendPostSuccessEmail(
@@ -591,6 +596,8 @@ function formatUtc(iso: string) {
 /**
  * Posts prepared through the API are waiting for the person who connected the accounts. A plain
  * summary only (platforms, accounts, times, key name): never the caption text or the video.
+ * True only when Resend accepted the message; false when email is not configured, Resend refused
+ * it, or sending threw.
  */
 export async function sendApprovalNeededEmail(
   to: string,
@@ -601,8 +608,8 @@ export async function sendApprovalNeededEmail(
     approvalUrl: string;
     keyName: string | null;
   }
-) {
-  if (!resend) return;
+): Promise<boolean> {
+  if (!resend) return false;
 
   const platformText = humanList(args.platforms.map(providerLabel));
   const posts = args.count === 1 ? "1 post" : `${args.count} posts`;
@@ -631,9 +638,12 @@ export async function sendApprovalNeededEmail(
       footerNote: "You get this email when an API key or AI app prepares posts for accounts you connected. Turn it off in Settings → Notifications.",
     });
 
-    await sendEmail(to, "A post is waiting for your approval", rendered);
+    const accepted = await sendEmail(to, "A post is waiting for your approval", rendered);
+    if (!accepted) console.error("Approval email was not accepted by the mailer");
+    return accepted;
   } catch (e) {
     console.error("Failed to send approval email:", e);
+    return false;
   }
 }
 

@@ -2,6 +2,12 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 
+// notify_approval_needed is only named when a request sets it, so these routes keep working
+// before the column exists; a missing value reads as on.
+function withDefaults(row: any) {
+  return row ? { ...row, notify_approval_needed: row.notify_approval_needed !== false } : row;
+}
+
 export async function GET(req: Request) {
   try {
     const result = await getTeamContext(req);
@@ -30,7 +36,6 @@ export async function GET(req: Request) {
           notify_post_success: true,
           notify_post_failed: true,
           notify_reconnect: true,
-          notify_approval_needed: true,
         })
         .select()
         .single();
@@ -42,7 +47,7 @@ export async function GET(req: Request) {
       data = created;
     }
 
-    return NextResponse.json({ ok: true, preferences: data });
+    return NextResponse.json({ ok: true, preferences: withDefaults(data) });
   } catch (err: any) {
     return NextResponse.json({ error: "Server error" }, { status: 500 });
   }
@@ -89,7 +94,7 @@ export async function PUT(req: Request) {
           notify_post_success: body.notify_post_success ?? true,
           notify_post_failed: body.notify_post_failed ?? true,
           notify_reconnect: body.notify_reconnect ?? true,
-          notify_approval_needed: typeof body.notify_approval_needed === "boolean" ? body.notify_approval_needed : true,
+          ...(typeof body.notify_approval_needed === "boolean" ? { notify_approval_needed: body.notify_approval_needed } : {}),
         })
         .select()
         .single();
@@ -98,7 +103,7 @@ export async function PUT(req: Request) {
       data = created;
     }
 
-    return NextResponse.json({ ok: true, preferences: data });
+    return NextResponse.json({ ok: true, preferences: withDefaults(data) });
   } catch (err: any) {
     return NextResponse.json({ error: "Server error" }, { status: 500 });
   }

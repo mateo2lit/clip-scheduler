@@ -5,13 +5,19 @@ import { loadTs, teamAuthAs } from "./harness.mjs";
 import { makeDb, loadService, emailMock, plain, T, U, A, UP, NOW, HOUR, iso, id } from "./apiFixtures.mjs";
 
 const G = id(1000);
+/** Like emailMock, but every sender reports the message as accepted (sendApprovalNeededEmail returns a boolean). */
+function okEmails() {
+  const m = emailMock();
+  return { sent: m.sent, module: new Proxy({}, { get: (_, name) => (typeof name === "string" ? async (...args) => { await m.module[name](...args); return true; } : undefined) }) };
+}
+const approvals = (db, emails = okEmails()) => loadService("src/lib/services/approvals.ts", db, { emails });
 const pending = (n, over = {}) => ({ id: id(1000 + n), group_id: G, team_id: T.team, user_id: U.me, platform_account_id: A.ig, provider: "instagram",
   upload_id: UP.ready, title: "My <b>clip</b>", description: "Hi", status: "pending_approval", pending_since: iso(NOW), approval_email_sent_at: null,
   scheduled_for: iso(NOW + HOUR), created_at: iso(NOW), ...over });
 
 test("one email per group, to the connecting user, with the approval link and no caption text", async () => {
   const db = makeDb({ scheduled_posts: [pending(1), pending(2, { provider: "x", platform_account_id: A.x1, scheduled_for: null })] });
-  const emails = emailMock();
+  const emails = okEmails();
   const s = loadService("src/lib/services/approvals.ts", db, { emails });
   assert.equal(await s.notifyApprovalNeeded(G, U.me, "My bot"), true);
   assert.equal(await s.notifyApprovalNeeded(G, U.me, "My bot"), false);
@@ -35,20 +41,20 @@ test("one email per group, to the connecting user, with the approval link and no
 
 test("again after 30 minutes; never when opted out; at most 20 a day", async () => {
   const db = makeDb({ scheduled_posts: [pending(1, { approval_email_sent_at: iso(NOW - 31 * 60_000) })] });
-  assert.equal(await loadService("src/lib/services/approvals.ts", db).notifyApprovalNeeded(G, U.me, null), true);
+  assert.equal(await approvals(db).notifyApprovalNeeded(G, U.me, null), true);
   const recent = makeDb({ scheduled_posts: [pending(1, { approval_email_sent_at: iso(NOW - 29 * 60_000) })] });
-  assert.equal(await loadService("src/lib/services/approvals.ts", recent).notifyApprovalNeeded(G, U.me, null), false);
+  assert.equal(await approvals(recent).notifyApprovalNeeded(G, U.me, null), false);
   const off = makeDb({ scheduled_posts: [pending(1)], notification_preferences: [{ user_id: U.me, team_id: T.team, notify_approval_needed: false }] });
-  assert.equal(await loadService("src/lib/services/approvals.ts", off).notifyApprovalNeeded(G, U.me, null), false);
+  assert.equal(await approvals(off).notifyApprovalNeeded(G, U.me, null), false);
   assert.equal(off.tables.scheduled_posts[0].approval_email_sent_at, null);
   const busy = makeDb({ scheduled_posts: [pending(1)] });
   await busy.client.rpc("api_rate_hit", { p_actor: `user:${U.me}`, p_bucket: "approval_email", p_window_seconds: 86400, p_max: 20, p_cost: 20 });
-  assert.equal(await loadService("src/lib/services/approvals.ts", busy).notifyApprovalNeeded(G, U.me, null), false);
+  assert.equal(await approvals(busy).notifyApprovalNeeded(G, U.me, null), false);
 });
 
 test("only the connecting user's pending rows are claimed, and a failure never throws", async () => {
   const db = makeDb({ scheduled_posts: [pending(1, { status: "scheduled" }), pending(2, { user_id: U.mate })] });
-  const emails = emailMock();
+  const emails = okEmails();
   assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails }).notifyApprovalNeeded(G, U.me, null), false);
   assert.equal(emails.sent.length, 0);
   assert.ok(db.tables.scheduled_posts.every((r) => r.approval_email_sent_at === null));
@@ -58,10 +64,12 @@ test("only the connecting user's pending rows are claimed, and a failure never t
   assert.equal(await loadService("src/lib/services/approvals.ts", broken, { emails: throwing }).notifyApprovalNeeded(G, U.me, null), false);
 });
 
-function loadEmail() {
+/** The real email module over a Resend stand-in; `answer` is what emails.send resolves to (or throws). */
+function loadEmail({ key = "re_test", answer = { data: { id: "email_1" }, error: null } } = {}) {
   const sent = [];
-  const email = loadTs("src/lib/email.ts", { env: { RESEND_API_KEY: "re_test", NEXT_PUBLIC_APP_URL: "https://clipdash.test" },
-    mocks: { resend: { Resend: class { constructor() { this.emails = { send: async (m) => { sent.push(m); } }; } } } } });
+  const env = { NEXT_PUBLIC_APP_URL: "https://clipdash.test", ...(key ? { RESEND_API_KEY: key } : {}) };
+  const email = loadTs("src/lib/email.ts", { env,
+    mocks: { resend: { Resend: class { constructor() { this.emails = { send: async (m) => { sent.push(m); if (answer instanceof Error) throw answer; return answer; } }; } } } } });
   return { email, sent };
 }
 
@@ -99,16 +107,94 @@ test("the email without a key name leaves the key clause out", async () => {
   assert.match(sent[0].html, /1 post was prepared for YouTube/);
 });
 
-test("preferences: the new switch defaults on and can be turned off", async () => {
+const prefsRoute = (db) =>
+  loadService("src/app/api/notifications/preferences/route.ts", db, { mocks: { "@/lib/teamAuth": teamAuthAs({ userId: U.me, teamId: T.team, role: "owner" }) } });
+const prefsReq = (body) =>
+  new Request("https://clipdash.test/api/notifications/preferences", body ? { method: "PUT", body: JSON.stringify(body) } : undefined);
+
+test("preferences: the new switch reads as on and can be turned off", async () => {
   const db = makeDb();
-  const route = loadService("src/app/api/notifications/preferences/route.ts", db, { mocks: { "@/lib/teamAuth": teamAuthAs({ userId: U.me, teamId: T.team, role: "owner" }) } });
-  const got = await (await route.GET(new Request("https://clipdash.test/api/notifications/preferences"))).json();
+  const route = prefsRoute(db);
+  const got = await (await route.GET(prefsReq())).json();
   assert.equal(got.preferences.notify_approval_needed, true);
-  await route.PUT(new Request("https://clipdash.test/api/notifications/preferences", { method: "PUT", body: JSON.stringify({ notify_approval_needed: false }) }));
+  const put = await (await route.PUT(prefsReq({ notify_approval_needed: false }))).json();
+  assert.equal(put.preferences.notify_approval_needed, false);
   assert.equal(db.tables.notification_preferences[0].notify_approval_needed, false);
-  // A first save that is not this switch still creates the row with it on.
+});
+
+test("preferences never name the new column unless the request sets it (safe before the migration)", async () => {
+  // The GET's default row and a PUT of another switch leave the column out.
+  const db = makeDb();
+  const route = prefsRoute(db);
+  await route.GET(prefsReq());
+  await route.PUT(prefsReq({ notify_reconnect: false }));
+  assert.ok(!Object.hasOwn(db.tables.notification_preferences[0], "notify_approval_needed"));
+  // A first save that is another switch inserts without it; reads still say "on".
   const fresh = makeDb();
-  const route2 = loadService("src/app/api/notifications/preferences/route.ts", fresh, { mocks: { "@/lib/teamAuth": teamAuthAs({ userId: U.me, teamId: T.team, role: "owner" }) } });
-  await route2.PUT(new Request("https://clipdash.test/api/notifications/preferences", { method: "PUT", body: JSON.stringify({ notify_reconnect: false }) }));
-  assert.equal(fresh.tables.notification_preferences[0].notify_approval_needed, true);
+  const put = await (await prefsRoute(fresh).PUT(prefsReq({ notify_post_success: false }))).json();
+  assert.ok(!Object.hasOwn(fresh.tables.notification_preferences[0], "notify_approval_needed"));
+  assert.equal(put.preferences.notify_approval_needed, true);
+  // A first save of this switch inserts it.
+  const first = makeDb();
+  await prefsRoute(first).PUT(prefsReq({ notify_approval_needed: false }));
+  assert.equal(first.tables.notification_preferences[0].notify_approval_needed, false);
+});
+
+// ---- Fix round 1: a failed send is not a send ----
+
+const approvalArgs = { count: 1, platforms: ["x"], targets: [{ platform: "x", account: "Alt", scheduledFor: null }], approvalUrl: "https://clipdash.test/approve/g", keyName: null };
+
+test("sendApprovalNeededEmail is true only when Resend accepts the message", async () => {
+  assert.equal(await loadEmail().email.sendApprovalNeededEmail("a@example.test", approvalArgs), true);
+  assert.equal(await loadEmail({ answer: { data: null, error: { name: "validation_error", message: "bad" } } }).email.sendApprovalNeededEmail("a@example.test", approvalArgs), false);
+  assert.equal(await loadEmail({ answer: new Error("network") }).email.sendApprovalNeededEmail("a@example.test", approvalArgs), false);
+  const unset = loadEmail({ key: null });
+  assert.equal(await unset.email.sendApprovalNeededEmail("a@example.test", approvalArgs), false);
+  assert.equal(unset.sent.length, 0);
+});
+
+const withRealEmail = (opts) => ({ module: loadEmail(opts).email, sent: [] });
+const rateHits = (db) => db.calls.filter((c) => c.table === "rpc:api_rate_hit").length;
+
+test("a refused or impossible send releases the claim, so the next call can email", async () => {
+  for (const opts of [{ answer: { data: null, error: { name: "rate_limit_exceeded", message: "slow down" } } }, { key: null }]) {
+    const db = makeDb({ scheduled_posts: [pending(1), pending(2, { provider: "x", platform_account_id: A.x1 })] });
+    assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails: withRealEmail(opts) }).notifyApprovalNeeded(G, U.me, null), false);
+    assert.ok(db.tables.scheduled_posts.every((r) => r.approval_email_sent_at === null));
+    assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails: withRealEmail() }).notifyApprovalNeeded(G, U.me, null), true);
+    assert.ok(db.tables.scheduled_posts.every((r) => r.approval_email_sent_at === iso(NOW)));
+  }
+});
+
+test("the release touches only rows still carrying this call's stamp", async () => {
+  const later = iso(NOW + 60_000);
+  const db = makeDb({ scheduled_posts: [pending(1), pending(2)] });
+  // While this call is sending, another run re-stamps row 1; the release must leave that stamp alone.
+  const emails = { module: { sendApprovalNeededEmail: async () => { db.tables.scheduled_posts[0].approval_email_sent_at = later; return false; } }, sent: [] };
+  assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails }).notifyApprovalNeeded(G, U.me, null), false);
+  assert.deepEqual(db.tables.scheduled_posts.map((r) => r.approval_email_sent_at), [later, null]);
+});
+
+test("a lookup failure releases the claim without spending the daily email budget", async () => {
+  // U.outsider has no email address in the fake auth store.
+  const db = makeDb({ scheduled_posts: [pending(1, { user_id: U.outsider })] });
+  const emails = okEmails();
+  assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails }).notifyApprovalNeeded(G, U.outsider, null), false);
+  assert.equal(emails.sent.length, 0);
+  assert.equal(rateHits(db), 0);
+  assert.equal(db.tables.scheduled_posts[0].approval_email_sent_at, null);
+});
+
+test("a refused daily limit also releases the claim", async () => {
+  const db = makeDb({ scheduled_posts: [pending(1)] });
+  await db.client.rpc("api_rate_hit", { p_actor: `user:${U.me}`, p_bucket: "approval_email", p_window_seconds: 86400, p_max: 20, p_cost: 20 });
+  assert.equal(await approvals(db).notifyApprovalNeeded(G, U.me, null), false);
+  assert.equal(db.tables.scheduled_posts[0].approval_email_sent_at, null);
+});
+
+test("account names come only from the approving user's own accounts", async () => {
+  const db = makeDb({ scheduled_posts: [pending(1, { provider: "bluesky", platform_account_id: A.mateBsky })] });
+  const emails = okEmails();
+  assert.equal(await loadService("src/lib/services/approvals.ts", db, { emails }).notifyApprovalNeeded(G, U.me, null), true);
+  assert.equal(emails.sent[0].args[1].targets[0].account, "Bluesky account");
 });
