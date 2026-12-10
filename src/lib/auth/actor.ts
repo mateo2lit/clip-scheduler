@@ -1,5 +1,12 @@
 // Who is making a request: an API key (or, in Phase 2, an OAuth client) on /api/v1, or a
-// signed-in website user on a session route. Types only for now; the resolver comes later.
+// signed-in website user on a session route. API keys are accepted only here; getTeamContext
+// refuses them. Nothing in this file logs or stores a key or its hash.
+import { randomUUID } from "node:crypto";
+import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { apiError, type ApiErrorCode } from "@/lib/apiV1/errors";
+import { isApiEnabledForTeam } from "@/lib/apiV1/rollout";
+import { hashApiKey } from "@/lib/services/apiKeys";
+import { audit } from "@/lib/services/audit";
 
 export type ActorMode = "read" | "prepare" | "auto";
 
@@ -21,3 +28,145 @@ export type Actor = RequestMeta & {
 };
 
 export type WebActor = RequestMeta & { kind: "web"; userId: string; teamId: string; role: "owner" | "admin" | "member" };
+
+type Role = WebActor["role"];
+type KeyRow = {
+  id: string;
+  team_id: string;
+  user_id: string;
+  name: string | null;
+  mode: string;
+  allowed_account_ids: string[] | null;
+  expires_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+};
+
+// Never key_hash: the lookup filters on it but never reads it back.
+const KEY_COLUMNS = "id, team_id, user_id, name, mode, allowed_account_ids, expires_at, last_used_at, revoked_at";
+const KEY_FORMAT = /^cd_live_[A-Za-z0-9_-]{43}$/;
+const LAST_USED_EVERY_MS = 60_000;
+const ACTIVE_STATUSES = ["trialing", "active"];
+
+// Unknown values get the least privilege.
+const toRole = (r: unknown): Role => (r === "owner" || r === "admin" ? r : "member");
+const toMode = (m: unknown): ActorMode => (m === "prepare" || m === "auto" ? m : "read");
+
+/** "key:<keyId>" for API keys; "oauth:<clientId>:<userId>" for OAuth clients (Phase 2). */
+export function actorKey(actor: Actor): string {
+  return actor.kind === "api_key" ? `key:${actor.keyId}` : `oauth:${actor.clientId}:${actor.userId}`;
+}
+
+/** ip = first x-forwarded-for entry; channel only when given. */
+export function requestMeta(req: Request, requestId: string, channel?: "rest" | "mcp"): RequestMeta {
+  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null;
+  const userAgent = req.headers.get("user-agent") || null;
+  return { ip, userAgent, requestId, ...(channel ? { channel } : {}) };
+}
+
+/** A signed-in website user, from getTeamContext's result. No channel. */
+export function webActorFrom(req: Request, ctx: { userId: string; teamId: string; role: string }): WebActor {
+  const { ip, userAgent, requestId } = requestMeta(req, randomUUID());
+  return { kind: "web", userId: ctx.userId, teamId: ctx.teamId, role: toRole(ctx.role), ip, userAgent, requestId };
+}
+
+function bearerToken(req: Request): string {
+  const header = req.headers.get("authorization") ?? "";
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  return match ? match[1].trim() : "";
+}
+
+/**
+ * Turns `Authorization: Bearer cd_live_…` into an Actor, or throws ApiError. Checks, in order:
+ * the key exists, is not revoked or expired, the team is on the API access list, the key's user
+ * is still a member of the key's team (role from that membership), and the team's access is active.
+ * Each refusal for a known key is audit-logged. Database errors throw plain Errors (fail closed).
+ */
+export async function resolveActor(req: Request, channel: "rest" | "mcp" = "rest"): Promise<Actor> {
+  const meta = requestMeta(req, randomUUID(), channel);
+  const token = bearerToken(req);
+  if (!token) throw apiError("unauthorized", { reason: "missing" });
+  if (token.startsWith("eyJ")) throw apiError("unauthorized", { reason: "web_session" });
+  if (!KEY_FORMAT.test(token)) throw apiError("unauthorized", { reason: "invalid" });
+
+  const { data: key, error: keyErr } = await supabaseAdmin
+    .from("api_keys")
+    .select(KEY_COLUMNS)
+    .eq("key_hash", hashApiKey(token))
+    .maybeSingle<KeyRow>();
+  if (keyErr) throw new Error(`api key lookup failed: ${keyErr.code ?? ""}`.trim());
+  if (!key) throw apiError("unauthorized", { reason: "invalid" });
+
+  const deny = async (detail: string, code: ApiErrorCode, details?: Record<string, unknown>): Promise<never> => {
+    await audit({
+      teamId: key.team_id,
+      userId: key.user_id,
+      actorKind: "api_key",
+      keyId: key.id,
+      action: "request_denied",
+      targetType: "request",
+      outcome: "denied",
+      detail,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      channel,
+    });
+    throw apiError(code, details);
+  };
+
+  const now = Date.now();
+  if (key.revoked_at) return deny("key_revoked", "unauthorized", { reason: "revoked" });
+  if (key.expires_at && Date.parse(key.expires_at) <= now) {
+    return deny("key_expired", "unauthorized", { reason: "expired", expires_at: new Date(key.expires_at).toISOString() });
+  }
+  if (!isApiEnabledForTeam(key.team_id)) return deny("api_access_disabled", "api_access_disabled");
+
+  const { data: member, error: memberErr } = await supabaseAdmin
+    .from("team_members")
+    .select("role")
+    .eq("team_id", key.team_id)
+    .eq("user_id", key.user_id)
+    .maybeSingle<{ role: string }>();
+  if (memberErr) throw new Error(`team membership lookup failed: ${memberErr.code ?? ""}`.trim());
+  if (!member) return deny("team_access_removed", "team_access_removed");
+
+  const { data: team, error: teamErr } = await supabaseAdmin
+    .from("teams")
+    .select("plan, plan_status")
+    .eq("id", key.team_id)
+    .maybeSingle<{ plan: string | null; plan_status: string | null }>();
+  if (teamErr) throw new Error(`team lookup failed: ${teamErr.code ?? ""}`.trim());
+  if (!team || !ACTIVE_STATUSES.includes(team.plan_status ?? "")) return deny("access_paused", "access_paused");
+
+  // Recorded at most once a minute, without waiting for it or failing the request on error.
+  if (!key.last_used_at || Date.parse(key.last_used_at) < now - LAST_USED_EVERY_MS) {
+    try {
+      supabaseAdmin
+        .from("api_keys")
+        .update({ last_used_at: new Date(now).toISOString() })
+        .eq("id", key.id)
+        .then(
+          ({ error }) => {
+            if (error) console.error("[api] last_used_at update failed", error.code ?? "");
+          },
+          () => console.error("[api] last_used_at update failed"),
+        );
+    } catch {
+      console.error("[api] last_used_at update failed");
+    }
+  }
+
+  return {
+    ...meta,
+    kind: "api_key",
+    userId: key.user_id,
+    teamId: key.team_id,
+    role: toRole(member.role),
+    keyId: key.id,
+    keyName: key.name ?? null,
+    keyExpiresAt: key.expires_at ? new Date(key.expires_at).toISOString() : null,
+    mode: toMode(key.mode),
+    allowedAccountIds: key.allowed_account_ids ? [...key.allowed_account_ids] : null,
+    plan: team.plan === "team" ? "team" : "creator",
+  };
+}

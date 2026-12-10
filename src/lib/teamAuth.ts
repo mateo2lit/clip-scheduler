@@ -19,6 +19,17 @@ export async function getTeamContext(req: Request): Promise<TeamContextResult> {
     ? authHeader.slice(7).trim()
     : "";
 
+  // API keys work only on /api/v1 (and /api/mcp); refuse them before asking Supabase.
+  if (token.startsWith("cd_live_")) {
+    return {
+      ok: false,
+      error: NextResponse.json(
+        { ok: false, error: "API keys work only on /api/v1. Sign in to use the website." },
+        { status: 401 }
+      ),
+    };
+  }
+
   if (!token) {
     return {
       ok: false,
