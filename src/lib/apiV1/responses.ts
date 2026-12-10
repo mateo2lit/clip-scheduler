@@ -61,7 +61,13 @@ export const UploadTicketCreatedSchema = UploadViewSchema.extend({
   complete_url: z.url(),
 });
 
-export const PublishedTextSchema = z.object({ title: z.string().nullable(), caption: z.string() });
+/** What the platform receives. truncated: the uploader cut the text to its limit; will_fail: why the platform will refuse it, else null. */
+export const PublishedTextSchema = z.object({
+  title: z.string().nullable(),
+  caption: z.string(),
+  truncated: z.boolean(),
+  will_fail: z.string().nullable(),
+});
 
 export const PostViewSchema = z.object({
   id: z.uuid(),

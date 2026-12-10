@@ -7,7 +7,11 @@ import { makeDb, loadService, T, NOW, HOUR, iso, id } from "./apiFixtures.mjs";
 const p = () => loadTs("src/lib/services/postPreview.ts");
 // The checks below compare field, limit and length; the unit has its own test.
 const withoutUnit = (r) => { if (!r) return r; const { unit, ...rest } = JSON.parse(JSON.stringify(r)); return rest; };
-const text = (provider, title, description, settings = {}) => JSON.parse(JSON.stringify(p().publishedText({ provider, title, description, settings })));
+// Title and caption only; truncated / will_fail have their own tests.
+const text = (provider, title, description, settings = {}) => {
+  const { title: t, caption } = JSON.parse(JSON.stringify(p().publishedText({ provider, title, description, settings })));
+  return { title: t, caption };
+};
 
 test("TikTok: one caption from title + description, without the Untitled Clip placeholder", () => {
   assert.deepEqual(text("tiktok", "Untitled Clip", "Hi"), { title: null, caption: "Hi" });
@@ -89,13 +93,13 @@ test("LinkedIn publishes title + caption as one text (3000 limit on the whole), 
   assert.deepEqual(text("linkedin", "T", "D", { description_override: "P" }), { title: "T", caption: "T\n\nP" });
   const long = "t".repeat(250);
   assert.deepEqual(text("linkedin", long, "D"), { title: "t".repeat(200), caption: `${long}\n\nD` });
-  assert.deepEqual(c("linkedin", p().publishedText({ provider: "linkedin", title: "t".repeat(1000), description: "d".repeat(1998) })), null);
-  assert.deepEqual(c("linkedin", p().publishedText({ provider: "linkedin", title: "t".repeat(1000), description: "d".repeat(1999) })), { field: "caption", limit: 3000, length: 3001 });
+  assert.deepEqual(c("linkedin", p().composedText({ provider: "linkedin", title: "t".repeat(1000), description: "d".repeat(1998) })), null);
+  assert.deepEqual(c("linkedin", p().composedText({ provider: "linkedin", title: "t".repeat(1000), description: "d".repeat(1999) })), { field: "caption", limit: 3000, length: 3001 });
 });
 
 test("an Instagram Story publishes no caption, so its length can never be refused", () => {
   const story = p().publishedText({ provider: "instagram", title: "T", description: "d".repeat(5000), settings: { ig_type: "story" } });
-  assert.deepEqual(JSON.parse(JSON.stringify(story)), { title: null, caption: "" });
+  assert.deepEqual(JSON.parse(JSON.stringify(story)), { title: null, caption: "", truncated: false, will_fail: null });
   assert.equal(c("instagram", story), null);
   assert.deepEqual(text("instagram", "T", "Hi", { ig_type: "reel" }), { title: null, caption: "T\n\nHi" });
 });
@@ -122,7 +126,7 @@ test("X: a weighted count (emoji and CJK count 2, every link 23), and never more
   assert.deepEqual(c("x", { title: null, caption: `${"a".repeat(258)} https://t.co` }), { field: "caption", limit: 280, length: 282 });
   assert.equal(c("x", { title: null, caption: `${"a".repeat(256)} https://t.co` }), null);
   // A long link counts 23 for X, but the uploader cuts the text at 280 UTF-16 units, so it is refused.
-  assert.deepEqual(c("x", { title: null, caption: `${"a".repeat(200)} https://example.com/${"p".repeat(80)}` }), { field: "caption", limit: 280, length: 301 });
+  assert.deepEqual(c("x", { title: null, caption: `${"a".repeat(200)} https://example.com/${"p".repeat(80)}` }), { field: "caption", limit: 280, length: 301, reason: "long_link" });
 });
 
 // What each uploader would send for a row, rebuilt from the worker and the uploader's own code
@@ -177,8 +181,82 @@ const sampleRows = {
 
 for (const [platform, [row, settings]] of Object.entries(sampleRows)) {
   test(`${platform}: publishedText equals what the uploader sends`, () => {
-    const got = JSON.parse(JSON.stringify(p().publishedText({ provider: platform, title: row.title, description: row.description, settings })));
-    assert.equal(c(platform, got), null);
-    assert.deepEqual(got, uploaderSends[platform](row, settings));
+    const input = { provider: platform, title: row.title, description: row.description, settings };
+    const { title, caption, truncated } = JSON.parse(JSON.stringify(p().publishedText(input)));
+    assert.equal(c(platform, p().composedText(input)), null);
+    assert.deepEqual({ title, caption }, uploaderSends[platform](row, settings));
+    // Only the LinkedIn sample's 250-character title is cut (its media title, to 200).
+    assert.equal(truncated, platform === "linkedin");
   });
 }
+
+// ---- Fix round 2 ----
+
+const cu = (platform, t) => JSON.parse(JSON.stringify(p().captionProblem(platform, t)));
+
+test("X weighs whole emoji sequences as 2, CJK as 2 and links as 23", () => {
+  const { xWeightedLength } = p();
+  assert.equal(xWeightedLength(`${"a".repeat(250)}${"❤️".repeat(10)}`), 270);
+  assert.equal(cu("x", { title: null, caption: `${"a".repeat(250)}${"❤️".repeat(10)}` }), null);
+  assert.equal(xWeightedLength("👨‍👩‍👧‍👦"), 2);
+  assert.equal(xWeightedLength("👍🏽"), 2);
+  assert.equal(xWeightedLength("日"), 2);
+  assert.equal(xWeightedLength("https://t.co"), 23);
+  assert.equal(xWeightedLength("see https://example.com/a/very/long/path ok"), 4 + 23 + 3);
+  assert.deepEqual(cu("x", { title: null, caption: `${"a".repeat(279)}👍🏽` }), { field: "caption", limit: 280, length: 281, unit: "x_weighted" });
+});
+
+test("X: text X accepts but longer than the 280 units sent names its cause", () => {
+  // 278 + 2 for X, but 289 UTF-16 units: the family emoji would be cut.
+  assert.deepEqual(cu("x", { title: null, caption: `${"a".repeat(278)}👨‍👩‍👧‍👦` }), { field: "caption", limit: 280, length: 289, unit: "utf16", reason: "emoji_sequence" });
+  assert.deepEqual(cu("x", { title: null, caption: `${"a".repeat(200)} https://example.com/${"p".repeat(80)}` }), { field: "caption", limit: 280, length: 301, unit: "utf16", reason: "long_link" });
+});
+
+test("YouTube counts its title in code points (the uploader does not cut it) and its description in bytes", () => {
+  assert.equal(cu("youtube", { title: "😀".repeat(100), caption: "" }), null);
+  assert.deepEqual(cu("youtube", { title: "😀".repeat(101), caption: "" }), { field: "title", limit: 100, length: 101, unit: "code_points" });
+  assert.deepEqual(cu("youtube", { title: "t", caption: "é".repeat(2501) }), { field: "caption", limit: 5000, length: 5002, unit: "utf8_bytes" });
+});
+
+const pub = (provider, title, description, settings = {}) => JSON.parse(JSON.stringify(p().publishedText({ provider, title, description, settings })));
+
+test("over-long website rows preview exactly what each uploader sends, flagged as truncated", () => {
+  const long = (n, ch = "a") => ch.repeat(n);
+  assert.deepEqual(pub("x", "", long(300)), { title: null, caption: long(280), truncated: true, will_fail: null });
+  assert.deepEqual(pub("x", "", long(280)), { title: null, caption: long(280), truncated: false, will_fail: null });
+  assert.deepEqual(pub("instagram", "", long(2300)), { title: null, caption: long(2200), truncated: true, will_fail: null });
+  assert.deepEqual(pub("tiktok", "", long(2300)), { title: null, caption: long(2200), truncated: true, will_fail: null });
+  assert.deepEqual(pub("linkedin", long(250, "t"), long(3000)), { title: long(200, "t"), caption: `${long(250, "t")}\n\n${long(3000)}`.slice(0, 3000), truncated: true, will_fail: null });
+  assert.deepEqual(pub("facebook", long(300, "t"), long(6000)), { title: long(255, "t"), caption: long(5000), truncated: true, will_fail: null });
+  assert.deepEqual(pub("pinterest", long(150, "t"), long(900)), { title: long(100, "t"), caption: long(800), truncated: true, will_fail: null });
+  // Bluesky and YouTube are not cut by their uploaders (the platform refuses instead).
+  assert.deepEqual(pub("bluesky", "", long(400)), { title: null, caption: long(400), truncated: false, will_fail: null });
+  assert.deepEqual(pub("youtube", "T", long(6000)), { title: "T", caption: long(6000), truncated: false, will_fail: null });
+  // The limits still see the text before the cut.
+  assert.equal(cu("x", p().composedText({ provider: "x", title: "", description: long(300) })).length, 300);
+  assert.deepEqual(JSON.parse(JSON.stringify(p().composedText({ provider: "facebook", title: long(300, "t"), description: "D" }))), { title: long(300, "t"), caption: "D" });
+});
+
+test("a YouTube row with an empty title cannot publish, and says why", () => {
+  const empty = pub("youtube", "", "D");
+  assert.equal(empty.title, "");
+  assert.match(empty.will_fail, /YouTube needs a title/);
+  assert.match(pub("youtube", "   ", "D").will_fail, /YouTube needs a title/);
+  assert.equal(pub("youtube", null, "D").will_fail, null);
+  assert.equal(pub("youtube", null, "D").title, "Clip Scheduler Upload");
+});
+
+test("caption_too_long wording stays true in every unit", () => {
+  const { apiError } = loadTs("src/lib/apiV1/errors.ts");
+  const msg = (d) => apiError("caption_too_long", { field: "caption", ...d }).message;
+  const utf16 = msg({ platform: "Instagram", limit: 2200, length: 2202, unit: "utf16" });
+  assert.match(utf16, /Instagram's caption is 2,202 long \(emoji count as 2\), and the limit is 2,200\./);
+  assert.doesNotMatch(utf16, /2,202 characters/);
+  assert.match(msg({ platform: "YouTube", field: "title", limit: 100, length: 101, unit: "code_points" }), /YouTube's title is 101 characters long \(some emoji count as 2\), and the limit is 100\./);
+  assert.match(msg({ platform: "Bluesky", limit: 300, length: 301, unit: "graphemes" }), /Bluesky's caption is 301 characters, and the limit is 300 characters\./);
+  assert.match(msg({ platform: "X", limit: 280, length: 301, unit: "utf16", reason: "long_link" }), /a long link is the cause/);
+  assert.match(msg({ platform: "X", limit: 280, length: 289, unit: "utf16", reason: "emoji_sequence" }), /emoji made of several characters/);
+  for (const d of [{ unit: "utf16" }, { unit: "code_points" }, { unit: "graphemes" }, { unit: "utf8_bytes" }, { unit: "x_weighted" }, { unit: "utf16", reason: "long_link" }]) {
+    assert.doesNotMatch(msg({ platform: "X", limit: 1, length: 2, ...d }), /plan|pric|upgrade|subscri|billing|trial/i);
+  }
+});

@@ -26,7 +26,7 @@ import { notifyApprovalNeeded } from "./approvals";
 import { audit, auditEntryFor } from "./audit";
 import { withIdempotency } from "./idempotency";
 import { RATE_LIMITS, checkAccountCap, checkProjectYouTubeGuard, enforce, postsRemainingToday, rateLimit, rateRemaining } from "./limits";
-import { captionProblem, publishedText, type PublishedText } from "./postPreview";
+import { captionProblem, composedText, publishedText, type ComposedText, type PublishedText } from "./postPreview";
 import { loadTicket, loadUpload, uploadView, type UploadRow } from "./uploadTickets";
 
 // ---- Rows and views (shared with reading, editing and approval) ----
@@ -231,8 +231,8 @@ function youtubeBracketErrors(text: { title: string | null; description: string 
     );
 }
 
-/** caption_too_long for the first limit the published text breaks. An Instagram Story publishes no caption, so it never is. */
-function captionTooLongError(provider: Platform, accountId: string, text: PublishedText, settings: Settings | null): ApiError | null {
+/** caption_too_long for the first limit the composed (uncut) text breaks. An Instagram Story publishes no caption, so it never is. */
+function captionTooLongError(provider: Platform, accountId: string, text: ComposedText, settings: Settings | null): ApiError | null {
   if (provider === "instagram" && settings?.ig_type === "story") return null;
   const problem = captionProblem(provider, text);
   return problem ? apiError("caption_too_long", { platform: PLATFORM_LABELS[provider], account_id: accountId, ...problem }) : null;
@@ -410,10 +410,11 @@ async function planTarget(
   }
 
   const stored = settings ? storedSettings(provider, settings, input.ai_generated === true) : null;
-  tp.text = publishedText({ provider, title: text?.title ?? null, description: text?.description ?? (target.caption ?? input.caption), settings: stored });
+  const rowIn = { provider, title: text?.title ?? null, description: text?.description ?? (target.caption ?? input.caption), settings: stored };
+  tp.text = publishedText(rowIn);
   // An Instagram Story publishes no caption, so its length does not matter; the caller is told.
   if (provider === "instagram" && stored?.ig_type === "story") tp.warnings.push("Instagram Stories show no caption, so this caption will not appear on the Story.");
-  const tooLong = captionTooLongError(provider, account.id, tp.text, stored);
+  const tooLong = captionTooLongError(provider, account.id, composedText(rowIn), stored);
   if (tooLong) await step(`${at}.${String(tooLong.details?.field)}`, () => { throw tooLong; });
 
   if (ctx.uploadOk) {
@@ -682,7 +683,7 @@ function checkEditedText(row: PostRow, account: AccountRow, text: { title: strin
       `this post's ${PLATFORM_LABELS[provider]} text was set separately on the Clip Dash website, so this change would not be published. Change it on the website, or cancel this post and create a new one`,
     );
   }
-  const tooLong = captionTooLongError(provider, account.id, publishedText({ provider, title: text.title, description: text.description, settings }), settings);
+  const tooLong = captionTooLongError(provider, account.id, composedText({ provider, title: text.title, description: text.description, settings }), settings);
   if (tooLong) throw tooLong;
 }
 

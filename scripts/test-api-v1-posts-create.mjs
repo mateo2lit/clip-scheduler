@@ -293,7 +293,7 @@ test("caption_too_long names the unit: bytes, X's weighted count, characters", a
   await assert.rejects(posts(makeDb(), { env: PREVIEW }).createPost(testActor(), body({ title: "T", caption: "é".repeat(2501), targets: [{ account_id: A.yt }] })),
     (e) => e.code === "caption_too_long" && e.details.unit === "utf8_bytes" && /5,002 bytes/.test(e.message) && /limit is 5,000 bytes/.test(e.message));
   await assert.rejects(posts(makeDb()).createPost(testActor(), body({ caption: "a".repeat(2201), targets: [{ account_id: A.ig }] })),
-    (e) => e.code === "caption_too_long" && /2,201 characters/.test(e.message));
+    (e) => e.code === "caption_too_long" && /2,201 long \(emoji count as 2\)/.test(e.message));
 });
 
 test("YouTube refuses < and > in the title and the description", async () => {

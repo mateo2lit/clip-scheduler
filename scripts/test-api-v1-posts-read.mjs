@@ -60,7 +60,7 @@ test("get: published text, approval link only while pending; others' rows don't 
   const pending = makeDb({ scheduled_posts: [row(1, { status: "pending_approval" })] });
   const pv = plain(await s(pending).getPost(testActor(), id(1501)));
   assert.equal(pv.approval_url, `https://clipdash.test/approve/${G}`);
-  assert.deepEqual(pv.published_text, { title: null, caption: "post 1" });
+  assert.deepEqual(pv.published_text, { title: null, caption: "post 1", truncated: false, will_fail: null });
   for (const hidden of [id(1506), id(1507), id(1599), "not-a-uuid"]) await assert.rejects(s(seed()).getPost(testActor(), hidden), (e) => e.code === "post_not_found");
   // Outside the key's allow-list is the same as not existing.
   await assert.rejects(s(seed()).getPost(testActor({ allowedAccountIds: [A.ig] }), id(1501)), (e) => e.code === "post_not_found");
@@ -72,9 +72,9 @@ test("LinkedIn: a caption stored in the title column reads back as the caption",
     row(2, { provider: "linkedin", platform_account_id: A.li, title: "Big news", description: "Hello", group_id: id(1610) }),
   ] });
   const solo = plain(await s(db).getPost(testActor(), id(1501)));
-  assert.deepEqual([solo.title, solo.caption, solo.published_text], [null, "Hello", { title: "Hello", caption: "Hello" }]);
+  assert.deepEqual([solo.title, solo.caption, solo.published_text], [null, "Hello", { title: "Hello", caption: "Hello", truncated: false, will_fail: null }]);
   const both = plain(await s(db).getPost(testActor(), id(1502)));
-  assert.deepEqual([both.title, both.caption, both.published_text], ["Big news", "Hello", { title: "Big news", caption: "Big news\n\nHello" }]);
+  assert.deepEqual([both.title, both.caption, both.published_text], ["Big news", "Hello", { title: "Big news", caption: "Big news\n\nHello", truncated: false, will_fail: null }]);
 });
 
 test("YouTube Shorts link to /shorts/", async () => {

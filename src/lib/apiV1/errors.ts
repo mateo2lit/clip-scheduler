@@ -52,6 +52,18 @@ function captionTooLong(d: Details): string {
   if (d.unit === "utf8_bytes") {
     return `${d.platform}'s ${field} is ${num(d.length)} bytes (accented letters take 2, emoji 4), and the limit is ${num(d.limit)} bytes. ${next}`;
   }
+  if (d.unit === "utf16" && d.reason === "long_link") {
+    return `This ${field} fits X's own count, but written out in full it is ${num(d.length)} long, and Clip Dash sends at most ${num(d.limit)}: a long link is the cause (X counts each link as 23 however long it is). Shorten the link or the text. ${next}`;
+  }
+  if (d.unit === "utf16" && d.reason === "emoji_sequence") {
+    return `This ${field} fits X's own count, but written out in full it is ${num(d.length)} long, and Clip Dash sends at most ${num(d.limit)}: emoji made of several characters (such as families or skin tones) take more room than X counts. ${next}`;
+  }
+  if (d.unit === "utf16") {
+    return `${d.platform}'s ${field} is ${num(d.length)} long (emoji count as 2), and the limit is ${num(d.limit)}. ${next}`;
+  }
+  if (d.unit === "code_points") {
+    return `${d.platform}'s ${field} is ${num(d.length)} characters long (some emoji count as 2), and the limit is ${num(d.limit)}. ${next}`;
+  }
   return `${d.platform}'s ${field} is ${num(d.length)} characters, and the limit is ${num(d.limit)} characters. ${next}`;
 }
 
