@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { getStripe } from "@/lib/stripe";
+import { revokeYouTubeAccounts } from "@/lib/googleRevoke";
 
 export const runtime = "nodejs";
 
@@ -58,7 +59,13 @@ export async function DELETE(req: Request) {
         .eq("user_id", userId);
     }
 
-    // 3) Delete platform accounts
+    // 3) Delete platform accounts, revoking YouTube's Google tokens first (YouTube policy)
+    const { data: accounts } = await supabaseAdmin
+      .from("platform_accounts")
+      .select("id, provider, platform_user_id, refresh_token, access_token")
+      .eq("user_id", userId);
+    await revokeYouTubeAccounts(accounts ?? []);
+
     await supabaseAdmin
       .from("platform_accounts")
       .delete()

@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext, requireOwnerOrAdmin } from "@/lib/teamAuth";
+import { revokeYouTubeAccounts } from "@/lib/googleRevoke";
 
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ ok: false, error: message }, { status });
@@ -61,6 +62,15 @@ export async function DELETE(req: Request) {
     if (!accountId && !provider) {
       return jsonError("Missing id or provider query parameter", 400);
     }
+
+    // YouTube policy: revoke the Google token when the user disconnects. Never blocks the disconnect.
+    let tokenQuery = supabaseAdmin
+      .from("platform_accounts")
+      .select("id, provider, platform_user_id, refresh_token, access_token")
+      .eq("team_id", teamId);
+    tokenQuery = accountId ? tokenQuery.eq("id", accountId) : tokenQuery.eq("provider", provider!.toLowerCase());
+    const { data: disconnecting } = await tokenQuery;
+    await revokeYouTubeAccounts(disconnecting ?? []);
 
     let deleteQuery = supabaseAdmin
       .from("platform_accounts")

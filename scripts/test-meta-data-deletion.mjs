@@ -44,6 +44,7 @@ function loadRoute(db) {
     "@/lib/supabaseAdmin": { supabaseAdmin: db },
     "@/lib/teamAuth": { getTeamContext: async () => ({ ok: false }) },
     "@/lib/stripe": { getStripe: () => ({}) },
+    "@/lib/googleRevoke": { revokeYouTubeAccounts: async () => {} },
   };
   const context = vm.createContext({
     exports, URL, URLSearchParams, Request, Response, Headers, Promise, Buffer, JSON, Date, String,
