@@ -16,7 +16,7 @@ import {
   type UpdateApiKeyInput,
 } from "@/lib/apiV1/schemas";
 import type { ActorMode, WebActor } from "@/lib/auth/actor";
-import { API_KEY_LIMITS } from "./limits";
+import { API_KEY_LIMITS, enforce, rateLimit } from "./limits";
 import { audit, auditEntryFor, type AuditAction } from "./audit";
 
 export type ApiKeyView = {
@@ -39,6 +39,8 @@ type KeyRow = Omit<ApiKeyView, "is_mine"> & { team_id: string };
 const KEY_COLUMNS = "id, team_id, user_id, name, key_prefix, mode, allowed_account_ids, expires_at, last_used_at, revoked_at, created_at";
 const KEY_PREFIX_LENGTH = 12;
 const DAY_MS = 86_400_000;
+/** Revoked keys shown in the list: the most recently revoked ones. */
+const REVOKED_SHOWN = 20;
 const isUuid = (v: string) => z.uuid().safeParse(v).success;
 
 export function generateApiKey(): string {
@@ -128,22 +130,27 @@ export async function listApiKeys(web: WebActor): Promise<{
     return { enabled: false, limit: 0, active_count: 0, keys: [], accounts: [], publish_modes };
   }
 
-  let keysQuery = supabaseAdmin.from("api_keys").select(KEY_COLUMNS).eq("team_id", web.teamId);
-  if (!isOwnerOrAdmin(web)) keysQuery = keysQuery.eq("user_id", web.userId);
-  const [limit, active_count, keys, accounts] = await Promise.all([
+  const keysQuery = () => {
+    const q = supabaseAdmin.from("api_keys").select(KEY_COLUMNS).eq("team_id", web.teamId);
+    return isOwnerOrAdmin(web) ? q : q.eq("user_id", web.userId);
+  };
+  const [limit, active_count, live, revoked, accounts] = await Promise.all([
     keyLimit(web.teamId),
     activeKeyCount(web.teamId),
-    keysQuery.order("created_at", { ascending: false }),
+    keysQuery().is("revoked_at", null).order("created_at", { ascending: false }),
+    keysQuery().not("revoked_at", "is", null).order("revoked_at", { ascending: false }).limit(REVOKED_SHOWN),
     supabaseAdmin.from("platform_accounts").select("id, provider, profile_name, label").eq("user_id", web.userId).eq("team_id", web.teamId),
   ]);
-  if (keys.error) throw dbFailure("key list", keys.error);
+  if (live.error) throw dbFailure("key list", live.error);
+  if (revoked.error) throw dbFailure("key list", revoked.error);
   if (accounts.error) throw dbFailure("account list", accounts.error);
+  const keys = ([...(live.data ?? []), ...(revoked.data ?? [])] as KeyRow[]).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
 
   return {
     enabled: true,
     limit,
     active_count,
-    keys: (keys.data ?? []).map((row: KeyRow) => toView(row, web)),
+    keys: keys.map((row) => toView(row, web)),
     accounts: (accounts.data ?? [])
       .filter((a: { provider: string }) => (PLATFORMS as readonly string[]).includes(a.provider))
       .map((a: { id: string; provider: Platform; profile_name: string | null; label: string | null }) => ({
@@ -161,6 +168,8 @@ export async function createApiKey(web: WebActor, input: CreateApiKeyInput): Pro
   const allowed = await checkAllowedAccounts(web, input.allowed_account_ids);
   const [limit, count] = await Promise.all([keyLimit(web.teamId), activeKeyCount(web.teamId)]);
   if (count >= limit) throw apiError("too_many_keys", { count });
+  // At most 10 new keys an hour per person (refused, not queued, when the limiter is down).
+  enforce(await rateLimit(`user:${web.userId}`, "key_create"), "key_create");
 
   const key = generateApiKey();
   const { data, error } = await supabaseAdmin

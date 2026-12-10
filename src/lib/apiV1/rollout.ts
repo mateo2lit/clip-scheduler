@@ -57,16 +57,20 @@ export function isPreviewTeam(teamId: string): boolean {
   return idList(process.env.API_PREVIEW_TEAM_IDS).includes(teamId);
 }
 
+/** Whitespace and single or double quotes around a value (as pasted into a dashboard) are not part of it. */
+const unquote = (text: string) => text.replace(/^[\s"']+|[\s"']+$/g, "");
+
 /**
- * "platform=mode,platform=mode", case-insensitive. Unknown platforms are ignored. A known platform
+ * "platform=mode,platform=mode", case-insensitive; quotes and spaces around the whole value or an
+ * entry are ignored. Unknown platforms are ignored. A known platform
  * whose entry is malformed or names no known mode gets the stricter of its default and "approval",
  * so a typo can never leave it on auto. TikTok can never be auto. Every ignored or downgraded
  * entry is logged by platform name only (never the raw value).
  */
 export function parseModeOverrides(raw: string | undefined, defaults: ModeTable = DEFAULT_PUBLISH_MODES.public): Partial<Record<Platform, PublishMode>> {
   const out: Partial<Record<Platform, PublishMode>> = {};
-  for (const entry of (raw ?? "").split(",")) {
-    const text = entry.trim().toLowerCase();
+  for (const entry of unquote(raw ?? "").split(",")) {
+    const text = unquote(entry).toLowerCase();
     if (!text) continue;
     const [, platform = "", rest = ""] = /^([a-z]*)(.*)$/s.exec(text) ?? [];
     if (!isPlatform(platform)) {

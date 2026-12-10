@@ -17,6 +17,28 @@ const DAY_MS = 86_400_000;
 /** A pending ticket's file can start within its 2-hour upload window; 4 hours leaves room for a slow upload to land. */
 const PENDING_RESERVATION_MS = 4 * 3_600_000;
 
+/** Rows per read when summing a team's uploads (PostgREST returns at most 1000 per select). */
+const USAGE_PAGE = 1000;
+
+/** The sizes of the team's files still in storage, read in pages so a large team is not undercounted. */
+async function liveUploadBytes(teamId: string): Promise<number> {
+  let total = 0;
+  for (let from = 0; ; from += USAGE_PAGE) {
+    const { data, error } = await supabaseAdmin
+      .from("uploads")
+      .select("file_size")
+      .eq("team_id", teamId)
+      .eq("storage_deleted", false)
+      .not("file_size", "is", null)
+      .order("id", { ascending: true })
+      .range(from, from + USAGE_PAGE - 1);
+    if (error) throw new Error(`storage usage failed: ${error.message}`);
+    const rows = (data ?? []) as Array<{ file_size: unknown }>;
+    total += rows.reduce((n, r) => n + (Number(r.file_size) || 0), 0);
+    if (rows.length < USAGE_PAGE) return total;
+  }
+}
+
 /**
  * used = files still in storage; reserved = the declared sizes of tickets that can still get a
  * file (pending ones created in the last 4 hours) or already have one waiting to be checked
@@ -25,16 +47,16 @@ const PENDING_RESERVATION_MS = 4 * 3_600_000;
 export async function storageUsage(teamId: string, plan: string | null): Promise<{ used_bytes: number; reserved_bytes: number; limit_bytes: number }> {
   const since = new Date(Date.now() - PENDING_RESERVATION_MS).toISOString();
   const tickets = () => supabaseAdmin.from("upload_tickets").select("declared_size").eq("team_id", teamId);
-  const [uploads, pending, uploaded] = await Promise.all([
-    supabaseAdmin.from("uploads").select("file_size").eq("team_id", teamId).eq("storage_deleted", false).not("file_size", "is", null),
+  const [used, pending, uploaded] = await Promise.all([
+    liveUploadBytes(teamId),
     tickets().eq("status", "pending").gte("created_at", since),
     tickets().eq("status", "uploaded"),
   ]);
-  const failed = uploads.error ?? pending.error ?? uploaded.error;
+  const failed = pending.error ?? uploaded.error;
   if (failed) throw new Error(`storage usage failed: ${failed.message}`);
   const sum = (rows: Array<Record<string, unknown>> | null, col: string) => (rows ?? []).reduce((n, r) => n + (Number(r[col]) || 0), 0);
   return {
-    used_bytes: sum(uploads.data, "file_size"),
+    used_bytes: used,
     reserved_bytes: sum(pending.data, "declared_size") + sum(uploaded.data, "declared_size"),
     limit_bytes: storageLimitBytes(plan),
   };
@@ -145,13 +167,15 @@ export const RATE_LIMITS = {
   drop_ticket: { windowSeconds: 3600, max: 30 },
   drop_ip: { windowSeconds: 3600, max: 120 },
   approval_email: { windowSeconds: 86400, max: 20 },
+  // Keys created per user (user:<userId>), on the website.
+  key_create: { windowSeconds: 3600, max: 10 },
   // Caps audit rows for refused keys (key:<keyId>); never surfaces as a 429 or a header.
   denied_audit: { windowSeconds: 3600, max: 10 },
 } as const satisfies Record<string, Rl>;
 export type RateBucket = keyof typeof RATE_LIMITS;
 
 /** Buckets guarding anything that creates, changes or deletes: refused (503) when the limiter is down. */
-export const WRITE_BUCKETS: readonly RateBucket[] = ["write", "upload_tickets", "posts", "drop_ticket", "drop_ip"];
+export const WRITE_BUCKETS: readonly RateBucket[] = ["write", "upload_tickets", "posts", "drop_ticket", "drop_ip", "key_create"];
 
 /** `unchecked`: the limiter was unavailable and a read bucket was let through; no rate headers come from it. */
 export type RateResult = { allowed: boolean; limit: number; remaining: number; resetAt: string; retryAfter: number; unchecked?: boolean };

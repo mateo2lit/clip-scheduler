@@ -123,4 +123,14 @@ test("storage reserves open tickets only while they can still get a file: pendin
   assert.equal(usage.reserved_bytes, 5 * GB);
 });
 
+test("storage used counts every live upload, past the 1000 rows one read returns", async () => {
+  const live = Array.from({ length: 2500 }, (_, i) => ({ id: id(30000 + i), team_id: T.team, user_id: U.me, bucket: "clips", file_path: `f${i}`, file_size: 1000, storage_deleted: false }));
+  const liveIds = new Set(live.map((u) => u.id));
+  const db = makeDb({ uploads: [...live, { id: id(39999), team_id: T.team, file_size: 5, storage_deleted: true }] }, { maxRows: 1000 });
+  const usage = plain(await loadService("src/lib/services/limits.ts", db).storageUsage(T.team, "creator"));
+  // The seeded workspace's own three uploads (two live, one deleted) count too.
+  const seeded = db.tables.uploads.filter((u) => u.team_id === T.team && !u.storage_deleted && !liveIds.has(u.id) && u.file_size != null).reduce((n, u) => n + u.file_size, 0);
+  assert.equal(usage.used_bytes, 2500 * 1000 + seeded);
+});
+
 function pick(o, keys) { return Object.fromEntries(keys.map((k) => [k, o[k]])); }

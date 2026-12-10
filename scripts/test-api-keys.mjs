@@ -157,3 +157,40 @@ test("an empty allow-list is refused on create and on update; null means every a
   const out = plain(await svc(db).updateApiKey(webActor(), k.id, { allowed_account_ids: null }));
   assert.equal(out.allowed_account_ids, null);
 });
+
+// ── Limits on creating and listing keys ──
+
+test("a user can create at most 10 keys an hour; the limiter being down refuses", async () => {
+  const db = makeDb();
+  db.tables.teams[0].plan = "team";
+  const s = svc(db);
+  const make = (n) => s.createApiKey(webActor(), { name: `k${n}`, mode: "prepare", allowed_account_ids: null, expires_in_days: null });
+  // Revoke as we go so the team's active-key limit is never what refuses.
+  for (let n = 0; n < 10; n++) { await make(n); db.tables.api_keys.at(-1).revoked_at = iso(NOW); }
+  await assert.rejects(make(10), (e) => e.code === "rate_limited" && e.details.bucket === "key_create");
+  assert.equal(db.tables.api_keys.length, 10);
+  const counter = db.tables.api_rate_counters.find((r) => r.bucket === "key_create");
+  assert.deepEqual([counter.actor, counter.count], [`user:${U.me}`, 10]);
+  // Another user in the team has their own allowance.
+  await svc(db).createApiKey(webActor({ userId: U.mate, role: "member" }), { name: "mate", mode: "prepare", allowed_account_ids: null, expires_in_days: null });
+
+  const down = makeDb();
+  down.client.rpc = async () => ({ data: null, error: { code: "57P01", message: "down" } });
+  await assert.rejects(svc(down).createApiKey(webActor(), { name: "k", mode: "prepare", allowed_account_ids: null, expires_in_days: null }),
+    (e) => e.code === "rate_limit_unavailable");
+  assert.equal(down.tables.api_keys.length, 0);
+});
+
+test("the list shows every key that is not revoked, and only the 20 most recently revoked", async () => {
+  const revoked = Array.from({ length: 25 }, (_, i) => key({ key_hash: `r${i}`, revoked_at: iso(NOW - (i + 1) * HOUR), created_at: iso(NOW - 100 * HOUR + i) }));
+  const live = [key({ key_hash: "live1", created_at: iso(NOW - 200 * HOUR) }), key({ key_hash: "expired", expires_at: iso(NOW - HOUR), created_at: iso(NOW - 300 * HOUR) })];
+  const db = makeDb({ api_keys: [...revoked, ...live] });
+  const out = plain(await svc(db).listApiKeys(webActor()));
+  const ids = out.keys.map((k) => k.id);
+  assert.equal(ids.length, 22);
+  for (const k of live) assert.ok(ids.includes(k.id));
+  assert.deepEqual(revoked.slice(0, 20).map((k) => ids.includes(k.id)), Array(20).fill(true), "the 20 revoked most recently");
+  assert.deepEqual(revoked.slice(20).map((k) => ids.includes(k.id)), Array(5).fill(false));
+  const created = out.keys.map((k) => Date.parse(k.created_at));
+  assert.deepEqual(created, [...created].sort((a, b) => b - a), "newest first");
+});

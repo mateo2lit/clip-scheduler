@@ -323,8 +323,8 @@ export async function checkXAcrossAccounts(teamId: string, uploadId: string, acc
     .order("created_at", { ascending: true })
     .limit(1);
   if (error) throw new Error(`X duplicate check failed: ${error.code ?? ""}`.trim());
-  const existing = (data ?? [])[0] as { id: string } | undefined;
-  if (existing) throw apiError("x_duplicate_across_accounts", { account_id: account.id, existing_post_id: existing.id });
+  // The other post may be on a teammate's X account, which the caller cannot see: its id is not given.
+  if ((data ?? []).length > 0) throw apiError("x_duplicate_across_accounts", { account_id: account.id });
 }
 
 /** An ApiError as validation issues; validation_failed expands to its own issues. */

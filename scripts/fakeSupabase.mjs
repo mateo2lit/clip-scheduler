@@ -83,9 +83,10 @@ const RPC_PARAMS = {
  * @param seed     { table: rows[] }
  * @param options  now: start of the clock (each inserted row takes the next millisecond);
  *                 unique: { table: [[col, …], …] }; columns: { table: [col, …] } (tables listed
- *                 here refuse unknown columns, others accept anything); objects, users, sessions.
+ *                 here refuse unknown columns, others accept anything); objects, users, sessions;
+ *                 maxRows: the most rows one select returns (PostgREST's db-max-rows; Supabase uses 1000).
  */
-export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns = {}, objects = {}, users = {}, sessions = {} } = {}) {
+export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns = {}, objects = {}, users = {}, sessions = {}, maxRows = null } = {}) {
   const known = (table) => (columns[table] ? new Set(columns[table]) : null);
   for (const [t, list] of Object.entries(seed)) {
     const cols = known(t);
@@ -187,6 +188,7 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns
       const total = list.length;
       if (q.range) list = list.slice(q.range[0], q.range[1] + 1);
       if (q.limit !== null) list = list.slice(0, q.limit);
+      if (maxRows !== null) list = list.slice(0, maxRows); // PostgREST's db-max-rows
       return finish(list, total);
     };
     const api = new Proxy({}, {

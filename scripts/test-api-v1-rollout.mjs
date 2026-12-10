@@ -81,3 +81,16 @@ test("DEFAULT_PUBLISH_MODES is deep-frozen", () => {
   assert.equal(r.DEFAULT_PUBLISH_MODES.public.bluesky, "auto");
   assert.equal(r.publishModeFor("bluesky", T1), "auto");
 });
+
+test("override parsing: quotes and spaces around the whole value or an entry are ignored", () => {
+  const mode = (API_PUBLISH_MODE, platform = "bluesky") => load({ API_PUBLISH_MODE }).publishModeFor(platform, T1);
+  for (const raw of ['"bluesky=off"', "'bluesky=off'", ' "bluesky=off" ', '"bluesky=off,x=off"', "\"bluesky=off\",'x=off'", ' " bluesky=off " ']) {
+    assert.equal(mode(raw), "off", raw);
+  }
+  assert.equal(mode('"bluesky=off,x=off"', "x"), "off");
+  assert.equal(mode("\"bluesky=off\",'x=off'", "x"), "off");
+  assert.equal(load({ API_PREVIEW_TEAM_IDS: T1, API_PUBLISH_MODE_PREVIEW: "'youtube=off'" }).publishModeFor("youtube", T1), "off");
+  // An unpaired quote at either end is dropped too (the entry would otherwise name no platform).
+  assert.equal(mode('"bluesky=off'), "off");
+  assert.equal(mode("bluesky=off'"), "off");
+});

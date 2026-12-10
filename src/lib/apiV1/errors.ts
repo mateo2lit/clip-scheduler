@@ -179,8 +179,8 @@ export const API_ERRORS = {
   },
   x_duplicate_across_accounts: {
     status: 409,
-    message: (d) =>
-      `This video already has a post on another X account (post ${d.existing_post_id}). X does not allow the same content on more than one account, so it can go to one X account only; allow_duplicate does not change this.`,
+    message: () =>
+      `This video already has a post on another X account. X does not allow the same content on more than one account, so it can go to one X account only; allow_duplicate does not change this.`,
   },
   cap_reached: {
     status: 429,

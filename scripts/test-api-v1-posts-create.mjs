@@ -134,7 +134,8 @@ test("second X account: refused in one call and across groups, even with allow_d
     (e) => e.code === "validation_failed" && /one X account at a time/.test(e.message));
   const db = makeDb({ scheduled_posts: [{ id: id(1100), team_id: T.team, user_id: U.me, upload_id: UP.ready, provider: "x", platform_account_id: A.x1, status: "scheduled", scheduled_for: iso(NOW + HOUR) }] });
   await assert.rejects(posts(db).createPost(testActor(), body({ allow_duplicate: true, targets: [{ account_id: A.x2 }] })),
-    (e) => e.code === "x_duplicate_across_accounts" && e.details.existing_post_id === id(1100));
+    (e) => e.code === "x_duplicate_across_accounts" && !("existing_post_id" in e.details) && !e.message.includes(id(1100)),
+    "the other post may be on a teammate's account: its id is not shown");
   // An X post whose account was disconnected (platform_account_id null) still counts.
   const orphan = makeDb({ scheduled_posts: [{ id: id(1101), team_id: T.team, user_id: U.me, upload_id: UP.ready, provider: "x", platform_account_id: null, status: "posted", scheduled_for: iso(NOW - HOUR) }] });
   await rejects(posts(orphan).createPost(testActor(), body({ targets: [{ account_id: A.x1 }] })), "x_duplicate_across_accounts");
