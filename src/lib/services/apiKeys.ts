@@ -191,8 +191,9 @@ export async function createApiKey(web: WebActor, input: CreateApiKeyInput): Pro
   return { key, api_key: toView(data, web) };
 }
 
-/** Only the key's own creator can change it, and only while it is not revoked. */
+/** Only the key's own creator can change it, only while it is not revoked, and only while the team has API access. */
 export async function updateApiKey(web: WebActor, id: string, input: UpdateApiKeyInput): Promise<ApiKeyView> {
+  if (!isApiEnabledForTeam(web.teamId)) throw apiError("api_access_disabled");
   if (!isUuid(id)) throw apiError("api_key_not_found");
   const found = await supabaseAdmin
     .from("api_keys")

@@ -2,7 +2,8 @@
 // responses also carry X-RateLimit-*; 429 and 503 add Retry-After. 429s are not audit-logged.
 // Write every v1 route as `export const METHOD = apiRoute(...)` (the openapi route scan relies on it).
 import { randomUUID } from "node:crypto";
-import { resolveActor, actorKey, requestMeta, type Actor, type RequestMeta } from "@/lib/auth/actor";
+import { resolveActor, actorKey, requestMeta, webActorFrom, type Actor, type RequestMeta, type WebActor } from "@/lib/auth/actor";
+import { getTeamContext } from "@/lib/teamAuth";
 import { rateLimit, enforce, type RateResult } from "@/lib/services/limits";
 import { apiError, isApiError } from "./errors";
 import { ok, fail } from "./envelope";
@@ -66,6 +67,28 @@ export function apiRoute<P extends Record<string, string> = Record<string, never
       return ok(out.data, { status: out.status, requestId, headers: { ...rateHeaders(results), ...out.headers } });
     } catch (err) {
       return errorResponse(err, requestId, rateHeaders(results));
+    }
+  };
+}
+
+/**
+ * A website route signed in with a Supabase session (getTeamContext); API keys are refused there.
+ * A sign-in failure returns getTeamContext's own response unchanged (the website's shape); the
+ * route's own errors use the v1 error envelope. No rate limits.
+ */
+export function sessionRoute<P extends Record<string, string> = Record<string, never>>(
+  handler: (ctx: { req: Request; web: WebActor; params: P; requestId: string }) => Promise<HandlerResult>,
+): RouteFn<P> {
+  return async (req, ctx) => {
+    const requestId = randomUUID();
+    try {
+      const auth = await getTeamContext(req);
+      if (!auth.ok) return auth.error;
+      const web: WebActor = { ...webActorFrom(req, auth.ctx), requestId };
+      const out = await handler({ req, web, params: ctx?.params ?? ({} as P), requestId });
+      return ok(out.data, { status: out.status, requestId, headers: out.headers });
+    } catch (err) {
+      return errorResponse(err, requestId, {});
     }
   };
 }
