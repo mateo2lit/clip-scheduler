@@ -13,7 +13,7 @@ type Props = {
   onClose: () => void;
   onRescheduled: (groupId: string, newIso: string) => void;
   onCancelled: (groupId: string) => void;
-  onRetried: (groupId: string) => void;
+  onRetried: (groupId: string, toApproval: string[]) => void;
 };
 
 export function PostPopover({ group, anchorRect, supabaseUrl, token, onClose, onRescheduled, onCancelled, onRetried }: Props) {
@@ -64,7 +64,7 @@ export function PostPopover({ group, anchorRect, supabaseUrl, token, onClose, on
   async function handleCancel() {
     if (!confirm("Cancel this scheduled post?")) return;
     setLoading(true);
-    const scheduledPosts = group.posts.filter(p => p.status === "scheduled");
+    const scheduledPosts = group.posts.filter(p => p.status === "scheduled" || p.status === "pending_approval");
     const results = await Promise.all(
       scheduledPosts.map(post =>
         fetch(`/api/scheduled-posts/${post.id}`, {
@@ -84,15 +84,18 @@ export function PostPopover({ group, anchorRect, supabaseUrl, token, onClose, on
 
   async function handleRetry() {
     setLoading(true);
+    const toApproval: string[] = [];
     for (const post of group.posts) {
       if (post.status !== "failed") continue;
-      await fetch(`/api/scheduled-posts/${post.id}/retry`, {
+      const res = await fetch(`/api/scheduled-posts/${post.id}/retry`, {
         method: "PATCH",
         headers: { Authorization: `Bearer ${token}` },
       });
+      const j = await res.json().catch(() => ({}));
+      if (j.status === "pending_approval") toApproval.push(post.id);
     }
     setLoading(false);
-    onRetried(group.groupId);
+    onRetried(group.groupId, toApproval);
     onClose();
   }
 
@@ -135,6 +138,12 @@ export function PostPopover({ group, anchorRect, supabaseUrl, token, onClose, on
               ) : (
                 <button onClick={() => setRescheduling(true)} className="w-full rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-white/70 hover:bg-white/[0.08] transition-colors text-left">Reschedule</button>
               )}
+              <button onClick={handleCancel} disabled={loading} className="w-full rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2 text-xs text-red-400 hover:bg-red-500/10 transition-colors text-left disabled:opacity-50">Cancel post</button>
+            </>
+          )}
+          {group.status === "pending_approval" && (
+            <>
+              <a href={`/approve/${group.groupId}`} className="block w-full rounded-lg bg-amber-500/90 px-3 py-2 text-xs font-medium text-black hover:bg-amber-400 transition-colors text-center">Review and approve</a>
               <button onClick={handleCancel} disabled={loading} className="w-full rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2 text-xs text-red-400 hover:bg-red-500/10 transition-colors text-left disabled:opacity-50">Cancel post</button>
             </>
           )}

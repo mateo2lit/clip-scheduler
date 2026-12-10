@@ -46,7 +46,7 @@ export default function CalendarPage() {
         .from("scheduled_posts")
         .select("id, title, description, provider, scheduled_for, status, group_id, thumbnail_path, platform_account_id")
         .eq("team_id", teamId)
-        .in("status", ["scheduled", "ig_processing", "posted", "failed"])
+        .in("status", ["scheduled", "pending_approval", "ig_processing", "posted", "failed"])
         .order("scheduled_for", { ascending: true });
 
       setPosts(data ?? []);
@@ -155,10 +155,12 @@ export default function CalendarPage() {
     setPosts(prev => prev.filter(p => (p.group_id || p.id) !== groupId));
   }, []);
 
-  const handleRetried = useCallback((groupId: string) => {
+  // `toApproval`: retried posts the server sent back for approval instead of scheduling them.
+  const handleRetried = useCallback((groupId: string, toApproval: string[]) => {
     setPosts(prev => prev.map(p => {
       const key = p.group_id || p.id;
-      return key === groupId && p.status === "failed" ? { ...p, status: "scheduled" as const } : p;
+      if (key !== groupId || p.status !== "failed") return p;
+      return { ...p, status: toApproval.includes(p.id) ? "pending_approval" as const : "scheduled" as const };
     }));
   }, []);
 

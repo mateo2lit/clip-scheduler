@@ -5,6 +5,7 @@ import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
 import { WAITING_FOR_CAPTIONS, CAPTIONS_FAILED } from "@/app/ai-clips/waitCopy";
 import { postStatusChanges } from "@/lib/postStatusChanges";
+import { scheduledGroupStatus, type ScheduledGroupStatus } from "@/lib/postGroupStatus";
 import { CaretLeft, Clock, PencilSimple, Warning, CheckCircle, FilmSlate } from "@phosphor-icons/react/dist/ssr";
 import { humanizePostError } from "@/lib/postErrorMessages";
 import { PlatformIcon } from "@/components/PlatformIcon";
@@ -30,7 +31,7 @@ type PostGroup = {
   description: string | null;
   scheduled_for: string;
   posts: ScheduledPost[];
-  groupStatus: "scheduled" | "posting" | "failed" | "partial_failure";
+  groupStatus: ScheduledGroupStatus;
 };
 
 function formatDate(iso: string) {
@@ -101,14 +102,7 @@ function ProviderIcon({ provider, className = "w-3 h-3" }: { provider: string | 
 }
 
 function computeGroupStatus(posts: ScheduledPost[]): PostGroup["groupStatus"] {
-  const allFailed = posts.every((p) => p.status === "failed");
-  const anyFailed = posts.some((p) => p.status === "failed");
-  const anyPosting = posts.some((p) => p.status === "posting" || p.status === "ig_processing");
-
-  if (allFailed) return "failed";
-  if (anyFailed) return "partial_failure";
-  if (anyPosting) return "posting";
-  return "scheduled";
+  return scheduledGroupStatus(posts.map((p) => p.status));
 }
 
 function groupPosts(posts: ScheduledPost[]): PostGroup[] {
@@ -131,6 +125,9 @@ function groupPosts(posts: ScheduledPost[]): PostGroup[] {
 }
 
 function getGroupStatusDisplay(group: PostGroup) {
+  if (group.groupStatus === "pending_approval") {
+    return { text: "Waiting for your approval", color: "text-amber-400", pulse: false };
+  }
   if (group.groupStatus === "failed") {
     return { text: "Failed", color: "text-red-400", pulse: false };
   }
@@ -239,7 +236,7 @@ export default function ScheduledPage() {
       .from("scheduled_posts")
       .select("id, title, description, provider, scheduled_for, status, created_at, last_error, group_id, thumbnail_path, upload_id")
       .eq("team_id", teamIdRef.current)
-      .in("status", ["scheduled", "posting", "ig_processing", "failed"])
+      .in("status", ["scheduled", "pending_approval", "posting", "ig_processing", "failed"])
       .order("scheduled_for", { ascending: true });
 
     if (gen !== fetchGenRef.current) return; // stale: something newer happened meanwhile
@@ -353,23 +350,26 @@ export default function ScheduledPage() {
       const token = sess.session?.access_token;
       if (!token) throw new Error("Not logged in");
 
+      // A post an AI assistant prepared, which no person approved, goes back to approval instead.
+      const newStatus = new Map<string, string>();
       await Promise.all(postIds.map(postId =>
         fetch(`/api/scheduled-posts/${postId}/retry`, {
           method: "PATCH",
           headers: { Authorization: `Bearer ${token}` },
         }).then(async res => {
+          const j = await res.json().catch(() => ({}));
           if (!res.ok) {
-            const j = await res.json().catch(() => ({}));
             throw new Error(j.error || `Retry failed (${res.status})`);
           }
+          newStatus.set(postId, j.status === "pending_approval" ? "pending_approval" : "scheduled");
         })
       ));
 
       fetchGenRef.current++;
-      for (const id of postIds) knownStatusRef.current.set(id, "scheduled");
+      for (const id of postIds) knownStatusRef.current.set(id, newStatus.get(id) ?? "scheduled");
       setPosts((prev) =>
         prev.map((p) =>
-          postIds.includes(p.id) ? { ...p, status: "scheduled", last_error: null } : p
+          postIds.includes(p.id) ? { ...p, status: newStatus.get(p.id) ?? "scheduled", last_error: null } : p
         )
       );
     } catch (e: any) {
@@ -447,6 +447,8 @@ export default function ScheduledPage() {
   }
 
   const failedGroups = groups.filter((g) => g.groupStatus === "failed" || g.groupStatus === "partial_failure").length;
+  const pendingGroups = groups.filter((g) => g.groupStatus === "pending_approval").length;
+  const autoGroups = groups.length - pendingGroups;
   const platformCount = new Set(groups.flatMap((g) => g.posts.map((p) => p.provider || "unknown"))).size;
 
   // Group by date label
@@ -489,7 +491,9 @@ export default function ScheduledPage() {
               <div>
                 <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">Scheduled Posts</h1>
                 <p className="mt-2 text-sm text-white/70 sm:text-base">
-                  {loading ? "Loading queue..." : `${groups.length} post${groups.length === 1 ? "" : "s"} lined up to publish automatically.`}
+                  {loading
+                    ? "Loading queue..."
+                    : `${autoGroups} post${autoGroups === 1 ? "" : "s"} lined up to publish automatically.${pendingGroups > 0 ? ` ${pendingGroups} waiting for your approval.` : ""}`}
                 </p>
               </div>
             </div>
@@ -708,12 +712,15 @@ export default function ScheduledPage() {
                                         ? "border-red-500/30 bg-red-500/10 text-red-300"
                                         : post.status === "posting" || post.status === "ig_processing"
                                         ? "border-amber-500/30 bg-amber-500/10 text-amber-300 animate-pulse"
+                                        : post.status === "pending_approval"
+                                        ? "border-amber-500/30 bg-amber-500/10 text-amber-300"
                                         : "border-white/[0.12] bg-white/[0.05] text-white/60"
                                     }`}
-                                    title={`${providerLabel(post.provider)}: ${post.status}${post.last_error ? ` — ${humanizePostError(post.provider, post.last_error)}` : ""}`}
+                                    title={`${providerLabel(post.provider)}: ${post.status === "pending_approval" ? "needs your approval" : post.status}${post.last_error ? ` — ${humanizePostError(post.provider, post.last_error)}` : ""}`}
                                   >
                                     <ProviderIcon provider={post.provider} className="w-3 h-3" />
                                     {providerLabel(post.provider)}
+                                    {post.status === "pending_approval" && <span>· Needs approval</span>}
                                     {post.status === "scheduled" && post.upload_id && renderStatuses[post.upload_id] === "rendering" && (
                                       <span className="text-violet-300" title={WAITING_FOR_CAPTIONS.why}>· {WAITING_FOR_CAPTIONS.label}</span>
                                     )}
@@ -735,6 +742,15 @@ export default function ScheduledPage() {
                                     <PencilSimple className="w-3 h-3" weight="bold" />
                                     Edit
                                   </button>
+                                )}
+                                {group.groupStatus === "pending_approval" && (
+                                  // Changed and approved on the approval page; no Edit here.
+                                  <Link
+                                    href={`/approve/${group.groupId}`}
+                                    className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20 transition-colors"
+                                  >
+                                    Review and approve
+                                  </Link>
                                 )}
                                 {hasFailed && (
                                   <button

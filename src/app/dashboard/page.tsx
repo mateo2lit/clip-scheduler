@@ -25,6 +25,8 @@ type PostCounts = {
   scheduled: number;
   posted: number;
   drafts: number;
+  /** Posts an AI assistant prepared that wait for a person's approval. */
+  pending: number;
 };
 
 type AnalyticsTotals = {
@@ -41,7 +43,7 @@ function formatStat(n: number): string {
 export default function DashboardPage() {
   const router = useRouter();
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
-  const [counts, setCounts] = useState<PostCounts>({ scheduled: 0, posted: 0, drafts: 0 });
+  const [counts, setCounts] = useState<PostCounts>({ scheduled: 0, posted: 0, drafts: 0, pending: 0 });
   const [loading, setLoading] = useState(true);
   const [totals, setTotals] = useState<AnalyticsTotals | null>(null);
   const [totalsLoading, setTotalsLoading] = useState(true);
@@ -95,7 +97,7 @@ export default function DashboardPage() {
       }
 
       // Post counts — fast
-      const [scheduledRes, postedRes, draftsRes] = await Promise.all([
+      const [scheduledRes, postedRes, draftsRes, pendingRes] = await Promise.all([
         supabase
           .from("scheduled_posts")
           .select("id", { count: "exact", head: true })
@@ -111,6 +113,11 @@ export default function DashboardPage() {
           .select("id", { count: "exact", head: true })
           .eq("team_id", teamId)
           .eq("status", "draft"),
+        supabase
+          .from("scheduled_posts")
+          .select("id", { count: "exact", head: true })
+          .eq("team_id", teamId)
+          .eq("status", "pending_approval"),
       ]);
 
       if (cancelled) return;
@@ -119,6 +126,7 @@ export default function DashboardPage() {
         scheduled: scheduledRes.count ?? 0,
         posted: postedRes.count ?? 0,
         drafts: draftsRes.count ?? 0,
+        pending: pendingRes.count ?? 0,
       });
       setLoading(false);
 
@@ -190,6 +198,18 @@ export default function DashboardPage() {
       </nav>
 
       <div className="relative z-10 mx-auto max-w-6xl px-6 pt-10 pb-16">
+        {!loading && counts.pending > 0 && (
+          <Link
+            href="/scheduled"
+            className="mb-4 flex items-center justify-between rounded-3xl border border-amber-500/20 bg-amber-500/[0.05] px-5 py-3 text-sm text-amber-300 hover:bg-amber-500/[0.08] transition-colors"
+          >
+            <span>
+              {counts.pending} post{counts.pending === 1 ? "" : "s"} waiting for your approval
+            </span>
+            <CaretRight className="w-4 h-4" weight="bold" />
+          </Link>
+        )}
+
         {/* Stats row */}
         <div className="grid grid-cols-3 gap-4">
           {/* Total Views */}

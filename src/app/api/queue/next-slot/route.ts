@@ -66,12 +66,12 @@ export async function GET(req: Request) {
     return NextResponse.json({ ok: true, hasSchedule: false, slot: null });
   }
 
-  // Load existing scheduled posts (future only)
+  // Load existing scheduled posts (future only); a slot taken by a post waiting for approval is taken too
   const { data: posts } = await supabaseAdmin
     .from("scheduled_posts")
     .select("scheduled_for")
     .eq("team_id", teamId)
-    .eq("status", "scheduled")
+    .in("status", ["scheduled", "pending_approval"])
     .gt("scheduled_for", new Date().toISOString());
 
   const takenMs = new Set(
