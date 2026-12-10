@@ -35,7 +35,8 @@ function quote(s: string): string {
   return out;
 }
 
-const isBlock = (v: unknown) => v !== null && typeof v === "object" && (Array.isArray(v) ? v.length > 0 : Object.keys(v as object).length > 0);
+const isBlock = (v: unknown) =>
+  v !== null && typeof v === "object" && (Array.isArray(v) ? v.length > 0 : Object.values(v as object).some((x) => x !== undefined));
 
 /** Block-style YAML with every key and string JSON-quoted; no YAML dependency. */
 export function toYaml(value: unknown, indent = 0): string {
@@ -46,7 +47,8 @@ export function toYaml(value: unknown, indent = 0): string {
     if (value.length === 0) return "[]";
     return value.map((v) => `\n${pad}- ${isBlock(v) ? toYaml(v, indent + 1).trimStart() : toYaml(v, indent + 1)}`).join("");
   }
-  const entries = Object.entries(value as Record<string, unknown>);
+  // Like JSON, a key whose value is undefined is left out.
+  const entries = Object.entries(value as Record<string, unknown>).filter(([, v]) => v !== undefined);
   if (entries.length === 0) return "{}";
   return entries.map(([k, v]) => `\n${pad}${quote(k)}:${isBlock(v) ? toYaml(v, indent + 1) : ` ${toYaml(v, indent + 1)}`}`).join("");
 }
@@ -100,6 +102,7 @@ export type RouteDoc = {
 const KEY_ERRORS: ApiErrorCode[] = ["unauthorized", "api_access_disabled", "team_access_removed", "access_paused", "rate_limited", "internal_error"];
 const WRITE_ERRORS: ApiErrorCode[] = [...KEY_ERRORS, "rate_limit_unavailable"];
 const UPLOAD_USE_ERRORS: ApiErrorCode[] = ["upload_not_found", "upload_not_ready", "upload_deleted"];
+const RETENTION = "A video uploaded through the API that has no posts is deleted 7 days after it was completed.";
 
 export const ROUTES: RouteDoc[] = [
   {
@@ -123,20 +126,21 @@ export const ROUTES: RouteDoc[] = [
     description:
       "Creates an upload ticket and says where to send the video. Send the file with a PUT to put.url with put.headers (curl is a ready-made command), "
       + "or use the resumable (TUS) endpoint for large files, or give browser_upload_url to a person, who can drop the file on that page. "
-      + "The upload links work for 2 hours. Then call complete_url (POST /uploads/{id}/complete). Accepted: .mp4, .mov, .m4v and .webm, up to 1 GB; "
-      + "the file may be at most 5% larger than size_bytes. The id is the upload id used in POST /posts.",
+      + "The upload link must be used within 2 hours, and the upload completed within 24 hours (call complete_url, POST /uploads/{id}/complete); after that the ticket expires and its file is deleted. "
+      + "Accepted: .mp4, .mov, .m4v and .webm, up to 1 GB; the file may be at most 5% larger than size_bytes. The id is the upload id used in POST /posts. "
+      + RETENTION,
     errors: [...WRITE_ERRORS, "forbidden_mode", "validation_failed", "unsupported_file_type", "upload_too_large", "storage_limit_reached"],
   },
   {
     method: "get", path: "/uploads", operationId: "listUploads", tag: "Uploads", query: ListQuery, response: "ListUploadsResponse", status: 200,
     summary: "Usable uploads",
-    description: "The workspace's uploads that can be used in a post (file still stored, not being processed), newest first, including ones made on the website. Pass next_cursor back as cursor for the next page.",
+    description: "The workspace's uploads that can be used in a post (file still stored, not being processed), newest first, including ones made on the website. Pass next_cursor back as cursor for the next page. " + RETENTION,
     errors: [...KEY_ERRORS, "validation_failed"],
   },
   {
     method: "get", path: "/uploads/{id}", operationId: "getUpload", tag: "Uploads", response: "UploadView", status: 200,
     summary: "One upload",
-    description: "An upload or an unfinished upload ticket of this workspace. usable: true means it can be used in POST /posts.",
+    description: "An upload or an unfinished upload ticket of this workspace. usable: true means it can be used in POST /posts. " + RETENTION,
     errors: [...KEY_ERRORS, "upload_not_found"],
   },
   {
@@ -154,7 +158,7 @@ export const ROUTES: RouteDoc[] = [
     description:
       "Creates one post group: one post per target account, all with the same video. Created posts wait for the account owner's approval in Clip Dash unless the response says otherwise: "
       + "approval_required is true (and approval_url is set) while they wait, each post's status is pending_approval or scheduled, and each post's warnings say why it waits and what the approval page will ask. "
-      + "A group is approved or rejected as a whole; posts not approved within 7 days are deleted. "
+      + "A group is approved or rejected as a whole. A post waiting for approval expires after 7 days: it is deleted if nobody approved it by then. "
       + "schedule {\"type\":\"now\"} posts as soon as the group is approved (or on the next run if it needs no approval); {\"type\":\"at\",\"at\":\"<ISO-8601 time with offset>\"} posts at that time. The API cannot create drafts. "
       + "A target may give its own caption, title and settings (per platform, see PostTarget.settings). TikTok's privacy, comment, duet, stitch and branded-content choices are made by a person on the approval page, so they are refused here. "
       + "Every check runs before anything is stored, and the group is stored whole or not at all. Call POST /posts/validate first to see every problem at once.",
@@ -196,7 +200,7 @@ export const ROUTES: RouteDoc[] = [
   {
     method: "delete", path: "/posts/{id}", operationId: "cancelPost", tag: "Posts", response: "DeletedPost", status: 200,
     summary: "Cancel a post",
-    description: "Deletes a post that is pending_approval or scheduled, or a draft made on the website. Its upload is kept.",
+    description: "Deletes a post that is pending_approval or scheduled, or a draft made on the website. The upload is not deleted with it. " + RETENTION,
     errors: [...WRITE_ERRORS, "forbidden_mode", "post_not_found", "post_not_editable"],
   },
   {
@@ -221,6 +225,11 @@ const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 
 /** Field notes added to the generated component schemas (the zod schemas carry no descriptions). */
 const FIELD_NOTES: Record<string, Record<string, string>> = {
+  CreateUploadBody: {
+    filename:
+      "The video's file name, 1 to 255 characters after trimming, ending in .mp4, .mov, .m4v or .webm. It must not contain control or formatting characters "
+      + "(for example line breaks, NUL or right-to-left marks); the zero-width joiner and non-joiner used in emoji and some scripts are allowed.",
+  },
   PublishedText: {
     title: "The title the platform receives (null where the platform has none).",
     caption: "The text the platform receives, exactly as it will be sent.",
@@ -266,6 +275,8 @@ function tidy(node: unknown, output: boolean): void {
   delete o.$schema;
   delete o.$id;
   if ((o.format === "uuid" || o.format === "date-time") && typeof o.pattern === "string") delete o.pattern;
+  // Many validators can't read Unicode property escapes (\p{...}); such rules are described in words instead.
+  if (typeof o.pattern === "string" && o.pattern.includes("\\p{")) delete o.pattern;
   // Responses may gain fields; callers must not reject unknown ones. Request bodies stay strict.
   if (output && o.additionalProperties === false) delete o.additionalProperties;
   for (const v of Object.values(o)) tidy(v, output);
@@ -299,7 +310,7 @@ const STATUS_TEXT: Record<number, string> = {
 
 const HEADERS: Record<string, Json> = {
   "X-Request-Id": { description: "This request's id. Quote it when contacting support.", schema: { type: "string" } },
-  "X-RateLimit-Limit": { description: "The limit of this key's rate-limit window that is closest to running out. Sent once the key is accepted.", schema: { type: "integer" } },
+  "X-RateLimit-Limit": { description: "The limit of this key's rate-limit window that is closest to running out. Not sent when the key itself is refused (401, or 403 from the key checks).", schema: { type: "integer" } },
   "X-RateLimit-Remaining": { description: "Requests left in that window.", schema: { type: "integer" } },
   "X-RateLimit-Reset": { description: "When that window resets, in Unix seconds.", schema: { type: "integer" } },
   "Retry-After": { description: "Seconds to wait before trying again.", schema: { type: "integer" } },
@@ -312,7 +323,8 @@ const headerRefs = (names: string[]) => Object.fromEntries(names.map((n) => [n, 
 const RATE = ["X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"];
 
 function errorResponse(status: number, codes: ApiErrorCode[]): Json {
-  const names = ["X-Request-Id", ...(status === 401 ? [] : RATE), ...(status === 429 || status === 503 ? ["Retry-After"] : [])];
+  // 401 and 403 include the key checks, which refuse before any rate check, so no rate headers are promised there.
+  const names = ["X-Request-Id", ...(status === 401 || status === 403 ? [] : RATE), ...(status === 429 || status === 503 ? ["Retry-After"] : [])];
   return {
     description: `${STATUS_TEXT[status] ?? "Error"}: ${codes.join(", ")}`,
     headers: headerRefs(names),

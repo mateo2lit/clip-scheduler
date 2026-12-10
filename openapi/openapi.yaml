@@ -68,12 +68,6 @@
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
-            "X-RateLimit-Limit":
-              "$ref": "#/components/headers/X-RateLimit-Limit"
-            "X-RateLimit-Remaining":
-              "$ref": "#/components/headers/X-RateLimit-Remaining"
-            "X-RateLimit-Reset":
-              "$ref": "#/components/headers/X-RateLimit-Reset"
           "content":
             "application/json":
               "schema":
@@ -185,12 +179,6 @@
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
-            "X-RateLimit-Limit":
-              "$ref": "#/components/headers/X-RateLimit-Limit"
-            "X-RateLimit-Remaining":
-              "$ref": "#/components/headers/X-RateLimit-Remaining"
-            "X-RateLimit-Reset":
-              "$ref": "#/components/headers/X-RateLimit-Reset"
           "content":
             "application/json":
               "schema":
@@ -256,7 +244,7 @@
       "tags":
         - "Uploads"
       "summary": "Start an upload"
-      "description": "Creates an upload ticket and says where to send the video. Send the file with a PUT to put.url with put.headers (curl is a ready-made command), or use the resumable (TUS) endpoint for large files, or give browser_upload_url to a person, who can drop the file on that page. The upload links work for 2 hours. Then call complete_url (POST /uploads/{id}/complete). Accepted: .mp4, .mov, .m4v and .webm, up to 1 GB; the file may be at most 5% larger than size_bytes. The id is the upload id used in POST /posts."
+      "description": "Creates an upload ticket and says where to send the video. Send the file with a PUT to put.url with put.headers (curl is a ready-made command), or use the resumable (TUS) endpoint for large files, or give browser_upload_url to a person, who can drop the file on that page. The upload link must be used within 2 hours, and the upload completed within 24 hours (call complete_url, POST /uploads/{id}/complete); after that the ticket expires and its file is deleted. Accepted: .mp4, .mov, .m4v and .webm, up to 1 GB; the file may be at most 5% larger than size_bytes. The id is the upload id used in POST /posts. A video uploaded through the API that has no posts is deleted 7 days after it was completed."
       "requestBody":
         "required": true
         "content":
@@ -330,12 +318,6 @@
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
-            "X-RateLimit-Limit":
-              "$ref": "#/components/headers/X-RateLimit-Limit"
-            "X-RateLimit-Remaining":
-              "$ref": "#/components/headers/X-RateLimit-Remaining"
-            "X-RateLimit-Reset":
-              "$ref": "#/components/headers/X-RateLimit-Reset"
           "content":
             "application/json":
               "schema":
@@ -470,7 +452,7 @@
       "tags":
         - "Uploads"
       "summary": "Usable uploads"
-      "description": "The workspace's uploads that can be used in a post (file still stored, not being processed), newest first, including ones made on the website. Pass next_cursor back as cursor for the next page."
+      "description": "The workspace's uploads that can be used in a post (file still stored, not being processed), newest first, including ones made on the website. Pass next_cursor back as cursor for the next page. A video uploaded through the API that has no posts is deleted 7 days after it was completed."
       "parameters":
         - "name": "cursor"
           "in": "query"
@@ -555,12 +537,6 @@
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
-            "X-RateLimit-Limit":
-              "$ref": "#/components/headers/X-RateLimit-Limit"
-            "X-RateLimit-Remaining":
-              "$ref": "#/components/headers/X-RateLimit-Remaining"
-            "X-RateLimit-Reset":
-              "$ref": "#/components/headers/X-RateLimit-Reset"
           "content":
             "application/json":
               "schema":
@@ -626,7 +602,7 @@
       "tags":
         - "Uploads"
       "summary": "One upload"
-      "description": "An upload or an unfinished upload ticket of this workspace. usable: true means it can be used in POST /posts."
+      "description": "An upload or an unfinished upload ticket of this workspace. usable: true means it can be used in POST /posts. A video uploaded through the API that has no posts is deleted 7 days after it was completed."
       "parameters":
         - "name": "id"
           "in": "path"
@@ -680,12 +656,6 @@
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
-            "X-RateLimit-Limit":
-              "$ref": "#/components/headers/X-RateLimit-Limit"
-            "X-RateLimit-Remaining":
-              "$ref": "#/components/headers/X-RateLimit-Remaining"
-            "X-RateLimit-Reset":
-              "$ref": "#/components/headers/X-RateLimit-Reset"
           "content":
             "application/json":
               "schema":
@@ -827,12 +797,6 @@
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
-            "X-RateLimit-Limit":
-              "$ref": "#/components/headers/X-RateLimit-Limit"
-            "X-RateLimit-Remaining":
-              "$ref": "#/components/headers/X-RateLimit-Remaining"
-            "X-RateLimit-Reset":
-              "$ref": "#/components/headers/X-RateLimit-Reset"
           "content":
             "application/json":
               "schema":
@@ -1012,7 +976,7 @@
       "tags":
         - "Posts"
       "summary": "Create posts (one group)"
-      "description": "Creates one post group: one post per target account, all with the same video. Created posts wait for the account owner's approval in Clip Dash unless the response says otherwise: approval_required is true (and approval_url is set) while they wait, each post's status is pending_approval or scheduled, and each post's warnings say why it waits and what the approval page will ask. A group is approved or rejected as a whole; posts not approved within 7 days are deleted. schedule {\"type\":\"now\"} posts as soon as the group is approved (or on the next run if it needs no approval); {\"type\":\"at\",\"at\":\"<ISO-8601 time with offset>\"} posts at that time. The API cannot create drafts. A target may give its own caption, title and settings (per platform, see PostTarget.settings). TikTok's privacy, comment, duet, stitch and branded-content choices are made by a person on the approval page, so they are refused here. Every check runs before anything is stored, and the group is stored whole or not at all. Call POST /posts/validate first to see every problem at once."
+      "description": "Creates one post group: one post per target account, all with the same video. Created posts wait for the account owner's approval in Clip Dash unless the response says otherwise: approval_required is true (and approval_url is set) while they wait, each post's status is pending_approval or scheduled, and each post's warnings say why it waits and what the approval page will ask. A group is approved or rejected as a whole. A post waiting for approval expires after 7 days: it is deleted if nobody approved it by then. schedule {\"type\":\"now\"} posts as soon as the group is approved (or on the next run if it needs no approval); {\"type\":\"at\",\"at\":\"<ISO-8601 time with offset>\"} posts at that time. The API cannot create drafts. A target may give its own caption, title and settings (per platform, see PostTarget.settings). TikTok's privacy, comment, duet, stitch and branded-content choices are made by a person on the approval page, so they are refused here. Every check runs before anything is stored, and the group is stored whole or not at all. Call POST /posts/validate first to see every problem at once."
       "parameters":
         - "name": "Idempotency-Key"
           "in": "header"
@@ -1099,12 +1063,6 @@
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
-            "X-RateLimit-Limit":
-              "$ref": "#/components/headers/X-RateLimit-Limit"
-            "X-RateLimit-Remaining":
-              "$ref": "#/components/headers/X-RateLimit-Remaining"
-            "X-RateLimit-Reset":
-              "$ref": "#/components/headers/X-RateLimit-Reset"
           "content":
             "application/json":
               "schema":
@@ -1388,12 +1346,6 @@
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
-            "X-RateLimit-Limit":
-              "$ref": "#/components/headers/X-RateLimit-Limit"
-            "X-RateLimit-Remaining":
-              "$ref": "#/components/headers/X-RateLimit-Remaining"
-            "X-RateLimit-Reset":
-              "$ref": "#/components/headers/X-RateLimit-Reset"
           "content":
             "application/json":
               "schema":
@@ -1533,12 +1485,6 @@
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
-            "X-RateLimit-Limit":
-              "$ref": "#/components/headers/X-RateLimit-Limit"
-            "X-RateLimit-Remaining":
-              "$ref": "#/components/headers/X-RateLimit-Remaining"
-            "X-RateLimit-Reset":
-              "$ref": "#/components/headers/X-RateLimit-Reset"
           "content":
             "application/json":
               "schema":
@@ -1658,12 +1604,6 @@
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
-            "X-RateLimit-Limit":
-              "$ref": "#/components/headers/X-RateLimit-Limit"
-            "X-RateLimit-Remaining":
-              "$ref": "#/components/headers/X-RateLimit-Remaining"
-            "X-RateLimit-Reset":
-              "$ref": "#/components/headers/X-RateLimit-Reset"
           "content":
             "application/json":
               "schema":
@@ -1833,12 +1773,6 @@
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
-            "X-RateLimit-Limit":
-              "$ref": "#/components/headers/X-RateLimit-Limit"
-            "X-RateLimit-Remaining":
-              "$ref": "#/components/headers/X-RateLimit-Remaining"
-            "X-RateLimit-Reset":
-              "$ref": "#/components/headers/X-RateLimit-Reset"
           "content":
             "application/json":
               "schema":
@@ -1974,7 +1908,7 @@
       "tags":
         - "Posts"
       "summary": "Cancel a post"
-      "description": "Deletes a post that is pending_approval or scheduled, or a draft made on the website. Its upload is kept."
+      "description": "Deletes a post that is pending_approval or scheduled, or a draft made on the website. The upload is not deleted with it. A video uploaded through the API that has no posts is deleted 7 days after it was completed."
       "parameters":
         - "name": "id"
           "in": "path"
@@ -2028,12 +1962,6 @@
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
-            "X-RateLimit-Limit":
-              "$ref": "#/components/headers/X-RateLimit-Limit"
-            "X-RateLimit-Remaining":
-              "$ref": "#/components/headers/X-RateLimit-Remaining"
-            "X-RateLimit-Reset":
-              "$ref": "#/components/headers/X-RateLimit-Reset"
           "content":
             "application/json":
               "schema":
@@ -2222,12 +2150,6 @@
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
-            "X-RateLimit-Limit":
-              "$ref": "#/components/headers/X-RateLimit-Limit"
-            "X-RateLimit-Remaining":
-              "$ref": "#/components/headers/X-RateLimit-Remaining"
-            "X-RateLimit-Reset":
-              "$ref": "#/components/headers/X-RateLimit-Reset"
           "content":
             "application/json":
               "schema":
@@ -2441,12 +2363,6 @@
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/X-Request-Id"
-            "X-RateLimit-Limit":
-              "$ref": "#/components/headers/X-RateLimit-Limit"
-            "X-RateLimit-Remaining":
-              "$ref": "#/components/headers/X-RateLimit-Remaining"
-            "X-RateLimit-Reset":
-              "$ref": "#/components/headers/X-RateLimit-Reset"
           "content":
             "application/json":
               "schema":
@@ -2541,7 +2457,7 @@
       "schema":
         "type": "string"
     "X-RateLimit-Limit":
-      "description": "The limit of this key's rate-limit window that is closest to running out. Sent once the key is accepted."
+      "description": "The limit of this key's rate-limit window that is closest to running out. Not sent when the key itself is refused (401, or 403 from the key checks)."
       "schema":
         "type": "integer"
     "X-RateLimit-Remaining":
@@ -3200,10 +3116,10 @@
       "type": "object"
       "properties":
         "filename":
+          "description": "The video's file name, 1 to 255 characters after trimming, ending in .mp4, .mov, .m4v or .webm. It must not contain control or formatting characters (for example line breaks, NUL or right-to-left marks); the zero-width joiner and non-joiner used in emoji and some scripts are allowed."
           "type": "string"
           "minLength": 1
           "maxLength": 255
-          "pattern": "^(?:[^\\p{Cc}\\p{Cf}]|[\u200c\u200d])*$"
         "size_bytes":
           "type": "integer"
           "exclusiveMinimum": 0

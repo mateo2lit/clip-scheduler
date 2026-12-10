@@ -20,6 +20,10 @@ test("toYaml keeps the file ASCII: other characters are escaped", () => {
   assert.equal(o().toYaml({ k: "cd_live_… ‍ \u{1F600}" }).trimStart(), '"k": "cd_live_\\u2026 \\u200d \\U0001f600"');
 });
 
+test("toYaml leaves out a key whose value is undefined, as JSON does", () => {
+  assert.equal(o().toYaml({ a: 1, b: undefined, c: { d: undefined } }).trimStart(), '"a": 1\n"c": {}');
+});
+
 /** Every `export const METHOD` in src/app/api/v1/**\/route.ts as "method /path", skipping the catch-all. */
 function v1Routes(dir = path.join(root, "src/app/api/v1"), parts = []) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -84,7 +88,14 @@ test("server, key scheme, envelope and response headers", () => {
   assert.ok(limited.headers["Retry-After"] && limited.headers["X-Request-Id"]);
   assert.ok(d.paths["/posts"].post.responses["503"].headers["Retry-After"]);
   assert.ok(d.paths["/posts"].post.responses["201"].headers["Idempotent-Replayed"]);
-  assert.ok(!d.paths["/me"].get.responses["401"].headers["X-RateLimit-Limit"], "a refused key gets no rate headers");
+  for (const [p, ops] of Object.entries(d.paths)) {
+    for (const [m, op] of Object.entries(ops)) {
+      // 401 and 403 include the key checks, which refuse before any rate check.
+      for (const status of ["401", "403"]) {
+        if (op.responses[status]) assert.ok(!op.responses[status].headers["X-RateLimit-Limit"], `${m} ${p} ${status} lists rate headers`);
+      }
+    }
+  }
 });
 
 test("the response fields added since the plan are described", () => {
@@ -113,6 +124,26 @@ test("descriptions say posts wait for approval and that TikTok's choices are mad
   assert.match(info, /wait for the account owner's approval in Clip Dash unless the response says otherwise/);
   assert.match(info, /TikTok's privacy, comment, duet, stitch and branded-content choices are made by a person on the approval page/);
   assert.match(doc().paths["/posts"].post.description, /approval/);
+});
+
+test("retention and time limits are stated where a caller needs them", () => {
+  const d = doc();
+  const retention = "A video uploaded through the API that has no posts is deleted 7 days after it was completed.";
+  for (const [p, m] of [["/uploads", "post"], ["/uploads", "get"], ["/uploads/{id}", "get"], ["/posts/{id}", "delete"]]) {
+    assert.ok(d.paths[p][m].description.includes(retention), `${m} ${p}`);
+  }
+  assert.doesNotMatch(readYaml(), /upload is kept/i);
+  assert.match(d.paths["/uploads"].post.description, /used within 2 hours/);
+  assert.match(d.paths["/uploads"].post.description, /completed within 24 hours/);
+  assert.match(d.paths["/posts"].post.description, /A post waiting for approval expires after 7 days/);
+});
+
+test("no pattern uses Unicode property escapes; the file-name rule is described in words", () => {
+  const yaml = readYaml();
+  assert.doesNotMatch(yaml, /\\p\{/);
+  const filename = doc().components.schemas.CreateUploadBody.properties.filename;
+  assert.equal(filename.pattern, undefined);
+  assert.match(filename.description, /control or formatting characters/);
 });
 
 test("no caller-visible text mentions plans, pricing, upgrades, subscriptions or billing", () => {
