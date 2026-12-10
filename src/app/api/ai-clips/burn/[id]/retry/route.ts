@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { dispatchBurnWorkflow } from "@/lib/aiClipBurn";
 import { RENDER_FAILED_MESSAGE, RENDER_TIMEOUT_MS } from "@/lib/renderGate";
+import { NOT_SKIPPED_APPROVAL_FILTER, POST_COLUMNS, retryForApproval, type PostRow } from "@/lib/services/posts";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -83,7 +84,24 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       .eq("upload_id", upload.id)
       .eq("team_id", teamId)
       .eq("status", "failed")
-      .eq("last_error", RENDER_FAILED_MESSAGE);
+      .eq("last_error", RENDER_FAILED_MESSAGE)
+      .or(NOT_SKIPPED_APPROVAL_FILTER);
+    // ...except API posts no person approved: those go to approval instead.
+    try {
+      const { data: unapproved } = await supabaseAdmin
+        .from("scheduled_posts")
+        .select(POST_COLUMNS)
+        .eq("upload_id", upload.id)
+        .eq("team_id", teamId)
+        .eq("status", "failed")
+        .eq("last_error", RENDER_FAILED_MESSAGE)
+        .in("source", ["api", "mcp"])
+        .is("approved_at", null);
+      if (unapproved?.length) await retryForApproval(teamId, unapproved as unknown as PostRow[]);
+    } catch (e: any) {
+      // They stay failed, with Retry on the Scheduled page; the render still restarts.
+      console.error("[burn retry] posts not sent back for approval:", e?.message || e);
+    }
 
     try {
       // IDs only: inputs are public. The workflow reads mode and title from the new burn job row.

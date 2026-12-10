@@ -764,7 +764,7 @@ async function planEdit(actor: Actor, row: PostRow, account: AccountRow, input: 
 }
 
 /** The columns that send a scheduled or failed row back to approval at `nowIso`. */
-function pendingAgain(row: PostRow, nowIso: string, needs: string[]): Record<string, unknown> {
+export function pendingAgain(row: PostRow, nowIso: string, needs: string[]): Record<string, unknown> {
   return {
     status: "pending_approval",
     pending_since: nowIso,
@@ -851,8 +851,7 @@ export async function retryPost(actor: Actor, postId: string): Promise<PostView>
   if (account.provider === "youtube") await checkProjectYouTubeGuard(1, now);
 
   const needs = rowNeedsChoices(row);
-  const skippedApproval = (row.source === "api" || row.source === "mcp") && !row.approved_at;
-  const toPending = skippedApproval && !isAutoEligible(actor, account, needs);
+  const toPending = skippedApproval(row) && !isAutoEligible(actor, account, needs);
   enforce(await rateLimit(actorKey(actor), "posts"), "posts");
 
   const { data, error } = await supabaseAdmin
@@ -868,4 +867,39 @@ export async function retryPost(actor: Actor, postId: string): Promise<PostView>
   await audit(auditEntryFor(actor, "post_retried", "ok", { type: "post", id: row.id }, apiStatus(updated.status)));
   if (toPending && updated.group_id) await notifyWithinLimit(updated.group_id, actor.userId, actor.keyName);
   return toPostView(updated);
+}
+
+// ---- Website retries ----
+
+/** True for an API or MCP post that no person approved (it skipped approval when it was created). */
+export function skippedApproval(row: Pick<PostRow, "source" | "approved_at">): boolean {
+  return (row.source === "api" || row.source === "mcp") && !row.approved_at;
+}
+
+/** A PostgREST or() filter for the rows skippedApproval is false for: website rows and approved rows. */
+export const NOT_SKIPPED_APPROVAL_FILTER = "source.eq.web,approved_at.not.is.null";
+
+/**
+ * A Retry on the website of failed posts that skipped approval: each goes to pending_approval at
+ * now (as retryPost does when a key could not skip approval now; the website has no key to ask),
+ * only while it is still failed, and the person who connected its account is emailed. Returns the
+ * rows it moved.
+ */
+export async function retryForApproval(teamId: string, rows: PostRow[]): Promise<PostRow[]> {
+  const nowIso = new Date().toISOString();
+  const moved: PostRow[] = [];
+  for (const row of rows) {
+    const { data, error } = await supabaseAdmin
+      .from("scheduled_posts")
+      .update({ last_error: null, scheduled_for: nowIso, ...pendingAgain(row, nowIso, rowNeedsChoices(row)) })
+      .eq("id", row.id)
+      .eq("team_id", teamId)
+      .eq("status", "failed")
+      .select(POST_COLUMNS);
+    if (error) throw new Error(`post retry failed: ${error.code ?? ""}`.trim());
+    moved.push(...((data ?? []) as PostRow[]));
+  }
+  const approvers = new Map(moved.filter((r) => r.group_id && r.user_id).map((r) => [`${r.group_id} ${r.user_id}`, r]));
+  for (const r of approvers.values()) await notifyWithinLimit(r.group_id!, r.user_id!, null);
+  return moved;
 }

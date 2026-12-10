@@ -4,6 +4,9 @@ import { getTeamContext } from "@/lib/teamAuth";
 
 export const runtime = "nodejs";
 
+/** Cancel deletes a post that hasn't started publishing: scheduled, or waiting for approval. */
+const CANCELLABLE = ["scheduled", "pending_approval"];
+
 export async function PATCH(req: Request, { params }: { params: { id: string } }) {
   try {
     const result = await getTeamContext(req);
@@ -36,14 +39,20 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       return NextResponse.json({ ok: false, error: "No fields to update" }, { status: 400 });
     }
 
+    // Only while the status is still the one checked above: a worker claim or a change of status
+    // in between is never overwritten. (Posts waiting for approval are edited on the approval page.)
     const { data: updated, error } = await supabaseAdmin
       .from("scheduled_posts")
       .update(updates)
       .eq("id", id)
+      .eq("status", post.status)
       .select()
-      .single();
+      .maybeSingle();
 
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    if (!updated) {
+      return NextResponse.json({ ok: false, error: "This post changed while you were editing. Reload and try again." }, { status: 409 });
+    }
 
     return NextResponse.json({ ok: true, post: updated });
   } catch (e: any) {
@@ -68,16 +77,18 @@ export async function DELETE(req: Request, { params }: { params: { id: string } 
 
     if (!post) return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
     if (post.team_id !== teamId) return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
-    if (post.status !== "scheduled") {
-      return NextResponse.json({ ok: false, error: "not_scheduled" }, { status: 409 });
-    }
+    const notScheduled = () => NextResponse.json({ ok: false, error: "not_scheduled" }, { status: 409 });
+    if (!CANCELLABLE.includes(post.status)) return notScheduled();
 
-    const { error } = await supabaseAdmin
+    const { data: deleted, error } = await supabaseAdmin
       .from("scheduled_posts")
       .delete()
-      .eq("id", id);
+      .eq("id", id)
+      .in("status", CANCELLABLE)
+      .select("id");
 
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    if (!deleted || deleted.length === 0) return notScheduled();
 
     return NextResponse.json({ ok: true });
   } catch (e: any) {

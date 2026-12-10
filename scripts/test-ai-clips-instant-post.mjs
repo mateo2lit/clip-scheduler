@@ -184,6 +184,7 @@ function routeMocks(db, dispatched) {
       dispatchBurnWorkflow: async (inputs) => { dispatched.push(inputs); },
     },
     "@/lib/renderGate": renderGateModule,
+    "@/lib/services/posts": { NOT_SKIPPED_APPROVAL_FILTER: "source.eq.web,approved_at.not.is.null", POST_COLUMNS: "*", retryForApproval: async () => [] },
   };
 }
 
