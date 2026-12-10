@@ -7,6 +7,23 @@ import { getPostUrl } from "@/lib/postLinks";
 import { CaretLeft, Check, ArrowSquareOut, FilmSlate } from "@phosphor-icons/react/dist/ssr";
 import { PlatformIcon } from "@/components/PlatformIcon";
 import { LogoLink } from "@/components/LogoLink";
+import { postedHasMore, postedPageRange, summarizePosted } from "@/lib/postedPaging";
+
+const POSTED_COLUMNS = "id, title, description, provider, scheduled_for, posted_at, platform_post_id, status, group_id, thumbnail_path, privacy_status, platform_account_id, youtube_settings";
+
+/** One page of the posted list, newest first (id breaks ties so pages never overlap). */
+async function fetchPostedPage(teamId: string, loaded: number) {
+  const { from, to } = postedPageRange(loaded);
+  const { data } = await supabase
+    .from("scheduled_posts")
+    .select(POSTED_COLUMNS)
+    .eq("team_id", teamId)
+    .eq("status", "posted")
+    .order("posted_at", { ascending: false })
+    .order("id", { ascending: true })
+    .range(from, to);
+  return (data ?? []) as PostedPost[];
+}
 
 type PostedPost = {
   id: string;
@@ -169,6 +186,10 @@ export default function PostedPage() {
   const [loading, setLoading] = useState(true);
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [accountMap, setAccountMap] = useState<Map<string, AccountInfo>>(new Map());
+  const [teamId, setTeamId] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [summary, setSummary] = useState<ReturnType<typeof summarizePosted> | null>(null);
 
   useEffect(() => {
     async function load() {
@@ -186,14 +207,21 @@ export default function PostedPage() {
 
       if (!teamId) { setLoading(false); return; }
 
-      const { data } = await supabase
-        .from("scheduled_posts")
-        .select("id, title, description, provider, scheduled_for, posted_at, platform_post_id, status, group_id, thumbnail_path, privacy_status, platform_account_id, youtube_settings")
-        .eq("team_id", teamId)
-        .eq("status", "posted")
-        .order("posted_at", { ascending: false });
+      // The list loads a page at a time; the header numbers need only a few columns of every row.
+      const [firstPage, summaryRes] = await Promise.all([
+        fetchPostedPage(teamId, 0),
+        supabase
+          .from("scheduled_posts")
+          .select("id, group_id, provider, posted_at")
+          .eq("team_id", teamId)
+          .eq("status", "posted")
+          .order("posted_at", { ascending: false }),
+      ]);
 
-      setPosts(data ?? []);
+      setTeamId(teamId);
+      setPosts(firstPage);
+      setHasMore(postedHasMore(firstPage.length));
+      if (summaryRes.data) setSummary(summarizePosted(summaryRes.data, new Date()));
 
       // Load account avatars/names for pfp pills
       try {
@@ -213,14 +241,27 @@ export default function PostedPage() {
     load();
   }, []);
 
+  async function loadMore() {
+    if (!teamId || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await fetchPostedPage(teamId, posts.length);
+      setPosts((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        return [...prev, ...page.filter((p) => !seen.has(p.id))];
+      });
+      setHasMore(postedHasMore(page.length));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
   const groups = groupPosts(posts);
-  const platformCount = new Set(groups.flatMap((g) => g.posts.map((p) => p.provider || "unknown"))).size;
-  const now = new Date();
-  const thisMonthCount = groups.filter((g) => {
-    if (!g.posted_at) return false;
-    const d = new Date(g.posted_at);
-    return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
-  }).length;
+  // Header numbers cover every posted row; if that query failed, fall back to what is loaded.
+  const counts = summary ?? summarizePosted(posts, new Date());
+  const uploadCount = counts.uploads;
+  const platformCount = counts.platforms;
+  const thisMonthCount = counts.thisMonth;
 
   // Group by month
   const byMonth: { label: string; groups: PostGroup[] }[] = [];
@@ -267,7 +308,7 @@ export default function PostedPage() {
               <div>
                 <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">Posted Content</h1>
                 <p className="mt-2 text-sm text-white/70 sm:text-base">
-                  {loading ? "Loading history..." : `${groups.length} upload${groups.length === 1 ? "" : "s"} across ${platformCount} platform${platformCount === 1 ? "" : "s"}.`}
+                  {loading ? "Loading history..." : `${uploadCount} upload${uploadCount === 1 ? "" : "s"} across ${platformCount} platform${platformCount === 1 ? "" : "s"}.`}
                 </p>
               </div>
             </div>
@@ -283,7 +324,7 @@ export default function PostedPage() {
           <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
               <p className="text-xs uppercase tracking-wider text-white/40">All Time</p>
-              <p className="mt-1 text-2xl font-semibold text-white">{loading ? "..." : groups.length}</p>
+              <p className="mt-1 text-2xl font-semibold text-white">{loading ? "..." : uploadCount}</p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
               <p className="text-xs uppercase tracking-wider text-white/40">This Month</p>
@@ -411,6 +452,18 @@ export default function PostedPage() {
                 </div>
               </div>
             ))}
+            {hasMore && (
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  onClick={loadMore}
+                  disabled={loadingMore}
+                  className="rounded-full border border-white/10 bg-white/[0.04] px-5 py-2.5 text-sm font-medium text-white/60 transition-colors hover:bg-white/[0.08] hover:text-white/80 disabled:opacity-50"
+                >
+                  {loadingMore ? "Loading..." : "Load more"}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
