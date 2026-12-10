@@ -89,6 +89,94 @@ export function agentSnippet(siteUrl: string, key?: string | null): string {
   ].join("\n");
 }
 
+// ── MCP connector ──
+
+export const mcpUrl = (siteUrl: string): string => `${origin(siteUrl)}/api/mcp`;
+
+export type McpClientId = "claude" | "claude_code" | "grok" | "cursor" | "codex" | "chatgpt";
+
+/** Setup text per AI app, in tab order. The key follows curlSnippet's rule (keyOrPlaceholder). */
+export function mcpClientSnippets(siteUrl: string, key?: string | null): Array<{ id: McpClientId; label: string; text: string }> {
+  const mcp = mcpUrl(siteUrl);
+  const k = keyOrPlaceholder(key);
+  return [
+    {
+      id: "claude",
+      label: "Claude",
+      text: [
+        "Claude (claude.ai or the desktop app):",
+        "1. Settings → Connectors → Add custom connector.",
+        `2. Name: Clip Dash. URL: ${mcp}`,
+        `3. Add a request header: Authorization = Bearer ${k}`,
+        "4. Save, then turn the connector on in a chat.",
+      ].join("\n"),
+    },
+    {
+      id: "claude_code",
+      label: "Claude Code",
+      text: `claude mcp add --transport http clipdash ${mcp} --header "Authorization: Bearer ${k}"`,
+    },
+    {
+      id: "grok",
+      label: "Grok",
+      text: [
+        "Grok → Settings → Connectors → Add custom connector:",
+        "Name: Clip Dash",
+        `URL: ${mcp}`,
+        `Authentication: API key (Bearer) = ${k}`,
+      ].join("\n"),
+    },
+    {
+      id: "cursor",
+      label: "Cursor",
+      text: [
+        `Add to ~/.cursor/mcp.json, then set CLIPDASH_API_KEY=${k} in your environment and restart Cursor:`,
+        "{",
+        '  "mcpServers": {',
+        '    "clipdash": {',
+        `      "url": "${mcp}",`,
+        '      "headers": { "Authorization": "Bearer ${env:CLIPDASH_API_KEY}" }',
+        "    }",
+        "  }",
+        "}",
+      ].join("\n"),
+    },
+    {
+      id: "codex",
+      label: "Codex",
+      text: [
+        "Add to ~/.codex/config.toml:",
+        "[mcp_servers.clipdash]",
+        `url = "${mcp}"`,
+        'bearer_token_env_var = "CLIPDASH_API_KEY"',
+        "",
+        "Then, in the shell that starts Codex:",
+        `export CLIPDASH_API_KEY=${k}`,
+      ].join("\n"),
+    },
+    {
+      id: "chatgpt",
+      label: "ChatGPT",
+      text: "ChatGPT connects to tools only through sign-in, not with an API key. Clip Dash does not offer that sign-in yet.",
+    },
+  ];
+}
+
+/** Text the person pastes into their assistant's instructions (the server never sends it). */
+export function mcpAgentInstructions(): string {
+  return [
+    "You can post my videos with the Clip Dash tools.",
+    "- Call list_accounts first and use only account_id values from it. If I have two accounts on one platform and didn't say which, ask me; never guess.",
+    `- To get a video in, call create_upload. If you can run commands on the computer that has the file, PUT the file to put.url with the headers given (the curl field has a ready command), then call complete_upload. If you can't, give me browser_upload_url; I'll drop the file there within 2 hours. Then call get_upload until its status is "completed" and usable is true.`,
+    "- Call validate_post before create_post and fix what it reports, including each target's warnings and published_text.will_fail.",
+    "- Give create_post a new idempotency_key for each new post, and reuse the same key if you retry after an error or a timeout. If create_post says duplicate_post, the post already exists: use get_post instead of posting again.",
+    "- If the result says the post is waiting for approval, show me approval_url. Nothing is published until I approve it there. Editing a post, or retrying one that never had my approval, can send it back for approval: check approval_required in the result.",
+    '- Times need a UTC offset, like 2026-12-10T15:00:00Z. {"type":"now"} posts as soon as it\'s approved.',
+    "- TikTok privacy and interaction choices are mine to make on the approval page; don't send them.",
+    "- When a tool returns an error, read error.message and error.tool_hint: they say what to do next.",
+  ].join("\n");
+}
+
 // ── Modes ──
 
 export const DEFAULT_MODE: KeyMode = "prepare";

@@ -327,3 +327,44 @@ test("the approval email toggle is shown only when the AI & API tab is on for th
   const page = fs.readFileSync(path.join(root, "src/app/settings/page.tsx"), "utf8");
   assert.match(page, /\{apiTabEnabled && \(\s*<div className="p-5">\s*<div className="flex items-center justify-between">\s*<div>\s*<div className="font-medium">Post needs your approval<\/div>/);
 });
+
+// ── Phase 1b: MCP connector setup ──
+
+test("MCP snippets: the /api/mcp URL, a placeholder key, every client, and why ChatGPT waits", () => {
+  const m = s();
+  assert.equal(m.mcpUrl("https://clipdash.test"), "https://clipdash.test/api/mcp");
+  assert.equal(m.mcpUrl("https://clipdash.test/"), "https://clipdash.test/api/mcp");
+  const list = m.mcpClientSnippets("https://clipdash.test");
+  assert.deepEqual([...list.map((c) => c.id)], ["claude", "claude_code", "grok", "cursor", "codex", "chatgpt"]);
+  for (const c of list) {
+    assert.doesNotMatch(c.text, /cd_live_[A-Za-z0-9_-]{43}/, c.id);
+    if (c.id !== "chatgpt") assert.match(c.text, /https:\/\/clipdash\.test\/api\/mcp/, c.id);
+  }
+  const by = Object.fromEntries(list.map((c) => [c.id, c.text]));
+  assert.match(by.claude_code, /^claude mcp add --transport http clipdash https:\/\/clipdash\.test\/api\/mcp --header "Authorization: Bearer cd_live_YOUR_KEY"$/m);
+  assert.match(by.cursor, /"Authorization": "Bearer \$\{env:CLIPDASH_API_KEY\}"/);
+  assert.match(by.codex, /bearer_token_env_var = "CLIPDASH_API_KEY"/);
+  assert.match(by.chatgpt, /sign-in/);
+});
+
+test("MCP snippets print the just-created key only when it is a real key, like curlSnippet", () => {
+  const REAL = `cd_live_${"A".repeat(43)}`;
+  const withKey = Object.fromEntries(s().mcpClientSnippets("https://clipdash.test", REAL).map((c) => [c.id, c.text]));
+  for (const id of ["claude", "claude_code", "grok", "cursor", "codex"]) assert.ok(withKey[id].includes(REAL), id);
+  for (const notAKey of [null, "", "cd_live_short", "sk-something"]) {
+    for (const c of s().mcpClientSnippets("https://clipdash.test", notAKey)) assert.doesNotMatch(c.text, /cd_live_(?!YOUR_KEY)/, c.id);
+  }
+});
+
+test("agent instructions cover account ids, both upload paths, idempotency and approval", () => {
+  const text = s().mcpAgentInstructions();
+  for (const must of [/list_accounts/, /never guess/i, /complete_upload/, /browser_upload_url/, /idempotency_key/, /duplicate_post/, /approval_url/, /UTC offset/, /warnings/]) assert.match(text, must);
+});
+
+test("the AI & API tab shows the MCP clients and no 'coming' wording", () => {
+  const tab = fs.readFileSync(path.join(root, "src/components/settings/ApiAccessTab.tsx"), "utf8");
+  assert.match(tab, /mcpClientSnippets\(site, apiKey\)/);
+  assert.match(tab, /mcpAgentInstructions\(/);
+  assert.match(tab, /mcpUrl\(site\)/);
+  assert.doesNotMatch(tab, /coming (soon|separately|later)|until then/i);
+});

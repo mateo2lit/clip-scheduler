@@ -28,6 +28,9 @@ import {
   keyState,
   keyUpdateBody,
   keysReducer,
+  mcpAgentInstructions,
+  mcpClientSnippets,
+  mcpUrl,
   modeLabel,
   modeOptions,
   nextFocusIndex,
@@ -42,6 +45,7 @@ import {
   type KeyView,
   type KeysAction,
   type KeysState,
+  type McpClientId,
 } from "@/lib/apiSetupSnippets";
 
 const CARD = "rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)]";
@@ -139,21 +143,26 @@ const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { m
 const fmtTime = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+type SnippetTab = "agent" | "curl" | McpClientId | "mcp_instructions";
+
 function SetupSnippets({ apiKey }: { apiKey: string | null }) {
-  const [tab, setTab] = useState<"curl" | "agent">("agent");
+  const [tab, setTab] = useState<SnippetTab>("agent");
   const [site, setSite] = useState("");
   useEffect(() => setSite(window.location.origin), []);
-  const text = tab === "curl" ? curlSnippet(site, apiKey) : agentSnippet(site, apiKey);
+  const tabs: Array<{ id: SnippetTab; label: string; text: string }> = [
+    { id: "agent", label: "Tell your AI assistant", text: agentSnippet(site, apiKey) },
+    { id: "curl", label: "curl", text: curlSnippet(site, apiKey) },
+    ...mcpClientSnippets(site, apiKey),
+    { id: "mcp_instructions", label: "MCP instructions", text: mcpAgentInstructions() },
+  ];
+  const text = (tabs.find((t) => t.id === tab) ?? tabs[0]).text;
+  const isMcpTab = tab !== "agent" && tab !== "curl";
+  const serverUrl = mcpUrl(site);
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-full border border-white/10 bg-white/[0.03] p-0.5" role="tablist">
-          {(
-            [
-              ["agent", "Tell your AI assistant"],
-              ["curl", "curl"],
-            ] as const
-          ).map(([id, label]) => (
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex flex-wrap gap-0.5 rounded-2xl border border-white/10 bg-white/[0.03] p-0.5" role="tablist">
+          {tabs.map(({ id, label }) => (
             <button
               key={id}
               type="button"
@@ -168,6 +177,14 @@ function SetupSnippets({ apiKey }: { apiKey: string | null }) {
         </div>
         <CopyButton text={text} />
       </div>
+      {isMcpTab && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-white/50">
+          <span>
+            MCP server URL: <span className="font-mono text-white/70 break-all">{serverUrl}</span>
+          </span>
+          <CopyButton text={serverUrl} label="Copy URL" />
+        </div>
+      )}
       <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-2xl border border-white/[0.07] bg-black/40 p-4 text-xs leading-relaxed text-white/75 font-mono">
         {text}
       </pre>
@@ -803,8 +820,8 @@ export function ApiAccessTab() {
         <h2 className={`${HEADING} mb-4`}>Set up your AI app</h2>
         <div className={`${CARD} p-5 space-y-3`}>
           <p className="text-sm text-white/50">
-            Give your AI assistant this text, or try the API with curl. Replace <span className="font-mono text-white/70">cd_live_YOUR_KEY</span>{" "}
-            with your key.
+            Connect an AI app to Clip Dash&apos;s MCP server, give your AI assistant this text, or try the API with curl. Replace{" "}
+            <span className="font-mono text-white/70">cd_live_YOUR_KEY</span> with your key.
           </p>
           <SetupSnippets apiKey={null} />
         </div>
