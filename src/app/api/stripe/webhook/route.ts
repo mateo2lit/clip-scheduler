@@ -2,6 +2,13 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getStripe, getPlanFromPriceId } from "@/lib/stripe";
 import Stripe from "stripe";
+import {
+  buildPurchaseEvent,
+  getInvoiceGaClientId,
+  getInvoicePriceId,
+  sendGa4Event,
+  shouldReportPurchase,
+} from "@/lib/ga4Server";
 
 export async function POST(req: Request) {
   const body = await req.text();
@@ -129,6 +136,30 @@ export async function POST(req: Request) {
           .update({ plan_status: "past_due" })
           .eq("stripe_customer_id", customerId);
 
+        break;
+      }
+
+      // Analytics only: reports the payment to GA4. Changes nothing in the database, and
+      // its own try/catch keeps a GA failure from ever reaching the 500 path below.
+      case "invoice.paid": {
+        try {
+          const invoice = event.data.object as Stripe.Invoice;
+          // Read-only: was there an earlier paid (non-zero) invoice on this subscription?
+          const hasEarlierPaidInvoice = async (subscriptionId: string, beforeInvoiceId: string) => {
+            const list = await getStripe().invoices.list({ subscription: subscriptionId, status: "paid", limit: 20 });
+            return list.data.some((inv) => inv.id !== beforeInvoiceId && inv.amount_paid > 0 && inv.created <= invoice.created);
+          };
+          if (invoice.amount_paid > 0 && (await shouldReportPurchase(invoice, hasEarlierPaidInvoice))) {
+            const priceId = getInvoicePriceId(invoice);
+            const plan = priceId ? getPlanFromPriceId(priceId) : "none";
+            await sendGa4Event({
+              clientId: getInvoiceGaClientId(invoice),
+              events: [buildPurchaseEvent(invoice, plan)],
+            });
+          }
+        } catch (err: any) {
+          console.error("GA4 purchase event failed:", err?.message ?? err);
+        }
         break;
       }
     }

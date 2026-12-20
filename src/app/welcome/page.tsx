@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../login/supabaseClient";
+import { trackOnce } from "@/lib/analytics";
 import { Check, CaretRight } from "@phosphor-icons/react/dist/ssr";
 
 // Confetti particle config
@@ -158,6 +159,11 @@ export default function WelcomePage() {
         if (planStatus === "active" || planStatus === "trialing") {
           setPlan(json.plan);
           setTrialEnds(json.trial_ends_at);
+          // GA4 begin_trial. No value: nothing is charged until the trial ends (purchase is sent
+          // server-side from the Stripe webhook, never from here).
+          if (planStatus === "trialing") {
+            trackOnce(`begin_trial:${data.session.user.id}`, "begin_trial", { plan: json.plan });
+          }
           // Mark onboarding complete (Stripe flow bypasses the normal finish() call)
           await fetch("/api/onboarding", {
             method: "POST",

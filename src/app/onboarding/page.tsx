@@ -6,6 +6,7 @@ import { supabase } from "../login/supabaseClient";
 import { Check } from "@phosphor-icons/react/dist/ssr";
 import { comingSoonNotice } from "@/lib/platformAvailability";
 import { PlatformIcon } from "@/components/PlatformIcon";
+import { getGaClientId } from "@/lib/analytics";
 
 const TOTAL_STEPS = 3;
 
@@ -243,7 +244,7 @@ export default function OnboardingPage() {
           Authorization: `Bearer ${data.session.access_token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ priceId }),
+        body: JSON.stringify({ priceId, gaClientId: getGaClientId() }),
       });
       const json = await res.json();
       if (json.url) window.location.href = json.url;

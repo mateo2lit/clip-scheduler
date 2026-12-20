@@ -5,6 +5,15 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../../login/supabaseClient";
 import { sessionIsFresh } from "@/lib/authLinks";
+import { trackOnce } from "@/lib/analytics";
+
+// GA4 sign_up. after-signup answers is_new only when it creates the user's team, and trackOnce
+// keeps the two code paths below from both sending it.
+function trackSignUp(session: { user: { id: string; app_metadata?: { provider?: string } } }) {
+  trackOnce(`sign_up:${session.user.id}`, "sign_up", {
+    method: session.user.app_metadata?.provider,
+  });
+}
 
 export default function AuthCallbackPage() {
   const router = useRouter();
@@ -28,6 +37,7 @@ export default function AuthCallbackPage() {
               headers: { Authorization: `Bearer ${session.access_token}` },
             });
             const json = await r.json().catch(() => ({}));
+            if (json.is_new) trackSignUp(session);
             router.replace(json.is_new ? "/onboarding" : "/dashboard");
           } catch {
             router.replace("/dashboard");
@@ -65,6 +75,7 @@ export default function AuthCallbackPage() {
             headers: { Authorization: `Bearer ${data.session.access_token}` },
           });
           const json2 = await r2.json().catch(() => ({}));
+          if (json2.is_new) trackSignUp(data.session);
           router.replace(json2.is_new ? "/onboarding" : "/dashboard");
         } catch {
           router.replace("/dashboard");

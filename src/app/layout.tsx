@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Script from "next/script";
 import "./globals.css";
+import { GA_MEASUREMENT_ID } from "@/lib/analytics";
 
 export const metadata: Metadata = {
   title: {
@@ -63,18 +64,20 @@ export default function RootLayout({
         />
       </head>
       <body>
-        <Script src="https://www.googletagmanager.com/gtag/js?id=G-JMCPTQSXGB" strategy="afterInteractive" />
+        <Script src={`https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}`} strategy="afterInteractive" />
         <Script id="gtag-init" strategy="afterInteractive">{`
           window.dataLayer = window.dataLayer || [];
           function gtag(){dataLayer.push(arguments);}
           gtag('js', new Date());
-          gtag('config', 'G-JMCPTQSXGB', {
+          var gaConfig = {
             campaign_source: new URLSearchParams(window.location.search).get('utm_source') || undefined,
             campaign_medium: new URLSearchParams(window.location.search).get('utm_medium') || undefined,
             campaign_name: new URLSearchParams(window.location.search).get('utm_campaign') || undefined,
             campaign_term: new URLSearchParams(window.location.search).get('utm_term') || undefined,
             campaign_content: new URLSearchParams(window.location.search).get('utm_content') || undefined
-          });
+          };
+          if (new URLSearchParams(window.location.search).get('ga_debug') === '1') gaConfig.debug_mode = true;
+          gtag('config', ${JSON.stringify(GA_MEASUREMENT_ID)}, gaConfig);
         `}</Script>
         <Script
           id="schema-software"

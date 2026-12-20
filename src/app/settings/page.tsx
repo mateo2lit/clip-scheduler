@@ -20,6 +20,7 @@ import {
   Warning,
 } from "@phosphor-icons/react/dist/ssr";
 import { LogoLink } from "@/components/LogoLink";
+import { getGaClientId } from "@/lib/analytics";
 
 type ProviderKey = "youtube" | "tiktok" | "instagram" | "facebook" | "linkedin" | "bluesky" | "x" | "pinterest";
 const SPOTLIGHT_DISABLED_KEY = "clipdash:disable-hover-spotlight";
@@ -373,7 +374,7 @@ export default function SettingsPage() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ priceId }),
+        body: JSON.stringify({ priceId, gaClientId: getGaClientId() }),
       });
 
       const json = await res.json();
