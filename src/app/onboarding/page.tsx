@@ -120,6 +120,10 @@ export default function OnboardingPage() {
   const [justConnected, setJustConnected] = useState<string | null>(null);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [billingPeriod, setBillingPeriod] = useState<"monthly" | "annual">("annual");
+  // Marketing email opt-in for people who haven't answered yet (Google sign-ups and older
+  // accounts). Email sign-ups answered on the sign-up form, so they don't see it again.
+  const [showMarketingOptIn, setShowMarketingOptIn] = useState(false);
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
 
   const fetchConnectedAccounts = useCallback(async (token?: string) => {
     let accessToken = token;
@@ -150,6 +154,8 @@ export default function OnboardingPage() {
       });
       const json = await res.json().catch(() => ({}));
       if (json.completed) { router.replace("/dashboard"); return; }
+
+      setShowMarketingOptIn(typeof data.session.user.user_metadata?.marketing_opt_in !== "boolean");
 
       const params = new URLSearchParams(window.location.search);
       const connectedParam = params.get("connected");
@@ -252,8 +258,26 @@ export default function OnboardingPage() {
     }
   }
 
+  // Best effort, and only a yes is sent: unticked writes nothing, so it can never undo a yes.
+  async function saveMarketingOptIn() {
+    if (!showMarketingOptIn || !marketingOptIn) return;
+    try {
+      const { data } = await supabase.auth.getSession();
+      if (!data.session) return;
+      await fetch("/api/notifications/preferences", {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${data.session.access_token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ marketing_opt_in: true, marketing_opt_in_source: "onboarding" }),
+      });
+    } catch {}
+  }
+
   async function finish() {
     setSubmitting(true);
+    await saveMarketingOptIn();
     const { data } = await supabase.auth.getSession();
     if (data.session) {
       await fetch("/api/onboarding", {
@@ -375,9 +399,20 @@ export default function OnboardingPage() {
                   {ROLE_WELCOME[role]}
                 </p>
               )}
+              {showMarketingOptIn && (
+                <label className="mt-8 flex items-start justify-center gap-3 text-sm text-white/50 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={marketingOptIn}
+                    onChange={(e) => setMarketingOptIn(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-white/20 bg-white/5 accent-white"
+                  />
+                  <span>Email me product updates and tips. Unsubscribe anytime.</span>
+                </label>
+              )}
               <div className="mt-8 flex justify-end">
                 <button
-                  onClick={() => goTo(2, "forward")}
+                  onClick={() => { void saveMarketingOptIn(); goTo(2, "forward"); }}
                   disabled={!role}
                   className="rounded-full bg-gradient-to-r from-blue-400 to-purple-500 px-8 py-3 text-sm font-semibold text-black transition-all hover:opacity-90 disabled:opacity-30 disabled:cursor-not-allowed"
                 >

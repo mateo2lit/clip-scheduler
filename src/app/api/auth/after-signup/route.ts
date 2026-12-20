@@ -92,6 +92,28 @@ export async function POST(req: Request) {
       role: "owner",
     });
 
+    // Sign-up checkbox "Email me product updates and tips". Best effort: the columns may not
+    // exist yet (migration 20261204 is run by hand), and this must never block sign-up.
+    if (userData.user.user_metadata?.marketing_opt_in === true) {
+      try {
+        const { error: optInErr } = await supabaseAdmin
+          .from("notification_preferences")
+          .upsert(
+            {
+              user_id: userId,
+              team_id: team.id,
+              marketing_opt_in: true,
+              marketing_opt_in_at: new Date().toISOString(),
+              marketing_opt_in_source: "signup",
+            },
+            { onConflict: "user_id" }
+          );
+        if (optInErr) console.error("after-signup: marketing opt-in not saved:", optInErr.message);
+      } catch (optInErr: any) {
+        console.error("after-signup: marketing opt-in not saved:", optInErr?.message ?? optInErr);
+      }
+    }
+
     return NextResponse.json({ ok: true, is_new: true, message: "Team created" });
   } catch (e: any) {
     console.error("POST /api/auth/after-signup failed:", e?.message ?? e);

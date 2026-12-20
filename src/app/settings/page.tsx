@@ -887,8 +887,10 @@ export default function SettingsPage() {
     notify_post_success: true,
     notify_post_failed: true,
     notify_reconnect: true,
+    marketing_opt_in: false,
   });
   const [notifLoading, setNotifLoading] = useState(true);
+  const [notifError, setNotifError] = useState<string | null>(null);
   const [hoverSpotlightEnabled, setHoverSpotlightEnabled] = useState(true);
 
   useEffect(() => {
@@ -915,6 +917,7 @@ export default function SettingsPage() {
           notify_post_success: json.preferences.notify_post_success,
           notify_post_failed: json.preferences.notify_post_failed,
           notify_reconnect: json.preferences.notify_reconnect,
+          marketing_opt_in: json.preferences.marketing_opt_in === true,
         });
       }
     } catch {}
@@ -924,6 +927,7 @@ export default function SettingsPage() {
   async function updateNotifPref(key: string, value: boolean) {
     const prev = { ...notifPrefs };
     setNotifPrefs((p) => ({ ...p, [key]: value }));
+    setNotifError(null);
 
     try {
       const { data: sess } = await supabase.auth.getSession();
@@ -939,9 +943,11 @@ export default function SettingsPage() {
       const json = await res.json();
       if (!json.ok) {
         setNotifPrefs(prev);
+        if (key === "marketing_opt_in") setNotifError(json.error || "Couldn't save that. Please try again.");
       }
     } catch {
       setNotifPrefs(prev);
+      if (key === "marketing_opt_in") setNotifError("Couldn't save that. Please try again.");
     }
   }
 
@@ -1841,6 +1847,22 @@ export default function SettingsPage() {
                   <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${notifPrefs.notify_reconnect ? "translate-x-5" : "translate-x-0"}`} />
                 </button>
               </div>
+            </div>
+            <div className="p-5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="font-medium">Product updates and tips</div>
+                  <div className="text-sm text-white/40 mt-0.5">Occasional emails about new features. Unsubscribe anytime.</div>
+                </div>
+                <button
+                  onClick={() => updateNotifPref("marketing_opt_in", !notifPrefs.marketing_opt_in)}
+                  disabled={notifLoading}
+                  className={`relative w-11 h-6 rounded-full transition-colors ${notifPrefs.marketing_opt_in ? "bg-emerald-500" : "bg-white/10"}`}
+                >
+                  <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${notifPrefs.marketing_opt_in ? "translate-x-5" : "translate-x-0"}`} />
+                </button>
+              </div>
+              {notifError && <div className="mt-2 text-sm text-red-400/80">{notifError}</div>}
             </div>
           </div>
         </section>
