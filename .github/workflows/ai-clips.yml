@@ -381,14 +381,24 @@ jobs:
               f"Return exactly {clip_count} items."
           )
 
+          # Haiku 5.5 thinks before it answers and the thinking counts toward max_tokens,
+          # so the cap leaves room for it. No temperature/top_p/top_k (non-default values 400).
           msg = client.messages.create(
-              model="claude-haiku-4-5-20251001",
-              max_tokens=2048,
+              model="claude-haiku-5-5",
+              max_tokens=16000,
+              output_config={"effort": "medium"},
               messages=[{"role": "user", "content": prompt}]
           )
 
-          text = msg.content[0].text if msg.content else ""
-          print(f"Claude response: {len(text)} chars", flush=True)
+          # The reply can start with thinking blocks: read text blocks by type, never content[0].
+          # A refusal, or max_tokens with no text, leaves text empty -> evenly spaced fallback below.
+          if msg.stop_reason == "refusal":
+              print("Claude declined the request (refusal)", flush=True)
+              text = ""
+          else:
+              text = "".join(b.text for b in msg.content if b.type == "text")
+          print(f"Claude response: {len(text)} chars, stop_reason={msg.stop_reason}, "
+                f"tokens in={msg.usage.input_tokens} out={msg.usage.output_tokens}", flush=True)
 
           # Clean and parse JSON
           cleaned = text.replace("```json", "").replace("```", "").strip()
