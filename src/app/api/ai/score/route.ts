@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { getTeamContext } from "@/lib/teamAuth";
+import { claudeText } from "@/lib/claudeText";
 
 export const runtime = "nodejs";
 
@@ -37,8 +38,10 @@ export async function POST(req: Request) {
     const hour = scheduledDate ? scheduledDate.getHours() : null;
 
     const message = await client.messages.create({
-      model: "claude-haiku-4-5-20251001",
-      max_tokens: 512,
+      model: "claude-haiku-5-5",
+      // Haiku 5.5 thinks first and thinking counts toward max_tokens; low effort keeps it short
+      max_tokens: 2048,
+      output_config: { effort: "low" },
       messages: [
         {
           role: "user",
@@ -75,7 +78,7 @@ Scoring criteria:
       ],
     });
 
-    const text = message.content[0].type === "text" ? message.content[0].text : "";
+    const text = claudeText(message);
 
     let parsed;
     try {

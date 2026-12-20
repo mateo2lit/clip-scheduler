@@ -470,7 +470,7 @@ These are small tasks that can be knocked out quickly to improve the product:
   - Webhook at `/api/stripe/webhook` handles: `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.payment_failed`
   - Plan gating: scheduling posts requires `plan_status` of `trialing` or `active`; team invites require `plan === 'team'`
   - Self-serve billing via Stripe Customer Portal at `/api/stripe/portal`
-- **AI Hashtag Suggestions** use Claude Haiku (`claude-haiku-4-5-20251001`) via `@anthropic-ai/sdk`
+- **AI Hashtag Suggestions** use Claude Haiku 5.5 (`claude-haiku-5-5`) via `@anthropic-ai/sdk`
   - User provides optional context ("What's this video about?") for better relevance
   - Returns 10-15 tags with reasons, mix of high-volume, medium-niche, and long-tail
   - Platform-specific optimization (YouTube SEO, TikTok FYP, IG explore, LinkedIn feed, Facebook reach)

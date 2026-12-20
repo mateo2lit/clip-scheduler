@@ -138,12 +138,20 @@ jobs:
           Transcript (format: [start-end] text):
           ${timedTranscript.slice(0, 100_000)}`;
 
+          // Haiku 5.5 thinks before it answers and the thinking counts toward max_tokens,
+          // so the cap leaves room for it. No temperature/top_p/top_k (non-default values 400).
           const resp = await anthropic.messages.create({
-            model: "claude-haiku-4-5-20251001",
-            max_tokens: 2000,
+            model: "claude-haiku-5-5",
+            max_tokens: 16000,
+            output_config: { effort: "medium" },
             messages: [{ role: "user", content: detectPrompt }],
           });
-          const txt = (resp.content[0] as any).text;
+          // The reply can start with thinking blocks: read text blocks by type, never content[0].
+          // A refusal, or max_tokens with no text, leaves txt empty -> evenly spaced fallback below.
+          const txt = resp.stop_reason === "refusal"
+            ? ""
+            : resp.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+          console.log(`Claude: ${txt.length} chars, stop_reason=${resp.stop_reason}, tokens in=${resp.usage.input_tokens} out=${resp.usage.output_tokens}`);
           const jsonMatch = txt.match(/\[[\s\S]*\]/);
           let moments: any[] = [];
           try {
