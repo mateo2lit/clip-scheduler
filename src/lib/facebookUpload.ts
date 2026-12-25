@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "./supabaseAdmin";
+import { GRAPH_FACEBOOK } from "./platformVersions";
 
 type UploadToFacebookArgs = {
   userId: string;
@@ -97,7 +98,7 @@ export async function uploadSupabaseVideoToFacebook(args: UploadToFacebookArgs):
   }
 
   const res = await fetch(
-    `https://graph.facebook.com/v21.0/${pageId}/videos`,
+    `${GRAPH_FACEBOOK}/${pageId}/videos`,
     {
       method: "POST",
       body: form,
@@ -154,7 +155,7 @@ export async function postTextToFacebook(args: PostTextToFacebookArgs): Promise<
     params.link = linkUrl;
   }
 
-  const res = await fetch(`https://graph.facebook.com/v21.0/${pageId}/feed`, {
+  const res = await fetch(`${GRAPH_FACEBOOK}/${pageId}/feed`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(params),

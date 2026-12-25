@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { getYouTubeOAuthClient, getYouTubeApi } from "@/lib/youtube";
+import { GRAPH_FACEBOOK } from "@/lib/platformVersions";
 
 export const runtime = "nodejs";
 
@@ -61,7 +62,7 @@ export async function POST(req: Request) {
         );
       }
 
-      const url = `https://graph.facebook.com/v21.0/${commentId}/likes`;
+      const url = `${GRAPH_FACEBOOK}/${commentId}/likes`;
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

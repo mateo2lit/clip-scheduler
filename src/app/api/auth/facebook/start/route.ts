@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getFacebookAuthConfig } from "@/lib/facebook";
 import { getTeamContext, requireOwnerOrAdmin } from "@/lib/teamAuth";
 import { generateOAuthState } from "@/lib/oauthState";
+import { FACEBOOK_OAUTH_DIALOG } from "@/lib/platformVersions";
 
 export const runtime = "nodejs";
 
@@ -30,7 +31,7 @@ async function handler(req: Request) {
     state: generateOAuthState(userId),
   });
 
-  const authUrl = `https://www.facebook.com/v21.0/dialog/oauth?${params.toString()}`;
+  const authUrl = `${FACEBOOK_OAUTH_DIALOG}?${params.toString()}`;
 
   return NextResponse.json({ ok: true, url: authUrl, redirectUri });
 }

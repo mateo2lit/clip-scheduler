@@ -11,6 +11,7 @@ import {
 import { requireOwnerOrAdmin } from "@/lib/teamAuth";
 import { verifyOAuthState } from "@/lib/oauthState";
 import { cookies } from "next/headers";
+import { GRAPH_FACEBOOK } from "@/lib/platformVersions";
 
 export const runtime = "nodejs";
 
@@ -66,7 +67,7 @@ export async function GET(req: Request) {
     });
 
     const tokenRes = await fetch(
-      `https://graph.facebook.com/v21.0/oauth/access_token?${tokenParams.toString()}`
+      `${GRAPH_FACEBOOK}/oauth/access_token?${tokenParams.toString()}`
     );
 
     if (!tokenRes.ok) return redirectError(req, "token_exchange");

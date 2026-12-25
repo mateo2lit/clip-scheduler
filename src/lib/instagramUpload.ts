@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "./supabaseAdmin";
+import { GRAPH_INSTAGRAM } from "./platformVersions";
 
 type UploadToInstagramArgs = {
   userId: string;
@@ -109,7 +110,7 @@ export async function createInstagramContainer(args: CreateContainerArgs): Promi
   }
 
   const postContainer = () =>
-    fetch(`https://graph.instagram.com/v21.0/${igUserId}/media`, {
+    fetch(`${GRAPH_INSTAGRAM}/${igUserId}/media`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: containerParams,
@@ -162,7 +163,7 @@ export async function checkAndPublishInstagramContainer(args: CheckAndPublishArg
 
   // Check container status
   const statusRes = await fetch(
-    `https://graph.instagram.com/v21.0/${containerId}?fields=status_code&access_token=${encodeURIComponent(accessToken)}`
+    `${GRAPH_INSTAGRAM}/${containerId}?fields=status_code&access_token=${encodeURIComponent(accessToken)}`
   );
 
   if (!statusRes.ok) {
@@ -189,7 +190,7 @@ export async function checkAndPublishInstagramContainer(args: CheckAndPublishArg
   });
 
   const publishRes = await fetch(
-    `https://graph.instagram.com/v21.0/${igUserId}/media_publish`,
+    `${GRAPH_INSTAGRAM}/${igUserId}/media_publish`,
     {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -217,7 +218,7 @@ export async function checkAndPublishInstagramContainer(args: CheckAndPublishArg
   let permalink: string | undefined;
   try {
     const plRes = await fetch(
-      `https://graph.instagram.com/v21.0/${instagramMediaId}?fields=permalink&access_token=${encodeURIComponent(accessToken)}`
+      `${GRAPH_INSTAGRAM}/${instagramMediaId}?fields=permalink&access_token=${encodeURIComponent(accessToken)}`
     );
     if (plRes.ok) {
       const plData = await plRes.json();

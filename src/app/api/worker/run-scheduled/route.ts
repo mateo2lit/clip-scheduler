@@ -179,6 +179,50 @@ async function checkAndMaybeDeleteFile(
   }
 }
 
+/** Shown when the platform took the post but saving "posted" failed. Also the marker the sweep looks for. */
+const MAYBE_POSTED_MSG =
+  "This post may have been published, but Clip Dash couldn't save that. Check the platform before retrying, or it may post twice.";
+const SAVE_POSTED_RETRY_DELAYS_MS = [250, 750, 1500];
+
+/**
+ * Writes the "posted" update after the platform accepted the post, retrying briefly. Returns
+ * false if it never succeeds; the caller then skips notifications and cleanup and must not mark
+ * the row failed (a Retry would post it twice). With `park`, a best-effort second write leaves
+ * the row in "posting" with MAYBE_POSTED_MSG and the platform post id, so the stuck-post sweep
+ * fails it with that message instead of "Please retry". If the database is down this write fails
+ * too, and the sweep falls back to its usual message.
+ */
+async function savePosted(
+  postId: string,
+  patch: { platform_post_id?: string | null; [key: string]: unknown },
+  park: { fromStatus: "posting" | "ig_processing" } | null
+): Promise<boolean> {
+  let lastError = "";
+  for (let attempt = 0; attempt <= SAVE_POSTED_RETRY_DELAYS_MS.length; attempt++) {
+    if (attempt > 0) await new Promise((r) => setTimeout(r, SAVE_POSTED_RETRY_DELAYS_MS[attempt - 1]));
+    try {
+      const { error } = await supabaseAdmin.from("scheduled_posts").update(patch).eq("id", postId);
+      if (!error) return true;
+      lastError = error.message;
+    } catch (e: any) {
+      lastError = e?.message || String(e);
+    }
+  }
+  console.error(`[mark-posted-failed] post=${postId} platform_post_id=${patch.platform_post_id ?? "none"}: ${lastError}`);
+  if (park) {
+    try {
+      await supabaseAdmin
+        .from("scheduled_posts")
+        .update({ status: "posting", platform_post_id: patch.platform_post_id ?? null, last_error: MAYBE_POSTED_MSG })
+        .eq("id", postId)
+        .eq("status", park.fromStatus);
+    } catch {
+      // Best effort: the sweep still fails the row, with its generic message
+    }
+  }
+  return false;
+}
+
 async function runWorker(req: Request) {
   requireWorkerAuth(req);
 
@@ -199,6 +243,22 @@ async function runWorker(req: Request) {
   {
     const stuckCutoff = new Date(Date.now() - STUCK_POSTING_MINUTES * 60 * 1000).toISOString();
     const stuckMsg = "The upload stopped before it finished (it may have taken too long). Please retry.";
+    // Rows savePosted() could not mark posted already carry MAYBE_POSTED_MSG; fail them with it.
+    const { data: maybePosted } = await supabaseAdmin
+      .from("scheduled_posts")
+      .update({ status: "failed" })
+      .eq("status", "posting")
+      .eq("last_error", MAYBE_POSTED_MSG)
+      .lt("ig_container_created_at", stuckCutoff)
+      .select("id, user_id, provider, group_id, title");
+    for (const p of maybePosted ?? []) {
+      if (p.group_id) {
+        await checkAndNotifyGroup(p.group_id, p.user_id, p.title ?? "Untitled");
+      } else {
+        const info = await getNotificationInfo(p.user_id);
+        if (info?.notifyFailed) await sendPostFailedEmail(info.email, p.title ?? "Untitled", p.provider || "youtube", MAYBE_POSTED_MSG);
+      }
+    }
     const { data: stuck } = await supabaseAdmin
       .from("scheduled_posts")
       .update({ status: "failed", last_error: stuckMsg })
@@ -266,12 +326,13 @@ async function runWorker(req: Request) {
             const privacyStatus = video.status?.privacyStatus;
 
             if (processingStatus === "succeeded") {
-              await supabaseAdmin.from("scheduled_posts").update({
+              // Not parked if the save fails: the next run re-checks YouTube and saves it then.
+              if (!(await savePosted(igPost.id, {
                 status: "posted",
                 posted_at: new Date().toISOString(),
                 platform_post_id: igPost.ig_container_id,
                 last_error: null,
-              }).eq("id", igPost.id);
+              }, null))) continue;
               igProcessingResults.push({ id: igPost.id, ok: true, privacyStatus });
 
               if (igPost.group_id) {
@@ -353,10 +414,11 @@ async function runWorker(req: Request) {
             });
             await saveBlueskyTokens(bsAcct, bskyResult);
 
-            await supabaseAdmin.from("scheduled_posts").update({
+            // Parked if the save fails: left in ig_processing, the next run would publish it again.
+            if (!(await savePosted(igPost.id, {
               status: "posted", posted_at: new Date().toISOString(),
               platform_post_id: bskyResult.uri, last_error: null,
-            }).eq("id", igPost.id);
+            }, { fromStatus: "ig_processing" }))) continue;
             igProcessingResults.push({ id: igPost.id, ok: true, platformPostId: bskyResult.uri });
 
             if (igPost.group_id) {
@@ -400,10 +462,11 @@ async function runWorker(req: Request) {
             const ttResult = await checkTikTokPublishStatus(igPost.ig_container_id, tokens.accessToken);
 
             if (ttResult.status === "posted") {
-              await supabaseAdmin.from("scheduled_posts").update({
+              // Not parked if the save fails: the next run re-checks TikTok and saves it then.
+              if (!(await savePosted(igPost.id, {
                 status: "posted", posted_at: new Date().toISOString(),
                 platform_post_id: igPost.ig_container_id, last_error: null,
-              }).eq("id", igPost.id);
+              }, null))) continue;
               igProcessingResults.push({ id: igPost.id, ok: true });
               if (igPost.group_id) {
                 await checkAndNotifyGroup(igPost.group_id, igPost.user_id, igPost.title ?? "Untitled");
@@ -472,18 +535,17 @@ async function runWorker(req: Request) {
           }
 
           if (result.status === "posted") {
-            await supabaseAdmin
-              .from("scheduled_posts")
-              .update({
-                status: "posted",
-                posted_at: new Date().toISOString(),
-                // The permalink is what the Posted page links to; the numeric media ID stays in
-                // platform_media_id, which the metrics and comments fetchers read first.
-                platform_post_id: result.permalink || result.mediaId || null,
-                platform_media_id: result.mediaId || null,
-                last_error: null,
-              })
-              .eq("id", igPost.id);
+            // Parked if the save fails: a published container never reads FINISHED again, so
+            // left in ig_processing it would time out as failed and invite a Retry.
+            if (!(await savePosted(igPost.id, {
+              status: "posted",
+              posted_at: new Date().toISOString(),
+              // The permalink is what the Posted page links to; the numeric media ID stays in
+              // platform_media_id, which the metrics and comments fetchers read first.
+              platform_post_id: result.permalink || result.mediaId || null,
+              platform_media_id: result.mediaId || null,
+              last_error: null,
+            }, { fromStatus: "ig_processing" }))) continue;
             igProcessingResults.push({ id: igPost.id, ok: true, platformPostId: result.mediaId });
 
             // Notify
@@ -1169,15 +1231,16 @@ async function runWorker(req: Request) {
       }
 
       // Mark posted
-      await supabaseAdmin
-        .from("scheduled_posts")
-        .update({
-          status: "posted",
-          posted_at: new Date().toISOString(),
-          platform_post_id: platformPostId,
-          last_error: null,
-        })
-        .eq("id", post.id);
+      const saved = await savePosted(post.id, {
+        status: "posted",
+        posted_at: new Date().toISOString(),
+        platform_post_id: platformPostId,
+        last_error: null,
+      }, { fromStatus: "posting" });
+      if (!saved) {
+        results.push({ id: post.id, ok: true, platformPostId, statusSaved: false });
+        continue;
+      }
 
       // Email notification (awaited to ensure delivery before response)
       if (post.group_id) {

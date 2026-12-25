@@ -8,6 +8,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import * as platformVersions from "../src/lib/platformVersions.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -50,6 +51,7 @@ function loadRoute(relative, mocks, { network = [], env = {} } = {}) {
     console: { error() {}, warn() {}, log() {} },
     require(specifier) {
       if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
+      if (specifier === "@/lib/platformVersions" || specifier === "./platformVersions") return platformVersions;
       if (specifier === "@/lib/workerSecret") return { getWorkerSecret: () => (env.WORKER_SECRET ?? "").trim(), getCronSecret: () => (env.CRON_SECRET ?? "").trim() };
       throw new Error(`Unmocked import blocked: ${specifier}`);
     },
@@ -93,7 +95,7 @@ function facebookCallback(pages, saved = []) {
       getFacebookUserId: async () => "fb-user-42",
       findUnselectedFacebookPages,
     },
-  }, { network: [{ inspect: (u) => assert.equal(u.pathname, "/v21.0/oauth/access_token"), body: { access_token: "short" } }],
+  }, { network: [{ inspect: (u) => assert.equal(u.pathname, `/${platformVersions.META_GRAPH.version}/oauth/access_token`), body: { access_token: "short" } }],
     env: { NEXT_PUBLIC_SITE_URL: "https://clipdash.test" } });
   const req = new Request("https://clipdash.test/api/auth/facebook/callback?code=abc&state=signed");
   return { db, run: () => route.exports.GET(req) };
@@ -159,7 +161,7 @@ test("Instagram followers are fetched from graph.instagram.com with the Instagra
     network: [{
       inspect: (u) => {
         assert.equal(u.hostname, "graph.instagram.com");
-        assert.equal(u.pathname, "/v21.0/me");
+        assert.equal(u.pathname, `/${platformVersions.INSTAGRAM_GRAPH.version}/me`);
         assert.equal(u.searchParams.get("fields"), "followers_count");
         assert.equal(u.searchParams.get("access_token"), "IGAAtoken");
       },
