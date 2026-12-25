@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
+import { isOwnStoragePath } from "@/lib/ownership";
 
 export const runtime = "nodejs";
 
@@ -12,7 +13,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
 
     const { data, error } = await supabaseAdmin
       .from("uploads")
-      .select("id, bucket, file_path, file_size, render_status, render_job_id")
+      .select("id, bucket, file_path, file_size, render_status, render_job_id, user_id")
       .eq("id", params.id)
       .eq("team_id", teamId)
       .single();
@@ -21,11 +22,15 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
       return NextResponse.json({ ok: false, error: "Upload not found." }, { status: 404 });
     }
 
-    const { data: signed } = await supabaseAdmin.storage
-      .from(data.bucket)
-      .createSignedUrl(data.file_path, 3600);
+    // Only sign a file in the team's folder or the uploader's own; a row pointing anywhere
+    // else gets no link.
+    const { user_id, ...upload } = data;
+    const own = isOwnStoragePath(upload.file_path, { teamId, userId: user_id });
+    const { data: signed } = own
+      ? await supabaseAdmin.storage.from(upload.bucket).createSignedUrl(upload.file_path, 3600)
+      : { data: null };
 
-    return NextResponse.json({ ok: true, upload: data, signedUrl: signed?.signedUrl ?? null });
+    return NextResponse.json({ ok: true, upload, signedUrl: signed?.signedUrl ?? null });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || "Unknown error" }, { status: 500 });
   }

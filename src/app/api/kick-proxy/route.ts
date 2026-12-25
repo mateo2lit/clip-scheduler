@@ -14,6 +14,10 @@ const kickMedia = (url: unknown): string | null => {
 // The links this route fetches are built from the clip id, so it may only be a plain id.
 const CLIP_ID = /^[A-Za-z0-9_-]+$/;
 
+/** JSON only, and never read as anything else: titles in it come from Kick. */
+const json = (body: unknown, status = 200) =>
+  Response.json(body, { status, headers: { "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" } });
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const clipId = searchParams.get("clipId");
@@ -23,17 +27,17 @@ export async function GET(req: Request) {
   const secret = getWorkerSecret();
   const auth = req.headers.get("authorization") ?? "";
   if (!secret || auth !== `Bearer ${secret}`) {
-    return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+    return json({ ok: false, error: "Unauthorized" }, 401);
   }
   if (!clipId) {
-    return Response.json({ ok: false, error: "clipId required" }, { status: 400 });
+    return json({ ok: false, error: "clipId required" }, 400);
   }
   if (!CLIP_ID.test(clipId)) {
-    return Response.json({ ok: false, error: "clipId is not valid" }, { status: 400 });
+    return json({ ok: false, error: "clipId is not valid" }, 400);
   }
   // Only ever fetch a page on kick.com (or a subdomain), judged by the parsed host.
   if (pageUrl && importSourcePlatform(pageUrl) !== "kick") {
-    return Response.json({ ok: false, error: "url must be a kick.com link" }, { status: 400 });
+    return json({ ok: false, error: "url must be a kick.com link" }, 400);
   }
 
   const browserHeaders: HeadersInit = {
@@ -66,7 +70,7 @@ export async function GET(req: Request) {
           d.clip?.clip_url ?? d.clip?.video_url ?? null
         );
         if (clip_url) {
-          return Response.json({ ok: true, clip_url, title: d.title ?? d.data?.title ?? null, duration: d.duration ?? d.data?.duration ?? null, source: "api" });
+          return json({ ok: true, clip_url, title: d.title ?? d.data?.title ?? null, duration: d.duration ?? d.data?.duration ?? null, source: "api" });
         }
       }
     } catch {}
@@ -96,7 +100,7 @@ export async function GET(req: Request) {
           const clip = pp.clip ?? pp.data?.clip ?? pp.clipData ?? null;
           const clip_url = kickMedia(clip?.clip_url ?? clip?.video_url ?? clip?.url ?? null);
           if (clip_url) {
-            return Response.json({ ok: true, clip_url, title: clip?.title ?? null, duration: clip?.duration ?? null, source: "html_next" });
+            return json({ ok: true, clip_url, title: clip?.title ?? null, duration: clip?.duration ?? null, source: "html_next" });
           }
         } catch {}
       }
@@ -106,7 +110,7 @@ export async function GET(req: Request) {
       if (ogMatch) {
         const ogUrl = kickMedia(ogMatch[0].match(/content="([^"]+)"/)?.[1]);
         if (ogUrl) {
-          return Response.json({ ok: true, clip_url: ogUrl, title: null, duration: null, source: "html_og" });
+          return json({ ok: true, clip_url: ogUrl, title: null, duration: null, source: "html_og" });
         }
       }
 
@@ -114,7 +118,7 @@ export async function GET(req: Request) {
       for (const rawMatch of html.matchAll(/"clip_url"\s*:\s*"(https?:[^"]+)"/g)) {
         const rawUrl = kickMedia(rawMatch[1]);
         if (rawUrl) {
-          return Response.json({ ok: true, clip_url: rawUrl, title: null, duration: null, source: "html_raw" });
+          return json({ ok: true, clip_url: rawUrl, title: null, duration: null, source: "html_raw" });
         }
       }
 
@@ -122,12 +126,12 @@ export async function GET(req: Request) {
       for (const mp4Match of html.matchAll(/https:\/\/[^"' ]*(?:kick\.com|clipdash|vod\.|clips\.|media\.)[^"' ]*\.mp4[^"' ]*/g)) {
         const mp4Url = kickMedia(mp4Match[0]);
         if (mp4Url) {
-          return Response.json({ ok: true, clip_url: mp4Url, title: null, duration: null, source: "html_mp4" });
+          return json({ ok: true, clip_url: mp4Url, title: null, duration: null, source: "html_mp4" });
         }
       }
 
     } catch {}
   }
 
-  return Response.json({ ok: false, error: "Could not retrieve clip info" }, { status: 502 });
+  return json({ ok: false, error: "Could not retrieve clip info" }, 502);
 }

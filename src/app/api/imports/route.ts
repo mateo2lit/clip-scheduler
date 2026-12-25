@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
+import { ACTIVE_JOB_LIMIT_MESSAGE, atActiveJobLimit, closeJobOverLimit } from "@/lib/activeJobs";
 import { storageLimitBytes } from "@/lib/storageLimits";
 import { signKickVideoProxyUrl } from "@/lib/kickProxySignature";
 import { getWorkerSecret } from "@/lib/workerSecret";
@@ -101,6 +102,10 @@ export async function POST(req: Request) {
       );
     }
 
+    if (await atActiveJobLimit(supabaseAdmin, "import_jobs", teamId)) {
+      return NextResponse.json({ ok: false, error: ACTIVE_JOB_LIMIT_MESSAGE.import_jobs }, { status: 429 });
+    }
+
     // ── Kick: resolve CDN URL via kick-proxy, build Vercel-proxied direct_url ──
     // GitHub Actions datacenter IPs are blocked by Kick's Cloudflare CDN; Vercel IPs are not.
     // For direct MP4: a signed link through kick-video-proxy (simple pass-through).
@@ -174,6 +179,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Failed to create import job." }, { status: 500 });
     }
 
+    if (await closeJobOverLimit(supabaseAdmin, "import_jobs", teamId, job.id)) {
+      return NextResponse.json({ ok: false, error: ACTIVE_JOB_LIMIT_MESSAGE.import_jobs }, { status: 429 });
+    }
+
     const markFailed = async (error: string) => {
       await supabaseAdmin.from("import_job_secrets").delete().eq("job_id", job.id);
       await supabaseAdmin.from("import_jobs").update({ status: "failed", error }).eq("id", job.id);
@@ -185,8 +194,10 @@ export async function POST(req: Request) {
         .from("import_job_secrets")
         .insert({ job_id: job.id, secret: kickDirectUrl });
       if (secretErr) {
-        await markFailed("Couldn't start the import.");
-        return NextResponse.json({ ok: false, error: "Failed to create import job." }, { status: 500 });
+        console.error("[imports] could not store the Kick link:", secretErr.message);
+        const error = "Kick imports aren't working right now. Download the clip from Kick and upload the file instead.";
+        await markFailed(error);
+        return NextResponse.json({ ok: false, error }, { status: 503 });
       }
     }
 

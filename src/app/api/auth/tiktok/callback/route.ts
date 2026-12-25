@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTikTokAuthConfig } from "@/lib/tiktok";
 import { requireOwnerOrAdmin } from "@/lib/teamAuth";
-import { verifyOAuthState } from "@/lib/oauthState";
+import { endOAuthFlow, oauthStateErrorCode, readOAuthFlow } from "@/lib/oauthState";
 import { cookies } from "next/headers";
 
 export const runtime = "nodejs";
@@ -21,6 +21,10 @@ function redirectError(req: Request, code: string): NextResponse {
 }
 
 export async function GET(req: Request) {
+  return endOAuthFlow(req, await handler(req));
+}
+
+async function handler(req: Request): Promise<NextResponse> {
   try {
     const url = new URL(req.url);
 
@@ -32,28 +36,18 @@ export async function GET(req: Request) {
     if (!code) return redirectError(req, "invalid");
     if (!state) return redirectError(req, "invalid");
 
-    // State format: "signedToken:codeVerifier"
-    const lastColon = state.lastIndexOf(":");
-    if (lastColon === -1) return redirectError(req, "invalid");
-    const signedToken = state.slice(0, lastColon);
-    const codeVerifier = state.slice(lastColon + 1);
-    if (!signedToken || !codeVerifier) return redirectError(req, "invalid");
+    const { userId, teamId, codeVerifier } = readOAuthFlow("tiktok", state, req);
 
-    const userId = verifyOAuthState(signedToken);
-
+    // They must still be an owner or admin of the team they started from.
     const { data: membership } = await supabaseAdmin
       .from("team_members")
-      .select("team_id, role")
+      .select("role")
       .eq("user_id", userId)
+      .eq("team_id", teamId)
       .limit(1)
       .maybeSingle();
 
-    if (!membership) return redirectError(req, "no_team");
-
-    const ownerCheckResult = requireOwnerOrAdmin(membership.role);
-    if (ownerCheckResult) return ownerCheckResult;
-
-    const teamId = membership.team_id;
+    if (!membership || requireOwnerOrAdmin(membership.role)) return redirectError(req, "no_team");
 
     const { clientKey, clientSecret, redirectUri } = getTikTokAuthConfig();
 
@@ -150,8 +144,8 @@ export async function GET(req: Request) {
     return response;
   } catch (e: any) {
     const msg = e?.message || "";
-    if (msg.includes("expired")) return redirectError(req, "expired");
-    if (msg.includes("OAuth state")) return redirectError(req, "invalid");
+    const stateError = oauthStateErrorCode(msg);
+    if (stateError) return redirectError(req, stateError);
     return redirectError(req, "unknown");
   }
 }

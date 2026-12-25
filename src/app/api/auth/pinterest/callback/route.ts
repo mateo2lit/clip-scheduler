@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getPinterestAuthConfig, exchangePinterestCode, getPinterestUser } from "@/lib/pinterest";
 import { requireOwnerOrAdmin } from "@/lib/teamAuth";
-import { verifyOAuthState } from "@/lib/oauthState";
+import { endOAuthFlow, oauthStateErrorCode, readOAuthFlow } from "@/lib/oauthState";
 import { cookies } from "next/headers";
 
 export const runtime = "nodejs";
@@ -21,6 +21,10 @@ function redirectError(req: Request, code: string) {
 }
 
 export async function GET(req: Request) {
+  return endOAuthFlow(req, await handler(req));
+}
+
+async function handler(req: Request): Promise<NextResponse> {
   try {
     const url = new URL(req.url);
     const code = url.searchParams.get("code");
@@ -30,21 +34,19 @@ export async function GET(req: Request) {
     if (errorParam) return redirectError(req, "auth_denied");
     if (!code || !state) return redirectError(req, "invalid");
 
-    const userId = verifyOAuthState(state);
+    const { userId, teamId } = readOAuthFlow("pinterest", state, req);
 
+    // They must still be an owner or admin of the team they started from.
     const { data: membership } = await supabaseAdmin
       .from("team_members")
-      .select("team_id, role")
+      .select("role")
       .eq("user_id", userId)
+      .eq("team_id", teamId)
       .limit(1)
       .maybeSingle();
 
-    if (!membership) return redirectError(req, "no_team");
+    if (!membership || requireOwnerOrAdmin(membership.role)) return redirectError(req, "no_team");
 
-    const ownerCheckResult = requireOwnerOrAdmin(membership.role);
-    if (ownerCheckResult) return ownerCheckResult;
-
-    const teamId = membership.team_id;
     const { redirectUri } = getPinterestAuthConfig();
 
     const tokenData = await exchangePinterestCode(code, redirectUri);
@@ -84,8 +86,8 @@ export async function GET(req: Request) {
     return response;
   } catch (e: any) {
     const msg = e?.message || "";
-    if (msg.includes("expired")) return redirectError(req, "expired");
-    if (msg.includes("OAuth state")) return redirectError(req, "invalid");
+    const stateError = oauthStateErrorCode(msg);
+    if (stateError) return redirectError(req, stateError);
     return redirectError(req, "unknown");
   }
 }

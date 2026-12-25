@@ -11,6 +11,33 @@ export const maxDuration = 300;
 // Links are signed per URL (see kickProxySignature.ts) because runner logs are public;
 // WORKER_SECRET itself is never accepted here.
 
+const MAX_REDIRECTS = 3;
+
+function mediaType(url: string): string {
+  const path = new URL(url).pathname.toLowerCase();
+  if (path.endsWith(".m3u8")) return "application/vnd.apple.mpegurl";
+  if (path.endsWith(".ts")) return "video/mp2t";
+  return "video/mp4";
+}
+
+/** Follows redirects one at a time and only within Kick's own CDN; null when one leaves it. */
+async function fetchFromKick(startUrl: string, init: RequestInit): Promise<Response | null> {
+  let url = startUrl;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    if (!isKickMediaUrl(url)) return null;
+    const res = await fetch(url, { ...init, redirect: "manual" });
+    const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+    if (!location) return res;
+    await res.body?.cancel().catch(() => {});
+    try {
+      url = new URL(location, url).href;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 async function proxyKick(req: NextRequest, method: "GET" | "HEAD") {
   const verified = getWorkerSecret()
     ? verifyKickVideoProxyParams(req.nextUrl.searchParams)
@@ -24,15 +51,6 @@ async function proxyKick(req: NextRequest, method: "GET" | "HEAD") {
     return new Response("URL not allowed", { status: 403 });
   }
 
-  let targetUrl: string;
-  try {
-    // searchParams.get() already URL-decodes the value — don't double-decode
-    new URL(url); // validate
-    targetUrl = url;
-  } catch {
-    return new Response("Invalid url", { status: 400 });
-  }
-
   const upstreamHeaders: HeadersInit = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
     "Referer": "https://kick.com/",
@@ -42,14 +60,20 @@ async function proxyKick(req: NextRequest, method: "GET" | "HEAD") {
   const range = req.headers.get("range");
   if (range) (upstreamHeaders as Record<string, string>)["Range"] = range;
 
-  const res = await fetch(targetUrl, { method, headers: upstreamHeaders });
+  const res = await fetchFromKick(url, { method, headers: upstreamHeaders });
+  if (!res) {
+    return new Response("Kick CDN redirected somewhere that isn't allowed", { status: 502 });
+  }
 
   if (!res.ok && res.status !== 206) {
     return new Response(`Kick CDN returned ${res.status}`, { status: 502 });
   }
 
   const headers = new Headers();
-  headers.set("Content-Type", res.headers.get("content-type") || "video/mp4");
+  // Always a video (or playlist) download: the type comes from the link, never from the other side.
+  headers.set("Content-Type", mediaType(url));
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Content-Disposition", "attachment");
   headers.set("Accept-Ranges", "bytes");
   const contentLength = res.headers.get("content-length");
   if (contentLength) headers.set("Content-Length", contentLength);

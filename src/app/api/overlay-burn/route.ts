@@ -9,6 +9,10 @@ export const maxDuration = 30;
 const GITHUB_PAT = process.env.GITHUB_PAT!;
 const GITHUB_REPO = process.env.GITHUB_REPO || "mateo2lit/clip-scheduler";
 
+const ACTIVE_STATUSES = ["pending", "transcribing", "burning"];
+// The workflow stops itself after 20 minutes, so a job that hasn't changed for this long is dead.
+const STALE_JOB_MS = 45 * 60 * 1000;
+
 export async function POST(req: Request) {
   try {
     const result = await getTeamContext(req);
@@ -68,12 +72,20 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Upload not found." }, { status: 404 });
     }
 
+    // Close jobs that died without saying so, or one would block the team for good
+    await supabaseAdmin
+      .from("overlay_burn_jobs")
+      .update({ status: "failed", error: "This took too long and was stopped. Try again, or use a shorter video." })
+      .eq("team_id", teamId)
+      .in("status", ACTIVE_STATUSES)
+      .lt("updated_at", new Date(Date.now() - STALE_JOB_MS).toISOString());
+
     // Block if another burn job is already running for this team
     const { data: activeJobs } = await supabaseAdmin
       .from("overlay_burn_jobs")
       .select("id")
       .eq("team_id", teamId)
-      .in("status", ["pending", "transcribing", "burning"])
+      .in("status", ACTIVE_STATUSES)
       .limit(1);
 
     if (activeJobs && activeJobs.length > 0) {

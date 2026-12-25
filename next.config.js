@@ -1,3 +1,21 @@
+// The only Next.js config file. Next reads next.config.js before next.config.mjs, so never add a
+// second one: it would be ignored without a warning.
+//
+// ffmpeg-static (used by the posting worker) deliberately has no entry here. It is loaded at
+// run time in src/lib/videoRemux.ts and shipped by scripts/patch-ffmpeg-trace.mjs.
+
+// Sent with every page and API answer. No Content-Security-Policy yet: the app loads scripts and
+// media from several other sites, so one has to be tried in report-only mode first.
+const securityHeaders = [
+  // Nothing on the site shows our own pages in a frame.
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  // This host only: no includeSubDomains or preload, which are hard to take back.
+  { key: "Strict-Transport-Security", value: "max-age=63072000" },
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // IMPORTANT:
@@ -5,6 +23,10 @@ const nextConfig = {
   // We rely on API routes (OAuth callbacks, worker endpoints, etc.)
   // and those cannot be used with static export.
   reactStrictMode: true,
+  poweredByHeader: false,
+  async headers() {
+    return [{ source: "/(.*)", headers: securityHeaders }];
+  },
 };
 
 module.exports = nextConfig;

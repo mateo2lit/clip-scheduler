@@ -1,31 +1,23 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTikTokAccessToken } from "@/lib/tiktok";
+import { freshAccountToken } from "@/lib/freshAccountToken";
+import { avatarHeaders, fetchAvatar } from "@/lib/avatarImage";
 
 export const runtime = "nodejs";
 
-const FETCH_HEADERS = {
-  "User-Agent": "Mozilla/5.0 (compatible; ClipDash/1.0)",
-  Accept: "image/*",
-};
-
+/** The picture behind a platform's link, or null when it can't be passed on (see lib/avatarImage). */
 async function proxyImage(url: string): Promise<NextResponse | null> {
-  try {
-    const res = await fetch(url, { headers: FETCH_HEADERS });
-    if (!res.ok) return null;
-    const ct = res.headers.get("content-type") || "image/jpeg";
-    if (!ct.startsWith("image/")) return null;
-    const buf = await res.arrayBuffer();
-    return new NextResponse(buf, {
-      status: 200,
-      headers: {
-        "Content-Type": ct,
-        "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
-      },
-    });
-  } catch {
+  const image = await fetchAvatar(url);
+  if (!image.ok) {
+    // A platform that moved to a host we don't list shows up here.
+    if (image.status === 403) console.warn("[avatar-live] picture host not listed:", URL.canParse(url) ? new URL(url).hostname : "not a link");
     return null;
   }
+  return new NextResponse(image.body, {
+    status: 200,
+    headers: avatarHeaders(image.contentType, "public, max-age=3600, stale-while-revalidate=86400"),
+  });
 }
 
 // No auth required — account UUIDs are unguessable (128-bit random).
@@ -39,7 +31,7 @@ export async function GET(req: Request) {
 
   const { data: account } = await supabaseAdmin
     .from("platform_accounts")
-    .select("provider, access_token, refresh_token, expiry, avatar_url, page_id, ig_user_id, platform_user_id")
+    .select("id, provider, access_token, refresh_token, expiry, avatar_url, page_id, ig_user_id, platform_user_id")
     .eq("id", id)
     .maybeSingle();
 
@@ -76,23 +68,8 @@ export async function GET(req: Request) {
     // expired since last upload returns 404 and the UI shows an empty avatar circle.
     if (provider === "tiktok" && account.refresh_token) {
       try {
-        const tokens = await getTikTokAccessToken({
-          refreshToken: account.refresh_token,
-          accessToken: access_token,
-          expiresAt: account.expiry,
-        });
-        if (tokens.accessToken !== access_token) {
-          access_token = tokens.accessToken;
-          // Persist refreshed tokens so the next call doesn't re-refresh
-          await supabaseAdmin
-            .from("platform_accounts")
-            .update({
-              access_token: tokens.accessToken,
-              refresh_token: tokens.refreshToken,
-              expiry: tokens.expiresAt.toISOString(),
-            })
-            .eq("id", id);
-        }
+        // Saves the renewed pair too, so the next call doesn't renew again.
+        access_token = await freshAccountToken(supabaseAdmin, account, getTikTokAccessToken);
       } catch {
         // Refresh failed — fall through; the call below will likely 401 and we 404.
       }

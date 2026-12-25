@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getTeamContext, requireOwnerOrAdmin } from "@/lib/teamAuth";
-import { generateOAuthState } from "@/lib/oauthState";
+import { beginOAuthFlow, rightAddressUrl } from "@/lib/oauthState";
 
 export const runtime = "nodejs";
 
@@ -18,22 +18,26 @@ async function handler(req: Request) {
   const result = await getTeamContext(req);
   if (!result.ok) return result.error;
 
-  const { userId, role } = result.ctx;
+  const { userId, teamId, role } = result.ctx;
   const ownerCheck = requireOwnerOrAdmin(role);
   if (ownerCheck) return ownerCheck;
 
   const { clientId, redirectUri } = getSnapchatConfig();
+
+  const elsewhere = rightAddressUrl(req, redirectUri);
+  if (elsewhere) return NextResponse.json({ ok: true, url: elsewhere });
+  const flow = beginOAuthFlow({ platform: "snapchat", userId, teamId, req, callbackUrl: redirectUri });
 
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: "code",
     scope: "snapchat-marketing-api",
-    state: generateOAuthState(userId),
+    state: flow.state,
   });
 
   const authUrl = `https://accounts.snapchat.com/login/oauth2/authorize?${params.toString()}`;
-  return NextResponse.json({ ok: true, url: authUrl });
+  return flow.keep(NextResponse.json({ ok: true, url: authUrl }));
 }
 
 export async function GET(req: Request) {
