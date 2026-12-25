@@ -4,7 +4,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../../login/supabaseClient";
-import { sessionIsFresh } from "@/lib/authLinks";
+import { safeRedirectPath, sessionIsFresh } from "@/lib/authLinks";
+import { afterSignInDestination } from "@/lib/signInFlow";
 
 export default function AuthCallbackPage() {
   const router = useRouter();
@@ -12,6 +13,29 @@ export default function AuthCallbackPage() {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    let finishing = false;
+
+    /** Makes sure the user has a team (idempotent), then moves on. Runs once per visit. */
+    async function finish(accessToken: string) {
+      if (finishing) return;
+      finishing = true;
+      let isNew = false;
+      let pendingInvites = 0;
+      try {
+        const r = await fetch("/api/auth/after-signup", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        const json = await r.json().catch(() => ({}));
+        isNew = Boolean(json.is_new);
+        pendingInvites = Number(json.pending_invites) || 0;
+      } catch {
+        // Non-fatal: the next page sets the team up.
+      }
+      const next = safeRedirectPath(new URLSearchParams(window.location.search).get("next"));
+      router.replace(afterSignInDestination({ next, isNew, pendingInvites }));
+    }
+
     const { data: listener } = supabase.auth.onAuthStateChange(
       async (event, session) => {
         if (event === "PASSWORD_RECOVERY") {
@@ -21,23 +45,14 @@ export default function AuthCallbackPage() {
         }
 
         if (event === "SIGNED_IN" && session) {
-          // Ensure the user has a team (idempotent)
-          try {
-            const r = await fetch("/api/auth/after-signup", {
-              method: "POST",
-              headers: { Authorization: `Bearer ${session.access_token}` },
-            });
-            const json = await r.json().catch(() => ({}));
-            router.replace(json.is_new ? "/onboarding" : "/dashboard");
-          } catch {
-            router.replace("/dashboard");
-          }
+          await finish(session.access_token);
         }
       }
     );
 
     // Fallback: if no auth event fires within 5 seconds, check session manually
     const fallbackTimer = setTimeout(async () => {
+      if (finishing) return;
       const hash = window.location.hash || "";
       const params = new URLSearchParams(window.location.search);
 
@@ -59,16 +74,7 @@ export default function AuthCallbackPage() {
       }
 
       if (data.session) {
-        try {
-          const r2 = await fetch("/api/auth/after-signup", {
-            method: "POST",
-            headers: { Authorization: `Bearer ${data.session.access_token}` },
-          });
-          const json2 = await r2.json().catch(() => ({}));
-          router.replace(json2.is_new ? "/onboarding" : "/dashboard");
-        } catch {
-          router.replace("/dashboard");
-        }
+        await finish(data.session.access_token);
       } else {
         setMsg("Session expired. Redirecting to login...");
         setTimeout(() => router.replace("/login"), 1500);

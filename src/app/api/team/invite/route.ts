@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext, requireOwner } from "@/lib/teamAuth";
-import { sendTeamInviteEmail, sendTeamJoinedEmail } from "@/lib/email";
+import { sendTeamInviteEmail } from "@/lib/email";
+import { canHaveMembers, ensureOwnWorkspace, latestMembership, MAX_TEAM_MEMBERS, UNIQUE_VIOLATION } from "@/lib/workspaces";
 
 export const runtime = "nodejs";
 
-const MAX_MEMBERS = 5;
+const ALREADY_INVITED = "An invite has already been sent to this email";
 
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ ok: false, error: message }, { status });
@@ -13,7 +14,11 @@ function jsonError(message: string, status = 400) {
 
 /**
  * POST /api/team/invite
- * Owner sends invite by email
+ * Owner invites someone by email.
+ *
+ * This only records the invite. The invited person joins by accepting it while signed in
+ * with that email (POST /api/team/invites), whether or not they already have an account,
+ * and the answer here is the same in both cases.
  */
 export async function POST(req: Request) {
   try {
@@ -24,15 +29,18 @@ export async function POST(req: Request) {
     const ownerCheck = requireOwner(role);
     if (ownerCheck) return ownerCheck;
 
-    // Check team plan — only Team plan can invite members
+    // Check team plan — only a running Team plan can invite members
     const { data: teamData } = await supabaseAdmin
       .from("teams")
-      .select("plan, name")
+      .select("plan, plan_status, name")
       .eq("id", teamId)
       .single();
 
     if (teamData?.plan !== "team") {
       return jsonError("Upgrade to Team plan to invite members", 403);
+    }
+    if (!canHaveMembers(teamData)) {
+      return jsonError("Your Team plan isn't active. Update your billing in Settings to invite members.", 403);
     }
 
     const teamName = teamData.name || "ClipDash Team";
@@ -44,25 +52,29 @@ export async function POST(req: Request) {
     const body = await req.json().catch(() => ({}));
     const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
 
-    if (!email || !email.includes("@")) {
+    if (email.length > 254 || !/^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/.test(email)) {
       return jsonError("Please provide a valid email address");
     }
 
     // Count current members + pending invites
-    const { count: memberCount } = await supabaseAdmin
+    const { count: memberCount, error: memberCountErr } = await supabaseAdmin
       .from("team_members")
       .select("id", { count: "exact", head: true })
       .eq("team_id", teamId);
 
-    const { count: pendingCount } = await supabaseAdmin
+    const { count: pendingCount, error: pendingCountErr } = await supabaseAdmin
       .from("team_invites")
       .select("id", { count: "exact", head: true })
       .eq("team_id", teamId)
       .eq("status", "pending");
 
+    if (memberCountErr || pendingCountErr) {
+      return jsonError("Couldn't check your team's size. Please try again.", 500);
+    }
+
     const total = (memberCount ?? 0) + (pendingCount ?? 0);
-    if (total >= MAX_MEMBERS) {
-      return jsonError(`Team is limited to ${MAX_MEMBERS} members`);
+    if (total >= MAX_TEAM_MEMBERS) {
+      return jsonError(`Team is limited to ${MAX_TEAM_MEMBERS} members`);
     }
 
     // Check if email is already a member
@@ -88,81 +100,41 @@ export async function POST(req: Request) {
       .maybeSingle();
 
     if (existingInvite) {
-      return jsonError("An invite has already been sent to this email");
+      return jsonError(ALREADY_INVITED);
     }
 
-    // Check if the email belongs to an existing user
-    const { data: userList } = await supabaseAdmin.auth.admin.listUsers();
-    const matchedUser = (userList?.users ?? []).find(
-      (u) => u.email?.toLowerCase() === email
-    );
-
-    if (matchedUser) {
-      // User exists - add directly to team
-      await supabaseAdmin.from("team_members").insert({
-        team_id: teamId,
-        user_id: matchedUser.id,
-        role: "member",
-      });
-
-      // Clean up their old personal team (solo team where they're the only owner)
-      const { data: oldMemberships } = await supabaseAdmin
-        .from("team_members")
-        .select("team_id, role")
-        .eq("user_id", matchedUser.id)
-        .neq("team_id", teamId);
-
-      for (const old of oldMemberships ?? []) {
-        if (old.role !== "owner") continue;
-        // Check if this team has other members
-        const { count } = await supabaseAdmin
-          .from("team_members")
-          .select("id", { count: "exact", head: true })
-          .eq("team_id", old.team_id);
-        if ((count ?? 0) <= 1) {
-          // Solo team — remove membership and delete team
-          await supabaseAdmin
-            .from("team_members")
-            .delete()
-            .eq("team_id", old.team_id)
-            .eq("user_id", matchedUser.id);
-          await supabaseAdmin
-            .from("teams")
-            .delete()
-            .eq("id", old.team_id);
-        }
-      }
-
-      await sendTeamJoinedEmail(email, inviterEmail, teamName);
-
-      return NextResponse.json({
-        ok: true,
-        message: "User added to team",
-        joined: true,
-      });
-    }
-
-    // User doesn't exist yet - create pending invite
     const { error: inviteErr } = await supabaseAdmin.from("team_invites").insert({
       team_id: teamId,
       email,
       invited_by: result.ctx.userId,
     });
 
-    if (inviteErr) {
-      return jsonError(inviteErr.message, 500);
+    if (inviteErr?.code === UNIQUE_VIOLATION) {
+      // One row per team and email: someone who joined before and left is invited again on theirs.
+      const { data: reopened, error: reopenErr } = await supabaseAdmin
+        .from("team_invites")
+        .update({ status: "pending", invited_by: result.ctx.userId, created_at: new Date().toISOString() })
+        .eq("team_id", teamId)
+        .eq("email", email)
+        .eq("status", "accepted")
+        .select("id");
+      if (reopenErr) throw new Error(reopenErr.message);
+      if (!reopened?.length) return jsonError(ALREADY_INVITED);
+    } else if (inviteErr) {
+      throw new Error(inviteErr.message);
     }
 
-    await sendTeamInviteEmail(email, inviterEmail, teamName);
+    const emailSent = await sendTeamInviteEmail(email, inviterEmail, teamName);
 
     return NextResponse.json({
       ok: true,
       message: "Invite sent",
       joined: false,
+      email_sent: emailSent,
     });
   } catch (e: any) {
     console.error("POST /api/team/invite failed:", e?.message ?? e);
-    return jsonError(e?.message || "Server error", 500);
+    return jsonError("Couldn't send the invite. Please try again.", 500);
   }
 }
 
@@ -190,31 +162,24 @@ export async function DELETE(req: Request) {
         return jsonError("Cannot remove yourself as the team owner");
       }
 
-      // Remove the member
-      const { error: deleteErr } = await supabaseAdmin
+      // Remove the member. Nothing else happens to someone who isn't in this team.
+      const { data: removed, error: deleteErr } = await supabaseAdmin
         .from("team_members")
         .delete()
         .eq("team_id", teamId)
-        .eq("user_id", targetUserId);
+        .eq("user_id", targetUserId)
+        .neq("role", "owner")
+        .select("user_id");
 
-      if (deleteErr) {
-        return jsonError(deleteErr.message, 500);
+      if (deleteErr) throw new Error(deleteErr.message);
+      if (!removed?.length) {
+        return jsonError("That person isn't a member of your team", 404);
       }
 
-      // Create a new personal team for the removed user
-      const { data: newTeam } = await supabaseAdmin
-        .from("teams")
-        .insert({ name: "My Team", owner_id: targetUserId })
-        .select("id")
-        .single();
-
-      if (newTeam) {
-        await supabaseAdmin.from("team_members").insert({
-          team_id: newTeam.id,
-          user_id: targetUserId,
-          role: "owner",
-        });
-      }
+      // They go back to the workspace they had. Only someone left without one gets their own;
+      // if this fails, it is set up on their next visit (getTeamContext).
+      const { membership, error: otherErr } = await latestMembership(targetUserId);
+      if (!membership && !otherErr) await ensureOwnWorkspace(targetUserId);
 
       return NextResponse.json({ ok: true, message: "Member removed" });
     }
@@ -225,11 +190,10 @@ export async function DELETE(req: Request) {
         .from("team_invites")
         .delete()
         .eq("id", inviteId)
-        .eq("team_id", teamId);
+        .eq("team_id", teamId)
+        .eq("status", "pending");
 
-      if (deleteErr) {
-        return jsonError(deleteErr.message, 500);
-      }
+      if (deleteErr) throw new Error(deleteErr.message);
 
       return NextResponse.json({ ok: true, message: "Invite cancelled" });
     }
@@ -237,6 +201,6 @@ export async function DELETE(req: Request) {
     return jsonError("Provide userId or inviteId query parameter");
   } catch (e: any) {
     console.error("DELETE /api/team/invite failed:", e?.message ?? e);
-    return jsonError(e?.message || "Server error", 500);
+    return jsonError("Something went wrong. Please try again.", 500);
   }
 }

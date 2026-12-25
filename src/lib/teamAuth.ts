@@ -1,86 +1,74 @@
 import { NextResponse } from "next/server";
+import type { User } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { hasClientIdClaim, OAUTH_TOKEN_REFUSED_MESSAGE } from "@/lib/jwtClaims";
+import { ensureOwnWorkspace, latestMembership, type TeamRole } from "@/lib/workspaces";
 
 type TeamContext = {
   userId: string;
   teamId: string;
-  role: "owner" | "member" | "admin";
+  role: TeamRole;
 };
 
 type TeamContextResult =
   | { ok: true; ctx: TeamContext }
   | { ok: false; error: NextResponse };
 
-export async function getTeamContext(req: Request): Promise<TeamContextResult> {
+type SessionUserResult =
+  | { ok: true; user: User }
+  | { ok: false; error: NextResponse };
+
+function refuse(message: string, status: number): { ok: false; error: NextResponse } {
+  return { ok: false, error: NextResponse.json({ ok: false, error: message }, { status }) };
+}
+
+/** The signed-in user behind a request, whether or not they have a team. */
+export async function getSessionUser(req: Request): Promise<SessionUserResult> {
   const authHeader =
     req.headers.get("authorization") || req.headers.get("Authorization") || "";
   const token = authHeader.startsWith("Bearer ")
     ? authHeader.slice(7).trim()
     : "";
 
-  if (!token) {
-    return {
-      ok: false,
-      error: NextResponse.json(
-        { ok: false, error: "Missing Authorization token" },
-        { status: 401 }
-      ),
-    };
-  }
+  if (!token) return refuse("Missing Authorization token", 401);
 
   const { data: userData, error: userErr } =
     await supabaseAdmin.auth.getUser(token);
 
-  if (userErr || !userData?.user?.id) {
-    return {
-      ok: false,
-      error: NextResponse.json(
-        { ok: false, error: "Invalid or expired session" },
-        { status: 401 }
-      ),
-    };
-  }
+  if (userErr || !userData?.user?.id) return refuse("Invalid or expired session", 401);
 
   // Tokens issued to OAuth clients (client_id claim) are not website sessions.
-  if (hasClientIdClaim(token)) {
-    return {
-      ok: false,
-      error: NextResponse.json(
-        { ok: false, error: OAUTH_TOKEN_REFUSED_MESSAGE },
-        { status: 401 }
-      ),
-    };
+  if (hasClientIdClaim(token)) return refuse(OAUTH_TOKEN_REFUSED_MESSAGE, 401);
+
+  return { ok: true, user: userData.user };
+}
+
+export async function getTeamContext(req: Request): Promise<TeamContextResult> {
+  const session = await getSessionUser(req);
+  if (!session.ok) return session;
+
+  const { user } = session;
+  const { membership, error } = await latestMembership(user.id);
+
+  // A failed read is not "no team": never create a workspace because of one.
+  if (error) {
+    console.error("[team] could not read the membership:", error);
+    return refuse("Couldn't load your workspace. Please try again.", 500);
   }
 
-  const userId = userData.user.id;
-
-  const { data: membership, error: memberErr } = await supabaseAdmin
-    .from("team_members")
-    .select("team_id, role")
-    .eq("user_id", userId)
-    .order("joined_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (memberErr || !membership) {
-    return {
-      ok: false,
-      error: NextResponse.json(
-        { ok: false, error: "No team found for user" },
-        { status: 403 }
-      ),
-    };
+  if (membership) {
+    return { ok: true, ctx: { userId: user.id, teamId: membership.team_id, role: membership.role } };
   }
 
-  return {
-    ok: true,
-    ctx: {
-      userId,
-      teamId: membership.team_id,
-      role: membership.role as "owner" | "member" | "admin",
-    },
-  };
+  // Everyone with a confirmed account has a workspace. Someone without one (sign-up was cut
+  // short, or the team they were in is gone) gets it here, on their first request.
+  if (user.email_confirmed_at || user.confirmed_at) {
+    const workspace = await ensureOwnWorkspace(user.id);
+    if (!workspace) return refuse("Couldn't set up your workspace. Please try again.", 500);
+    return { ok: true, ctx: { userId: user.id, teamId: workspace.teamId, role: "owner" } };
+  }
+
+  return refuse("No team found for user", 403);
 }
 
 export function requireOwner(role: string): NextResponse | null {
