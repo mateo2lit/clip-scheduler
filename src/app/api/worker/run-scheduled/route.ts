@@ -31,7 +31,8 @@ import {
 } from "@/lib/postOptions";
 import { renderGate, RENDER_FAILED_MESSAGE } from "@/lib/renderGate";
 import { getWorkerSecret, getCronSecret } from "@/lib/workerSecret";
-import { splitByRound } from "@/lib/groupSummary";
+import { splitByRound, groupIsFinished } from "@/lib/groupSummary";
+import { sameOwner, ACCOUNT_NOT_IN_TEAM_MESSAGE } from "@/lib/ownership";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -99,11 +100,8 @@ async function checkAndNotifyGroup(groupId: string, userId: string, postTitle: s
 
     if (error || !groupPosts || groupPosts.length === 0) return;
 
-    // If any post is still in a non-terminal state, wait for it
-    const stillPending = groupPosts.some(
-      (p: any) => ["scheduled", "posting", "ig_processing"].includes(p.status)
-    );
-    if (stillPending) return;
+    // If any post is still in a non-terminal state (or awaiting approval), wait for it
+    if (!groupIsFinished(groupPosts)) return;
 
     const info = await getNotificationInfo(userId);
     if (!info) return;
@@ -151,29 +149,27 @@ async function tryDeleteUploadFile(bucket: string, storagePath: string) {
   }
 }
 
+// The file is shared by every post of the upload, in any group. Delete it only when all of
+// them are posted: a failed post keeps it so Retry still has the video, and a draft, a post
+// awaiting approval or one still scheduled/posting/processing would lose its video otherwise.
 async function checkAndMaybeDeleteFile(
-  groupId: string | null | undefined,
+  uploadId: string | null | undefined,
   bucket: string,
-  storagePath: string,
-  uploadId?: string | null
-) {
+  storagePath: string
+): Promise<void> {
+  if (!uploadId) return;
   try {
-    if (groupId) {
-      const { data: groupPosts } = await supabaseAdmin
-        .from("scheduled_posts")
-        .select("status")
-        .eq("group_id", groupId);
-      if (!groupPosts || groupPosts.length === 0) return;
-      const allPosted = groupPosts.every((p: any) => p.status === "posted");
-      if (!allPosted) return;
-    }
+    const { data: uploadPosts, error } = await supabaseAdmin
+      .from("scheduled_posts")
+      .select("status")
+      .eq("upload_id", uploadId);
+    if (error || !uploadPosts || uploadPosts.length === 0) return;
+    if (!uploadPosts.every((p: any) => p.status === "posted")) return;
     await tryDeleteUploadFile(bucket, storagePath);
-    if (uploadId) {
-      await supabaseAdmin
-        .from("uploads")
-        .update({ storage_deleted: true })
-        .eq("id", uploadId);
-    }
+    await supabaseAdmin
+      .from("uploads")
+      .update({ storage_deleted: true })
+      .eq("id", uploadId);
   } catch {
     // Non-fatal
   }
@@ -299,9 +295,10 @@ async function runWorker(req: Request) {
           if (igPost.provider === "youtube") {
             const { data: ytAcct } = await supabaseAdmin
               .from("platform_accounts")
-              .select("id, refresh_token")
+              .select("id, refresh_token, team_id, user_id")
               .eq("id", igPost.platform_account_id)
               .maybeSingle();
+            if (ytAcct && !sameOwner(igPost, ytAcct)) throw new Error(ACCOUNT_NOT_IN_TEAM_MESSAGE);
 
             if (!ytAcct?.refresh_token) {
               throw new Error("YouTube account not found or missing refresh token. Please reconnect.");
@@ -346,7 +343,7 @@ async function runWorker(req: Request) {
                 const { data: ytUpload } = await supabaseAdmin.from("uploads").select("bucket, file_path, storage_path, path, object_path").eq("id", igPost.upload_id).maybeSingle();
                 if (ytUpload) {
                   const ytProbed = pickFirstNonEmpty(ytUpload, ["file_path", "storage_path", "path", "object_path"]);
-                  if (ytProbed.value) await checkAndMaybeDeleteFile(igPost.group_id, ytUpload.bucket?.trim() || DEFAULT_BUCKET, ytProbed.value, igPost.upload_id);
+                  if (ytProbed.value) await checkAndMaybeDeleteFile(igPost.upload_id, ytUpload.bucket?.trim() || DEFAULT_BUCKET, ytProbed.value);
                 }
               }
             } else if (processingStatus === "failed") {
@@ -396,9 +393,10 @@ async function runWorker(req: Request) {
 
             const { data: bsAcct } = await supabaseAdmin
               .from("platform_accounts")
-              .select("id, access_token, refresh_token, platform_user_id")
+              .select("id, access_token, refresh_token, platform_user_id, team_id, user_id")
               .eq("id", igPost.platform_account_id)
               .maybeSingle();
+            if (bsAcct && !sameOwner(igPost, bsAcct)) throw new Error(ACCOUNT_NOT_IN_TEAM_MESSAGE);
             if (!bsAcct?.access_token || !bsAcct?.platform_user_id) {
               throw new Error("Bluesky account not configured. Please reconnect your Bluesky account.");
             }
@@ -431,7 +429,7 @@ async function runWorker(req: Request) {
               const { data: bsUpload } = await supabaseAdmin.from("uploads").select("bucket, file_path, storage_path, path, object_path").eq("id", igPost.upload_id).maybeSingle();
               if (bsUpload) {
                 const bsProbed = pickFirstNonEmpty(bsUpload, ["file_path", "storage_path", "path", "object_path"]);
-                if (bsProbed.value) await checkAndMaybeDeleteFile(igPost.group_id, bsUpload.bucket?.trim() || DEFAULT_BUCKET, bsProbed.value, igPost.upload_id);
+                if (bsProbed.value) await checkAndMaybeDeleteFile(igPost.upload_id, bsUpload.bucket?.trim() || DEFAULT_BUCKET, bsProbed.value);
               }
             }
             continue;
@@ -441,9 +439,11 @@ async function runWorker(req: Request) {
           if (isTikTok) {
             const { data: ttAcct } = await supabaseAdmin
               .from("platform_accounts")
-              .select("id, access_token, refresh_token, expiry")
+              .select("id, access_token, refresh_token, expiry, team_id, user_id")
               .eq("id", igPost.platform_account_id)
               .maybeSingle();
+            // Before the token refresh and its write-back: never touch another team's tokens.
+            if (ttAcct && !sameOwner(igPost, ttAcct)) throw new Error(ACCOUNT_NOT_IN_TEAM_MESSAGE);
 
             if (!ttAcct?.refresh_token) {
               throw new Error("TikTok account not found or missing refresh token. Please reconnect.");
@@ -478,7 +478,7 @@ async function runWorker(req: Request) {
                 const { data: ttUpload } = await supabaseAdmin.from("uploads").select("bucket, file_path, storage_path, path, object_path").eq("id", igPost.upload_id).maybeSingle();
                 if (ttUpload) {
                   const ttProbed = pickFirstNonEmpty(ttUpload, ["file_path", "storage_path", "path", "object_path"]);
-                  if (ttProbed.value) await checkAndMaybeDeleteFile(igPost.group_id, ttUpload.bucket?.trim() || DEFAULT_BUCKET, ttProbed.value, igPost.upload_id);
+                  if (ttProbed.value) await checkAndMaybeDeleteFile(igPost.upload_id, ttUpload.bucket?.trim() || DEFAULT_BUCKET, ttProbed.value);
                 }
               }
             } else if (ttResult.status === "failed") {
@@ -513,10 +513,11 @@ async function runWorker(req: Request) {
           // Load platform account — prefer platform_account_id, fall back to team+provider
           const igAcctQ = supabaseAdmin
             .from("platform_accounts")
-            .select("id, access_token, ig_user_id");
+            .select("id, access_token, ig_user_id, team_id, user_id");
           const { data: acct } = igPost.platform_account_id
             ? await igAcctQ.eq("id", igPost.platform_account_id).maybeSingle()
             : await igAcctQ.eq("team_id", igPost.team_id).eq("provider", "instagram").maybeSingle();
+          if (acct && !sameOwner(igPost, acct)) throw new Error(ACCOUNT_NOT_IN_TEAM_MESSAGE);
 
           if (!acct?.access_token || !acct?.ig_user_id) {
             throw new Error("Missing Instagram account or container ID");
@@ -569,7 +570,7 @@ async function runWorker(req: Request) {
                 const igProbed = pickFirstNonEmpty(igUpload, ["file_path", "storage_path", "path", "object_path"]);
                 if (igProbed.value) {
                   const igBucket = igUpload.bucket?.trim() || DEFAULT_BUCKET;
-                  await checkAndMaybeDeleteFile(igPost.group_id, igBucket, igProbed.value, igPost.upload_id);
+                  await checkAndMaybeDeleteFile(igPost.upload_id, igBucket, igProbed.value);
                 }
               }
             }
@@ -808,7 +809,7 @@ async function runWorker(req: Request) {
       // Load platform account — prefer platform_account_id, fall back to team+provider for legacy posts
       const acctQ = supabaseAdmin
         .from("platform_accounts")
-        .select("id, refresh_token, access_token, expiry, platform_user_id, page_id, page_access_token, ig_user_id");
+        .select("id, refresh_token, access_token, expiry, platform_user_id, page_id, page_access_token, ig_user_id, team_id, user_id");
       let acct: any = null;
       let acctErr: { message: string } | null = null;
       if (post.platform_account_id) {
@@ -823,6 +824,7 @@ async function runWorker(req: Request) {
         }
         acct = rows?.[0] ?? null;
       }
+      if (acct && !sameOwner(post, acct)) throw new Error(ACCOUNT_NOT_IN_TEAM_MESSAGE);
 
       if (acctErr) {
         throw new Error(`Failed to load ${provider} account: ${acctErr.message}`);
@@ -1252,9 +1254,9 @@ async function runWorker(req: Request) {
         }
       }
 
-      // Delete source file if all group posts are now posted (or solo post) — video posts only
+      // Delete source file once every post of the upload is posted — video posts only
       if (!isTextPost && storagePath) {
-        await checkAndMaybeDeleteFile(post.group_id, bucket, storagePath, post.upload_id);
+        await checkAndMaybeDeleteFile(post.upload_id, bucket, storagePath);
       }
 
       const okResult: any = {

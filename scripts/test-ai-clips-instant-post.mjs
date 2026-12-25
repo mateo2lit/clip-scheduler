@@ -10,6 +10,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import * as groupSummary from "../src/lib/groupSummary.ts";
+import * as ownership from "../src/lib/ownership.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const renderGateModule = await import("../src/lib/renderGate.ts");
@@ -69,6 +70,7 @@ function load(relative, mocks, { network = [], env = {} } = {}) {
     require(specifier) {
       if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
       if (specifier === "@/lib/groupSummary") return groupSummary;
+      if (specifier === "@/lib/ownership") return ownership;
       if (specifier === "@/lib/workerSecret") return { getWorkerSecret: () => (env.WORKER_SECRET ?? "").trim(), getCronSecret: () => (env.CRON_SECRET ?? "").trim() };
       throw new Error(`Unmocked import blocked: ${specifier}`);
     },
@@ -288,6 +290,14 @@ test("Review #2: retry brings back posts that failed only because the captions f
   assert.equal(eqArg(revive, "upload_id"), "up1");
   assert.equal(eqArg(revive, "status"), "failed");
   assert.equal(eqArg(revive, "last_error"), renderGateModule.RENDER_FAILED_MESSAGE, "only caption failures, not other errors");
+});
+
+test("Phase 0: the retry revives posts of this team only", async () => {
+  const db = retryDb();
+  await loadRetry(db).exports.POST(retryReq(), { params: { id: "b1" } });
+  const revive = db.queries.find((q) => q.table === "scheduled_posts" && q.ops.includes("update"));
+  assert.equal(eqArg(revive, "team_id"), "t");
+  assert.equal(eqArg(revive, "upload_id"), "up1");
 });
 
 test("Review #1: a render stuck past the timeout can be retried (cancelled/timed-out runs never mark failed)", async () => {

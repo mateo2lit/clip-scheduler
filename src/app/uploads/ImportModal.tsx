@@ -232,7 +232,7 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
               {cloudImport ? `Import from ${SOURCE_LABELS[cloudImport.source]}` : "Import from URL"}
             </h2>
             <p className="text-xs text-white/40 mt-0.5">
-              {cloudImport ? "Copying your video into Clip Dash" : "Twitch and Kick clip links"}
+              {cloudImport ? "Copying your video into Clip Dash" : "Twitch, Kick, Reddit and Vimeo links"}
             </p>
           </div>
           {!isActive && (
@@ -262,6 +262,8 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
             <div className="flex gap-2 text-[11px] text-white/30 px-1 flex-wrap">
               <span>Twitch</span>
               <span>Kick</span>
+              <span>Reddit</span>
+              <span>Vimeo</span>
             </div>
 
             {/* Convert to 9:16 — captured up-front since Twitch/Kick are 16:9 by default */}

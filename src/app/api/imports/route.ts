@@ -4,6 +4,13 @@ import { getTeamContext } from "@/lib/teamAuth";
 import { storageLimitBytes } from "@/lib/storageLimits";
 import { signKickVideoProxyUrl } from "@/lib/kickProxySignature";
 import { getWorkerSecret } from "@/lib/workerSecret";
+import {
+  BLOCKED_IMPORT_MESSAGE,
+  UNSUPPORTED_IMPORT_MESSAGE,
+  importSourcePlatform,
+  isBlockedImportUrl,
+  isKickMediaUrl,
+} from "@/lib/blockedImportHosts";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -11,20 +18,9 @@ export const maxDuration = 60;
 const GITHUB_PAT = process.env.GITHUB_PAT!;
 const GITHUB_REPO = process.env.GITHUB_REPO || "mateo2lit/clip-scheduler";
 
-function detectPlatform(url: string): string {
-  if (/clips\.twitch\.tv|twitch\.tv\/\w+\/clip/i.test(url)) return "twitch";
-  if (/kick\.com/i.test(url)) return "kick";
-  if (/youtube\.com|youtu\.be/i.test(url)) return "youtube";
-  if (/reddit\.com/i.test(url)) return "reddit";
-  if (/vimeo\.com/i.test(url)) return "vimeo";
-  return "unknown";
-}
-
-const BLOCKED_DOMAINS = ["instagram.com", "tiktok.com", "facebook.com", "youtube.com", "youtu.be"];
-
-// The repo is public, so workflow inputs end up in public run logs. Never pass a
-// secret here: give the runner a signed link or let it read the job row by job_id.
-async function dispatchGitHubActions(inputs: Record<string, string>) {
+// The repo is public, so workflow inputs end up in public run logs. Send the job id
+// only; the runner reads the URL from the job row and any credential from import_job_secrets.
+async function dispatchImportWorkflow(job_id: string) {
   if (!GITHUB_PAT) throw new Error("GITHUB_PAT not set.");
   const res = await fetch(
     `https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/import-clip.yml/dispatches`,
@@ -35,7 +31,7 @@ async function dispatchGitHubActions(inputs: Record<string, string>) {
         Accept: "application/vnd.github+json",
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ ref: "main", inputs }),
+      body: JSON.stringify({ ref: "main", inputs: { job_id } }),
     }
   );
   if (!res.ok) {
@@ -66,16 +62,29 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const url: string = (body.url || "").trim();
-    if (!url) return NextResponse.json({ ok: false, error: "URL is required." }, { status: 400 });
-    try { new URL(url); } catch {
+    const rawUrl: string = (body.url || "").trim();
+    if (!rawUrl) return NextResponse.json({ ok: false, error: "URL is required." }, { status: 400 });
+    // From here on only the normalised href is used and stored, so the runner's URL
+    // parser and this one cannot disagree about the host. The runner downloads over
+    // https only, so an http link is upgraded here, before any check; any other scheme
+    // is refused below as an unsupported link.
+    let url: string;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol === "http:") parsed.protocol = "https:";
+      url = parsed.href;
+    } catch {
       return NextResponse.json({ ok: false, error: "Invalid URL." }, { status: 400 });
     }
-    if (BLOCKED_DOMAINS.some((d) => url.includes(d))) {
-      return NextResponse.json(
-        { ok: false, error: "Importing from YouTube, Instagram, TikTok, or Facebook is not supported. Use Twitch or Kick links." },
-        { status: 400 }
-      );
+    // Both checks run before any fetch or insert: the server never touches a blocked
+    // platform, and no job is created that the workflow would refuse.
+    if (isBlockedImportUrl(url)) {
+      return NextResponse.json({ ok: false, error: BLOCKED_IMPORT_MESSAGE }, { status: 400 });
+    }
+    // The platform comes from the parsed host only, never from text elsewhere in the link.
+    const sourcePlatform = importSourcePlatform(url);
+    if (!sourcePlatform) {
+      return NextResponse.json({ ok: false, error: UNSUPPORTED_IMPORT_MESSAGE }, { status: 400 });
     }
 
     const { data: uploads } = await supabaseAdmin
@@ -92,13 +101,10 @@ export async function POST(req: Request) {
       );
     }
 
-    const sourcePlatform = detectPlatform(url);
-
     // ── Kick: resolve CDN URL via kick-proxy, build Vercel-proxied direct_url ──
     // GitHub Actions datacenter IPs are blocked by Kick's Cloudflare CDN; Vercel IPs are not.
-    // For direct MP4: route through kick-video-proxy (simple pass-through).
-    // For HLS m3u8: route through kick-m3u8-proxy which rewrites each segment URL
-    //   to go through kick-video-proxy, so ffmpeg fetches every segment via Vercel.
+    // For direct MP4: a signed link through kick-video-proxy (simple pass-through).
+    // For HLS m3u8: the CDN link itself, which the runner can reach directly (see below).
     let kickDirectUrl: string | null = null;
     let kickTitle: string | null = null;
     let kickDuration: number | null = null;
@@ -114,13 +120,16 @@ export async function POST(req: Request) {
       try {
         const abort = new AbortController();
         const t = setTimeout(() => abort.abort(), 10000);
+        // The secret goes in a header: query strings end up in request logs.
         const r = await fetch(
-          `${siteUrl}/api/kick-proxy?token=${encodeURIComponent(workerSecret)}&clipId=${encodeURIComponent(clipId)}&url=${encodeURIComponent(url)}`,
-          { signal: abort.signal }
+          `${siteUrl}/api/kick-proxy?clipId=${encodeURIComponent(clipId)}&url=${encodeURIComponent(url)}`,
+          { signal: abort.signal, headers: { Authorization: `Bearer ${workerSecret}` } }
         );
         clearTimeout(t);
         const d = await r.json() as any;
-        if (d.ok && d.clip_url) {
+        // The link is scraped from a web page, so it is only used when it is https on
+        // Kick's own CDN; anything else is treated as no link at all.
+        if (d.ok && typeof d.clip_url === "string" && isKickMediaUrl(d.clip_url)) {
           const cdnUrl: string = d.clip_url;
           const isHLS = cdnUrl.toLowerCase().includes(".m3u8");
           if (isHLS) {
@@ -165,19 +174,33 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Failed to create import job." }, { status: 500 });
     }
 
+    const markFailed = async (error: string) => {
+      await supabaseAdmin.from("import_job_secrets").delete().eq("job_id", job.id);
+      await supabaseAdmin.from("import_jobs").update({ status: "failed", error }).eq("id", job.id);
+    };
+
+    // The Kick download link stays out of the dispatch: the runner reads it by job id.
+    if (kickDirectUrl) {
+      const { error: secretErr } = await supabaseAdmin
+        .from("import_job_secrets")
+        .insert({ job_id: job.id, secret: kickDirectUrl });
+      if (secretErr) {
+        await markFailed("Couldn't start the import.");
+        return NextResponse.json({ ok: false, error: "Failed to create import job." }, { status: 500 });
+      }
+    }
+
     // Dispatch GitHub Actions workflow
     if (!GITHUB_PAT) {
       console.warn("GITHUB_PAT not set — workflow not dispatched");
     } else {
-      await dispatchGitHubActions({
-        job_id: job.id,
-        url,
-        team_id: teamId,
-        user_id: userId,
-        ...(kickDirectUrl ? { direct_url: kickDirectUrl } : {}),
-        ...(kickTitle ? { prefetched_title: kickTitle } : {}),
-        ...(kickDuration != null ? { prefetched_duration: String(kickDuration) } : {}),
-      });
+      try {
+        await dispatchImportWorkflow(job.id);
+      } catch (e: any) {
+        console.error("[imports] dispatch failed:", e?.message);
+        await markFailed("Couldn't start the import worker. Try again.");
+        return NextResponse.json({ ok: false, error: "Couldn't start the import worker. Try again." }, { status: 502 });
+      }
     }
 
     return NextResponse.json({ ok: true, jobId: job.id, platform: sourcePlatform });

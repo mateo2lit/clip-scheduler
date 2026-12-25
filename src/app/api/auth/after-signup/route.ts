@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { hasClientIdClaim, OAUTH_TOKEN_REFUSED_MESSAGE } from "@/lib/jwtClaims";
 
 export const runtime = "nodejs";
 
@@ -24,6 +25,14 @@ export async function POST(req: Request) {
     if (userErr || !userData?.user?.id) {
       return NextResponse.json(
         { ok: false, error: "Invalid or expired session" },
+        { status: 401 }
+      );
+    }
+
+    // An OAuth-client token must not create a team or accept an invite.
+    if (hasClientIdClaim(token)) {
+      return NextResponse.json(
+        { ok: false, error: OAUTH_TOKEN_REFUSED_MESSAGE },
         { status: 401 }
       );
     }

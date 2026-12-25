@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { hasClientIdClaim, OAUTH_TOKEN_REFUSED_MESSAGE } from "@/lib/jwtClaims";
 
 type TeamContext = {
   userId: string;
@@ -36,6 +37,17 @@ export async function getTeamContext(req: Request): Promise<TeamContextResult> {
       ok: false,
       error: NextResponse.json(
         { ok: false, error: "Invalid or expired session" },
+        { status: 401 }
+      ),
+    };
+  }
+
+  // Tokens issued to OAuth clients (client_id claim) are not website sessions.
+  if (hasClientIdClaim(token)) {
+    return {
+      ok: false,
+      error: NextResponse.json(
+        { ok: false, error: OAUTH_TOKEN_REFUSED_MESSAGE },
         { status: 401 }
       ),
     };

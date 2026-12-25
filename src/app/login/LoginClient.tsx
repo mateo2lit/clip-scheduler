@@ -5,6 +5,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "./supabaseClient";
 import { LogoLink } from "@/components/LogoLink";
+import { safeRedirectPath } from "@/lib/authLinks";
 
 type Mode = "login" | "signup" | "forgot";
 
@@ -39,8 +40,7 @@ export default function LoginClient() {
       if (error) {
         setMsg(error.message);
       } else {
-        const redirect = params.get("redirect");
-        router.push(redirect && redirect.startsWith("/") ? redirect : "/dashboard");
+        router.push(safeRedirectPath(params.get("redirect")) ?? "/dashboard");
         return;
       }
     } else if (mode === "signup") {

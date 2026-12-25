@@ -42,6 +42,8 @@ function fakeDb(existing) {
       queries.push(q);
       const answer = () => {
         if (table === "teams") return { data: { plan_status: "active" }, error: null };
+        if (table === "uploads") return { data: { id: "up1", team_id: "t", user_id: "u" }, error: null };
+        if (table === "platform_accounts") return { data: { id: "acct-2", team_id: "t", user_id: "u" }, error: null };
         if (q.insert) return { data: { id: "new-row", ...q.insert[0] }, error: null };
         const eq = Object.fromEntries(q.args.filter(([op]) => op === "eq").map(([, c, v]) => [c, v]));
         const rows = existing.filter((r) => Object.entries(eq).every(([c, v]) => r[c] === v));
@@ -71,6 +73,7 @@ function loadRoute(db) {
     "@/lib/teamAuth": { getTeamContext: async () => ({ ok: true, ctx: { teamId: "t", userId: "u", role: "owner" } }) },
     "@/lib/scheduledPostSettings": settings,
     "@/lib/accountLimits": accountLimits,
+    "@/lib/ownership": loadModule("src/lib/ownership.ts", {}),
   });
 }
 

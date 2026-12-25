@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
+import { isOwnStoragePath, FOREIGN_PATH_MESSAGE } from "@/lib/ownership";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -34,6 +35,25 @@ export async function POST(req: Request) {
 
     if (!sourceUploadId) {
       return NextResponse.json({ ok: false, error: "sourceUploadId is required." }, { status: 400 });
+    }
+
+    // The burn workflow downloads every layer's filePath with the service-role key, so each
+    // one must be inside the team's own storage.
+    const layers = overlayConfig.layers;
+    if (layers !== undefined && !Array.isArray(layers)) {
+      return NextResponse.json({ ok: false, error: "overlayConfig.layers must be a list." }, { status: 400 });
+    }
+    // The workflow reads fields from every entry, so anything but a plain object would crash it.
+    if ((layers ?? []).some((layer: unknown) => typeof layer !== "object" || layer === null || Array.isArray(layer))) {
+      return NextResponse.json({ ok: false, error: "Each overlay layer must be an object." }, { status: 400 });
+    }
+    const hasForeignFile = (layers ?? []).some((layer: any) => {
+      const filePath = layer?.filePath;
+      if (filePath === undefined || filePath === null || filePath === "") return false;
+      return !isOwnStoragePath(filePath, { teamId, userId });
+    });
+    if (hasForeignFile) {
+      return NextResponse.json({ ok: false, error: FOREIGN_PATH_MESSAGE }, { status: 403 });
     }
 
     // Verify upload belongs to this team

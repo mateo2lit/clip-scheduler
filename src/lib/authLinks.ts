@@ -8,6 +8,19 @@ export type EmailOtpType = "recovery" | "signup" | "invite" | "magiclink" | "ema
 
 const OTP_TYPES: readonly EmailOtpType[] = ["recovery", "signup", "invite", "magiclink", "email_change", "email"];
 
+/**
+ * `value` when it is a same-site path, else null, so a crafted link can't bounce people
+ * to another site. Refuses `//host` and `/\host` (browsers treat both as another site),
+ * any backslash, and control characters (browsers drop tabs and newlines, which turns
+ * `/\t/evil` into `//evil`).
+ */
+export function safeRedirectPath(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  if (!value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return null;
+  if (value.includes("\\") || /[\x00-\x1f\x7f]/.test(value)) return null;
+  return value;
+}
+
 /** token_hash + type from an /auth/confirm link, or null when either is missing or unknown. */
 export function readConfirmParams(
   q: URLSearchParams
@@ -15,9 +28,7 @@ export function readConfirmParams(
   const tokenHash = q.get("token_hash")?.trim();
   const type = q.get("type") as EmailOtpType | null;
   if (!tokenHash || !type || !OTP_TYPES.includes(type)) return null;
-  const next = q.get("next");
-  // Only same-site paths, so a crafted link can't bounce people to another site.
-  return { tokenHash, type, next: next && next.startsWith("/") && !next.startsWith("//") ? next : null };
+  return { tokenHash, type, next: safeRedirectPath(q.get("next")) };
 }
 
 /** Where to go after a confirmed (non-recovery) link. */

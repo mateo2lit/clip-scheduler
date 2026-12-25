@@ -10,11 +10,12 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import * as hosts from "../src/lib/blockedImportHosts.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SECRET = "worker-secret-value-123";
 const SITE = "https://clipdash.test";
-const CDN_MP4 = "https://kick-clips.example/clip_01ABC/video.mp4?x=1&y=2";
+const CDN_MP4 = "https://clips.kick.com/clip_01ABC/video.mp4?x=1&y=2";
 
 /** Transpiles a TS module and runs it with the given mocks; unmocked imports and network calls throw. */
 function loadModule(relative, mocks, { network = [], env = {} } = {}) {
@@ -51,18 +52,25 @@ function loadModule(relative, mocks, { network = [], env = {} } = {}) {
 const env = { WORKER_SECRET: SECRET, GITHUB_PAT: "ghp_test", GITHUB_REPO: "owner/repo", NEXT_PUBLIC_SITE_URL: SITE };
 const signing = () => loadModule("src/lib/kickProxySignature.ts", {}, { env }).exports;
 
+/** Answers every query per table and records each `.insert(payload)` in `inserts[table]`. */
 function fakeDb() {
+  const inserts = {};
   const answers = {
     teams: { data: { plan: "creator", plan_status: "active" }, error: null },
     uploads: { data: [], error: null },
     import_jobs: { data: { id: "job-1" }, error: null },
+    import_job_secrets: { data: null, error: null },
   };
   return {
+    inserts,
     from(table) {
       const chain = new Proxy({}, {
         get(_, prop) {
           if (prop === "then") return (resolve) => resolve(answers[table]);
-          return () => chain;
+          return (...args) => {
+            if (prop === "insert") (inserts[table] ??= []).push(args[0]);
+            return chain;
+          };
         },
       });
       return chain;
@@ -71,12 +79,14 @@ function fakeDb() {
 }
 
 async function importKickClip(clipUrl) {
+  const db = fakeDb();
   const route = loadModule("src/app/api/imports/route.ts", {
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
-    "@/lib/supabaseAdmin": { supabaseAdmin: fakeDb() },
+    "@/lib/supabaseAdmin": { supabaseAdmin: db },
     "@/lib/teamAuth": { getTeamContext: async () => ({ ok: true, ctx: { userId: "user-1", teamId: "team-1" } }) },
     "@/lib/storageLimits": { storageLimitBytes: () => 1e12 },
     "@/lib/kickProxySignature": signing(),
+    "@/lib/blockedImportHosts": hosts,
   }, {
     env,
     network: [
@@ -90,7 +100,11 @@ async function importKickClip(clipUrl) {
   assert.equal(res.status, 200, await res.clone().text());
   const dispatch = route.requests.find((r) => r.url.includes("/actions/workflows/import-clip.yml/dispatches"));
   assert.ok(dispatch, "workflow was dispatched");
-  return { body: dispatch.options.body, inputs: JSON.parse(dispatch.options.body).inputs };
+  return {
+    body: dispatch.options.body,
+    inputs: JSON.parse(dispatch.options.body).inputs,
+    secret: db.inserts.import_job_secrets?.[0]?.secret,
+  };
 }
 
 function assertNoSecret(text) {
@@ -100,10 +114,11 @@ function assertNoSecret(text) {
   assert.ok(!/[?&]token=/.test(text), "dispatch body carries a token= parameter");
 }
 
-test("Kick MP4 import dispatches a signed proxy link, never WORKER_SECRET", async () => {
-  const { body, inputs } = await importKickClip(CDN_MP4);
+test("Kick MP4 import stores a signed proxy link and dispatches the job id only, never WORKER_SECRET", async () => {
+  const { body, inputs, secret } = await importKickClip(CDN_MP4);
+  assert.deepEqual(inputs, { job_id: "job-1" });
   assertNoSecret(body);
-  const link = new URL(inputs.direct_url);
+  const link = new URL(secret);
   assert.equal(link.origin + link.pathname, `${SITE}/api/kick-video-proxy`);
   assert.equal(link.searchParams.get("url"), CDN_MP4);
   const verified = signing().verifyKickVideoProxyParams(link.searchParams);
@@ -111,11 +126,12 @@ test("Kick MP4 import dispatches a signed proxy link, never WORKER_SECRET", asyn
   assert.equal(verified.url, CDN_MP4);
 });
 
-test("Kick HLS import passes the CDN URL straight through, with no secret", async () => {
-  const hls = "https://clips.kick.example/clip_01ABC/playlist.m3u8";
-  const { body, inputs } = await importKickClip(hls);
+test("Kick HLS import stores the CDN URL and dispatches the job id only, with no secret", async () => {
+  const hls = "https://clips.kick.com/clip_01ABC/playlist.m3u8";
+  const { body, inputs, secret } = await importKickClip(hls);
+  assert.deepEqual(inputs, { job_id: "job-1" });
   assertNoSecret(body);
-  assert.equal(inputs.direct_url, hls);
+  assert.equal(secret, hls);
 });
 
 function proxyRequest(query) {
@@ -127,8 +143,112 @@ function loadProxy(network = []) {
   return loadModule("src/app/api/kick-video-proxy/route.ts", {
     "next/server": {},
     "@/lib/kickProxySignature": signing(),
+    "@/lib/blockedImportHosts": hosts,
   }, { env, network });
 }
+
+test("kick-video-proxy refuses a validly signed link to a host outside Kick's CDN, without fetching it", async () => {
+  for (const target of ["https://evil.example/clip.mp4", "https://www.youtube.com/clip.mp4", "http://clips.kick.com/clip.mp4"]) {
+    const link = new URL(signing().signKickVideoProxyUrl(SITE, target));
+    const proxy = loadProxy();
+    const res = await proxy.exports.GET(proxyRequest(link.searchParams));
+    assert.equal(res.status, 403, target);
+    assert.equal(proxy.requests.length, 0, `${target} was fetched`);
+  }
+});
+
+// ── kick-proxy (resolves a Kick clip to its CDN link) ────────────────────────
+function loadKickProxy(network = []) {
+  return loadModule("src/app/api/kick-proxy/route.ts", { "@/lib/blockedImportHosts": hosts }, { env, network });
+}
+const kickProxyReq = (pageUrl, { clipId = "clip_01ABC", auth = `Bearer ${SECRET}`, query = {} } = {}) =>
+  new Request(`${SITE}/api/kick-proxy?${new URLSearchParams({
+    clipId, ...(pageUrl ? { url: pageUrl } : {}), ...query,
+  })}`, { headers: auth ? { Authorization: auth } : {} });
+const html = (text) => ({ raw: new Response(text, { status: 200, headers: { "content-type": "text/html" } }) });
+const BUILT = [
+  "https://kick.com/api/v2/clips/clip_01ABC", "https://kick.com/api/v2/clips/01ABC", "https://kick.com/api/v1/clips/clip_01ABC",
+  "https://kick.com/clips/clip_01ABC", "https://kick.com/clips/01ABC",
+];
+
+test("kick-proxy takes the secret only in an Authorization header", async () => {
+  const cases = {
+    queryToken: kickProxyReq(null, { auth: null, query: { token: SECRET } }),
+    noHeader: kickProxyReq(null, { auth: null }),
+    wrongSecret: kickProxyReq(null, { auth: "Bearer nope" }),
+    notBearer: kickProxyReq(null, { auth: SECRET }),
+  };
+  for (const [name, req] of Object.entries(cases)) {
+    const proxy = loadKickProxy();
+    const res = await proxy.exports.GET(req);
+    assert.equal(res.status, 401, name);
+    assert.deepEqual(await res.json(), { ok: false, error: "Unauthorized" });
+    assert.equal(proxy.requests.length, 0, `${name} led to a fetch`);
+  }
+});
+
+test("kick-proxy refuses a clip id that is not a plain id, without fetching anything", async () => {
+  for (const clipId of ["../../x", "a/b", "a?b=1", "a#b", "a%2fb", ""]) {
+    const proxy = loadKickProxy();
+    const res = await proxy.exports.GET(kickProxyReq(null, { clipId }));
+    assert.equal(res.status, 400, clipId);
+    assert.equal(proxy.requests.length, 0, `${clipId} led to a fetch`);
+  }
+});
+
+test("kick-proxy fetches the links it builds first, and the page link last without following redirects", async () => {
+  const pageUrl = "https://kick.com/streamer/clips/clip_01ABC";
+  const proxy = loadKickProxy([
+    { status: 404 }, { status: 404 }, { status: 404 }, { status: 404 }, { status: 404 },
+    { raw: new Response(null, { status: 302, headers: { location: "https://evil.example/" } }) },
+  ]);
+  const res = await proxy.exports.GET(kickProxyReq(pageUrl));
+  assert.equal(res.status, 502);
+  assert.deepEqual(proxy.requests.map((r) => r.url), [...BUILT, pageUrl]);
+  assert.equal(proxy.requests[5].options.redirect, "manual");
+  assert.equal(proxy.pendingNetwork.length, 0, "the redirect was not followed");
+});
+
+test("kick-proxy refuses a page that is not on kick.com without fetching anything", async () => {
+  for (const pageUrl of ["https://www.youtube.com/watch?v=1", "https://evil.example/kick.com/clips/1",
+    "https://kick.com.evil.example/clips/1", "file:///etc/passwd", "not a url"]) {
+    const proxy = loadKickProxy();
+    const res = await proxy.exports.GET(kickProxyReq(pageUrl));
+    assert.equal(res.status, 400, pageUrl);
+    assert.equal(proxy.requests.length, 0, `${pageUrl} led to a fetch`);
+  }
+});
+
+test("kick-proxy skips links off Kick's CDN and returns the first one on it", async () => {
+  const page = `<meta property="og:video" content="https://evil.example/a.mp4">
+    <a href="https://media.evil.example/b.mp4">x</a> <a href="https://clips.kick.com/c/clip.mp4">y</a>`;
+  const proxy = loadKickProxy([
+    { body: { clip_url: "https://www.youtube.com/v.mp4" } }, // API v2 (clip_ id)
+    { body: { clip_url: "https://evil.example/v.mp4" } },    // API v2 (bare id)
+    { status: 404 },                                          // API v1
+    html(page),                                               // the clip page it builds
+  ]);
+  const res = await proxy.exports.GET(kickProxyReq("https://kick.com/streamer/clips/clip_01ABC"));
+  const body = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(body.clip_url, "https://clips.kick.com/c/clip.mp4");
+  assert.equal(proxy.requests[3].url, "https://kick.com/clips/clip_01ABC");
+});
+
+test("kick-proxy never returns a link off Kick's CDN, even when that is all it finds", async () => {
+  const proxy = loadKickProxy([
+    { body: { clip_url: "https://www.youtube.com/v.mp4" } },
+    { body: { data: { clip_url: "http://clips.kick.com/v.mp4" } } },
+    { body: { clip: { video_url: "https://evil.example/v.mp4" } } },
+    html(`<script>{"clip_url":"https://youtu.be/x.mp4"}</script>`),
+    { status: 404 },
+    { status: 404 },
+  ]);
+  const res = await proxy.exports.GET(kickProxyReq("https://kick.com/streamer/clips/clip_01ABC"));
+  assert.equal(res.status, 502);
+  assert.equal((await res.json()).ok, false);
+  assert.ok(proxy.requests.every((r) => new URL(r.url).hostname === "kick.com"), "only kick.com was fetched");
+});
 
 test("kick-video-proxy streams a validly signed link", async () => {
   const link = new URL(signing().signKickVideoProxyUrl(SITE, CDN_MP4));

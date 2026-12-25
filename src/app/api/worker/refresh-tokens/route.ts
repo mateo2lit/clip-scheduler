@@ -289,20 +289,23 @@ async function runRefresh(req: Request) {
     }
   }
 
-  // ── 30-day storage cleanup safety net ───────────────────────────────────────
+  // ── 7-day storage cleanup safety net ────────────────────────────────────────
   // Deletes files for uploads where every scheduled_post is in a terminal state
-  // and the latest scheduled_for is older than 30 days.
+  // and a post's scheduled_for is older than 7 days.
   // This catches files that were never cleaned up (e.g., a post that permanently failed).
+  // Newest candidates first, so rows whose files are long gone can't crowd out new ones.
   try {
     const DEFAULT_BUCKET = process.env.UPLOADS_BUCKET || "uploads";
-    const thirtyDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
 
     const { data: oldPosts } = await supabaseAdmin
       .from("scheduled_posts")
       .select("upload_id")
       .in("status", ["posted", "failed"])
-      .lt("scheduled_for", thirtyDaysAgo)
-      .not("upload_id", "is", null);
+      .lt("scheduled_for", sevenDaysAgo)
+      .not("upload_id", "is", null)
+      .order("scheduled_for", { ascending: false })
+      .limit(1000);
 
     if (oldPosts && oldPosts.length > 0) {
       const uploadIds = [...new Set(oldPosts.map((p: any) => p.upload_id))];
@@ -320,11 +323,11 @@ async function runRefresh(req: Request) {
 
         const { data: upload } = await supabaseAdmin
           .from("uploads")
-          .select("bucket, file_path, storage_path, path, object_path")
+          .select("bucket, file_path, storage_path, path, object_path, storage_deleted")
           .eq("id", uploadId)
           .maybeSingle();
 
-        if (!upload) continue;
+        if (!upload || (upload as any).storage_deleted === true) continue;
 
         const pathCol = ["file_path", "storage_path", "path", "object_path"].find(
           (k) => typeof (upload as any)[k] === "string" && (upload as any)[k].trim()

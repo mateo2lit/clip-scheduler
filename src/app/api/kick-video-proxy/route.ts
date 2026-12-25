@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { verifyKickVideoProxyParams } from "@/lib/kickProxySignature";
 import { getWorkerSecret } from "@/lib/workerSecret";
+import { isKickMediaUrl } from "@/lib/blockedImportHosts";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -18,6 +19,10 @@ async function proxyKick(req: NextRequest, method: "GET" | "HEAD") {
     return new Response("Unauthorized", { status: 403 });
   }
   const url = verified.url;
+  // Defence in depth: even a validly signed link is only fetched from Kick's own CDN.
+  if (!isKickMediaUrl(url)) {
+    return new Response("URL not allowed", { status: 403 });
+  }
 
   let targetUrl: string;
   try {

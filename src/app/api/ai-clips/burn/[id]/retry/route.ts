@@ -81,6 +81,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       .from("scheduled_posts")
       .update({ status: "scheduled", last_error: null })
       .eq("upload_id", upload.id)
+      .eq("team_id", teamId)
       .eq("status", "failed")
       .eq("last_error", RENDER_FAILED_MESSAGE);
 
