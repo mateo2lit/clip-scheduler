@@ -366,9 +366,27 @@ async function markFailed(
   await notifyFailed(post, message);
 }
 
-/** Deletes the source file of a post that finished processing, once every post using it is posted. */
+/** A post went out, so the account's login works: takes back "we told the owner to reconnect". Best effort. */
+async function clearReconnectFlag(accountId: string | null | undefined): Promise<void> {
+  if (!accountId) return;
+  try {
+    await supabaseAdmin
+      .from("platform_accounts")
+      .update({ last_reconnect_email_at: null })
+      .eq("id", accountId)
+      .not("last_reconnect_email_at", "is", null);
+  } catch {
+    // The flag only drives a badge and an email limit
+  }
+}
+
+/**
+ * Deletes the source file of a post that finished processing, once every post using it is posted.
+ * Off unless NIGHTLY_FILE_CLEANUP is "on", the same switch as the nightly cleanup: AI Clips still
+ * reads the source of an uncaptioned clip after it is posted.
+ */
 async function cleanUpAfterProcessing(uploadId: string | null | undefined, defaultBucket: string) {
-  if (!uploadId) return;
+  if (!uploadId || (process.env.NIGHTLY_FILE_CLEANUP ?? "").trim() !== "on") return;
   // Every column: naming one the table doesn't have fails the whole read.
   const { data: upload } = await supabaseAdmin
     .from("uploads")
@@ -738,6 +756,7 @@ async function runWorker(req: Request) {
         if (!saved) continue;
         igProcessingResults.push({ id: igPost.id, ok: true, platformPostId: outcome.platformPostId });
         await notifyPosted(igPost);
+        await clearReconnectFlag(igPost.platform_account_id);
         await cleanUpAfterProcessing(igPost.upload_id, DEFAULT_BUCKET);
       } catch (e: any) {
         // The row already says what happened; only an email or the file cleanup went wrong.
@@ -1370,6 +1389,7 @@ async function runWorker(req: Request) {
 
       // Email notification (awaited to ensure delivery before response)
       await notifyPosted(post);
+      await clearReconnectFlag(post.platform_account_id);
 
       // Delete source file once every post of the upload is posted — video posts only
       if (!isTextPost && storagePath) {

@@ -6,6 +6,7 @@ import * as ownership from "../src/lib/ownership.ts";
 
 const UPLOADS = {
   up1: { id: "up1", team_id: "t", user_id: "u2" },
+  upGone: { id: "upGone", team_id: "t", user_id: "u", storage_deleted: true },
   upOther: { id: "upOther", team_id: "t2", user_id: "u9" },
   upLegacyMine: { id: "upLegacyMine", team_id: null, user_id: "u" },
   upLegacyTheirs: { id: "upLegacyTheirs", team_id: null, user_id: "u9" },
@@ -54,6 +55,13 @@ test("a team upload and a teammate's account in the same team are accepted", asy
   const out = await create({});
   assert.equal(out.status, 200);
   assert.ok(out.inserted);
+});
+
+test("a video that was removed from storage is refused with a reason", async () => {
+  const out = await create({ upload_id: "upGone" });
+  assert.equal(out.status, 410);
+  assert.equal(out.body.code, "file_removed");
+  assert.ok(!out.inserted);
 });
 
 test("an upload from another team, or an unknown upload id, is refused", async () => {

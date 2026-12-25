@@ -138,12 +138,18 @@ export async function POST(req: Request) {
     if (upload_id) {
       const { data: upload, error: uploadError } = await supabaseAdmin
         .from("uploads")
-        .select("id, team_id, user_id")
+        .select("id, team_id, user_id, storage_deleted")
         .eq("id", upload_id)
         .maybeSingle();
       if (uploadError) return lookupFailed("upload", uploadError.message);
       if (!upload || !sameOwner(owner, upload)) {
         return NextResponse.json({ ok: false, error: "That video isn't in your team." }, { status: 403 });
+      }
+      if (upload.storage_deleted === true) {
+        return NextResponse.json(
+          { ok: false, error: "This video was removed from storage. Upload it again to post it.", code: "file_removed" },
+          { status: 410 }
+        );
       }
     }
 

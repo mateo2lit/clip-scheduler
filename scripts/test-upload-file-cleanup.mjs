@@ -56,12 +56,12 @@ test("nothing is deleted when the read of rows for the upload comes back empty",
   assert.equal(out.markedDeleted, false);
 });
 
-async function finishProcessing(rowsForUpload) {
+async function finishProcessing(rowsForUpload, env = { NIGHTLY_FILE_CLEANUP: "on" }) {
   const processing = duePost({
     provider: "bluesky", status: "ig_processing", ig_container_id: "job1", ig_container_created_at: new Date().toISOString(),
   });
   const db = workerDb({ igProcessing: [processing], account: teamAccount({ platform_user_id: "did:plc:x" }), rowsForUpload });
-  const w = await loadWorker(db);
+  const w = await loadWorker(db, {}, { env });
   await w.exports.GET(workerReq());
   return {
     published: w.calls.bluesky.length,
@@ -82,6 +82,15 @@ test("a post finishing processing deletes the file once every row for the upload
   assert.equal(out.published, 1);
   assert.deepEqual(out.removed, [{ bucket: "clips", paths: ["t/x.mp4"] }]);
   assert.equal(out.markedDeleted, true);
+});
+
+test("a post finishing processing keeps the file unless file cleanup is switched on", async () => {
+  for (const env of [{}, { NIGHTLY_FILE_CLEANUP: "off" }, { NIGHTLY_FILE_CLEANUP: "true" }]) {
+    const out = await finishProcessing([{ status: "posted" }, { status: "posted" }], env);
+    assert.equal(out.published, 1);
+    assert.deepEqual(out.removed, []);
+    assert.equal(out.markedDeleted, false);
+  }
 });
 
 test("an upload with an empty bucket still uses the worker's old fallback", async () => {

@@ -19,7 +19,7 @@ const account = (over = {}) => ({ id: "a1", provider: "youtube", team_id: "t", u
   expiry: "2099-01-01T00:00:00Z", platform_user_id: "did:plc:x", ig_user_id: "ig", page_id: null, page_access_token: null, ...over });
 const upload = (over = {}) => ({ id: "up1", team_id: "t", user_id: "u", bucket: "clips", file_path: "t/x.mp4", file_size: 10, render_status: null, storage_deleted: false, ...over });
 
-async function run({ posts, accounts = [account()], uploads = [upload()], mocks = {}, query = "", now = NOW, edit }) {
+async function run({ posts, accounts = [account()], uploads = [upload()], mocks = {}, query = "", now = NOW, edit, env = {} }) {
   const d = fakeSupabase({ scheduled_posts: posts, uploads, platform_accounts: accounts, notification_preferences: [] },
     { users: { u: { id: "u", email: "u@example.test" } }, columns: { uploads: UPLOAD_COLUMNS } });
   const emails = [];
@@ -28,7 +28,7 @@ async function run({ posts, accounts = [account()], uploads = [upload()], mocks 
   const w = await loadWorker(d.client, {
     "@/lib/email": { sendPostSuccessEmail: mail("posted"), sendPostFailedEmail: mail("failed"), sendReconnectEmail: mail("reconnect"), sendGroupSummaryEmail: mail("group") },
     ...mocks,
-  }, { Date: fixedDate(now) });
+  }, { Date: fixedDate(now), env });
   const res = await w.exports.GET(new Request(`https://clipdash.test/api/worker/run-scheduled?token=s${query}`));
   return { d, emails, calls: w.calls, body: await res.json(), row: (id = "p1") => d.tables.scheduled_posts.find((r) => r.id === id) };
 }
@@ -96,10 +96,21 @@ test("the source file is only marked deleted when Storage deleted it", async () 
 
 test("the file of a post that finishes processing is deleted once it is posted", async () => {
   const done = { processingDetails: { processingStatus: "succeeded" }, status: {} };
-  const r = await run({ posts: [processing()], mocks: youtube(done) });
+  const r = await run({ posts: [processing()], mocks: youtube(done), env: { NIGHTLY_FILE_CLEANUP: "on" } });
   assert.equal(r.row().status, "posted");
   assert.deepEqual(r.d.storage.removed, ["clips/t/x.mp4"]);
   assert.equal(r.d.tables.uploads[0].storage_deleted, true);
+});
+
+test("a post that goes out takes back the reconnect notice on its own account only", async () => {
+  const told = { last_reconnect_email_at: ago(5000) };
+  const done = { processingDetails: { processingStatus: "succeeded" }, status: {} };
+  for (const [start, provider, mocks] of [[textPost(), "x", xMock([])], [processing(), "youtube", youtube(done)]]) {
+    const r = await run({ posts: [start], accounts: [account({ provider, ...told }), account({ id: "a2", provider, ...told })], mocks });
+    assert.equal(r.d.tables.scheduled_posts[0].status, "posted");
+    assert.equal(r.d.tables.platform_accounts[0].last_reconnect_email_at, null);
+    assert.equal(r.d.tables.platform_accounts[1].last_reconnect_email_at, told.last_reconnect_email_at);
+  }
 });
 
 test("a second post failing on the same dead login is still reported, as a failed post", async () => {
