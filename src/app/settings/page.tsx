@@ -537,30 +537,6 @@ export default function SettingsPage() {
     }
   }
 
-  async function disconnectYouTube() {
-    if (!confirm("Disconnect YouTube? You'll need to reconnect before scheduling uploads.")) {
-      return;
-    }
-
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) return;
-
-      const res = await fetch("/api/platform-accounts?provider=youtube", {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      const { json } = await safeReadJson(res);
-      if (res.ok && json?.ok) {
-        setAccounts((prev) => ({ ...prev, youtube: [] }));
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }
-
   async function connectTikTok() {
     try {
       const { data: sess } = await supabase.auth.getSession();
@@ -588,30 +564,6 @@ export default function SettingsPage() {
     }
   }
 
-  async function disconnectTikTok() {
-    if (!confirm("Disconnect TikTok? You'll need to reconnect before scheduling uploads.")) {
-      return;
-    }
-
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) return;
-
-      const res = await fetch("/api/platform-accounts?provider=tiktok", {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      const { json } = await safeReadJson(res);
-      if (res.ok && json?.ok) {
-        setAccounts((prev) => ({ ...prev, tiktok: [] }));
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }
-
   async function connectFacebook() {
     try {
       const { data: sess } = await supabase.auth.getSession();
@@ -636,30 +588,6 @@ export default function SettingsPage() {
     } catch (e: any) {
       console.error(e);
       alert(e?.message || "Connect failed");
-    }
-  }
-
-  async function disconnectFacebook() {
-    if (!confirm("Disconnect Facebook? You'll need to reconnect before scheduling uploads.")) {
-      return;
-    }
-
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) return;
-
-      const res = await fetch("/api/platform-accounts?provider=facebook", {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      const { json } = await safeReadJson(res);
-      if (res.ok && json?.ok) {
-        setAccounts((prev) => ({ ...prev, facebook: [] }));
-      }
-    } catch (e) {
-      console.error(e);
     }
   }
 
@@ -696,30 +624,6 @@ export default function SettingsPage() {
     }
   }
 
-  async function disconnectInstagram() {
-    if (!confirm("Disconnect Instagram? You'll need to reconnect before scheduling uploads.")) {
-      return;
-    }
-
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) return;
-
-      const res = await fetch("/api/platform-accounts?provider=instagram", {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      const { json } = await safeReadJson(res);
-      if (res.ok && json?.ok) {
-        setAccounts((prev) => ({ ...prev, instagram: [] }));
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }
-
   async function connectLinkedIn() {
     try {
       const { data: sess } = await supabase.auth.getSession();
@@ -747,30 +651,6 @@ export default function SettingsPage() {
     }
   }
 
-  async function disconnectLinkedIn() {
-    if (!confirm("Disconnect LinkedIn? You'll need to reconnect before scheduling uploads.")) {
-      return;
-    }
-
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) return;
-
-      const res = await fetch("/api/platform-accounts?provider=linkedin", {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      const { json } = await safeReadJson(res);
-      if (res.ok && json?.ok) {
-        setAccounts((prev) => ({ ...prev, linkedin: [] }));
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }
-
   async function connectX() {
     try {
       const { data: sess } = await supabase.auth.getSession();
@@ -786,18 +666,6 @@ export default function SettingsPage() {
     } catch (e: any) { alert(e?.message || "Connect failed"); }
   }
 
-  async function disconnectX() {
-    if (!confirm("Disconnect X? You'll need to reconnect before scheduling uploads.")) return;
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) return;
-      const res = await fetch("/api/platform-accounts?provider=x", { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
-      const { json } = await safeReadJson(res);
-      if (res.ok && json?.ok) setAccounts((prev) => ({ ...prev, x: [] }));
-    } catch (e) { console.error(e); }
-  }
-
   async function connectPinterest() {
     try {
       const { data: sess } = await supabase.auth.getSession();
@@ -808,18 +676,6 @@ export default function SettingsPage() {
       if (!res.ok || !json?.ok) { alert(json?.error || "Connect failed"); return; }
       window.location.href = json.url;
     } catch (e: any) { alert(e?.message || "Connect failed"); }
-  }
-
-  async function disconnectPinterest() {
-    if (!confirm("Disconnect Pinterest? You'll need to reconnect before scheduling uploads.")) return;
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) return;
-      const res = await fetch("/api/platform-accounts?provider=pinterest", { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
-      const { json } = await safeReadJson(res);
-      if (res.ok && json?.ok) setAccounts((prev) => ({ ...prev, pinterest: [] }));
-    } catch (e) { console.error(e); }
   }
 
   const [blueskyHandle, setBlueskyHandle] = useState("");
@@ -846,18 +702,6 @@ export default function SettingsPage() {
       loadConnectedAccounts();
     } catch (e: any) { setBlueskyError(e?.message || "Connection failed"); }
     finally { setBlueskyConnecting(false); }
-  }
-
-  async function disconnectBluesky() {
-    if (!confirm("Disconnect Bluesky?")) return;
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) return;
-      const res = await fetch("/api/platform-accounts?provider=bluesky", { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
-      const { json } = await safeReadJson(res);
-      if (res.ok && json?.ok) setAccounts((prev) => ({ ...prev, bluesky: [] }));
-    } catch (e) { console.error(e); }
   }
 
   async function disconnectAccount(provider: ProviderKey, accountId: string) {

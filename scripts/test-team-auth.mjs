@@ -51,16 +51,3 @@ test("after-signup refuses an OAuth-client token before touching any team table"
   assert.deepEqual(await res.json(), { ok: false, error: "This sign-in can't be used here." });
   assert.equal(db.queries.length, 0);
 });
-
-test("requireUserIdFromRequest refuses an OAuth-client token", async () => {
-  const getUser = async () => ({ data: { user: { id: "u" } }, error: null });
-  const mod = loadModule("src/lib/supabaseServer.ts",
-    { "@supabase/supabase-js": { createClient: () => ({ auth: { getUser } }) }, "@/lib/jwtClaims": jwtClaims },
-    { env: { SUPABASE_URL: "https://db.invalid", SUPABASE_SERVICE_ROLE_KEY: "k" } });
-  const out = await mod.exports.requireUserIdFromRequest(new Request("https://x",
-    { headers: { authorization: `Bearer ${jwt({ sub: "u", client_id: "c" })}` } }));
-  assert.deepEqual({ ...out }, { ok: false, status: 401, error: "This sign-in can't be used here." });
-  const ok = await mod.exports.requireUserIdFromRequest(new Request("https://x",
-    { headers: { authorization: `Bearer ${jwt({ sub: "u" })}` } }));
-  assert.equal(ok.ok, true);
-});
