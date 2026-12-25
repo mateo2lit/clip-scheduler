@@ -17,6 +17,7 @@ import {
   fetchRecentXPosts,
 } from "@/lib/recentPlatformPosts";
 import { getXAccessToken } from "@/lib/x";
+import { settleProviders } from "@/lib/settleProviders";
 
 export const runtime = "nodejs";
 
@@ -48,14 +49,14 @@ export async function GET(req: Request) {
     const now = new Date();
     const sinceIso = new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
 
-    const errors: string[] = [];
-    const allComments: UnifiedComment[] = [];
-
-    // ── YouTube ──────────────────────────────────────────────────────
-    const ytResults = await Promise.allSettled(
-      (acctsByProvider.get("youtube") ?? [])
-        .filter((a) => a.refresh_token)
-        .map(async (a) => {
+    // All platforms run at once; results and errors are merged in this order.
+    const { items: allComments, errors } = await settleProviders<UnifiedComment>([
+      // ── YouTube ──────────────────────────────────────────────────────
+      {
+        accounts: (acctsByProvider.get("youtube") ?? [])
+          .filter((a) => a.refresh_token),
+        fetchError: "YouTube comment fetch error",
+        run: async (a, errors) => {
           const label = a.profile_name || a.label || "YouTube";
           const recent = await fetchRecentYouTubePosts({ refreshToken: a.refresh_token, maxResults: 20, sinceIso });
           if (recent.error) errors.push(recent.error);
@@ -63,18 +64,14 @@ export async function GET(req: Request) {
           const r = await fetchYouTubeComments(recent.posts, a.refresh_token, a.id, label);
           if (r.error) errors.push(r.error);
           return r.comments;
-        })
-    );
-    for (const r of ytResults) {
-      if (r.status === "fulfilled") allComments.push(...r.value);
-      else errors.push(r.reason?.message || "YouTube comment fetch error");
-    }
-
-    // ── Facebook ─────────────────────────────────────────────────────
-    const fbResults = await Promise.allSettled(
-      (acctsByProvider.get("facebook") ?? [])
-        .filter((a) => a.page_id && a.page_access_token)
-        .map(async (a) => {
+        },
+      },
+      // ── Facebook ─────────────────────────────────────────────────────
+      {
+        accounts: (acctsByProvider.get("facebook") ?? [])
+          .filter((a) => a.page_id && a.page_access_token),
+        fetchError: "Facebook comment fetch error",
+        run: async (a, errors) => {
           const label = a.profile_name || a.label || "Facebook";
           const recent = await fetchRecentFacebookPosts({ pageId: a.page_id, pageAccessToken: a.page_access_token, maxResults: 20, sinceIso });
           if (recent.error) errors.push(recent.error);
@@ -82,18 +79,14 @@ export async function GET(req: Request) {
           const r = await fetchFacebookComments(recent.posts, a.page_access_token, a.id, label);
           if (r.error) errors.push(r.error);
           return r.comments;
-        })
-    );
-    for (const r of fbResults) {
-      if (r.status === "fulfilled") allComments.push(...r.value);
-      else errors.push(r.reason?.message || "Facebook comment fetch error");
-    }
-
-    // ── Instagram ────────────────────────────────────────────────────
-    const igResults = await Promise.allSettled(
-      (acctsByProvider.get("instagram") ?? [])
-        .filter((a) => a.ig_user_id && a.access_token)
-        .map(async (a) => {
+        },
+      },
+      // ── Instagram ────────────────────────────────────────────────────
+      {
+        accounts: (acctsByProvider.get("instagram") ?? [])
+          .filter((a) => a.ig_user_id && a.access_token),
+        fetchError: "Instagram comment fetch error",
+        run: async (a, errors) => {
           const label = a.profile_name || a.label || "Instagram";
           const recent = await fetchRecentInstagramPosts({ igUserId: a.ig_user_id, accessToken: a.access_token, maxResults: 20, sinceIso });
           if (recent.error) errors.push(recent.error);
@@ -101,18 +94,14 @@ export async function GET(req: Request) {
           const r = await fetchInstagramComments(recent.posts, a.access_token, a.ig_user_id, a.id, label);
           if (r.error) errors.push(r.error);
           return r.comments;
-        })
-    );
-    for (const r of igResults) {
-      if (r.status === "fulfilled") allComments.push(...r.value);
-      else errors.push(r.reason?.message || "Instagram comment fetch error");
-    }
-
-    // ── Bluesky ──────────────────────────────────────────────────────
-    const bskyResults = await Promise.allSettled(
-      (acctsByProvider.get("bluesky") ?? [])
-        .filter((a) => a.platform_user_id)
-        .map(async (a) => {
+        },
+      },
+      // ── Bluesky ──────────────────────────────────────────────────────
+      {
+        accounts: (acctsByProvider.get("bluesky") ?? [])
+          .filter((a) => a.platform_user_id),
+        fetchError: "Bluesky comment fetch error",
+        run: async (a, errors) => {
           const label = a.profile_name || a.label || "Bluesky";
           const recent = await fetchRecentBlueskyPosts({ did: a.platform_user_id, maxResults: 20, sinceIso });
           if (recent.error) errors.push(recent.error);
@@ -120,18 +109,14 @@ export async function GET(req: Request) {
           const r = await fetchBlueskyComments(recent.posts, a.id, label);
           if (r.error) errors.push(r.error);
           return r.comments;
-        })
-    );
-    for (const r of bskyResults) {
-      if (r.status === "fulfilled") allComments.push(...r.value);
-      else errors.push(r.reason?.message || "Bluesky comment fetch error");
-    }
-
-    // ── X (Twitter) ──────────────────────────────────────────────────
-    const xResults = await Promise.allSettled(
-      (acctsByProvider.get("x") ?? [])
-        .filter((a) => a.refresh_token && a.platform_user_id)
-        .map(async (a) => {
+        },
+      },
+      // ── X (Twitter) ──────────────────────────────────────────────────
+      {
+        accounts: (acctsByProvider.get("x") ?? [])
+          .filter((a) => a.refresh_token && a.platform_user_id),
+        fetchError: "X comment fetch error",
+        run: async (a, errors) => {
           const label = a.profile_name || a.label || "X";
 
           // Get a fresh access token
@@ -157,12 +142,9 @@ export async function GET(req: Request) {
           const r = await fetchXComments(recent.posts, tokens.accessToken, a.id, label);
           if (r.error) errors.push(r.error);
           return r.comments;
-        })
-    );
-    for (const r of xResults) {
-      if (r.status === "fulfilled") allComments.push(...r.value);
-      else errors.push(r.reason?.message || "X comment fetch error");
-    }
+        },
+      },
+    ]);
 
     // Sort by most recent first
     allComments.sort(

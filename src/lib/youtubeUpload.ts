@@ -118,15 +118,21 @@ export async function uploadSupabaseVideoToYouTube(args: UploadToYouTubeArgs): P
 
   // 2) Optional: persist refreshed access token + expiry
   const { accessToken, expiresAt } = readOAuthTokens(auth);
+  // A failed save is logged, not thrown: the upload refreshes the token itself each time.
   if (accessToken || expiresAt) {
-    await supabaseAdmin
-      .from("platform_accounts")
-      .update({
-        access_token: accessToken ?? null,
-        expires_at: expiresAt ? expiresAt.toISOString() : null,
-      })
-      .eq("id", platformAccountId)
-      .eq("user_id", userId);
+    try {
+      const { error: saveError } = await supabaseAdmin
+        .from("platform_accounts")
+        .update({
+          access_token: accessToken ?? null,
+          expiry: expiresAt ? expiresAt.toISOString() : null,
+        })
+        .eq("id", platformAccountId)
+        .eq("user_id", userId);
+      if (saveError) console.error("[youtube] token save failed:", saveError.message);
+    } catch (e: any) {
+      console.error("[youtube] token save failed:", e?.message);
+    }
   }
 
   // 3) Create a signed URL to stream the video file from Supabase Storage

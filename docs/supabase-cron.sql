@@ -67,7 +67,7 @@ select cron.schedule(
     body := '{}'::jsonb,
     timeout_milliseconds := 300000
   );
-  $
+  $$
 );
 
 -- Stuck-posts alert, every 10 minutes. Emails SUPPORT_EMAIL (at most every 6 hours) when due
@@ -76,12 +76,12 @@ select cron.schedule(
 select cron.schedule(
   'clipdash-stuck-posts-check',
   '*/10 * * * *',
-  $
+  $$
   select net.http_get(
     url := 'https://clip-scheduler.vercel.app/api/health/stuck-posts',
     timeout_milliseconds := 60000
   );
-  $
+  $$
 );
 
 -- ── Check ───────────────────────────────────────────────────────────────────────
