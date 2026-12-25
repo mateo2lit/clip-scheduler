@@ -1,27 +1,41 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { DndContext, DragStartEvent, DragEndEvent, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { useEffect, useRef, useState } from "react";
+import { DndContext, DragStartEvent, DragEndEvent, MouseSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { supabase } from "@/app/login/supabaseClient";
-import { ScheduledPost, PostGroup, groupPosts } from "./types";
+import { ScheduledPost, PostGroup, PostStatus, groupPosts } from "./types";
 import { CalendarHeader } from "./components/CalendarHeader";
 import { MonthView } from "./components/MonthView";
 import { WeekView } from "./components/WeekView";
+import { AgendaView } from "./components/AgendaView";
 import { PostPopover } from "./components/PostPopover";
 import { DayOverflowPanel } from "./components/DayOverflowPanel";
 import { CardDragOverlay } from "./components/CardDragOverlay";
-import { calendarFetchRange } from "@/lib/calendarRange";
+import { useIsPhone } from "./useIsPhone";
+import { PAST_TIME_MESSAGE, calendarFetchRange, dropTime, isPastTime } from "@/lib/calendarRange";
+import { sendAction } from "@/lib/postActions";
+import { accountNamesWhenSeveral } from "@/lib/accountNames";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+
+/** The current sign-in token. Asked for on every action, because one read at page load expires. */
+async function getToken(): Promise<string | null> {
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token ?? null;
+}
 
 export default function CalendarPage() {
   const [posts, setPosts] = useState<ScheduledPost[]>([]);
   const [loading, setLoading] = useState(true);
-  const [token, setToken] = useState<string>("");
   const [view, setView] = useState<"month" | "week">("month");
   const [viewDate, setViewDate] = useState(new Date());
   const [platformFilter, setPlatformFilter] = useState("all");
   const [teamId, setTeamId] = useState<string | null>(null);
+  const [accountNames, setAccountNames] = useState<Map<string, string>>(new Map());
+  const [loadError, setLoadError] = useState(false);
+  const [loadedFrom, setLoadedFrom] = useState<string | null>(null); // range.from of the posts on screen
+  const [notice, setNotice] = useState<string | null>(null);
+  const isPhone = useIsPhone();
 
   // Popover state
   const [popover, setPopover] = useState<{ group: PostGroup; rect: DOMRect } | null>(null);
@@ -30,45 +44,71 @@ export default function CalendarPage() {
 
   // DnD state
   const [activeGroup, setActiveGroup] = useState<PostGroup | null>(null);
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
+  // On touch screens a swipe scrolls and a long press drags.
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 5 } })
+  );
 
-  useEffect(() => {
-    async function load() {
-      const { data: auth } = await supabase.auth.getSession();
-      if (!auth.session) { window.location.href = "/login"; return; }
-      setToken(auth.session.access_token);
-
-      const t = auth.session.access_token;
-      const teamRes = await fetch("/api/team/me", { headers: { Authorization: `Bearer ${t}` } });
+  async function loadTeam() {
+    setLoadError(false);
+    setLoading(true);
+    try {
+      const token = await getToken();
+      if (!token) { window.location.href = "/login"; return; }
+      const headers = { Authorization: `Bearer ${token}` };
+      const teamRes = await fetch("/api/team/me", { headers });
       const teamJson = await teamRes.json();
-      if (!teamJson.ok) { setLoading(false); return; }
-
+      if (!teamJson.ok) throw new Error("team lookup failed");
       setTeamId(teamJson.teamId); // starts the posts load below
+
+      // Account names are extra detail: the calendar works without them.
+      fetch("/api/platform-accounts", { headers })
+        .then(res => res.json())
+        .then(json => { if (json?.ok) setAccountNames(accountNamesWhenSeveral(json.data ?? [])); })
+        .catch(() => {});
+    } catch {
+      setLoadError(true);
+      setLoading(false);
     }
-    load();
-  }, []);
+  }
+  useEffect(() => { loadTeam(); }, []);
 
   // Only the visible month or week (plus a week either side), so a team past the 1,000-row cap
   // still sees its newest posts. Reloads when the view moves.
   const range = calendarFetchRange(view, viewDate);
-  useEffect(() => {
+  const loadIdRef = useRef(0); // a load that finishes after a newer one started is dropped
+  async function loadPosts() {
     if (!teamId) return;
-    let stale = false;
-    supabase
+    const loadId = ++loadIdRef.current;
+    const { data, error } = await supabase
       .from("scheduled_posts")
-      .select("id, title, description, provider, scheduled_for, status, group_id, thumbnail_path, platform_account_id")
+      .select("id, title, description, provider, scheduled_for, status, group_id, thumbnail_path, platform_account_id, last_error")
       .eq("team_id", teamId)
-      .in("status", ["scheduled", "ig_processing", "posted", "failed"])
+      .in("status", ["scheduled", "posting", "ig_processing", "posted", "failed"])
       .gte("scheduled_for", range.from)
       .lt("scheduled_for", range.to)
-      .order("scheduled_for", { ascending: true })
-      .then(({ data }) => {
-        if (stale) return;
-        setPosts(data ?? []);
-        setLoading(false);
-      });
-    return () => { stale = true; };
+      .order("scheduled_for", { ascending: true });
+    if (loadId !== loadIdRef.current) return;
+    if (error) setLoadError(true); // keep what is already on screen
+    else {
+      setLoadError(false);
+      setPosts(data ?? []);
+      setLoadedFrom(range.from);
+    }
+    setLoading(false);
+  }
+  useEffect(() => {
+    loadPosts();
+    return () => { loadIdRef.current++; };
   }, [teamId, range.from, range.to]);
+
+  // Notices go away on their own after a while.
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 8000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const allGroups = groupPosts(posts);
   const filteredGroups = platformFilter === "all"
@@ -80,13 +120,13 @@ export default function CalendarPage() {
   // Navigation
   function prev() {
     const d = new Date(viewDate);
-    if (view === "month") d.setMonth(d.getMonth() - 1);
+    if (view === "month") d.setMonth(d.getMonth() - 1, 1); // the 1st, so the 31st never skips a month
     else d.setDate(d.getDate() - 7);
     setViewDate(d);
   }
   function next() {
     const d = new Date(viewDate);
-    if (view === "month") d.setMonth(d.getMonth() + 1);
+    if (view === "month") d.setMonth(d.getMonth() + 1, 1);
     else d.setDate(d.getDate() + 7);
     setViewDate(d);
   }
@@ -100,85 +140,58 @@ export default function CalendarPage() {
     setOverflow(null);
   }
 
-  function onDragEnd(event: DragEndEvent) {
+  async function onDragEnd(event: DragEndEvent) {
     setActiveGroup(null);
     const { active, over } = event;
     if (!over) return;
 
     const groupId = String(active.id).replace("group-", "");
-    const overId = String(over.id);
     const group = allGroups.find(g => g.groupId === groupId);
     if (!group) return;
 
-    let newScheduledFor: Date;
-
-    if (overId.startsWith("day-")) {
-      const [, y, m, d] = overId.match(/^day-(\d{4})-(\d{2})-(\d{2})$/) || [];
-      if (!y) return;
-      const original = new Date(group.scheduled_for);
-      newScheduledFor = new Date(Number(y), Number(m) - 1, Number(d), original.getHours(), original.getMinutes(), original.getSeconds());
-    } else if (overId.startsWith("slot-")) {
-      const [, dateStr, hourStr] = overId.match(/^slot-(\d{8}):(\d{2})$/) || [];
-      if (!dateStr) return;
-      const y = Number(dateStr.slice(0, 4));
-      const m = Number(dateStr.slice(4, 6)) - 1;
-      const d = Number(dateStr.slice(6, 8));
-      const h = Number(hourStr);
-      newScheduledFor = new Date(y, m, d, h, 0, 0);
-    } else {
+    const newTime = dropTime(String(over.id), group.scheduled_for);
+    if (!newTime) return;
+    if (isPastTime(newTime)) {
+      setNotice(`Not moved. ${PAST_TIME_MESSAGE}`);
       return;
     }
 
-    const newIso = newScheduledFor.toISOString();
-    const originalScheduledFor = group.scheduled_for;
+    const newIso = newTime.toISOString();
+    const moved = new Map(group.posts.filter(p => p.status === "scheduled").map(p => [p.id, p.scheduled_for]));
+    handleRescheduled([...moved.keys()], newIso); // shown at once, put back if the server refuses
 
-    // Optimistic update
-    setPosts(prev => prev.map(p => {
-      const key = p.group_id || p.id;
-      if (key === groupId && p.status === "scheduled") {
-        return { ...p, scheduled_for: newIso };
-      }
-      return p;
-    }));
-
-    // API call
-    fetch("/api/scheduled-posts/reschedule", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ groupId, scheduledFor: newIso }),
-    }).then(res => {
-      if (!res.ok) {
-        setPosts(prev => prev.map(p => {
-          const key = p.group_id || p.id;
-          if (key === groupId) return { ...p, scheduled_for: originalScheduledFor };
-          return p;
-        }));
-        alert("Failed to reschedule post. Please try again.");
-      }
-    });
+    const result = await sendAction(getToken, "/api/scheduled-posts/reschedule", "PATCH", { groupId, scheduledFor: newIso });
+    if (!result.ok) {
+      setPosts(prev => prev.map(p => moved.has(p.id) ? { ...p, scheduled_for: moved.get(p.id)! } : p));
+      setNotice(`Not moved. ${result.message}`);
+      loadPosts();
+    }
   }
 
-  // Popover callbacks
-  const handleRescheduled = useCallback((groupId: string, newIso: string) => {
-    setPosts(prev => prev.map(p => {
-      const key = p.group_id || p.id;
-      return key === groupId && p.status === "scheduled" ? { ...p, scheduled_for: newIso } : p;
-    }));
-  }, []);
+  // Popover callbacks: only the posts the server confirmed
+  function handleRescheduled(postIds: string[], newIso: string) {
+    setPosts(prev => prev.map(p => postIds.includes(p.id) ? { ...p, scheduled_for: newIso } : p));
+  }
+  function handleCancelled(postIds: string[]) {
+    setPosts(prev => prev.filter(p => !postIds.includes(p.id)));
+  }
+  function handleRetried(postIds: string[], statusOf: (id: string) => PostStatus) {
+    setPosts(prev => prev.map(p => postIds.includes(p.id) ? { ...p, status: statusOf(p.id), last_error: null } : p));
+  }
 
-  const handleCancelled = useCallback((groupId: string) => {
-    setPosts(prev => prev.filter(p => (p.group_id || p.id) !== groupId));
-  }, []);
-
-  const handleRetried = useCallback((groupId: string) => {
-    setPosts(prev => prev.map(p => {
-      const key = p.group_id || p.id;
-      return key === groupId && p.status === "failed" ? { ...p, status: "scheduled" as const } : p;
-    }));
-  }, []);
+  function openCard(group: PostGroup, rect: DOMRect) {
+    setOverflow(null);
+    setPopover({ group, rect });
+  }
+  function openOverflow(groups: PostGroup[], rect: DOMRect) {
+    setPopover(null);
+    setOverflow({ groups, rect });
+  }
+  // The open post as it is now, not as it was when the popover opened.
+  const openGroup = popover && (allGroups.find(g => g.groupId === popover.group.groupId) ?? popover.group);
 
   return (
-    <main className="h-screen flex flex-col overflow-hidden bg-[#050505] text-white relative">
+    <main className="h-dvh flex flex-col overflow-hidden bg-[#050505] text-white relative">
       <div className="relative z-10 flex flex-col h-full">
         <CalendarHeader
           view={view}
@@ -193,47 +206,69 @@ export default function CalendarPage() {
           postCount={filteredGroups.filter(g => g.status === "scheduled").length}
         />
 
-        <div className="flex-1 overflow-hidden px-3 pb-3">
+        {loadError && !loading && posts.length > 0 && (
+          <div role="alert" className="flex items-center gap-3 border-b border-amber-500/20 bg-amber-500/[0.06] px-3 py-2 text-xs text-amber-200">
+            <span className="min-w-0 flex-1">Couldn&apos;t refresh the calendar. What you see may be out of date.</span>
+            <button onClick={loadPosts} className="min-h-[40px] md:min-h-0 shrink-0 px-2 font-semibold underline">Try again</button>
+          </div>
+        )}
+
+        <div className="flex-1 min-h-0 overflow-hidden px-3 pb-3">
           {loading ? (
             <div className="flex items-center justify-center h-64">
-              <p className="text-white/30 text-sm">Loading…</p>
+              <p className="text-white/50 text-sm">Loading…</p>
             </div>
+          ) : loadError && posts.length === 0 ? (
+            <div role="alert" className="flex flex-col items-center justify-center h-64 text-center">
+              <p className="font-semibold">Couldn&apos;t load your calendar</p>
+              <p className="mt-1.5 text-sm text-white/60">Your posts are safe. Check your connection and try again.</p>
+              <button onClick={() => (teamId ? loadPosts() : loadTeam())} className="mt-5 min-h-[44px] rounded-full border border-white/10 bg-white/[0.04] px-5 text-sm font-medium text-white/80 hover:bg-white/[0.08] transition-colors">Try again</button>
+            </div>
+          ) : isPhone ? (
+            <AgendaView view={view} viewDate={viewDate} groups={filteredGroups} supabaseUrl={SUPABASE_URL} pending={loadedFrom !== range.from} failed={loadError} onCardClick={openCard} />
           ) : (
-            <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd}>
-              {view === "month" ? (
-                <MonthView
-                  year={viewDate.getFullYear()}
-                  month={viewDate.getMonth()}
-                  groups={filteredGroups}
-                  supabaseUrl={SUPABASE_URL}
-                  onCardClick={(group, rect) => { setOverflow(null); setPopover({ group, rect }); }}
-                  onOverflow={(groups, rect) => { setPopover(null); setOverflow({ groups, rect }); }}
-                />
-              ) : (
-                <WeekView
-                  viewDate={viewDate}
-                  groups={filteredGroups}
-                  supabaseUrl={SUPABASE_URL}
-                  onCardClick={(group, rect) => { setOverflow(null); setPopover({ group, rect }); }}
-                />
-              )}
-              <CardDragOverlay activeGroup={activeGroup} supabaseUrl={SUPABASE_URL} />
-            </DndContext>
+            <div className="h-full">
+              <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setActiveGroup(null)}>
+                {view === "month" ? (
+                  <MonthView
+                    year={viewDate.getFullYear()}
+                    month={viewDate.getMonth()}
+                    groups={filteredGroups}
+                    supabaseUrl={SUPABASE_URL}
+                    onCardClick={openCard}
+                    onOverflow={openOverflow}
+                  />
+                ) : (
+                  <WeekView
+                    viewDate={viewDate}
+                    groups={filteredGroups}
+                    supabaseUrl={SUPABASE_URL}
+                    onCardClick={openCard}
+                    onOverflow={openOverflow}
+                  />
+                )}
+                <CardDragOverlay activeGroup={activeGroup} supabaseUrl={SUPABASE_URL} />
+              </DndContext>
+            </div>
           )}
         </div>
       </div>
 
       {/* Overlay portals — rendered outside DndContext to avoid z-index issues */}
-      {popover && (
+      {popover && openGroup && (
         <PostPopover
-          group={popover.group}
+          key={openGroup.groupId}
+          group={openGroup}
           anchorRect={popover.rect}
           supabaseUrl={SUPABASE_URL}
-          token={token}
+          asSheet={isPhone}
+          accountNames={accountNames}
+          getToken={getToken}
           onClose={() => setPopover(null)}
           onRescheduled={handleRescheduled}
           onCancelled={handleCancelled}
           onRetried={handleRetried}
+          onProblem={loadPosts}
         />
       )}
       {overflow && (
@@ -241,10 +276,19 @@ export default function CalendarPage() {
           groups={overflow.groups}
           anchorRect={overflow.rect}
           supabaseUrl={SUPABASE_URL}
-          onCardClick={(group, rect) => { setOverflow(null); setPopover({ group, rect }); }}
+          asSheet={isPhone}
+          onCardClick={openCard}
           onClose={() => setOverflow(null)}
         />
       )}
+      <div role="alert" className="pointer-events-none fixed inset-x-4 bottom-6 z-[60] flex justify-center">
+        {notice && (
+          <div className="pointer-events-auto flex max-w-md items-center gap-3 rounded-2xl border border-red-500/30 bg-[#1a0d0d] px-4 py-3 text-sm text-red-200 shadow-xl">
+            <span className="min-w-0 flex-1">{notice}</span>
+            <button onClick={() => setNotice(null)} className="shrink-0 text-xs font-semibold text-white/70 hover:text-white">Dismiss</button>
+          </div>
+        )}
+      </div>
     </main>
   );
 }

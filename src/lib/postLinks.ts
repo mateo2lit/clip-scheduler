@@ -17,6 +17,8 @@ export function getPostUrl(
   if (provider === "facebook") return `https://www.facebook.com/${platformPostId}`;
   if (provider === "linkedin") return `https://www.linkedin.com/feed/update/${platformPostId}`;
   if (provider === "instagram" && platformPostId.startsWith("https://")) return platformPostId;
+  if (provider === "tiktok" && /^\d+$/.test(platformPostId)) return `https://www.tiktok.com/@_/video/${platformPostId}`;
+  if (provider === "x") return `https://x.com/i/status/${platformPostId}`;
   if (provider === "pinterest") return `https://www.pinterest.com/pin/${platformPostId}/`;
   return null;
 }

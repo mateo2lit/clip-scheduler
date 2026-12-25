@@ -6,6 +6,7 @@ import { PostGroup, isSameDay } from "../types";
 import { TimeSlot } from "./TimeSlot";
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
+const HOUR_HEIGHT = 30; // matches h-[30px] in TimeSlot
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 function formatHour(h: number): string {
@@ -31,14 +32,23 @@ type Props = {
   groups: PostGroup[];
   supabaseUrl: string;
   onCardClick: (group: PostGroup, rect: DOMRect) => void;
+  onOverflow: (groups: PostGroup[], rect: DOMRect) => void;
 };
 
-export function WeekView({ viewDate, groups, supabaseUrl, onCardClick }: Props) {
+export function WeekView({ viewDate, groups, supabaseUrl, onCardClick, onOverflow }: Props) {
   const today = new Date();
   const days = getWeekDays(viewDate);
   const [currentHour, setCurrentHour] = useState(new Date().getHours());
   const [currentMinute, setCurrentMinute] = useState(new Date().getMinutes());
-  const nowRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  // On short windows, open at the hour before now (this week) or at 8 AM instead of midnight.
+  useEffect(() => {
+    const showsToday = getWeekDays(viewDate).some(d => isSameDay(d, new Date()));
+    const hour = showsToday ? Math.max(0, new Date().getHours() - 1) : 8;
+    if (scrollRef.current) scrollRef.current.scrollTop = hour * HOUR_HEIGHT;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the view opens
+  }, []);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -51,8 +61,7 @@ export function WeekView({ viewDate, groups, supabaseUrl, onCardClick }: Props) 
 
   return (
     <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] overflow-hidden h-full">
-      {/* No scroll — all 24 hours visible */}
-      <div className="overflow-hidden h-full flex flex-col">
+      <div ref={scrollRef} className="overflow-x-hidden overflow-y-auto h-full [color-scheme:dark]">
         {/* Header row — sticky inside scroll container */}
         <div className="grid sticky top-0 z-10 bg-[#0a0a0a] border-b border-white/[0.06]" style={{ gridTemplateColumns: "56px repeat(7, 1fr)" }}>
           <div className="border-r border-white/[0.04]" /> {/* time gutter */}
@@ -91,14 +100,14 @@ export function WeekView({ viewDate, groups, supabaseUrl, onCardClick }: Props) 
                       groups={groups}
                       supabaseUrl={supabaseUrl}
                       onCardClick={onCardClick}
+                      onOverflow={onOverflow}
                       isPast={isPastHour}
                     />
                     {/* Current time indicator */}
                     {isToday && hour === currentHour && (
                       <div
-                        ref={nowRef}
                         className="absolute left-0 right-0 pointer-events-none z-10"
-                        style={{ top: `${(currentMinute / 60) * 30}px` }}
+                        style={{ top: `${(currentMinute / 60) * HOUR_HEIGHT}px` }}
                       >
                         <div className="w-2 h-2 rounded-full bg-red-500 -ml-1 -mt-1 absolute" />
                         <div className="h-px bg-red-500 w-full" />
