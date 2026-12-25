@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getTeamContext } from "@/lib/teamAuth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTikTokAccessToken } from "@/lib/tiktok";
+import { freshAccountToken } from "@/lib/freshAccountToken";
+import { isReconnectError } from "@/lib/postingRules";
 
 export async function GET(req: Request) {
   const auth = await getTeamContext(req);
@@ -40,22 +42,17 @@ export async function GET(req: Request) {
     );
   }
 
-  // Get fresh access token
-  const tokens = await getTikTokAccessToken({
-    refreshToken: acct.refresh_token,
-    accessToken: acct.access_token,
-    expiresAt: acct.expiry,
-  });
-
-  // Persist refreshed tokens
-  await supabaseAdmin
-    .from("platform_accounts")
-    .update({
-      access_token: tokens.accessToken,
-      refresh_token: tokens.refreshToken,
-      expiry: tokens.expiresAt.toISOString(),
-    })
-    .eq("id", acct.id);
+  // Get fresh access token (saved to the account when it was renewed)
+  let accessToken: string;
+  try {
+    accessToken = await freshAccountToken(supabaseAdmin, acct, getTikTokAccessToken);
+  } catch (e: any) {
+    console.error("[tiktok/creator-info] token refresh failed:", e?.message);
+    return NextResponse.json(
+      { ok: false, error: isReconnectError(e?.message) ? "Your TikTok login has expired. Reconnect TikTok in Settings." : "Couldn't reach TikTok. Please try again." },
+      { status: 502 }
+    );
+  }
 
   // Query TikTok creator info
   const res = await fetch(
@@ -63,7 +60,7 @@ export async function GET(req: Request) {
     {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${tokens.accessToken}`,
+        Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json; charset=UTF-8",
       },
     }

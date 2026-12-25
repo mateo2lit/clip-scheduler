@@ -1,9 +1,9 @@
 import { Readable } from "node:stream";
 import { getYouTubeApi, getYouTubeOAuthClient, readOAuthTokens } from "./youtube";
 import { supabaseAdmin } from "./supabaseAdmin";
+import { cleanYouTubeText } from "./postingRules";
 
 type UploadToYouTubeArgs = {
-  userId: string;
   platformAccountId: string;
   refreshToken: string;
 
@@ -83,17 +83,51 @@ function toNodeReadable(webStream: ReadableStream<Uint8Array>): Readable {
   return Readable.fromWeb(webStream);
 }
 
+/**
+ * YouTube's error as one plain sentence. The API puts the useful part in a reason code, and its
+ * message can be HTML. "quotaExceeded" is Clip Dash's own daily limit across all customers;
+ * "uploadLimitExceeded" is that one channel's.
+ */
+function youtubeUploadError(e: any): Error {
+  const detail = e?.errors?.[0] ?? e?.response?.data?.error?.errors?.[0];
+  const message = String(e?.message || detail?.message || "YouTube upload failed").replace(/<[^>]*>/g, "").trim();
+  const reason = String(detail?.reason ?? "");
+  if (["quotaExceeded", "dailyLimitExceeded"].includes(reason) || /quota exceeded|exceeded your quota/i.test(message)) {
+    return new Error("YouTube quotaExceeded: the daily upload limit was reached");
+  }
+  if (reason === "uploadLimitExceeded") {
+    return new Error("YouTube uploadLimitExceeded: this channel has reached its own daily upload limit");
+  }
+  return new Error(message);
+}
+
+/**
+ * Sets a custom thumbnail. Never throws: it can fail when the channel isn't verified, and the
+ * video itself is already up.
+ */
+export async function setYouTubeThumbnail(
+  youtube: ReturnType<typeof getYouTubeApi>,
+  videoId: string,
+  bucket: string,
+  path: string
+): Promise<void> {
+  try {
+    const thumbRes = await fetch(await getSignedDownloadUrl({ bucket, path }));
+    if (!thumbRes.ok || !thumbRes.body) return;
+    await youtube.thumbnails.set({ videoId, media: { body: toNodeReadable(thumbRes.body) } });
+  } catch (e: any) {
+    console.error(`[YouTube] Failed to set thumbnail for ${videoId}:`, e?.message);
+  }
+}
+
 export async function uploadSupabaseVideoToYouTube(args: UploadToYouTubeArgs): Promise<{
   youtubeVideoId: string;
 }> {
   const {
-    userId,
     platformAccountId,
     refreshToken,
     bucket,
     storagePath,
-    title,
-    description,
     privacyStatus,
     thumbnailBucket,
     thumbnailPath,
@@ -111,7 +145,8 @@ export async function uploadSupabaseVideoToYouTube(args: UploadToYouTubeArgs): P
   assertOk(refreshToken, "Missing refreshToken");
   assertOk(bucket, "Missing bucket");
   assertOk(storagePath, "Missing storagePath");
-  assertOk(title, "Missing title");
+  assertOk(args.title, "Missing title");
+  const { title, description } = cleanYouTubeText(args.title, args.description ?? "");
 
   // 1) Get OAuth client authenticated for this user (via refresh token)
   const auth = await getYouTubeOAuthClient({ refreshToken });
@@ -127,8 +162,7 @@ export async function uploadSupabaseVideoToYouTube(args: UploadToYouTubeArgs): P
           access_token: accessToken ?? null,
           expiry: expiresAt ? expiresAt.toISOString() : null,
         })
-        .eq("id", platformAccountId)
-        .eq("user_id", userId);
+        .eq("id", platformAccountId);
       if (saveError) console.error("[youtube] token save failed:", saveError.message);
     } catch (e: any) {
       console.error("[youtube] token save failed:", e?.message);
@@ -159,7 +193,7 @@ export async function uploadSupabaseVideoToYouTube(args: UploadToYouTubeArgs): P
     requestBody: {
       snippet: {
         title,
-        description: description ?? "",
+        description,
         categoryId: categoryId || undefined,
         ...extraSnippet,
       },
@@ -175,6 +209,8 @@ export async function uploadSupabaseVideoToYouTube(args: UploadToYouTubeArgs): P
     media: {
       body: nodeStream,
     },
+  }).catch((e: any) => {
+    throw youtubeUploadError(e);
   });
 
   const youtubeVideoId = uploadResp.data.id;
@@ -183,27 +219,7 @@ export async function uploadSupabaseVideoToYouTube(args: UploadToYouTubeArgs): P
   }
 
   // Set custom thumbnail if provided
-  if (thumbnailPath) {
-    try {
-      const thumbBucket = thumbnailBucket || bucket;
-      const thumbSignedUrl = await getSignedDownloadUrl({ bucket: thumbBucket, path: thumbnailPath });
-      const thumbRes = await fetch(thumbSignedUrl);
-
-      if (thumbRes.ok && thumbRes.body) {
-        const thumbStream = toNodeReadable(thumbRes.body);
-
-        await youtube.thumbnails.set({
-          videoId: youtubeVideoId,
-          media: {
-            body: thumbStream,
-          },
-        });
-      }
-    } catch (thumbErr: any) {
-      // Thumbnail set can fail if the channel isn't verified — don't fail the whole upload
-      console.error(`[YouTube] Failed to set thumbnail for ${youtubeVideoId}:`, thumbErr?.message);
-    }
-  }
+  if (thumbnailPath) await setYouTubeThumbnail(youtube, youtubeVideoId, thumbnailBucket || bucket, thumbnailPath);
 
   // Add to a playlist if one was chosen. Like the thumbnail, this must not fail an
   // upload that has already succeeded.

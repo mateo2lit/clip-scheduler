@@ -18,6 +18,11 @@ type CheckAndPublishArgs = {
   containerId: string;
   igUserId: string;
   accessToken: string;
+  /**
+   * Called once, right before publishing. Return false when another run has taken the post:
+   * nothing is published and the result is "processing".
+   */
+  beforePublish?: () => Promise<boolean>;
 };
 
 function assertOk(condition: any, message: string): asserts condition {
@@ -134,32 +139,55 @@ export async function createInstagramContainer(args: CreateContainerArgs): Promi
 }
 
 /**
+ * True when Instagram's answer says nothing about the post itself: an outage, a rate limit, or
+ * "not ready yet". The next worker run asks again; a published container then reads PUBLISHED.
+ */
+function isTemporary(status: number, text: string): boolean {
+  if (status >= 500 || status === 429) return true;
+  let error: any = null;
+  try {
+    error = JSON.parse(text)?.error;
+  } catch {
+    return false;
+  }
+  if (!error) return false;
+  // 1, 2: temporary; 4, 17, 32, 613: rate limits; 9007 (subcode 2207027): media not ready.
+  return error.is_transient === true || [1, 2, 4, 17, 32, 613, 9007].includes(Number(error.code));
+}
+
+/**
  * Step 2: Check container status and publish if ready.
  * Completes in 2-3 seconds — safe for Vercel Hobby 10s timeout.
+ * An error with `rejected` means Instagram will never publish this container, so a retry has to
+ * send the video again.
  */
 export async function checkAndPublishInstagramContainer(args: CheckAndPublishArgs): Promise<{
   status: "processing" | "posted" | "error";
   instagramMediaId?: string;
   permalink?: string;
   error?: string;
+  rejected?: true;
 }> {
-  const { containerId, igUserId, accessToken } = args;
+  const { containerId, igUserId, accessToken, beforePublish } = args;
 
   // Check container status
   const statusRes = await fetch(
-    `${GRAPH_INSTAGRAM}/${containerId}?fields=status_code&access_token=${encodeURIComponent(accessToken)}`
+    `${GRAPH_INSTAGRAM}/${containerId}?fields=status_code,status&access_token=${encodeURIComponent(accessToken)}`
   );
 
   if (!statusRes.ok) {
     const text = await statusRes.text();
-    return { status: "error", error: `Status check failed: ${statusRes.status} ${text}` };
+    if (isTemporary(statusRes.status, text)) return { status: "processing" };
+    // Code 100 is "no such object": the container is gone.
+    const gone = /"code":\s*100\b/.test(text);
+    return { status: "error", ...(gone ? { rejected: true as const } : {}), error: `Status check failed: ${statusRes.status} ${text}` };
   }
 
   const statusData = await statusRes.json();
   const statusCode = statusData.status_code;
 
   if (statusCode === "ERROR") {
-    return { status: "error", error: `Instagram media processing failed: ${statusData.status || "Unknown error"}` };
+    return { status: "error", rejected: true, error: `Instagram media processing failed: ${statusData.status || "Unknown error"}` };
   }
 
   // PUBLISHED: an earlier run published it but did not get to record that. Publishing again
@@ -173,7 +201,7 @@ export async function checkAndPublishInstagramContainer(args: CheckAndPublishArg
   // instead of waiting for the processing timeout. Wording avoids "expired"/"reconnect":
   // the worker sends a reconnect email for those, and this is not a login problem.
   if (statusCode === "EXPIRED") {
-    return { status: "error", error: "Instagram dropped the video before it was published. Retry the post." };
+    return { status: "error", rejected: true, error: "Instagram dropped the video before it was published. Retry the post." };
   }
 
   if (statusCode !== "FINISHED") {
@@ -182,35 +210,50 @@ export async function checkAndPublishInstagramContainer(args: CheckAndPublishArg
   }
 
   // FINISHED — publish the container
+  if (beforePublish && !(await beforePublish())) return { status: "processing" };
+
   const publishParams = new URLSearchParams({
     access_token: accessToken,
     creation_id: containerId,
   });
 
-  const publishRes = await fetch(
-    `${GRAPH_INSTAGRAM}/${igUserId}/media_publish`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: publishParams,
-    }
-  );
-
-  if (!publishRes.ok) {
-    const text = await publishRes.text();
-    return { status: "error", error: `Instagram publish failed: ${publishRes.status} ${text}` };
+  let publishRes: Response;
+  let publishText: string;
+  try {
+    publishRes = await fetch(
+      `${GRAPH_INSTAGRAM}/${igUserId}/media_publish`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: publishParams,
+      }
+    );
+    publishText = await publishRes.text();
+  } catch {
+    // The answer was lost, and the post may be live. The next check reads PUBLISHED if it is.
+    return { status: "processing" };
   }
 
-  const publishData = await publishRes.json();
-
-  if (publishData.error) {
-    return { status: "error", error: `Instagram publish error: ${publishData.error.message}` };
+  let publishData: any = null;
+  try {
+    publishData = JSON.parse(publishText);
+  } catch {
+    // Not JSON; handled below.
   }
 
-  const instagramMediaId = publishData.id;
-  if (!instagramMediaId) {
-    return { status: "error", error: "Instagram publish succeeded but no media ID returned" };
+  if (!publishRes.ok || publishData?.error) {
+    if (isTemporary(publishRes.status, publishText)) return { status: "processing" };
+    return {
+      status: "error",
+      error: publishRes.ok
+        ? `Instagram publish error: ${publishData.error.message}`
+        : `Instagram publish failed: ${publishRes.status} ${publishText}`,
+    };
   }
+
+  const instagramMediaId = publishData?.id;
+  // Published, but without an id to link to. It is live, so it must not be reported as failed.
+  if (!instagramMediaId) return { status: "posted" };
 
   // Fetch the permalink so we can link to the post
   let permalink: string | undefined;
@@ -227,4 +270,32 @@ export async function checkAndPublishInstagramContainer(args: CheckAndPublishArg
   }
 
   return { status: "posted", instagramMediaId, permalink };
+}
+
+/** Instagram's own limit for a comment. */
+const COMMENT_MAX = 2200;
+
+/**
+ * Adds the "First Comment" under a Reel that was just published, with the comment permission the
+ * app already asks for (instagram_business_manage_comments). Returns whether Instagram took it;
+ * never throws, because the post itself is already live.
+ */
+export async function postInstagramFirstComment(args: {
+  mediaId: string;
+  accessToken: string;
+  text: string;
+}): Promise<boolean> {
+  try {
+    const res = await fetch(`${GRAPH_INSTAGRAM}/${args.mediaId}/comments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ message: args.text.slice(0, COMMENT_MAX), access_token: args.accessToken }),
+    });
+    const text = await res.text();
+    if (res.ok && !JSON.parse(text)?.error) return true;
+    console.error(`[Instagram] First comment not posted for ${args.mediaId}: ${res.status} ${text.slice(0, 300)}`);
+  } catch (e: any) {
+    console.error(`[Instagram] First comment not posted for ${args.mediaId}:`, e?.message);
+  }
+  return false;
 }

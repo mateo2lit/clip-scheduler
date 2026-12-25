@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { sendStuckPostsAlertEmail } from "@/lib/email";
+import { RENDER_TIMEOUT_MS } from "@/lib/renderGate";
 import { summarizeStuckPosts, STUCK_AFTER_MINUTES, ALERT_EVERY_HOURS } from "@/lib/stuckPosts";
 
 export const runtime = "nodejs";
@@ -25,7 +26,13 @@ export async function GET() {
       .lt("scheduled_for", cutoff)
       .order("scheduled_for", { ascending: true })
       .limit(1000),
-    supabaseAdmin.from("uploads").select("id").eq("render_status", "rendering").limit(500),
+    // Only renders still within their time limit are a reason to wait.
+    supabaseAdmin
+      .from("uploads")
+      .select("id")
+      .eq("render_status", "rendering")
+      .gt("render_started_at", new Date(now - RENDER_TIMEOUT_MS).toISOString())
+      .limit(500),
   ]);
 
   if (due.error) {
@@ -40,9 +47,10 @@ export async function GET() {
   }
 
   // Claim the alert window in one conditional update, so overlapping calls send one email.
+  const stamp = new Date(now).toISOString();
   const { data: claimed, error: claimError } = await supabaseAdmin
     .from("system_alerts")
-    .update({ last_sent_at: new Date(now).toISOString() })
+    .update({ last_sent_at: stamp })
     .eq("key", ALERT_KEY)
     .lt("last_sent_at", new Date(now - ALERT_EVERY_HOURS * 60 * 60_000).toISOString())
     .select("key");
@@ -56,8 +64,16 @@ export async function GET() {
     );
   }
 
-  const alerted = (claimed ?? []).length > 0;
-  if (alerted) await sendStuckPostsAlertEmail(count, oldestMinutes);
+  let alerted = (claimed ?? []).length > 0;
+  if (alerted && (await sendStuckPostsAlertEmail(count, oldestMinutes)) === false) {
+    // The email was not accepted: give the window back so the next check tries again.
+    alerted = false;
+    await supabaseAdmin
+      .from("system_alerts")
+      .update({ last_sent_at: new Date(0).toISOString() })
+      .eq("key", ALERT_KEY)
+      .eq("last_sent_at", stamp);
+  }
 
   return NextResponse.json({ ok: false, stuck: count, oldest_minutes: oldestMinutes, alerted }, { status: 503 });
 }

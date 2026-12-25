@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { fetchPublicProfile } from "@/lib/competitorFetchers";
 import { getXAccessToken } from "@/lib/x";
+import { getTikTokAccessToken } from "@/lib/tiktok";
+import { freshAccountToken, type TokenRefresher, type TokenRow } from "@/lib/freshAccountToken";
 import { getWorkerSecret, getCronSecret } from "@/lib/workerSecret";
 import { GRAPH_FACEBOOK, GRAPH_INSTAGRAM } from "@/lib/platformVersions";
 
@@ -13,8 +15,8 @@ function requireWorkerAuth(req: Request): boolean {
   const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
   const url = new URL(req.url);
   const queryToken = (url.searchParams.get("token") || "").trim();
-  const secret = getWorkerSecret() || getCronSecret();
-  return secret !== "" && (token === secret || queryToken === secret);
+  // pg_cron sends the worker secret, the GitHub workflow the cron secret; unset ones never match.
+  return [getWorkerSecret(), getCronSecret()].some((secret) => secret !== "" && (token === secret || queryToken === secret));
 }
 
 async function fetchYouTubeFollowers(refreshToken: string): Promise<number | null> {
@@ -51,6 +53,11 @@ async function fetchTikTokFollowers(accessToken: string): Promise<number | null>
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     const data = await res.json();
+    if (!res.ok) {
+      // TikTok only returns this count to apps with the user.info.stats permission.
+      console.error("[follower-snapshots] TikTok follower count refused:", data?.error?.code ?? res.status);
+      return null;
+    }
     return data.data?.user?.follower_count ?? null;
   } catch {
     return null;
@@ -107,34 +114,13 @@ async function fetchXFollowers(accessToken: string, platformUserId: string): Pro
   }
 }
 
-// X access tokens last 2 hours, so the stored one is stale by the time this
-// runs. Refresh it and save the rotated pair, or return null if that fails.
-async function freshXAccessToken(acct: {
-  id: string;
-  refresh_token: string | null;
-  access_token: string | null;
-  expiry: string | null;
-}): Promise<string | null> {
-  if (!acct.refresh_token) return null;
+// X and TikTok access tokens are short-lived, so the stored one is usually stale by the time
+// this runs. Returns a usable token, or null when the login can't be renewed.
+async function freshToken(acct: TokenRow, refresh: TokenRefresher): Promise<string | null> {
   try {
-    const tokens = await getXAccessToken({
-      refreshToken: acct.refresh_token,
-      accessToken: acct.access_token,
-      expiresAt: acct.expiry,
-    });
-    if (tokens.accessToken !== acct.access_token) {
-      await supabaseAdmin
-        .from("platform_accounts")
-        .update({
-          access_token: tokens.accessToken,
-          refresh_token: tokens.refreshToken,
-          expiry: tokens.expiresAt.toISOString(),
-        })
-        .eq("id", acct.id);
-    }
-    return tokens.accessToken;
+    return await freshAccountToken(supabaseAdmin, acct, refresh);
   } catch (e: any) {
-    console.error(`[follower-snapshots] X token refresh failed for ${acct.id}:`, e?.message);
+    console.error(`[follower-snapshots] Login renewal failed for ${acct.id}:`, e?.message);
     return null;
   }
 }
@@ -152,6 +138,13 @@ async function fetchPinterestFollowers(accessToken: string): Promise<number | nu
   }
 }
 
+type PlatformCounts = Record<string, { saved: number; failed: number }>;
+
+function tally(counts: PlatformCounts, platform: string, saved: boolean) {
+  counts[platform] ??= { saved: 0, failed: 0 };
+  counts[platform][saved ? "saved" : "failed"]++;
+}
+
 export async function POST(req: Request) {
   if (!requireWorkerAuth(req)) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
@@ -165,10 +158,14 @@ export async function POST(req: Request) {
       .in("provider", ["youtube", "tiktok", "instagram", "facebook", "bluesky", "x", "pinterest"]);
 
     if (acctErr || !accounts) {
-      return NextResponse.json({ ok: false, error: acctErr?.message || "No accounts found" });
+      console.error("[follower-snapshots] Could not read accounts:", acctErr?.message);
+      return NextResponse.json({ ok: false, error: "Could not read accounts" });
     }
 
-    const results: { account: string; provider: string; followers: number | null }[] = [];
+    // The response is printed in job logs, so it carries platform names and counts only:
+    // no ids, handles or follower numbers.
+    const accountCounts: PlatformCounts = {};
+    const competitorCounts: PlatformCounts = {};
 
     for (const acct of accounts) {
       let followers: number | null = null;
@@ -177,9 +174,11 @@ export async function POST(req: Request) {
         case "youtube":
           if (acct.refresh_token) followers = await fetchYouTubeFollowers(acct.refresh_token);
           break;
-        case "tiktok":
-          if (acct.access_token) followers = await fetchTikTokFollowers(acct.access_token);
+        case "tiktok": {
+          const ttToken = await freshToken(acct, getTikTokAccessToken);
+          if (ttToken) followers = await fetchTikTokFollowers(ttToken);
           break;
+        }
         case "instagram":
           if (acct.access_token) followers = await fetchInstagramFollowers(acct.access_token);
           break;
@@ -190,8 +189,8 @@ export async function POST(req: Request) {
           if (acct.platform_user_id) followers = await fetchBlueskyFollowers(acct.platform_user_id);
           break;
         case "x": {
-          if (!acct.platform_user_id) break;
-          const xToken = await freshXAccessToken(acct);
+          if (!acct.platform_user_id || !acct.refresh_token) break;
+          const xToken = await freshToken(acct, getXAccessToken);
           if (xToken) followers = await fetchXFollowers(xToken, acct.platform_user_id);
           break;
         }
@@ -202,7 +201,7 @@ export async function POST(req: Request) {
 
       if (followers !== null) {
         // Upsert snapshot (one per account per day)
-        await supabaseAdmin
+        const { error } = await supabaseAdmin
           .from("follower_snapshots")
           .upsert(
             {
@@ -214,9 +213,11 @@ export async function POST(req: Request) {
             },
             { onConflict: "platform_account_id,snapshot_date" }
           );
+        if (error) console.error(`[follower-snapshots] Could not save the ${acct.provider} snapshot:`, error.message);
+        tally(accountCounts, acct.provider, !error);
+      } else {
+        tally(accountCounts, acct.provider, false);
       }
-
-      results.push({ account: acct.id, provider: acct.provider, followers });
     }
 
     // Also snapshot competitors — fetch latest public profile and record a snapshot
@@ -225,7 +226,6 @@ export async function POST(req: Request) {
       .select("id, platform, handle");
 
     const today = new Date().toISOString().split("T")[0];
-    const competitorResults: { id: string; platform: string; followers: number | null }[] = [];
 
     for (const comp of competitors || []) {
       const profile = await fetchPublicProfile(comp.platform, comp.handle);
@@ -254,17 +254,18 @@ export async function POST(req: Request) {
           { onConflict: "competitor_id,snapshot_date" }
         );
       }
-      competitorResults.push({ id: comp.id, platform: comp.platform, followers: profile?.follower_count ?? null });
+      tally(competitorCounts, comp.platform, !!profile);
     }
 
     return NextResponse.json({
       ok: true,
-      accounts: results.length,
-      competitors: competitorResults.length,
-      results,
-      competitorResults,
+      accounts: accounts.length,
+      competitors: (competitors || []).length,
+      accountsByPlatform: accountCounts,
+      competitorsByPlatform: competitorCounts,
     });
   } catch (e: any) {
-    return NextResponse.json({ ok: false, error: e?.message || "Unknown error" }, { status: 500 });
+    console.error("[follower-snapshots] Job failed:", e?.message);
+    return NextResponse.json({ ok: false, error: "Follower snapshot job failed" }, { status: 500 });
   }
 }

@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext, requireOwnerOrAdmin } from "@/lib/teamAuth";
 import { revokeYouTubeAccounts } from "@/lib/googleRevoke";
+import { ACCOUNT_REMOVED_MESSAGE } from "@/lib/postingRules";
+import { needsReconnect } from "@/lib/needsReconnect";
 
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ ok: false, error: message }, { status });
@@ -19,7 +21,7 @@ export async function GET(req: Request) {
 
     const { data, error: dbError } = await supabaseAdmin
       .from("platform_accounts")
-      .select("id, provider, created_at, updated_at, expiry, profile_name, avatar_url, label, page_id, ig_user_id")
+      .select("*")
       .eq("team_id", teamId);
 
     if (dbError) return jsonError(dbError.message, 500);
@@ -27,7 +29,15 @@ export async function GET(req: Request) {
     // Return stable avatar URLs:
     // - Facebook: stable public Graph API picture URL (no signed tokens)
     // - Instagram/TikTok/LinkedIn/Bluesky: live endpoint that re-fetches with credentials server-side
-    const accounts = (data ?? []).map(({ page_id, ig_user_id, ...acct }) => {
+    const now = Date.now();
+    const accounts = (data ?? []).map((row: any) => {
+      const page_id = row.page_id;
+      // Only these fields leave the server: the row also holds the access tokens.
+      const acct = {
+        id: row.id, provider: row.provider, created_at: row.created_at, updated_at: row.updated_at, expiry: row.expiry,
+        profile_name: row.profile_name, avatar_url: row.avatar_url, label: row.label,
+        needs_reconnect: needsReconnect(row, now),
+      };
       if (acct.provider === "facebook" && page_id) {
         return { ...acct, avatar_url: `https://graph.facebook.com/${page_id}/picture?type=large` };
       }
@@ -63,13 +73,47 @@ export async function DELETE(req: Request) {
       return jsonError("Missing id or provider query parameter", 400);
     }
 
-    // YouTube policy: revoke the Google token when the user disconnects. Never blocks the disconnect.
     let tokenQuery = supabaseAdmin
       .from("platform_accounts")
-      .select("id, provider, platform_user_id, refresh_token, access_token")
+      .select("id, provider, team_id, platform_user_id, refresh_token, access_token")
       .eq("team_id", teamId);
     tokenQuery = accountId ? tokenQuery.eq("id", accountId) : tokenQuery.eq("provider", provider!.toLowerCase());
-    const { data: disconnecting } = await tokenQuery;
+    const { data: disconnecting, error: lookupError } = await tokenQuery;
+    if (lookupError && !accountId) return jsonError(lookupError.message, 500);
+    const accountIds: string[] = accountId ? [accountId] : (disconnecting ?? []).map((a) => a.id);
+
+    // Posts still to go out through these accounts would be left without one. Say how many, and
+    // only go on when the request confirms it.
+    if (accountIds.length > 0) {
+      const { count, error: countError } = await supabaseAdmin
+        .from("scheduled_posts")
+        .select("id", { count: "exact", head: true })
+        .eq("team_id", teamId)
+        .in("platform_account_id", accountIds)
+        .in("status", ["scheduled", "posting", "ig_processing"]);
+      if (countError) return jsonError(countError.message, 500);
+
+      if (count && url.searchParams.get("confirm") !== "1") {
+        const posts = count === 1 ? "1 post that hasn't" : `${count} posts that haven't`;
+        return NextResponse.json({
+          ok: false,
+          needs_confirm: true,
+          scheduled_count: count,
+          error: `This account has ${posts} gone out yet. Disconnecting it stops them.`,
+        }, { status: 409 });
+      }
+
+      // Before the account goes: afterwards nothing on the post says which account it was for.
+      const { error: holdError } = await supabaseAdmin
+        .from("scheduled_posts")
+        .update({ status: "failed", last_error: ACCOUNT_REMOVED_MESSAGE })
+        .eq("team_id", teamId)
+        .in("platform_account_id", accountIds)
+        .eq("status", "scheduled");
+      if (holdError) return jsonError(holdError.message, 500);
+    }
+
+    // YouTube policy: revoke the Google token when the user disconnects. Never blocks the disconnect.
     await revokeYouTubeAccounts(disconnecting ?? []);
 
     let deleteQuery = supabaseAdmin

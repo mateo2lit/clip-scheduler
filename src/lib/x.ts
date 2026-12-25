@@ -14,6 +14,13 @@ export function getXAuthConfig(): XAuthConfig {
   return { clientId, clientSecret };
 }
 
+/**
+ * Longest wait for a renewal. The answer carries a new refresh token that exists nowhere else, so
+ * giving up early can cost the login; 20 s is the most that fits the 60 s routes, which may then
+ * spend 35 s reading the platform.
+ */
+const REFRESH_TIMEOUT_MS = 20_000;
+
 export async function refreshXTokens(refreshToken: string): Promise<{
   access_token: string;
   refresh_token: string;
@@ -22,6 +29,12 @@ export async function refreshXTokens(refreshToken: string): Promise<{
   const { clientId, clientSecret } = getXAuthConfig();
 
   const basicAuth = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
+
+  const signal = AbortSignal.timeout(REFRESH_TIMEOUT_MS);
+  // Worded so it reads neither as "log in again" nor as "the post may have gone out".
+  const noAnswer = (e: any): never => {
+    throw signal.aborted ? new Error("X token refresh failed: no answer within 20 seconds") : e;
+  };
 
   const res = await fetch("https://api.twitter.com/2/oauth2/token", {
     method: "POST",
@@ -33,14 +46,15 @@ export async function refreshXTokens(refreshToken: string): Promise<{
       grant_type: "refresh_token",
       refresh_token: refreshToken,
     }),
-  });
+    signal,
+  }).catch(noAnswer);
 
   if (!res.ok) {
-    const text = await res.text();
+    const text = await res.text().catch(noAnswer);
     throw new Error(`X token refresh failed: ${res.status} ${text}`);
   }
 
-  const data = await res.json();
+  const data = await res.json().catch(noAnswer);
 
   if (data.error) {
     throw new Error(`X token refresh error: ${data.error} - ${data.error_description}`);

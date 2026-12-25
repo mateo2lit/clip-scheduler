@@ -1,9 +1,19 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
+import { ACCOUNT_REMOVED_MESSAGE, retryMode } from "@/lib/postingRules";
 
 export const runtime = "nodejs";
 
+const conflict = (error: string, code: string) => NextResponse.json({ ok: false, error, code }, { status: 409 });
+
+/**
+ * PATCH /api/scheduled-posts/[id]/retry
+ *
+ * Sends a failed post again. When the platform already holds the upload (it was still processing,
+ * or we lost touch with it), the post goes back to "processing" and is checked on instead, so it
+ * can't be published twice; the answer then has `rechecking: true`.
+ */
 export async function PATCH(req: Request, { params }: { params: { id: string } }) {
   try {
     const result = await getTeamContext(req);
@@ -15,24 +25,56 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
 
     const { data: post } = await supabaseAdmin
       .from("scheduled_posts")
-      .select("id, status, team_id")
+      .select("*")
       .eq("id", id)
       .maybeSingle();
 
     if (!post) return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
     if (post.team_id !== teamId) return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
-    if (post.status !== "failed") {
-      return NextResponse.json({ ok: false, error: "Only failed posts can be retried" }, { status: 409 });
+    if (post.status !== "failed") return conflict("Only failed posts can be retried", "not_failed");
+
+    // The account this post was for must still be there; another one never stands in for it.
+    if (!post.platform_account_id) return conflict(ACCOUNT_REMOVED_MESSAGE, "account_removed");
+    const { data: account, error: accountError } = await supabaseAdmin
+      .from("platform_accounts")
+      .select("id")
+      .eq("id", post.platform_account_id)
+      .eq("team_id", teamId)
+      .maybeSingle();
+    if (accountError) return NextResponse.json({ ok: false, error: "Something went wrong. Please try again." }, { status: 500 });
+    if (!account) return conflict(ACCOUNT_REMOVED_MESSAGE, "account_removed");
+
+    const recheck = retryMode(post) === "recheck";
+
+    if (!recheck && post.post_type !== "text" && post.upload_id) {
+      const { data: upload } = await supabaseAdmin
+        .from("uploads")
+        .select("storage_deleted")
+        .eq("id", post.upload_id)
+        .maybeSingle();
+      if (upload?.storage_deleted === true) {
+        return NextResponse.json(
+          { ok: false, error: "This video was removed from storage. Upload it again to repost it.", code: "file_removed" },
+          { status: 410 }
+        );
+      }
     }
 
-    const { error } = await supabaseAdmin
+    const { data: updated, error } = await supabaseAdmin
       .from("scheduled_posts")
-      .update({ status: "scheduled", last_error: null })
-      .eq("id", id);
+      .update(
+        recheck
+          ? { status: "ig_processing", last_error: null, ig_container_created_at: new Date().toISOString() }
+          : { status: "scheduled", last_error: null }
+      )
+      .eq("id", id)
+      .eq("status", "failed")
+      .select("id");
 
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    if (!updated || updated.length === 0) return conflict("This post is already being retried.", "not_failed");
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json(recheck ? { ok: true, rechecking: true } : { ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || "Unknown error" }, { status: 500 });
   }

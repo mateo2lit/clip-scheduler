@@ -13,6 +13,7 @@ const GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 type AccountTokens = {
   id: string;
   provider: string;
+  team_id?: string | null;
   platform_user_id?: string | null;
   refresh_token?: string | null;
   access_token?: string | null;
@@ -39,7 +40,9 @@ export async function revokeGoogleToken(token: string | null | undefined): Promi
 /**
  * Revokes the Google tokens of the YouTube accounts about to be deleted. A channel that is still
  * connected in another row (another team, say) is skipped: revoking ends the grant for every
- * token of that Google account, so it would disconnect that row too. Never throws.
+ * token of that Google account, so it would disconnect that row too. For the same reason nothing is
+ * revoked while the team keeps another YouTube account: one Google login can hold several channels,
+ * and we can't tell whether this is that login. Never throws.
  */
 export async function revokeYouTubeAccounts(accounts: AccountTokens[]): Promise<void> {
   const youtube = accounts.filter((a) => a.provider === "youtube");
@@ -47,6 +50,19 @@ export async function revokeYouTubeAccounts(accounts: AccountTokens[]): Promise<
   const deletingIds = accounts.map((a) => a.id);
   for (const acct of youtube) {
     try {
+      if (acct.team_id) {
+        const { data: kept, error } = await supabaseAdmin
+          .from("platform_accounts")
+          .select("id")
+          .eq("provider", "youtube")
+          .eq("team_id", acct.team_id)
+          .not("id", "in", `(${deletingIds.join(",")})`)
+          .limit(1);
+        if (error || (kept && kept.length > 0)) {
+          console.warn("[youtube-revoke] skipped: the team keeps another YouTube account");
+          continue;
+        }
+      }
       if (acct.platform_user_id) {
         const { data: others, error } = await supabaseAdmin
           .from("platform_accounts")

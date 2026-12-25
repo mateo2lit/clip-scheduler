@@ -18,8 +18,8 @@ export function renderGate(
   if (status === "failed") return "fail";
   if (status === "rendering") {
     const started = upload?.render_started_at ? Date.parse(upload.render_started_at) : NaN;
-    if (Number.isFinite(started) && nowMs - started > RENDER_TIMEOUT_MS) return "fail";
-    return "wait";
+    // A render with no start time can never time out by age, so it counts as timed out already.
+    return nowMs - started <= RENDER_TIMEOUT_MS ? "wait" : "fail";
   }
   return "ready";
 }

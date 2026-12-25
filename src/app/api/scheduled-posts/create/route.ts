@@ -3,6 +3,15 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { resolvePlatformSettings } from "@/lib/scheduledPostSettings";
 import { ONE_ACCOUNT_PER_POST, isOneAccountPerPost } from "@/lib/accountLimits";
+import { blueskyTextProblem } from "@/lib/blueskyCaption";
+import {
+  isPastTime,
+  joinCaption,
+  PAST_TIME_MESSAGE,
+  platformName,
+  textPostBody,
+  youtubeTextProblem,
+} from "@/lib/postingRules";
 import { sameOwner, isOwnStoragePath, FOREIGN_PATH_MESSAGE } from "@/lib/ownership";
 
 export async function POST(req: Request) {
@@ -10,7 +19,7 @@ export async function POST(req: Request) {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;
 
-    const { userId, teamId } = result.ctx;
+    const { userId, teamId, role } = result.ctx;
 
     // Check plan status
     const { data: team } = await supabaseAdmin
@@ -20,6 +29,14 @@ export async function POST(req: Request) {
       .single();
 
     const status = team?.plan_status;
+    if (status === "past_due") {
+      return NextResponse.json({
+        error: role === "owner"
+          ? "Your last payment failed. Update your card in Settings to keep scheduling."
+          : "Your team's last payment failed. Ask the team owner to update the card.",
+        code: "past_due",
+      }, { status: 403 });
+    }
     if (status !== "trialing" && status !== "active") {
       return NextResponse.json(
         { error: "Subscribe to schedule posts" },
@@ -39,7 +56,7 @@ export async function POST(req: Request) {
       title,
       description,
       privacy_status,
-      scheduled_for,
+      publish_now,
       status: requestedStatus,
       thumbnail_path,
       group_id,
@@ -48,6 +65,9 @@ export async function POST(req: Request) {
     // resolvePlatformSettings below, so they are deliberately not destructured here.
 
     const isDraft = requestedStatus === "draft";
+    // "Post now" uses the server's clock: the browser's can be minutes off.
+    const publishNow = publish_now === true && !isDraft;
+    const scheduled_for = publishNow ? new Date().toISOString() : body.scheduled_for;
     const normalizedProvider = String(provider || "youtube").toLowerCase();
     const isTextPost = post_type === "text";
     const TEXT_POST_PLATFORMS = new Set(["linkedin", "facebook", "bluesky", "x"]);
@@ -87,6 +107,24 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "scheduled_for isn't a valid date." }, { status: 400 });
     }
 
+    if (!isDraft && isPastTime(scheduled_for)) {
+      return NextResponse.json({ ok: false, error: PAST_TIME_MESSAGE, code: "past_time" }, { status: 400 });
+    }
+
+    // Text the platform is sure to refuse at posting time is refused now, while it can be fixed.
+    if (!isDraft) {
+      const settings = body[`${normalizedProvider}_settings`] ?? {};
+      let problem: string | null = null;
+      if (normalizedProvider === "bluesky") {
+        problem = blueskyTextProblem(
+          isTextPost ? textPostBody(text_post_content) : settings.description_override || joinCaption(title, description)
+        );
+      } else if (normalizedProvider === "youtube") {
+        problem = youtubeTextProblem(title, description);
+      }
+      if (problem) return NextResponse.json({ ok: false, error: problem, code: "text_not_allowed" }, { status: 400 });
+    }
+
     // Everything the post links to must belong to the caller's team (or, for legacy rows
     // without a team, to the caller). Accounts are team-shared on the website.
     const owner = { team_id: teamId, user_id: userId };
@@ -109,16 +147,51 @@ export async function POST(req: Request) {
       }
     }
 
+    let accountId: string | null = platform_account_id || null;
     if (platform_account_id) {
       const { data: account, error: accountError } = await supabaseAdmin
         .from("platform_accounts")
-        .select("id, team_id, user_id")
+        .select("id, team_id, user_id, provider, refresh_token")
         .eq("id", platform_account_id)
         .maybeSingle();
       if (accountError) return lookupFailed("account", accountError.message);
       if (!account || !sameOwner(owner, account)) {
         return NextResponse.json({ ok: false, error: "That account isn't connected to your team." }, { status: 403 });
       }
+      if (account.provider && account.provider !== normalizedProvider) {
+        return NextResponse.json({ ok: false, error: `That isn't a ${platformName(normalizedProvider)} account.` }, { status: 400 });
+      }
+      // The same rule the worker applies when it publishes.
+      const needsRefreshToken = !(isTextPost && normalizedProvider === "bluesky");
+      if (!isDraft && needsRefreshToken && account.refresh_token === null) {
+        return NextResponse.json({
+          ok: false,
+          error: `This ${platformName(normalizedProvider)} account needs to be reconnected in Settings before you can schedule to it.`,
+          code: "account_not_connected",
+        }, { status: 400 });
+      }
+    } else if (!isDraft) {
+      // The post must say which account it goes to: the worker never picks one for it. With exactly
+      // one account connected there is nothing to choose, so that one is saved on the post.
+      const { data: accounts, error: accountsError } = await supabaseAdmin
+        .from("platform_accounts")
+        .select("id, team_id, user_id")
+        .eq("team_id", teamId)
+        .eq("provider", normalizedProvider)
+        .limit(2);
+      if (accountsError) return lookupFailed("account", accountsError.message);
+      const name = platformName(normalizedProvider);
+      if (!accounts || accounts.length === 0) {
+        return NextResponse.json({
+          ok: false,
+          error: `${name} isn't connected. Connect it in Settings, then schedule this post again.`,
+          code: "account_not_connected",
+        }, { status: 400 });
+      }
+      if (accounts.length > 1) {
+        return NextResponse.json({ ok: false, error: `Choose which ${name} account to post to.`, code: "choose_account" }, { status: 400 });
+      }
+      accountId = accounts[0].id;
     }
 
     if (thumbnail_path && !isOwnStoragePath(thumbnail_path, { teamId, userId })) {
@@ -152,10 +225,9 @@ export async function POST(req: Request) {
       team_id: teamId,
       upload_id: upload_id || null,
       provider: normalizedProvider,
-      platform_account_id: platform_account_id || null,
-      // TikTok has no separate title field — its caption comes from title+description.
-      // If we default to "Untitled Clip" here, the worker will prepend it to the caption.
-      title: title ?? (isTextPost || normalizedProvider === "tiktok" ? "" : "Untitled Clip"),
+      platform_account_id: accountId,
+      // Only YouTube requires a title. Elsewhere a placeholder would end up in the public caption.
+      title: title ?? (normalizedProvider === "youtube" ? "Untitled Clip" : ""),
       description: description ?? "",
       privacy_status: privacy_status ?? "private",
       scheduled_for: scheduled_for || null,

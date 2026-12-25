@@ -24,6 +24,13 @@ export function getTikTokAuthConfig(): TikTokAuthConfig {
   return { clientKey, clientSecret, redirectUri };
 }
 
+/**
+ * Longest wait for a renewal. The answer carries a new refresh token that exists nowhere else, so
+ * giving up early can cost the login; 20 s is the most that fits the 60 s routes, which may then
+ * spend 35 s reading the platform.
+ */
+const REFRESH_TIMEOUT_MS = 20_000;
+
 export async function refreshTikTokTokens(refreshToken: string): Promise<{
   access_token: string;
   refresh_token: string;
@@ -31,6 +38,12 @@ export async function refreshTikTokTokens(refreshToken: string): Promise<{
   open_id: string;
 }> {
   const { clientKey, clientSecret } = getTikTokAuthConfig();
+
+  const signal = AbortSignal.timeout(REFRESH_TIMEOUT_MS);
+  // Worded so it reads neither as "log in again" nor as "the post may have gone out".
+  const noAnswer = (e: any): never => {
+    throw signal.aborted ? new Error("TikTok token refresh failed: no answer within 20 seconds") : e;
+  };
 
   const res = await fetch("https://open.tiktokapis.com/v2/oauth/token/", {
     method: "POST",
@@ -41,14 +54,15 @@ export async function refreshTikTokTokens(refreshToken: string): Promise<{
       grant_type: "refresh_token",
       refresh_token: refreshToken,
     }),
-  });
+    signal,
+  }).catch(noAnswer);
 
   if (!res.ok) {
-    const text = await res.text();
+    const text = await res.text().catch(noAnswer);
     throw new Error(`TikTok token refresh failed: ${res.status} ${text}`);
   }
 
-  const data = await res.json();
+  const data = await res.json().catch(noAnswer);
 
   if (data.error) {
     throw new Error(`TikTok token refresh error: ${data.error} - ${data.error_description}`);

@@ -1,9 +1,9 @@
 import { supabaseAdmin } from "./supabaseAdmin";
 import { getXAccessToken } from "./x";
+import { freshAccountToken } from "./freshAccountToken";
 import { ByteReader } from "./linkedinUpload";
 
 type UploadToXArgs = {
-  userId: string;
   platformAccountId: string;
   refreshToken: string;
   accessToken?: string | null;
@@ -32,7 +32,6 @@ export async function uploadVideoToX(args: UploadToXArgs): Promise<{
   tweetId: string;
 }> {
   const {
-    userId,
     platformAccountId,
     refreshToken,
     accessToken: existingAccessToken,
@@ -47,25 +46,13 @@ export async function uploadVideoToX(args: UploadToXArgs): Promise<{
   assertOk(bucket, "Missing bucket");
   assertOk(storagePath, "Missing storagePath");
 
-  // 1) Get fresh access token
-  const tokens = await getXAccessToken({
-    refreshToken,
-    accessToken: existingAccessToken,
-    expiresAt: existingExpiresAt,
-  });
-
-  const accessToken = tokens.accessToken;
-
-  // Persist refreshed tokens
-  await supabaseAdmin
-    .from("platform_accounts")
-    .update({
-      access_token: tokens.accessToken,
-      refresh_token: tokens.refreshToken,
-      expiry: tokens.expiresAt.toISOString(),
-    })
-    .eq("id", platformAccountId)
-    .eq("user_id", userId);
+  // 1) Get fresh access token. X's refresh tokens work once, so a renewed pair is saved to the
+  // account's own row, whoever scheduled the post.
+  const accessToken = await freshAccountToken(
+    supabaseAdmin,
+    { id: platformAccountId, access_token: existingAccessToken, refresh_token: refreshToken, expiry: existingExpiresAt },
+    getXAccessToken
+  );
 
   // 2) Download video bytes from Supabase storage
   const { data: signedData, error: signedErr } = await supabaseAdmin.storage
@@ -245,7 +232,6 @@ export async function uploadVideoToX(args: UploadToXArgs): Promise<{
 // ── Text-only tweet ────────────────────────────────────────────────────────
 
 type PostTextToXArgs = {
-  userId: string;
   platformAccountId: string;
   refreshToken: string;
   accessToken?: string | null;
@@ -257,7 +243,6 @@ type PostTextToXArgs = {
 
 export async function postTextToX(args: PostTextToXArgs): Promise<{ tweetId: string }> {
   const {
-    userId,
     platformAccountId,
     refreshToken,
     accessToken: existingAccessToken,
@@ -268,29 +253,18 @@ export async function postTextToX(args: PostTextToXArgs): Promise<{ tweetId: str
 
   assertOk(refreshToken, "Missing refreshToken");
 
-  const tokens = await getXAccessToken({
-    refreshToken,
-    accessToken: existingAccessToken,
-    expiresAt: existingExpiresAt,
-  });
-
-  // Persist refreshed tokens
-  await supabaseAdmin
-    .from("platform_accounts")
-    .update({
-      access_token: tokens.accessToken,
-      refresh_token: tokens.refreshToken,
-      expiry: tokens.expiresAt.toISOString(),
-    })
-    .eq("id", platformAccountId)
-    .eq("user_id", userId);
+  const accessToken = await freshAccountToken(
+    supabaseAdmin,
+    { id: platformAccountId, access_token: existingAccessToken, refresh_token: refreshToken, expiry: existingExpiresAt },
+    getXAccessToken
+  );
 
   const tweetBody: any = { ...postFields, text: text.slice(0, 280) };
 
   const tweetRes = await fetch("https://api.x.com/2/tweets", {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${tokens.accessToken}`,
+      Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(tweetBody),
