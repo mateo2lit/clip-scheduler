@@ -12,6 +12,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import * as subscriptionState from "../src/lib/subscriptionState.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ENV = { STRIPE_WEBHOOK_SECRET: "whsec_test", STRIPE_CREATOR_PRICE_ID: "price_creator", STRIPE_TEAM_PRICE_ID: "price_team" };
@@ -47,15 +48,19 @@ function sub(overrides = {}) {
   };
 }
 
-function load({ db, event, liveSubscription = sub() }) {
+function load({ db, event, liveSubscription = sub(), customerSubscriptions = [] }) {
   const relative = "src/app/api/stripe/webhook/route.ts";
   const compiled = ts.transpileModule(fs.readFileSync(path.join(root, relative), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }, fileName: relative,
   }).outputText;
   const retrieved = [];
+  const onboarded = [];
   const stripe = {
     webhooks: { constructEvent: (body, sig, secret) => { if (sig !== "good" || secret !== ENV.STRIPE_WEBHOOK_SECRET) throw new Error("bad sig"); return event; } },
-    subscriptions: { retrieve: async (id) => { retrieved.push(id); return liveSubscription; } },
+    subscriptions: {
+      retrieve: async (id) => { retrieved.push(id); return liveSubscription; },
+      list: async () => ({ data: customerSubscriptions }),
+    },
   };
   const mocks = {
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
@@ -64,6 +69,8 @@ function load({ db, event, liveSubscription = sub() }) {
       getStripe: () => stripe,
       getPlanFromPriceId: (id) => (id === ENV.STRIPE_CREATOR_PRICE_ID ? "creator" : id === ENV.STRIPE_TEAM_PRICE_ID ? "team" : "none"),
     },
+    "@/lib/subscriptionState": subscriptionState,
+    "@/lib/completeOnboarding": { completeOnboarding: async (teamId) => { onboarded.push(teamId); } },
     stripe: function Stripe() {},
   };
   const exports = {};
@@ -77,8 +84,8 @@ function load({ db, event, liveSubscription = sub() }) {
     },
     fetch() { throw new Error("Unmocked network call blocked"); },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 3000 });
-  return { route: exports, retrieved };
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
+  return { route: exports, retrieved, onboarded };
 }
 
 const post = (route, sig = "good") =>
@@ -160,25 +167,92 @@ test("subscription updated: a failed team lookup or write answers 500", async ()
   }
 });
 
-test("subscription deleted and payment failed: same writes as before; a failed write answers 500", async () => {
+const storedTeam = (id) => ({ "teams:select": { data: { id: "team_1", stripe_subscription_id: id }, error: null } });
+const deletedEvent = { type: "customer.subscription.deleted", data: { object: sub({ status: "canceled" }) } };
+const byTeamId = (call) => call.ops.some(([op, col, val]) => op === "eq" && col === "id" && val === "team_1");
+
+test("subscription deleted: the plan ends; a failed lookup or write answers 500", async () => {
+  const db = fakeDb(storedTeam("sub_1"));
+  const { route } = load({ db, event: deletedEvent });
+  assert.equal((await post(route)).status, 200);
+  assert.deepEqual(updateValues(teamUpdate(db)), { plan: "none", plan_status: "canceled" });
+  assert.ok(byTeamId(teamUpdate(db)));
+
+  for (const results of [
+    { "teams:select": { data: null, error: { code: "08006", message: "down" } } },
+    { ...storedTeam("sub_1"), "teams:update": { data: null, error: { message: "timeout" } } },
+  ]) {
+    assert.equal((await post(load({ db: fakeDb(results), event: deletedEvent }).route)).status, 500);
+  }
+});
+
+test("subscription deleted: a duplicate ending does not end the plan the team is on", async () => {
+  const db = fakeDb(storedTeam("sub_kept"));
+  assert.equal((await post(load({ db, event: deletedEvent }).route)).status, 200);
+  assert.equal(teamUpdate(db), undefined);
+});
+
+test("subscription deleted: a team that still pays for another subscription moves to it", async () => {
+  const db = fakeDb(storedTeam("sub_1"));
+  const other = sub({ id: "sub_2", items: { data: [{ price: { id: "price_team" } }] } });
+  assert.equal((await post(load({ db, event: deletedEvent, customerSubscriptions: [sub(), other] }).route)).status, 200);
+  assert.deepEqual(updateValues(teamUpdate(db)), { stripe_subscription_id: "sub_2", plan: "team", plan_status: "active", trial_ends_at: null });
+});
+
+test("subscription updated: a duplicate that is not paid for is ignored, a paid one is taken", async () => {
+  for (const [status, written] of [["past_due", false], ["canceled", false], ["incomplete", false], ["active", true], ["trialing", true]]) {
+    const db = fakeDb(storedTeam("sub_kept"));
+    const s = sub({ status });
+    assert.equal((await post(load({ db, event: updatedEvent(s), liveSubscription: s }).route)).status, 200);
+    assert.equal(!!teamUpdate(db), written, status);
+  }
+});
+
+test("payment failed: the team gets its own subscription's current status", async () => {
+  const failed = (invoice) => ({ type: "invoice.payment_failed", data: { object: { customer: "cus_1", ...invoice } } });
+  const current = (id) => ({ parent: { subscription_details: { subscription: id } } });
+  for (const invoice of [current("sub_1"), { subscription: "sub_1" }]) {
+    // Late events: the card may have been charged since, or the plan may have ended.
+    for (const [status, expected] of [["past_due", "past_due"], ["active", "active"], ["canceled", "canceled"]]) {
+      const db = fakeDb(storedTeam("sub_1"));
+      assert.equal((await post(load({ db, event: failed(invoice), liveSubscription: sub({ status }) }).route)).status, 200);
+      assert.deepEqual(updateValues(teamUpdate(db)), { plan_status: expected });
+    }
+  }
+  for (const invoice of [{}, current("sub_other"), { subscription: "sub_other" }]) {
+    const db = fakeDb(storedTeam("sub_1"));
+    assert.equal((await post(load({ db, event: failed(invoice), liveSubscription: sub({ status: "past_due" }) }).route)).status, 200);
+    assert.equal(teamUpdate(db), undefined);
+  }
+  const db = fakeDb({ ...storedTeam("sub_1"), "teams:update": { data: null, error: { message: "timeout" } } });
+  assert.equal((await post(load({ db, event: failed(current("sub_1")) }).route)).status, 500);
+});
+
+test("a price we don't know leaves the saved plan alone", async () => {
+  const unknown = sub({ items: { data: [{ price: { id: "price_older" } }] } });
+  for (const event of [updatedEvent(unknown), checkoutEvent]) {
+    const db = fakeDb(storedTeam("sub_1"));
+    assert.equal((await post(load({ db, event, liveSubscription: unknown }).route)).status, 200);
+    assert.deepEqual(updateValues(teamUpdate(db)), { stripe_subscription_id: "sub_1", plan_status: "active", trial_ends_at: null });
+  }
+});
+
+test("checkout completed: onboarding is marked finished once the plan is live", async () => {
+  const { route, onboarded } = load({ db: fakeDb(), event: checkoutEvent });
+  await post(route);
+  assert.deepEqual(onboarded, ["team_1"]);
+});
+
+test("checkout completed, sent again after the subscription ended: access is not given back", async () => {
   {
-    const db = fakeDb();
-    const { route } = load({ db, event: { type: "customer.subscription.deleted", data: { object: sub({ status: "canceled" }) } } });
-    assert.equal((await post(route)).status, 200);
-    const call = teamUpdate(db);
-    assert.deepEqual(updateValues(call), { plan: "none", plan_status: "canceled" });
-    assert.ok(call.ops.some(([op, col, val]) => op === "eq" && col === "stripe_customer_id" && val === "cus_1"));
+    const db = fakeDb(storedTeam("sub_1"));
+    await post(load({ db, event: checkoutEvent, liveSubscription: sub({ status: "canceled" }) }).route);
+    assert.equal(updateValues(teamUpdate(db)).plan_status, "canceled");
   }
   {
-    const db = fakeDb();
-    const { route } = load({ db, event: { type: "invoice.payment_failed", data: { object: { customer: "cus_1" } } } });
-    assert.equal((await post(route)).status, 200);
-    assert.deepEqual(updateValues(teamUpdate(db)), { plan_status: "past_due" });
-  }
-  for (const type of ["customer.subscription.deleted", "invoice.payment_failed"]) {
-    const db = fakeDb({ "teams:update": { data: null, error: { message: "timeout" } } });
-    const { route } = load({ db, event: { type, data: { object: sub() } } });
-    assert.equal((await post(route)).status, 500, type);
+    const db = fakeDb(storedTeam("sub_newer"));
+    await post(load({ db, event: checkoutEvent, liveSubscription: sub({ status: "canceled" }) }).route);
+    assert.equal(teamUpdate(db), undefined);
   }
 });
 

@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import * as groupSummary from "../src/lib/groupSummary.ts";
 import * as ownership from "../src/lib/ownership.ts";
+import { plainModules } from "./harness.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const renderGateModule = await import("../src/lib/renderGate.ts");
@@ -65,13 +66,14 @@ function load(relative, mocks, { network = [], env = {} } = {}) {
   }).outputText;
   const exports = {};
   const context = vm.createContext({
-    exports, URL, URLSearchParams, Request, Response, Headers, Promise, Buffer, Uint8Array, Date, JSON, Math,
+    exports, URL, URLSearchParams, Request, Response, Headers, Promise, Buffer, Uint8Array, TextEncoder, Date, JSON, Math,
     process: { env },
     console: { error() {}, warn() {}, log() {} },
     require(specifier) {
       if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
       if (specifier === "@/lib/groupSummary") return groupSummary;
       if (specifier === "@/lib/ownership") return ownership;
+      if (Object.hasOwn(plainModules, specifier)) return plainModules[specifier];
       if (specifier === "@/lib/workerSecret") return { getWorkerSecret: () => (env.WORKER_SECRET ?? "").trim(), getCronSecret: () => (env.CRON_SECRET ?? "").trim() };
       throw new Error(`Unmocked import blocked: ${specifier}`);
     },
@@ -84,7 +86,7 @@ function load(relative, mocks, { network = [], env = {} } = {}) {
       return Response.json(next.body ?? {}, { status: next.status ?? 200 });
     },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
   return { exports, requests, pendingNetwork };
 }
 
@@ -113,6 +115,7 @@ function loadBlueskyLib(network, db = fakeDb({})) {
     "./videoRemux": { detectVideoContainer: () => "mp4", remuxToMp4: async (b) => b },
     "./postOptions": { blueskyThreadgateAllow: () => [] },
     "./blueskyUtils": { countBlueskyGraphemes: () => 0 },
+    "./blueskyCaption": plainModules["@/lib/blueskyCaption"],
   }, { network });
 }
 
@@ -280,6 +283,8 @@ test("Worker: a finished Bluesky job is published and marked posted", async () =
         return { data: [{ id: "p1", user_id: "u", provider: "bluesky", ig_container_id: "job-1", ig_container_created_at: new Date().toISOString(),
           bluesky_settings: {}, title: "Hello", description: "#fyp", group_id: null, upload_id: null, platform_account_id: "acct-1" }], error: null };
       }
+      // The run takes the row before it publishes.
+      if (q.payload?.status === "posting") return { data: [{ id: "p1" }], error: null };
       return { data: [], error: null };
     },
     platform_accounts: () => ({ data: { id: "acct-1", access_token: "access-1", refresh_token: "refresh-1", platform_user_id: "did:plc:me", team_id: "t", user_id: "u" }, error: null }),

@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as hosts from "../src/lib/blockedImportHosts.ts";
+import * as activeJobs from "../src/lib/activeJobs.ts";
 import { loadModule, fakeDb, nextServer, teamAuthAs } from "./harness.mjs";
 
 test("the blocked list is exactly the spec's", () => {
@@ -37,7 +38,7 @@ async function postImport(url, network) {
     "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "u", role: "member" }),
     "@/lib/storageLimits": { storageLimitBytes: () => 1e12 },
     "@/lib/kickProxySignature": { signKickVideoProxyUrl: (site, cdn) => (signed.push(cdn), `signed:${cdn}`) },
-    "@/lib/blockedImportHosts": hosts,
+    "@/lib/blockedImportHosts": hosts, "@/lib/activeJobs": activeJobs,
   }, { env: { GITHUB_PAT: "pat", GITHUB_REPO: "owner/repo", WORKER_SECRET: "ws-value" }, network });
   const res = await route.exports.POST(new Request("https://clipdash.test/api/imports", { method: "POST", body: JSON.stringify({ url }) }));
   return { res, body: await res.json(), db, route, signed };

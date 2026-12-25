@@ -11,6 +11,8 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import * as postingRules from "../src/lib/postingRules.ts";
+import * as needsReconnectModule from "../src/lib/needsReconnect.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -61,7 +63,7 @@ function load(relative, db, network, extraMocks = {}) {
     return { exports, context };
   };
   const helper = sandbox({ "./supabaseAdmin": { supabaseAdmin: db } });
-  new vm.Script(compile("src/lib/googleRevoke.ts")).runInContext(helper.context, { timeout: 3000 });
+  new vm.Script(compile("src/lib/googleRevoke.ts")).runInContext(helper.context, { timeout: 30000 });
   const route = sandbox({
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "@/lib/supabaseAdmin": { supabaseAdmin: db },
@@ -70,10 +72,12 @@ function load(relative, db, network, extraMocks = {}) {
       requireOwnerOrAdmin: () => null,
     },
     "@/lib/googleRevoke": helper.exports,
+    "@/lib/postingRules": postingRules,
+    "@/lib/needsReconnect": needsReconnectModule,
     "@/lib/stripe": { getStripe: () => ({}) },
     ...extraMocks,
   });
-  new vm.Script(compile(relative)).runInContext(route.context, { timeout: 3000 });
+  new vm.Script(compile(relative)).runInContext(route.context, { timeout: 30000 });
   return { exports: route.exports, requests, logs };
 }
 
@@ -152,6 +156,26 @@ test("a channel still connected in another row is not revoked (revoking would cu
   assert.ok(deleted(db));
 });
 
+test("the grant stays while the team keeps another YouTube account (one Google login can hold several channels)", async () => {
+  const kept = fakeDb({
+    platform_accounts: (q) => {
+      if (q.ops.includes("delete")) return { data: null, error: null };
+      const byTeam = q.args.some(([op, c]) => op === "eq" && c === "team_id");
+      if (q.ops.includes("not")) return { data: byTeam ? [{ id: "second-channel" }] : [], error: null };
+      return { data: [{ ...ytRow, team_id: "t1" }], error: null };
+    },
+  });
+  const route = load("src/app/api/platform-accounts/route.ts", kept, async () => ({ status: 200 }));
+  assert.equal((await disconnect(route)).status, 200);
+  assert.equal(revokeCalls(route).length, 0);
+  assert.ok(deleted(kept));
+
+  const last = accountsDb([{ ...ytRow, team_id: "t1" }]);
+  const again = load("src/app/api/platform-accounts/route.ts", last, async () => ({ status: 200 }));
+  await disconnect(again);
+  assert.equal(revokeCalls(again).length, 1, "revoked with the team's last YouTube account");
+});
+
 test("a failed account lookup still disconnects", async () => {
   const db = fakeDb({ platform_accounts: (q) => (q.ops.includes("delete") ? { data: null, error: null } : { data: null, error: { message: "boom" } }) });
   const route = load("src/app/api/platform-accounts/route.ts", db, async () => ({ status: 200 }));
@@ -162,11 +186,16 @@ test("a failed account lookup still disconnects", async () => {
 
 test("deleting the Clip Dash account revokes its YouTube tokens before deleting the rows", async () => {
   const db = accountsDb([ytRow, { id: "acct-tt", provider: "tiktok", platform_user_id: "tt", refresh_token: "r", access_token: "a" }]);
-  const route = load("src/app/api/account/delete/route.ts", db, async () => ({ status: 200 }), {
-    crypto: await import("node:crypto"),
+  db.auth.admin.getUserById = async () => ({ data: { user: { id: "u1", email: "u1@example.test" } }, error: null });
+  db.storage.from = () => ({ list: async () => ({ data: [], error: null }), remove: async () => ({ data: null, error: null }) });
+  // The deletion library imports the same helpers as the route under test
+  const route = load("src/lib/accountDeletion.ts", db, async () => ({ status: 200 }), {
+    "@/lib/ownership": await import("../src/lib/ownership.ts"),
+    "@/lib/uploadsBucket": { getUploadsBucket: () => "clips" },
+    "@/lib/workspaces": { hasLivePlan: () => false },
   });
-  const res = await route.exports.DELETE(new Request("https://clipdash.test/api/account/delete", { method: "DELETE" }));
-  assert.equal(res.status, 200);
+  const res = await route.exports.deleteAccount("u1");
+  assert.equal(res.ok, true);
   assert.equal(revokeCalls(route).length, 1, "only the YouTube account");
   assert.equal(new URLSearchParams(revokeCalls(route)[0].options.body).get("token"), "1//refresh-secret");
   assert.ok(deleted(db));

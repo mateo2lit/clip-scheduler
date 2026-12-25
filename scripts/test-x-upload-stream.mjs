@@ -10,6 +10,8 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import * as platformVersions from "../src/lib/platformVersions.ts";
+import { plainModules } from "./harness.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MB = 1024 * 1024;
@@ -41,7 +43,7 @@ function load(fetchImpl, dbCalls = []) {
   };
   const linkedin = compile("src/lib/linkedinUpload.ts", {
     ...base,
-    require(s) { if (s === "./supabaseAdmin") return { supabaseAdmin }; throw new Error(`Unmocked import blocked: ${s}`); },
+    require(s) { if (s === "./supabaseAdmin") return { supabaseAdmin }; if (s === "./platformVersions") return platformVersions; throw new Error(`Unmocked import blocked: ${s}`); },
   });
   return compile("src/lib/xUpload.ts", {
     ...base,
@@ -49,6 +51,7 @@ function load(fetchImpl, dbCalls = []) {
       if (s === "./supabaseAdmin") return { supabaseAdmin };
       if (s === "./x") return { getXAccessToken: async () => ({ accessToken: "at", refreshToken: "rt", expiresAt: new Date(0) }) };
       if (s === "./linkedinUpload") return linkedin;
+      if (s === "./freshAccountToken") return plainModules[s];
       throw new Error(`Unmocked import blocked: ${s}`);
     },
   });

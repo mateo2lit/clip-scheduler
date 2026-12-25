@@ -22,7 +22,7 @@ function loadVersions() {
     exports,
     require(specifier) { throw new Error(`platformVersions.ts must not import anything (imported ${specifier})`); },
   });
-  new vm.Script(compiled, { filename: MODULE }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compiled, { filename: MODULE }).runInContext(context, { timeout: 30000 });
   return exports;
 }
 

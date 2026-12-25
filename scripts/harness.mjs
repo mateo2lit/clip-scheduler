@@ -10,6 +10,15 @@ import ts from "typescript";
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+// Import-free project modules with no database or network of their own: tests use the real ones.
+export const plainModules = {
+  "@/lib/postingRules": await import("../src/lib/postingRules.ts"),
+  "@/lib/needsReconnect": await import("../src/lib/needsReconnect.ts"),
+  "@/lib/freshAccountToken": await import("../src/lib/freshAccountToken.ts"),
+  "@/lib/blueskyCaption": await import("../src/lib/blueskyCaption.ts"),
+};
+for (const [name, mod] of Object.entries({ ...plainModules })) plainModules[name.replace("@/lib/", "./")] = mod;
+
 /**
  * Transpiles `relative` (from the repo root) to CommonJS and runs it in a sandbox.
  * `require(spec)` answers from `mocks`; `fetch` answers from `network` entries in order
@@ -34,6 +43,7 @@ export function loadModule(relative, mocks, { env = {}, network = [], console: s
       if (specifier === "@/lib/workerSecret") {
         return { getWorkerSecret: () => (env.WORKER_SECRET ?? "").trim(), getCronSecret: () => (env.CRON_SECRET ?? "").trim() };
       }
+      if (Object.hasOwn(plainModules, specifier)) return plainModules[specifier];
       throw new Error(`Unmocked import blocked: ${specifier}`);
     },
     async fetch(url, options) {
@@ -46,8 +56,22 @@ export function loadModule(relative, mocks, { env = {}, network = [], console: s
       return Response.json(next.body ?? {}, { status: next.status ?? 200 });
     },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
   return { exports, requests, pendingNetwork };
+}
+
+/**
+ * The columns the live `uploads` table has. Selecting any other name fails the whole query there,
+ * so the fakes refuse it too (pass this as `columns` to fakeSupabase).
+ */
+export const UPLOAD_COLUMNS = ["id", "user_id", "team_id", "bucket", "file_path", "file_size", "storage_deleted", "created_at",
+  "render_status", "render_job_id", "render_started_at"];
+
+function unknownUploadColumn(table, q) {
+  if (table !== "uploads" || q.payload) return null;
+  const list = q.args.find(([op]) => op === "select")?.[1];
+  if (typeof list !== "string") return null;
+  return list.split(",").map((c) => c.trim()).find((c) => c !== "*" && !UPLOAD_COLUMNS.includes(c)) ?? null;
 }
 
 /**
@@ -80,6 +104,8 @@ export function fakeDb(responses) {
       // The worker's "which uploads are still rendering?" list query gets a list in production;
       // responders written for single-row upload lookups shouldn't have to know about it.
       const answer = (t, q) => {
+        const unknown = unknownUploadColumn(t, q);
+        if (unknown) return { data: null, error: { code: "42703", message: `column uploads.${unknown} does not exist` } };
         const r = responses[t]?.(q) ?? { data: null, error: null };
         const isRenderingList = t === "uploads" && q.args.some(([op, c, v]) => op === "eq" && c === "render_status" && v === "rendering");
         return isRenderingList && !Array.isArray(r.data) ? { data: [], error: null } : r;
@@ -146,7 +172,7 @@ const ownershipModule = await import("../src/lib/ownership.ts");
  * `Date` replaces the worker's clock.
  */
 export async function loadWorker(db, overrides = {}, { Date: DateImpl = Date } = {}) {
-  const calls = { youtube: [], youtubeApi: [], tiktokToken: [], instagram: [], bluesky: [], summaries: [] };
+  const calls = { youtube: [], youtubeApi: [], tiktokToken: [], instagram: [], comments: [], bluesky: [], summaries: [] };
   const noop = async () => {};
   const none = () => ({});
   const mocks = {
@@ -171,6 +197,7 @@ export async function loadWorker(db, overrides = {}, { Date: DateImpl = Date } =
     "@/lib/tiktokUpload": { checkTikTokPublishStatus: async () => ({ status: "posted" }) },
     "@/lib/instagramUpload": {
       checkAndPublishInstagramContainer: async (a) => (calls.instagram.push(a), { status: "posted", instagramMediaId: "m1" }),
+      postInstagramFirstComment: async (a) => (calls.comments.push(a), true),
     },
     "@/lib/blueskyUpload": {
       checkBlueskyVideoJob: async () => ({ status: "done", blob: {} }),
@@ -212,7 +239,8 @@ export const workerReq = () => new Request("https://clipdash.test/api/worker/run
 export function workerDb({ due = [], igProcessing = [], account = null, upload = {}, rowsForUpload = [], rowsForGroup = [] } = {}) {
   return fakeDb({
     scheduled_posts: (q) => {
-      if (q.payload) return q.payload.status === "posting" ? { data: [{ id: eqArg(q, "id") }] } : { data: [] };
+      // An update of one post changes that row; the sweeps (no id) find nothing.
+      if (q.payload) return { data: eqArg(q, "id") ? [{ id: eqArg(q, "id") }] : [] };
       if (eqArg(q, "status") === "ig_processing") return { data: igProcessing };
       if (q.ops.includes("lte")) return { data: due };
       if (eqArg(q, "upload_id")) return typeof rowsForUpload === "function" ? rowsForUpload(q) : { data: rowsForUpload };
@@ -299,7 +327,7 @@ export function loadTs(rel, { mocks = {}, env = {}, now, fetch, console: console
         throw new Error(`Unmocked import blocked: ${spec}`);
       },
     });
-    new vm.Script(compileTs(file), { filename: file }).runInContext(context, { timeout: 5000 });
+    new vm.Script(compileTs(file), { filename: file }).runInContext(context, { timeout: 30000 });
     return module.exports;
   };
   return run(rel);

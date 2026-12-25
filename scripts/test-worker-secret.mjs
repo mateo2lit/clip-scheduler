@@ -24,7 +24,7 @@ function loadHelper(env) {
     exports, process: { env },
     require(specifier) { throw new Error(`Unexpected import: ${specifier}`); },
   });
-  new vm.Script(compiled, { filename: HELPER }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compiled, { filename: HELPER }).runInContext(context, { timeout: 30000 });
   return exports;
 }
 

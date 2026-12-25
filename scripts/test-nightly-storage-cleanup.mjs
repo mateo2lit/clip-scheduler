@@ -3,7 +3,7 @@
 // filters and caps each select at 1,000 rows like Supabase.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadModule, nextServer } from "./harness.mjs";
+import { loadModule, nextServer, UPLOAD_COLUMNS } from "./harness.mjs";
 import { fakeSupabase } from "./fakeSupabase.mjs";
 
 const DAY = 86_400_000;
@@ -13,19 +13,19 @@ const uuid = (n) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}
 const upload = (id, over = {}) => ({ id, team_id: "t", bucket: "clips", file_path: `t/${id}.mp4`, file_size: 10, storage_deleted: false, ...over });
 const post = (id, uploadId, status, days, over = {}) => ({ id, upload_id: uploadId, team_id: "t", status, scheduled_for: ago(days), ...over });
 
-async function nightly({ uploads, posts, maxRows = 1000, Date: DateImpl }) {
+async function nightly({ uploads, posts, maxRows = 1000, Date: DateImpl, cleanup = "on" }) {
   const d = fakeSupabase({
     uploads,
     scheduled_posts: posts,
     // One account not due for refresh, so the run reaches the cleanup after the refresh loop.
     platform_accounts: [{ id: "fb", provider: "facebook", team_id: "t", user_id: "u", access_token: "a", expiry: "2099-01-01T00:00:00Z" }],
     ai_clip_audio_chunks: [],
-  }, { maxRows });
+  }, { maxRows, columns: { uploads: UPLOAD_COLUMNS } });
   const route = loadModule("src/app/api/worker/refresh-tokens/route.ts", {
     "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: d.client },
     "@/lib/facebook": {}, "@/lib/instagram": {}, "@/lib/x": {}, "@/lib/linkedin": {}, "@/lib/blueskyUpload": {},
     "@/lib/pinterest": {}, "@/lib/email": { sendReconnectEmail: async () => {} },
-  }, { env: { WORKER_SECRET: "s" }, Date: DateImpl });
+  }, { env: { WORKER_SECRET: "s", NIGHTLY_FILE_CLEANUP: cleanup }, Date: DateImpl });
   const res = await route.exports.GET(new Request("https://clipdash.test/api/worker/refresh-tokens?token=s"));
   return { d, body: await res.json() };
 }
@@ -42,7 +42,7 @@ test("uncleaned uploads are found behind 1,500 old ones already cleaned", async 
   // Older than every cleaned post, and later in id order: the old scan never reached them.
   for (const [n, status] of [[2001, "posted"], [2002, "failed"], [2003, "posted"]]) {
     uploads.push(upload(uuid(n)));
-    posts.push(post(`u${n}`, uuid(n), status, 30));
+    posts.push(post(`u${n}`, uuid(n), status, 31));
   }
   const { d, body } = await nightly({ uploads, posts });
   assert.deepEqual(d.storage.removed.sort(), [2001, 2002, 2003].map((n) => `clips/t/${uuid(n)}.mp4`));
@@ -73,8 +73,32 @@ test("never deletes while any row for the upload is unfinished", async () => {
   }
 });
 
-test("treats failed as finished after 7 days, with the same bucket fallback", async () => {
-  const { d } = await nightly({ uploads: [upload("up1", { bucket: "" })], posts: [post("a", "up1", "posted", 10), post("b", "up1", "failed", 8)] });
+test("only counts files and bytes unless the cleanup is switched on", async () => {
+  const seed = { uploads: [upload("up1", { file_size: 1000 }), upload("up2", { file_size: 24 }), upload("new")],
+    posts: [post("a", "up1", "posted", 10), post("b", "up2", "posted", 9), post("c", "new", "posted", 1)] };
+  for (const cleanup of ["", "off", "true", undefined]) {
+    const { d, body } = await nightly({ ...seed, ...(cleanup === undefined ? { cleanup: "ON" } : { cleanup }) });
+    assert.deepEqual(d.storage.removed, [], String(cleanup));
+    assert.equal(deletedFlag(d, "up1"), false);
+    assert.deepEqual([body.storage_cleanup.files_due, body.storage_cleanup.bytes_due, body.storage_cleanup.files_deleted], [2, 1024, 0]);
+    assert.ok(!JSON.stringify(body.storage_cleanup).includes("up1"));
+  }
+  const { d, body } = await nightly({ ...seed, cleanup: " on\n" });
+  assert.equal(d.storage.removed.length, 2);
+  assert.equal(body.storage_cleanup.files_deleted, 2);
+});
+
+test("a failed post keeps the video for 30 days after its scheduled time, so Retry still works", async () => {
+  for (const [failed, removed] of [[8, 0], [29, 0], [31, 1]]) {
+    const { d } = await nightly({ uploads: [upload("up1")], posts: [post("a", "up1", "posted", 60), post("b", "up1", "failed", failed)] });
+    assert.equal(d.storage.removed.length, removed, `${failed} days`);
+  }
+  const undated = await nightly({ uploads: [upload("up1")], posts: [post("a", "up1", "posted", 60), post("b", "up1", "failed", 60, { scheduled_for: null })] });
+  assert.equal(undated.d.storage.removed.length, 0);
+});
+
+test("treats failed as finished after 30 days, with the same bucket fallback", async () => {
+  const { d } = await nightly({ uploads: [upload("up1", { bucket: "" })], posts: [post("a", "up1", "posted", 40), post("b", "up1", "failed", 31)] });
   assert.deepEqual(d.storage.removed, ["uploads/t/up1.mp4"]);
   assert.equal(deletedFlag(d, "up1"), true);
 });

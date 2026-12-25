@@ -8,6 +8,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { Readable } from "node:stream";
 import ts from "typescript";
+import * as postingRules from "../src/lib/postingRules.ts";
 
 function loadUploader({ updateError = null } = {}) {
   const updates = [];
@@ -45,6 +46,7 @@ function loadUploader({ updateError = null } = {}) {
     console: { error: (...a) => logs.push(a.join(" ")), warn() {}, log() {} },
     require(specifier) {
       if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
+      if (specifier === "./postingRules") return postingRules;
       throw new Error(`Unexpected import: ${specifier}`);
     },
     fetch: async () => new Response(new Uint8Array([0, 1, 2])),

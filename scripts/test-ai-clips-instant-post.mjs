@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import * as groupSummary from "../src/lib/groupSummary.ts";
 import * as ownership from "../src/lib/ownership.ts";
+import { plainModules } from "./harness.mjs";
+import * as activeJobs from "../src/lib/activeJobs.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const renderGateModule = await import("../src/lib/renderGate.ts");
@@ -71,6 +73,7 @@ function load(relative, mocks, { network = [], env = {} } = {}) {
       if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
       if (specifier === "@/lib/groupSummary") return groupSummary;
       if (specifier === "@/lib/ownership") return ownership;
+      if (Object.hasOwn(plainModules, specifier)) return plainModules[specifier];
       if (specifier === "@/lib/workerSecret") return { getWorkerSecret: () => (env.WORKER_SECRET ?? "").trim(), getCronSecret: () => (env.CRON_SECRET ?? "").trim() };
       throw new Error(`Unmocked import blocked: ${specifier}`);
     },
@@ -82,7 +85,7 @@ function load(relative, mocks, { network = [], env = {} } = {}) {
       return Response.json(next.body ?? {}, { status: next.status ?? 200 });
     },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
   return { exports, requests, pendingNetwork };
 }
 
@@ -184,12 +187,16 @@ function routeMocks(db, dispatched) {
       dispatchBurnWorkflow: async (inputs) => { dispatched.push(inputs); },
     },
     "@/lib/renderGate": renderGateModule,
+    "@/lib/activeJobs": activeJobs,
   };
 }
+
+const activeTeam = () => ({ data: { plan: "creator", plan_status: "active" }, error: null });
 
 test("burn-clip reserves the captioned upload and returns its id", async () => {
   const dispatched = [];
   const db = fakeDb({
+    teams: activeTeam,
     ai_clip_jobs: () => ({ data: { id: "j", team_id: "t", status: "done", result_upload_ids: ["src1"],
       result_subtitles: [[]], result_titles: ["Hello"] }, error: null }),
     uploads: (q) => q.ops.includes("insert") ? { data: null, error: null } : { data: { file_path: "t/src.mp4", bucket: "clips" }, error: null },
@@ -326,10 +333,9 @@ test("Review #4: the due-post query leaves out posts whose upload is still rende
   });
   await loadWorker(db).exports.GET(workerReq());
   const due = db.queries.find((q) => q.table === "scheduled_posts" && q.ops.includes("lte") && !q.payload);
-  const not = due.args.find(([op, col]) => op === "not" && col === "upload_id");
-  assert.ok(not, "due query excludes rendering uploads");
-  assert.equal(not[2], "in");
-  assert.equal(not[3], "(busy)");
+  const or = due.args.find(([op]) => op === "or");
+  assert.ok(or, "due query excludes rendering uploads");
+  assert.equal(or[1], "upload_id.is.null,upload_id.not.in.(busy)", "and names posts without an upload, which 'not in' would drop");
 });
 
 // ── Minor fixes ──────────────────────────────────────────────────────────────
@@ -347,6 +353,48 @@ test("Minor: if Retry can't start the render, the slot and job are marked failed
   assert.equal(uploadFailed.payload.render_status, "failed", "slot not left 'rendering'");
   const jobFailed = db.queries.filter((q) => q.table === "ai_clip_burn_jobs" && q.ops.includes("update")).at(-1);
   assert.equal(jobFailed?.payload.status, "failed", "new job not left pending");
+});
+
+test("burn-clip: needs an active plan, and stops at 20 renders at once for a team", async () => {
+  const running = (n) => (q) => q.ops.includes("insert") ? { data: null, error: null } : { data: Array.from({ length: n }, (_, i) => ({ id: `b${i}` })), error: null };
+  const attempt = async (teams, active) => {
+    const db = fakeDb({
+      teams,
+      ai_clip_jobs: () => ({ data: { id: "j", team_id: "t", status: "done", result_upload_ids: ["src1"], result_subtitles: [[]] }, error: null }),
+      uploads: () => ({ data: { file_path: "t/src.mp4", bucket: "clips" }, error: null }),
+      ai_clip_burn_jobs: running(active),
+    });
+    const route = load("src/app/api/ai-clips/[id]/burn-clip/route.ts", routeMocks(db, []));
+    const res = await route.exports.POST(new Request("https://x/api/ai-clips/j/burn-clip", { method: "POST",
+      body: JSON.stringify({ clip_index: 0, mode: "portrait_auto" }) }), { params: { id: "j" } });
+    return { status: res.status, db };
+  };
+  assert.equal((await attempt(() => ({ data: { plan_status: "past_due" }, error: null }), 0)).status, 403);
+  assert.equal((await attempt(activeTeam, 19)).status, 200, "all 10 clips of a job, and more, fit");
+  const full = await attempt(activeTeam, 20);
+  assert.equal(full.status, 429);
+  assert.ok(!full.db.queries.some((q) => q.ops.includes("insert")));
+  // Renders that died count for 20 minutes only.
+  const since = full.db.queries.find((q) => q.ops.includes("gte")).args.find(([op]) => op === "gte")[2];
+  assert.ok(Math.abs(Date.now() - Date.parse(since) - 20 * 60_000) < 60_000);
+});
+
+test("burn-clip: if the render can't start, the slot and job are marked failed and the user gets a clear error", async () => {
+  const db = fakeDb({
+    teams: activeTeam,
+    ai_clip_jobs: () => ({ data: { id: "j", team_id: "t", status: "done", result_upload_ids: ["src1"], result_subtitles: [[]] }, error: null }),
+    uploads: (q) => q.ops.includes("insert") ? { data: null, error: null } : { data: { file_path: "t/src.mp4", bucket: "clips" }, error: null },
+    ai_clip_burn_jobs: () => ({ data: null, error: null }),
+  });
+  const mocks = routeMocks(db, []);
+  mocks["@/lib/aiClipBurn"].dispatchBurnWorkflow = async () => { throw new Error("GITHUB_PAT not set."); };
+  const route = load("src/app/api/ai-clips/[id]/burn-clip/route.ts", mocks);
+  const res = await route.exports.POST(new Request("https://x/api/ai-clips/j/burn-clip", { method: "POST",
+    body: JSON.stringify({ clip_index: 0, mode: "portrait_auto" }) }), { params: { id: "j" } });
+  assert.equal(res.status, 502);
+  assert.match((await res.json()).error, /couldn't start/i);
+  assert.equal(db.queries.filter((q) => q.table === "uploads" && q.ops.includes("update")).at(-1)?.payload.render_status, "failed");
+  assert.equal(db.queries.filter((q) => q.table === "ai_clip_burn_jobs" && q.ops.includes("update")).at(-1)?.payload.status, "failed");
 });
 
 test("Minor: if the render state can't be read, the worker waits instead of publishing", async () => {

@@ -25,7 +25,7 @@ test("isOwnStoragePath accepts the team folder and the caller's own folder", () 
 });
 
 test("isOwnStoragePath refuses other folders, traversal and odd input", () => {
-  for (const p of ["t2/x.mp4", "u2/x.mp4", "tt/x.mp4", "t", "t/", "/t/x.mp4", "t//x.mp4", "t/../t2/x.mp4",
+  for (const p of ["t2/x.mp4", "u2/x.mp4", "tt/x.mp4", "t", "t/", "/t/x.mp4", "t//x.mp4", "t/../t2/x.mp4", "t/a%2Fx.mp4", "t/..%5cx.mp4",
     "t/./x.mp4", "t\\x.mp4", "t/x\n.mp4", "t/" + "a".repeat(1030), "", null, undefined, 42]) {
     assert.equal(isOwnStoragePath(p, ctx), false, String(p));
   }

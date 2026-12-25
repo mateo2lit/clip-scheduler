@@ -13,6 +13,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import * as postErrors from "../src/lib/postErrorMessages.ts";
+import * as platformVersions from "../src/lib/platformVersions.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -28,10 +29,11 @@ function load(fetchImpl) {
     fetch: (...args) => fetchImpl(...args),
     require(s) {
       if (s === "./supabaseAdmin") return { supabaseAdmin: {} };
+      if (s === "./platformVersions") return platformVersions;
       throw new Error(`Unmocked import blocked: ${s}`);
     },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
   return exports;
 }
 
@@ -69,7 +71,7 @@ test("IN_PROGRESS: still processing, nothing published (unchanged)", async () =>
 test("ERROR: fails with Instagram's status (unchanged)", async () => {
   const g = fakeGraph({ status_code: "ERROR", status: "Error: bad codec" });
   const r = await load(g.impl).checkAndPublishInstagramContainer(args);
-  assert.deepEqual(plain(r), { status: "error", error: "Instagram media processing failed: Error: bad codec" });
+  assert.deepEqual(plain(r), { status: "error", rejected: true, error: "Instagram media processing failed: Error: bad codec" });
   assert.ok(!published(g.calls));
 });
 

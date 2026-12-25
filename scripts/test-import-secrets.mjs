@@ -11,6 +11,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import * as hosts from "../src/lib/blockedImportHosts.ts";
+import * as activeJobs from "../src/lib/activeJobs.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SECRET = "worker-secret-value-123";
@@ -45,7 +46,7 @@ function loadModule(relative, mocks, { network = [], env = {} } = {}) {
       return Response.json(next.body ?? {}, { status: next.status ?? 200 });
     },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
   return { exports, requests, pendingNetwork };
 }
 
@@ -87,6 +88,7 @@ async function importKickClip(clipUrl) {
     "@/lib/storageLimits": { storageLimitBytes: () => 1e12 },
     "@/lib/kickProxySignature": signing(),
     "@/lib/blockedImportHosts": hosts,
+    "@/lib/activeJobs": activeJobs,
   }, {
     env,
     network: [
@@ -256,6 +258,42 @@ test("kick-video-proxy streams a validly signed link", async () => {
   const res = await proxy.exports.GET(proxyRequest(link.searchParams));
   assert.equal(res.status, 200);
   assert.equal(proxy.requests[0].url, CDN_MP4);
+});
+
+test("kick-video-proxy always answers with a video download, whatever type the CDN sends", async () => {
+  const links = { [CDN_MP4]: "video/mp4", "https://clips.kick.com/a/noextension": "video/mp4",
+    "https://clips.kick.com/a/playlist.m3u8?x=1": "application/vnd.apple.mpegurl", "https://clips.kick.com/a/0.ts": "video/mp2t" };
+  for (const [cdn, served] of Object.entries(links)) {
+    const link = new URL(signing().signKickVideoProxyUrl(SITE, cdn));
+    for (const sent of ["text/html", "image/svg+xml", "binary/octet-stream", "video/webm"]) {
+      const proxy = loadProxy([{ raw: new Response("x", { headers: { "content-type": sent } }) }]);
+      const res = await proxy.exports.GET(proxyRequest(link.searchParams));
+      assert.equal(res.headers.get("content-type"), served, `${cdn} ${sent}`);
+      assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+      assert.equal(res.headers.get("content-disposition"), "attachment");
+    }
+  }
+});
+
+test("kick-proxy answers in JSON that is never read as another type, and is not cached", async () => {
+  const proxy = loadKickProxy();
+  const res = await proxy.exports.GET(kickProxyReq(null, { auth: null }));
+  assert.match(res.headers.get("content-type"), /^application\/json/);
+  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(res.headers.get("cache-control"), "no-store");
+});
+
+test("kick-video-proxy follows a redirect only within Kick's CDN", async () => {
+  const link = new URL(signing().signKickVideoProxyUrl(SITE, CDN_MP4));
+  const redirect = (location) => ({ raw: new Response(null, { status: 302, headers: { location } }) });
+  const inside = loadProxy([redirect("/moved.mp4"), { raw: new Response("ok", { headers: { "content-type": "video/mp4" } }) }]);
+  assert.equal((await inside.exports.GET(proxyRequest(link.searchParams))).status, 200);
+  assert.deepEqual(inside.requests.map((r) => r.url), [CDN_MP4, "https://clips.kick.com/moved.mp4"]);
+  assert.ok(inside.requests.every((r) => r.options.redirect === "manual"));
+
+  const outside = loadProxy([redirect("https://other.example/x.mp4")]);
+  assert.equal((await outside.exports.GET(proxyRequest(link.searchParams))).status, 502);
+  assert.equal(outside.requests.length, 1);
 });
 
 test("kick-video-proxy rejects the raw token, a swapped url, and an expired link", async () => {

@@ -20,6 +20,21 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Testing
+
+Use Node 24. The tests need no keys, database or network.
+
+```bash
+npm test                      # every scripts/test-*.mjs and scripts/test_*.py file
+npm test -- youtube stripe    # only files with "youtube" or "stripe" in the name
+npm run typecheck
+```
+
+- Each file has 240 seconds. Files run up to four at a time; on a slow computer use `npm test -- --concurrency=1`.
+- The Python tests are skipped, with a note, when Python 3 is not installed.
+- A new `scripts/test-<name>.mjs` or `scripts/test_<name>.py` file is picked up without any setup.
+- GitHub runs the type check and the tests on every pull request and every push to `main` (`.github/workflows/tests.yml`).
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

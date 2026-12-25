@@ -1,0 +1,220 @@
+// Run: node --test scripts/test-scheduled-post-routes.mjs
+// The website's routes for creating, moving, editing, retrying and removing posts, and for
+// disconnecting an account that still has posts waiting. In-memory database, real route code.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { loadTs, callRoute, nextServer, teamAuthAs } from "./harness.mjs";
+import { fakeSupabase } from "./fakeSupabase.mjs";
+import { ACCOUNT_REMOVED_MESSAGE } from "../src/lib/postingRules.ts";
+
+const NOW = Date.parse("2026-12-25T12:00:00Z");
+const at = (min) => new Date(NOW + min * 60_000).toISOString();
+const account = (over = {}) => ({ id: "a1", provider: "youtube", team_id: "t", user_id: "u", refresh_token: "r", access_token: "a", platform_user_id: "c", ...over });
+const row = (over = {}) => ({ id: "p1", team_id: "t", user_id: "u", provider: "tiktok", status: "scheduled", group_id: "g", platform_account_id: "a1",
+  upload_id: "up1", title: "Old title", description: "Old text", scheduled_for: at(60), last_error: null, ig_container_id: null, ig_container_created_at: null, ...over });
+
+function setup({ posts = [], accounts = [account()], plan = "active", role = "owner", uploads = [{ id: "up1", team_id: "t", user_id: "u", storage_deleted: false }] } = {}) {
+  const d = fakeSupabase({ scheduled_posts: posts, platform_accounts: accounts, uploads, teams: [{ id: "t", plan_status: plan }] });
+  const mocks = {
+    "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: d.client }, "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "u", role }),
+    "@/lib/googleRevoke": { revokeYouTubeAccounts: async () => {} },
+  };
+  const route = (file) => loadTs(`src/app/api/${file}/route.ts`, { mocks, now: NOW });
+  return { d, route, post: (id = "p1") => d.tables.scheduled_posts.find((r) => r.id === id) };
+}
+
+// ── Create ───────────────────────────────────────────────────────────────────
+
+async function create(over, opts) {
+  const s = setup(opts);
+  const body = { provider: "youtube", upload_id: "up1", platform_account_id: "a1", title: "T", description: "D", scheduled_for: at(60), ...over };
+  const res = await callRoute(s.route("scheduled-posts/create").POST, { method: "POST", body });
+  return { ...res, saved: s.d.tables.scheduled_posts[0] };
+}
+
+test("create: a time more than five minutes ago is refused; 'post now' and drafts are not", async () => {
+  const past = await create({ scheduled_for: at(-6) });
+  assert.equal(past.status, 400);
+  assert.match(past.body.error, /already passed/);
+  assert.equal(past.saved, undefined);
+  assert.equal((await create({ scheduled_for: at(-2) })).status, 200, "a few seconds or minutes late is normal");
+  const now = await create({ scheduled_for: at(-45), publish_now: true });
+  assert.equal(now.status, 200);
+  assert.equal(now.saved.scheduled_for, at(0), "uses the server's clock");
+  assert.equal((await create({ scheduled_for: at(-9000), status: "draft" })).status, 200);
+});
+
+test("create: without an account id the team's only account is saved on the post; none or several is an error", async () => {
+  assert.equal((await create({ platform_account_id: null })).saved.platform_account_id, "a1");
+  const none = await create({ platform_account_id: null }, { accounts: [] });
+  assert.equal(none.status, 400);
+  assert.match(none.body.error, /YouTube isn't connected/);
+  const several = await create({ platform_account_id: null }, { accounts: [account(), account({ id: "a2" })] });
+  assert.match(several.body.error, /Choose which YouTube account/);
+  assert.equal((await create({ platform_account_id: null, status: "draft" }, { accounts: [] })).status, 200);
+});
+
+test("create: an account that lost its login, or of another platform, is refused", async () => {
+  assert.match((await create({}, { accounts: [account({ refresh_token: null })] })).body.error, /reconnected in Settings/);
+  assert.match((await create({}, { accounts: [account({ provider: "x" })] })).body.error, /isn't a YouTube account/);
+});
+
+test("create: a failed payment says so instead of asking to subscribe", async () => {
+  const owner = await create({}, { plan: "past_due" });
+  assert.equal(owner.status, 403);
+  assert.equal(owner.body.error, "Your last payment failed. Update your card in Settings to keep scheduling.");
+  assert.match((await create({}, { plan: "past_due", role: "member" })).body.error, /Ask the team owner/);
+  assert.equal((await create({}, { plan: "canceled" })).body.error, "Subscribe to schedule posts");
+});
+
+test("create: text the platform would refuse is refused now", async () => {
+  const bsky = { accounts: [account({ provider: "bluesky" })] };
+  assert.match((await create({ provider: "bluesky", description: "x".repeat(300) }, bsky)).body.error, /up to 300 characters/);
+  assert.equal((await create({ provider: "bluesky", description: "x".repeat(400), bluesky_settings: { description_override: "short" } }, bsky)).status, 200);
+  const text = { provider: "bluesky", post_type: "text", upload_id: undefined, text_post_content: { body: "x".repeat(296), hashtags: ["abc"] } };
+  assert.equal((await create(text, bsky)).status, 400, "hashtags count");
+  assert.match((await create({ title: "x".repeat(101) })).body.error, /100 characters/);
+  assert.match((await create({ title: "I <3 it" })).body.error, /< or >/);
+  assert.equal((await create({ title: "x".repeat(101), status: "draft" })).status, 200);
+});
+
+test("create: a missing title is stored empty, except on YouTube, which needs one", async () => {
+  assert.equal((await create({ title: null })).saved.title, "Untitled Clip");
+  assert.equal((await create({ title: null, provider: "facebook" }, { accounts: [account({ provider: "facebook" })] })).saved.title, "");
+});
+
+// ── Move ─────────────────────────────────────────────────────────────────────
+
+test("reschedule: past times are refused, and moving nothing is reported", async () => {
+  const s = setup({ posts: [row(), row({ id: "p2", provider: "x" }), row({ id: "p3", status: "posting" })] });
+  const move = (body) => callRoute(s.route("scheduled-posts/reschedule").PATCH, { method: "PATCH", body });
+  assert.equal((await move({ groupId: "g", scheduledFor: at(-10) })).status, 400);
+  assert.equal((await move({ groupId: "g", scheduledFor: "soon" })).status, 400);
+  const ok = await move({ groupId: "g", scheduledFor: at(120) });
+  assert.deepEqual(ok.body, { ok: true, updated: 2 });
+  assert.equal(s.post("p3").scheduled_for, at(60));
+  const gone = await move({ groupId: "other", scheduledFor: at(120) });
+  assert.equal(gone.status, 409);
+  assert.match(gone.body.error, /no longer waiting/);
+});
+
+// ── Edit ─────────────────────────────────────────────────────────────────────
+
+async function edit(post, body) {
+  const s = setup({ posts: [post] });
+  const res = await callRoute(s.route("scheduled-posts/[id]").PATCH, { method: "PATCH", body, params: { id: "p1" } });
+  return { ...res, saved: s.post() };
+}
+const custom = { tiktok_settings: { privacy_level: "SELF_ONLY", title_override: "TT title", description_override: "TT text" } };
+
+test("edit: changing only the time leaves every text alone", async () => {
+  const r = await edit(row(custom), { scheduled_for: at(90) });
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.saved.title, r.saved.description, r.saved.scheduled_for], ["Old title", "Old text", at(90)]);
+  assert.deepEqual(r.saved.tiktok_settings, custom.tiktok_settings);
+});
+
+test("edit: new text also replaces the platform's own caption, which is what gets published", async () => {
+  const r = await edit(row(custom), { description: "New" });
+  assert.deepEqual(r.saved.tiktok_settings, { ...custom.tiktok_settings, description_override: "New" });
+  assert.equal(r.saved.title, "Old title");
+  assert.equal(r.body.post.description, "New");
+  const plain = await edit(row({ tiktok_settings: { privacy_level: "SELF_ONLY" } }), { description: "New" });
+  assert.deepEqual(plain.saved.tiktok_settings, { privacy_level: "SELF_ONLY" }, "no caption is added where there was none");
+});
+
+test("edit: an empty value or null clears a field and its platform caption", async () => {
+  for (const title of ["", null]) {
+    const r = await edit(row(custom), { title });
+    assert.equal(r.saved.title, "");
+    assert.ok(!("title_override" in r.saved.tiktok_settings));
+  }
+});
+
+test("edit: a text post's words change where they are published from, and can't be emptied", async () => {
+  const text = row({ provider: "x", post_type: "text", upload_id: null, title: "", description: "", text_post_content: { body: "Old", hashtags: ["a"], link_url: "https://a.test" } });
+  assert.deepEqual((await edit(text, { description: "New" })).saved.text_post_content, { body: "New", hashtags: ["a"], link_url: "https://a.test" });
+  assert.equal((await edit(text, { description: " " })).status, 400);
+});
+
+test("edit: past times and text the platform refuses are refused; an unchanged due time is fine", async () => {
+  assert.equal((await edit(row(), { scheduled_for: at(-30) })).status, 400);
+  assert.equal((await edit(row({ scheduled_for: at(-30) }), { scheduled_for: at(-30), title: "N" })).status, 200);
+  assert.equal((await edit(row({ provider: "bluesky" }), { description: "x".repeat(301) })).status, 400);
+  assert.match((await edit(row({ provider: "youtube" }), { title: "" })).body.error, /need a title/);
+  assert.equal((await edit(row(), {})).status, 400);
+});
+
+test("edit and remove: a post being published is left alone; a failed one can be removed", async () => {
+  assert.equal((await edit(row({ status: "posting" }), { title: "N" })).status, 409);
+  const remove = async (status) => {
+    const s = setup({ posts: [row({ status })] });
+    const res = await callRoute(s.route("scheduled-posts/[id]").DELETE, { method: "DELETE", params: { id: "p1" } });
+    return [res.status, s.d.tables.scheduled_posts.length];
+  };
+  assert.deepEqual(await remove("scheduled"), [200, 0]);
+  assert.deepEqual(await remove("failed"), [200, 0]);
+  assert.deepEqual(await remove("posting"), [409, 1]);
+  assert.deepEqual(await remove("ig_processing"), [409, 1]);
+});
+
+// ── Retry ────────────────────────────────────────────────────────────────────
+
+async function retry(over, opts = {}) {
+  const s = setup({ posts: [row({ status: "failed", last_error: "x", ...over })], ...opts });
+  const res = await callRoute(s.route("scheduled-posts/[id]/retry").PATCH, { method: "PATCH", params: { id: "p1" } });
+  return { ...res, saved: s.post() };
+}
+
+test("retry: sends the post again, or checks on it when the platform already has the video", async () => {
+  const again = await retry({});
+  assert.deepEqual([again.body, again.saved.status], [{ ok: true }, "scheduled"]);
+  const check = await retry({ ig_container_id: "pub", last_error: "Still processing at TikTok." });
+  assert.deepEqual([check.body, check.saved.status, check.saved.ig_container_created_at], [{ ok: true, rechecking: true }, "ig_processing", at(0)]);
+  assert.equal((await retry({ ig_container_id: "pub", last_error: "TikTok publish failed: spam_risk" })).saved.status, "scheduled");
+});
+
+test("retry: refused when the post's account is gone, even if the team has another", async () => {
+  for (const over of [{ platform_account_id: null }, { platform_account_id: "gone" }]) {
+    const r = await retry(over);
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error, ACCOUNT_REMOVED_MESSAGE);
+    assert.equal(r.saved.status, "failed");
+  }
+});
+
+test("retry: refused when the video file has been removed", async () => {
+  const r = await retry({}, { uploads: [{ id: "up1", storage_deleted: true }] });
+  assert.equal(r.status, 410);
+  assert.match(r.body.error, /removed from storage/);
+});
+
+// ── Disconnect ───────────────────────────────────────────────────────────────
+
+test("disconnect: with posts waiting it asks first, then fails them before the account goes", async () => {
+  const s = setup({ posts: [row(), row({ id: "p2", status: "ig_processing" }), row({ id: "p3", status: "posted" }), row({ id: "p4", platform_account_id: "a2" })],
+    accounts: [account({ provider: "tiktok" }), account({ id: "a2", provider: "tiktok", platform_user_id: "d" })] });
+  const disconnect = (q) => callRoute(s.route("platform-accounts").DELETE, { method: "DELETE", url: `https://clipdash.test/api/platform-accounts?${q}` });
+  const ask = await disconnect("id=a1");
+  assert.equal(ask.status, 409);
+  assert.equal(ask.body.ok, false);
+  assert.equal(ask.body.needs_confirm, true);
+  assert.equal(ask.body.scheduled_count, 2);
+  assert.equal(s.d.tables.platform_accounts.length, 2);
+  assert.equal(s.post().status, "scheduled");
+
+  const done = await disconnect("id=a1&confirm=1");
+  assert.equal(done.status, 200);
+  assert.deepEqual(s.d.tables.platform_accounts.map((a) => a.id), ["a2"]);
+  assert.deepEqual([s.post().status, s.post().last_error], ["failed", ACCOUNT_REMOVED_MESSAGE]);
+  assert.deepEqual(["p2", "p3", "p4"].map((id) => s.post(id).status), ["ig_processing", "posted", "scheduled"]);
+});
+
+test("disconnect: an account with nothing waiting goes at once, by id or by platform", async () => {
+  for (const q of ["id=a1", "provider=youtube"]) {
+    const s = setup({ posts: [row({ status: "posted" })] });
+    const res = await callRoute(s.route("platform-accounts").DELETE, { method: "DELETE", url: `https://clipdash.test/api/platform-accounts?${q}` });
+    assert.equal(res.status, 200, q);
+    assert.equal(s.d.tables.platform_accounts.length, 0);
+  }
+});

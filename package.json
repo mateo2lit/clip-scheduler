@@ -10,6 +10,8 @@
     "build": "next build",
     "postbuild": "node scripts/patch-ffmpeg-trace.mjs",
     "start": "next start",
+    "test": "node scripts/run-tests.mjs",
+    "typecheck": "tsc --noEmit",
     "lint": "next lint",
     "setup:hooks": "powershell -ExecutionPolicy Bypass -File scripts/setup-git-hooks.ps1"
   },

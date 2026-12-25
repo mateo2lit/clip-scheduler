@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadWorker, workerDb, workerReq, duePost, teamAccount, eqArg } from "./harness.mjs";
 import { ACCOUNT_NOT_IN_TEAM_MESSAGE } from "../src/lib/ownership.ts";
+import { ACCOUNT_REMOVED_MESSAGE } from "../src/lib/postingRules.ts";
 
 const failedWith = (db, id) => db.queries.find((q) => q.table === "scheduled_posts" && q.payload?.status === "failed" && eqArg(q, "id") === id);
 
@@ -34,9 +35,10 @@ test("a post or account without a team falls back to the same user", async () =>
   assert.equal(otherAcct.calls.youtube.length, 0);
 });
 
-test("a legacy post without an account id still publishes with the team's only account", async () => {
+test("a post whose account was removed never goes out through the team's remaining account", async () => {
   const { db, calls } = await runDue({ platform_account_id: null }, teamAccount());
-  assert.equal(calls.youtube.length, 1);
+  assert.equal(calls.youtube.length, 0);
+  assert.equal(failedWith(db, "p1")?.payload.last_error, ACCOUNT_REMOVED_MESSAGE);
   const lookup = db.queries.find((q) => q.table === "platform_accounts" && q.ops.includes("limit"));
   assert.equal(eqArg(lookup, "team_id"), "t");
 });

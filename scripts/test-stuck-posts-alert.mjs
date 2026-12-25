@@ -11,6 +11,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import * as stuckPosts from "../src/lib/stuckPosts.ts";
+import * as renderGate from "../src/lib/renderGate.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const NOW = Date.parse("2026-10-19T03:00:00Z");
@@ -56,7 +57,7 @@ function fakeDb({ posts = [], rendering = [], claimed = [{ key: "stuck_posts" }]
   };
 }
 
-function loadRoute(db) {
+function loadRoute(db, sendAlert = async () => {}) {
   const relative = "src/app/api/health/stuck-posts/route.ts";
   const source = fs.readFileSync(path.join(root, relative), "utf8");
   const compiled = ts.transpileModule(source, {
@@ -66,8 +67,9 @@ function loadRoute(db) {
   const mocks = {
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "@/lib/supabaseAdmin": { supabaseAdmin: db },
-    "@/lib/email": { sendStuckPostsAlertEmail: async (...args) => { emails.push(args); } },
+    "@/lib/email": { sendStuckPostsAlertEmail: async (...args) => { emails.push(args); return sendAlert(); } },
     "@/lib/stuckPosts": stuckPosts,
+    "@/lib/renderGate": renderGate,
   };
   const FixedDate = class extends Date {
     constructor(...args) { super(...(args.length ? args : [NOW])); }
@@ -84,7 +86,7 @@ function loadRoute(db) {
     },
     fetch() { throw new Error("Unmocked network call blocked"); },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
   return { route: exports, emails };
 }
 
@@ -140,4 +142,20 @@ test("route reads no secret: it must keep working when WORKER_SECRET is wrong", 
   const source = fs.readFileSync(path.join(root, "src/app/api/health/stuck-posts/route.ts"), "utf8");
   const code = ts.transpileModule(source, { compilerOptions: { removeComments: true } }).outputText;
   assert.doesNotMatch(code, /WORKER_SECRET|CRON_SECRET|workerSecret|authorization/i);
+});
+
+test("a render past its time limit no longer excuses a waiting post", async () => {
+  const db = fakeDb({ posts: [] });
+  await loadRoute(db).route.GET(new Request("https://clipdash.test/api/health/stuck-posts"));
+  const ops = db.calls.find((c) => c.table === "uploads").ops;
+  assert.ok(ops.some(([op, col, val]) => op === "gt" && col === "render_started_at" && val === minutesAgo(20)));
+});
+
+test("an alert that could not be emailed gives the window back", async () => {
+  const db = fakeDb({ posts: [{ scheduled_for: minutesAgo(20), upload_id: null }] });
+  const { route } = loadRoute(db, async () => false);
+  const body = await (await route.GET(new Request("https://clipdash.test/api/health/stuck-posts"))).json();
+  assert.equal(body.alerted, false);
+  const writes = db.calls.filter((c) => c.table === "system_alerts").map((c) => c.ops.find(([op]) => op === "update")[1].last_sent_at);
+  assert.deepEqual(writes, [new Date(NOW).toISOString(), new Date(0).toISOString()]);
 });

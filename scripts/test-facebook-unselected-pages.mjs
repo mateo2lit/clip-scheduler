@@ -26,7 +26,7 @@ function loadFacebookLib() {
     },
     async fetch(url) { throw new Error(`Unmocked network call blocked: ${url}`); },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
   return exports;
 }
 

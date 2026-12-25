@@ -40,7 +40,7 @@ function fakeDb(responses) {
   };
 }
 
-function load(relative, db) {
+function load(relative, db, dispatchStatus = 204, reap = async () => {}) {
   const dispatches = [];
   const source = fs.readFileSync(path.join(root, relative), "utf8");
   const compiled = ts.transpileModule(source, {
@@ -50,7 +50,7 @@ function load(relative, db) {
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "@/lib/supabaseAdmin": { supabaseAdmin: db },
     "@/lib/teamAuth": { getTeamContext: async () => ({ ok: true, ctx: { teamId: "team-1", userId: "user-1" } }) },
-    "@/lib/aiClipJobs": { reapStaleAiClipJobs: async () => {} },
+    "@/lib/aiClipJobs": { reapStaleAiClipJobs: reap },
   };
   const exports = {};
   const context = vm.createContext({
@@ -66,10 +66,10 @@ function load(relative, db) {
         throw new Error(`Unmocked network call blocked: ${url}`);
       }
       dispatches.push(options.body);
-      return new Response(null, { status: 204 });
+      return new Response(null, { status: dispatchStatus });
     },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
   return { exports, dispatches };
 }
 
@@ -152,4 +152,68 @@ test("start dispatches IDs only for an uploaded file", async () => {
     { params: { id: "job-2" } });
   assert.equal((await res.json()).ok, true);
   assert.equal(assertIdsOnly(route.dispatches[0]).job_id, "job-2");
+});
+
+const postLink = (route, source_url = URL_IN) => route.exports.POST(new Request("https://clipdash.test/api/ai-clips/prepare-url", {
+  method: "POST", body: JSON.stringify({ source_url }),
+}));
+const ACTIVE_TEAM = () => ({ data: { plan: "team", plan_status: "active" }, error: null });
+
+test("a link job that can't be started is closed, so it doesn't block the next one", async () => {
+  const db = fakeDb({ teams: ACTIVE_TEAM, ai_clip_jobs: () => ({ data: [], error: null }) });
+  const res = await postLink(load("src/app/api/ai-clips/prepare-url/route.ts", db, 503));
+  const out = await res.json();
+  assert.equal(res.status, 502);
+  assert.match(out.error, /couldn't start this job/);
+  assert.ok(!/GitHub|503/.test(out.error), "the message is for the user, not the technical detail");
+  const closed = db.queries.find((q) => q.table === "ai_clip_jobs" && q.ops.includes("update"));
+  assert.equal(closed.payload.status, "failed");
+});
+
+test("a team with no minutes left can't start a link job, and one with some left can", async () => {
+  const withUsage = (minutes) => fakeDb({
+    teams: ACTIVE_TEAM,
+    ai_clip_jobs: (q) => ({ data: q.ops.includes("gte") ? [{ source_duration_minutes: minutes }] : [], error: null }),
+  });
+  const full = load("src/app/api/ai-clips/prepare-url/route.ts", withUsage(300));
+  assert.equal((await postLink(full)).status, 429);
+  assert.equal(full.dispatches.length, 0);
+  const some = load("src/app/api/ai-clips/prepare-url/route.ts", withUsage(299));
+  assert.equal((await postLink(some)).status, 200);
+  assert.equal(some.dispatches.length, 1);
+});
+
+test("the minutes shown count every job this month, not just the ones listed", async () => {
+  const db = fakeDb({
+    ai_clip_jobs: (q) => ({
+      data: q.ops.includes("limit") ? [{ id: "j", status: "done", source_duration_minutes: 5, created_at: new Date().toISOString() }]
+        : Array.from({ length: 30 }, () => ({ source_duration_minutes: 5 })),
+      error: null,
+    }),
+  });
+  const res = await load("src/app/api/ai-clips/route.ts", db).exports.GET(new Request("https://clipdash.test/api/ai-clips"));
+  const out = await res.json();
+  assert.equal(out.creditsUsed, 150);
+  assert.equal(out.data.length, 1);
+});
+
+test("an http Twitch link is stored as https, the only kind the runner downloads", async () => {
+  for (const [given, stored] of [["http://www.twitch.tv/videos/1", "https://www.twitch.tv/videos/1"],
+    [" https://WWW.Twitch.tv/videos/1 ", "https://www.twitch.tv/videos/1"], ["ftp://www.twitch.tv/videos/1", null],
+    ["https://twitch.tv.example/videos/1", null]]) {
+    const db = fakeDb({ teams: ACTIVE_TEAM, ai_clip_jobs: () => ({ data: [], error: null }) });
+    const res = await postLink(load("src/app/api/ai-clips/prepare-url/route.ts", db), given);
+    assert.equal(res.status, stored ? 200 : 400, given);
+    const insert = db.queries.find((q) => q.ops.includes("insert"));
+    assert.equal(insert?.payload.source_url ?? null, stored, given);
+  }
+});
+
+test("reading one job first closes the team's dead jobs, so an open page doesn't wait on one", async () => {
+  const db = fakeDb({ ai_clip_jobs: () => ({ data: { id: "job-1", status: "failed" }, error: null }) });
+  const calls = [];
+  const route = load("src/app/api/ai-clips/[id]/route.ts", db, 204, async (team) => { calls.push([team, db.queries.length]); });
+  const res = await route.exports.GET(new Request("https://clipdash.test/api/ai-clips/job-1"), { params: { id: "job-1" } });
+  assert.equal((await res.json()).job.status, "failed");
+  assert.deepEqual(calls, [["team-1", 0]], "closed before the job is read");
 });

@@ -30,7 +30,7 @@ async function create(over, responders = {}) {
     "@/lib/ownership": ownership,
   }, { console: { error: (...a) => logged.push(a.map(String).join(" ")), warn() {}, log() {} } });
   const body = { provider: "youtube", upload_id: "up1", platform_account_id: "a1",
-    scheduled_for: "2026-12-20T15:00:00.000Z", title: "T", description: "D", ...over };
+    scheduled_for: "2099-12-20T15:00:00.000Z", title: "T", description: "D", ...over };
   const res = await route.exports.POST(new Request("https://clipdash.test/api/scheduled-posts/create",
     { method: "POST", body: JSON.stringify(body) }));
   return { status: res.status, body: await res.json(), logged,

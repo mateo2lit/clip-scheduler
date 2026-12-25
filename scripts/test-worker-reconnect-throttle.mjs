@@ -115,6 +115,8 @@ test("every OAuth save of an account clears the marker, so a reconnect clears ne
     const src = fs.readFileSync(path.join(root, `src/app/api/auth/${f}/route.ts`), "utf8");
     assert.match(src, /last_reconnect_email_at: null,/, f);
   }
+  // The API's own reading of the marker, on branches that have it.
+  if (!fs.existsSync(path.join(root, "src/lib/services/accounts.ts"))) return;
   const { needsReconnect } = loadTs("src/lib/services/accounts.ts", { mocks: { "@/lib/supabaseAdmin": { supabaseAdmin: {} } } });
   const NOW = Date.now();
   for (const provider of ["youtube", "tiktok", "x", "bluesky", "instagram"]) {

@@ -3,6 +3,7 @@
 // mocked database, auth and Meta responses; any unmocked import or network call fails the test.
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as freshAccountTokenModule from "../src/lib/freshAccountToken.ts";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
@@ -63,7 +64,7 @@ function loadRoute(relative, mocks, { network = [], env = {} } = {}) {
       return Response.json(next.body ?? {}, { status: next.status ?? 200 });
     },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
   return { exports, requests, pendingNetwork };
 }
 
@@ -87,7 +88,7 @@ function facebookCallback(pages, saved = []) {
     "next/headers": { cookies: () => ({ get: () => undefined }) },
     "@/lib/supabaseAdmin": { supabaseAdmin: db },
     "@/lib/teamAuth": { requireOwnerOrAdmin: () => null },
-    "@/lib/oauthState": { verifyOAuthState: () => "user-1" },
+    "@/lib/oauthState": { readOAuthFlow: () => ({ userId: "user-1", teamId: "team-1" }), endOAuthFlow: (_req, res) => res, oauthStateErrorCode: () => null },
     "@/lib/facebook": {
       getFacebookAuthConfig: () => ({ appId: "app", appSecret: "secret", redirectUri: "https://example.invalid/cb" }),
       exchangeForLongLivedToken: async () => ({ access_token: "long-lived", expires_in: 5184000 }),
@@ -156,6 +157,8 @@ test("Instagram followers are fetched from graph.instagram.com with the Instagra
     "@/lib/supabaseAdmin": { supabaseAdmin: db },
     "@/lib/competitorFetchers": { fetchPublicProfile: async () => null },
     "@/lib/x": { getXAccessToken: async () => { throw new Error("X is not under test here"); } },
+    "@/lib/tiktok": {},
+    "@/lib/freshAccountToken": {},
   }, {
     env: { WORKER_SECRET: "s3cret" },
     network: [{
@@ -180,10 +183,11 @@ test("Instagram followers are fetched from graph.instagram.com with the Instagra
 // ── X follower counts use a refreshed token ──────────────────────────────────
 
 test("X followers are fetched with a refreshed token, and the rotated pair is saved", async () => {
+  const account = { id: "acct-x", team_id: "team-1", provider: "x", platform_user_id: "x-42",
+    access_token: "stale", refresh_token: "r1", expiry: "2026-01-01T00:00:00Z" };
   const db = fakeDb({
     platform_accounts: (q) => q.ops.includes("update") ? { data: null, error: null }
-      : { data: [{ id: "acct-x", team_id: "team-1", provider: "x", platform_user_id: "x-42",
-          access_token: "stale", refresh_token: "r1", expiry: "2026-01-01T00:00:00Z" }], error: null },
+      : { data: q.ops.includes("maybeSingle") ? account : [account], error: null },
     follower_snapshots: () => ({ data: null, error: null }),
     competitor_profiles: () => ({ data: [], error: null }),
   });
@@ -196,6 +200,8 @@ test("X followers are fetched with a refreshed token, and the rotated pair is sa
       refreshCalls.push(p);
       return { accessToken: "fresh", refreshToken: "r2", expiresAt: new Date("2026-10-16T12:00:00Z") };
     } },
+    "@/lib/tiktok": {},
+    "@/lib/freshAccountToken": freshAccountTokenModule,
   }, {
     env: { WORKER_SECRET: "s3cret" },
     network: [{
@@ -216,6 +222,8 @@ test("X followers are fetched with a refreshed token, and the rotated pair is sa
   assert.deepEqual(plain(saved.payload), { access_token: "fresh", refresh_token: "r2", expiry: "2026-10-16T12:00:00.000Z" });
   const snap = db.queries.find((q) => q.table === "follower_snapshots");
   assert.equal(snap.payload.follower_count, 77);
+  // The reply ends up in job logs: platform names and counts only.
+  assert.deepEqual(await res.json(), { ok: true, accounts: 1, competitors: 0, accountsByPlatform: { x: { saved: 1, failed: 0 } }, competitorsByPlatform: {} });
   assert.equal(route.pendingNetwork.length, 0);
 });
 

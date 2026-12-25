@@ -10,6 +10,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import * as platformVersions from "../src/lib/platformVersions.ts";
+import * as batches from "../src/lib/settleInBatches.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -34,10 +35,11 @@ function loadFetchers(respond) {
     require(specifier) {
       if (specifier === "@/lib/platformVersions") return platformVersions;
       if (specifier === "@/lib/youtube") return {};
+      if (specifier === "@/lib/settleInBatches") return batches;
       throw new Error(`Unmocked import blocked: ${specifier}`);
     },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
   return { exports, requests };
 }
 
@@ -91,7 +93,7 @@ test("when views itself is refused, likes and comments still come from the media
     }
   });
   const { metrics } = await exports.fetchInstagramMetrics([post], "tok");
-  assert.equal(metrics[0].views, 0);
+  assert.equal(metrics[0].views, null, "unknown, not zero");
   assert.equal(metrics[0].likes, 41);
   assert.equal(metrics[0].comments, 3);
 });
@@ -108,4 +110,16 @@ test("nothing reachable at all leaves the post out, as before", async () => {
   const { exports } = loadFetchers(() => ({ status: 400, body: { error: { message: "Invalid OAuth access token", code: 190 } } }));
   const { metrics } = await exports.fetchInstagramMetrics([post], "tok");
   assert.equal(metrics.length, 0);
+});
+
+test("when the login has no insights permission, the other posts don't ask again", async () => {
+  const { exports, requests } = loadFetchers((u) => {
+    if (u.pathname.endsWith("/insights")) return { status: 400, body: { error: { message: "(#10) Application does not have permission for this action", code: 10 } } };
+  });
+  const listed = Array.from({ length: 30 }, (_, i) => ({ ...post, platform_media_id: `m${i}`, lifetime_metrics: { like_count: i, comments_count: 1 } }));
+  const { metrics } = await exports.fetchInstagramMetrics(listed, "tok");
+  assert.equal(metrics.length, 30);
+  assert.equal(metrics[29].likes, 29);
+  assert.equal(metrics[29].views, null);
+  assert.equal(requests.length, 1);
 });

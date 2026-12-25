@@ -5,6 +5,8 @@
 // version gave: same metrics/comments, same errors, in the same order.
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as deadline from "../src/lib/withDeadline.ts";
+import * as commentCoverageModule from "../src/lib/commentCoverage.ts";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
@@ -73,16 +75,20 @@ function loadRoute(relative, mocks) {
     },
     "@/lib/x": { getXAccessToken: async () => ({ accessToken: "new", refreshToken: "nr", expiresAt: new Date(0) }) },
     "@/lib/settleProviders": settle,
+    "@/lib/tiktok": { getTikTokAccessToken: async () => { throw new Error("not reached: freshAccountToken is stubbed"); } },
+    "@/lib/freshAccountToken": { freshAccountToken: async (_db, account) => account.access_token },
+    "@/lib/withDeadline": deadline,
+    "@/lib/commentCoverage": commentCoverageModule,
     ...mocks,
   };
   const exports = {};
   const context = vm.createContext({
-    exports, Response, URL, Promise, Date, JSON, Map, Error,
+    exports, Response, URL, Promise, Date, JSON, Map, Set, Error,
     console: { error() {}, warn() {}, log() {} },
     require(s) { if (Object.hasOwn(all, s)) return all[s]; throw new Error(`Unmocked import blocked: ${s}`); },
     fetch() { throw new Error("Unmocked network call blocked"); },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
   return exports;
 }
 
@@ -106,7 +112,7 @@ function platform(name, { delay = 0, recentError, fetchError, throws, startLog }
 test("analytics metrics: same body as before, with every platform started before the slow one ends", async () => {
   const startLog = [];
   const P = {
-    youtube: platform("youtube", { delay: 50, recentError: "YouTube: quota", startLog }),
+    youtube: platform("youtube", { delay: 300, recentError: "YouTube: quota", startLog }),
     facebook: platform("facebook", { startLog, fetchError: "Facebook: rate" }),
     instagram: platform("instagram", { throws: true, startLog }),
     tiktok: platform("tiktok", { startLog }),
@@ -128,23 +134,24 @@ test("analytics metrics: same body as before, with every platform started before
   const t0 = Date.now();
   const res = await route.GET(new Request("https://clipdash.test/api/analytics/metrics?range=1w"));
   const body = await res.json();
-  assert.ok(Date.now() - t0 < 200);
+  assert.ok(Date.now() - t0 < 1500);
   assert.equal(startLog.length, 7);
   assert.equal(startLog[0], "youtube", "listed order is kept for starting too");
-  // YouTube takes 50 ms; every other platform must start before it finishes.
-  assert.ok(Object.values(startLog.startedAt).every((at) => at - t0 < 40), JSON.stringify(startLog.startedAt));
+  // YouTube takes 300 ms; every other platform must start before it finishes.
+  assert.ok(Object.values(startLog.startedAt).every((at) => at - t0 < 250), JSON.stringify(startLog.startedAt));
   assert.deepEqual(body.errors, ["YouTube: quota", "Facebook: rate", "instagram exploded"]);
   assert.deepEqual(body.metrics.map((m) => m.videoId), ["youtube-1", "facebook-1", "tiktok-1", "bluesky-1", "x-1", "pinterest-1"]);
   assert.deepEqual(body.totals, { views: 6, likes: 12, comments: 18, shares: 6 });
   assert.equal(body.ok, true);
   assert.equal(body.range, "1w");
-  assert.deepEqual(Object.keys(body), ["ok", "errors", "range", "metrics", "totals"]);
+  assert.deepEqual(Object.keys(body), ["ok", "errors", "range", "metrics", "totals", "coverage"]);
+  assert.deepEqual(body.coverage.map((c) => c.platform).sort(), ["bluesky", "facebook", "pinterest", "tiktok", "x", "youtube"]);
 });
 
 test("comments: same body as before, platforms run at once", async () => {
   const startLog = [];
   const P = {
-    youtube: platform("youtube", { delay: 50, startLog, fetchError: "YouTube: comments off" }),
+    youtube: platform("youtube", { delay: 300, startLog, fetchError: "YouTube: comments off" }),
     facebook: platform("facebook", { throws: true, startLog }),
     instagram: platform("instagram", { startLog, recentError: "Instagram: token" }),
     bluesky: platform("bluesky", { startLog }),
@@ -152,7 +159,9 @@ test("comments: same body as before, platforms run at once", async () => {
   };
   const route = loadRoute("src/app/api/comments/route.ts", {
     "@/lib/commentFetchers": {
-      fetchYouTubeComments: P.youtube.fetchItems("comments"), fetchFacebookComments: P.facebook.fetchItems("comments"),
+      // YouTube comments are read for the whole channel, so there is no post listing first.
+      fetchYouTubeComments: async () => { await P.youtube.recent(); return P.youtube.fetchItems("comments")(); },
+      fetchFacebookComments: P.facebook.fetchItems("comments"),
       fetchInstagramComments: P.instagram.fetchItems("comments"), fetchBlueskyComments: P.bluesky.fetchItems("comments"),
       fetchXComments: P.x.fetchItems("comments"),
     },
@@ -165,9 +174,9 @@ test("comments: same body as before, platforms run at once", async () => {
   const res = await route.GET(new Request("https://clipdash.test/api/comments?range=14d"));
   const body = await res.json();
   assert.equal(startLog.length, 5);
-  assert.ok(Object.values(startLog.startedAt).every((at) => at - t0 < 40), JSON.stringify(startLog.startedAt));
+  assert.ok(Object.values(startLog.startedAt).every((at) => at - t0 < 250), JSON.stringify(startLog.startedAt));
   assert.deepEqual(body.errors, ["YouTube: comments off", "facebook exploded", "Instagram: token"]);
   assert.deepEqual(body.comments.map((c) => c.videoId), ["youtube-1", "instagram-1", "bluesky-1", "x-1"]);
   assert.equal(body.commentCount, 4);
-  assert.deepEqual(Object.keys(body), ["ok", "errors", "commentCount", "comments"]);
+  assert.deepEqual(Object.keys(body), ["ok", "errors", "commentCount", "comments", "coverage"]);
 });

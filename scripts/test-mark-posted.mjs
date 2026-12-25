@@ -11,6 +11,8 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import * as groupSummary from "../src/lib/groupSummary.ts";
+import * as ownership from "../src/lib/ownership.ts";
+import { plainModules } from "./harness.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const renderGateModule = await import("../src/lib/renderGate.ts");
@@ -95,12 +97,14 @@ function loadWorker(db, extraMocks = {}) {
     require(specifier) {
       if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
       if (specifier === "@/lib/groupSummary") return groupSummary;
+      if (specifier === "@/lib/ownership") return ownership;
+      if (Object.hasOwn(plainModules, specifier)) return plainModules[specifier];
       if (specifier === "@/lib/workerSecret") return { getWorkerSecret: () => "s", getCronSecret: () => "" };
       throw new Error(`Unmocked import blocked: ${specifier}`);
     },
     async fetch(url) { throw new Error(`Unmocked network call blocked: ${url}`); },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
   return { exports, emails, logs, delays };
 }
 
@@ -120,7 +124,7 @@ function duePostDb(postedWrite) {
       return { data: [], error: null };
     },
     uploads: () => ({ data: { id: "up1", bucket: "clips", file_path: "u/clip.mp4", file_size: 20 * 1000 * 1000 }, error: null }),
-    platform_accounts: () => ({ data: { id: "acct-1", access_token: "a", refresh_token: "r", platform_user_id: "did:plc:me" }, error: null }),
+    platform_accounts: () => ({ data: { id: "acct-1", access_token: "a", refresh_token: "r", platform_user_id: "did:plc:me", team_id: "t", user_id: "u" }, error: null }),
     notification_preferences: () => ({ data: null, error: null }),
   });
 }
@@ -204,10 +208,12 @@ function processingDb(row, postedWrite) {
         return { data: [{ id: "p2", user_id: "u", team_id: "t", upload_id: null, ig_container_created_at: new Date().toISOString(),
           bluesky_settings: {}, title: "Hello", description: "", group_id: null, platform_account_id: "acct-1", ...row }], error: null };
       }
+      // Taking the row for publishing: it is still in ig_processing.
+      if (q.payload?.status === "posting" && has(q, "eq", "status", "ig_processing")) return { data: [{ id: "p2" }], error: null };
       if (q.payload?.status === "posted") return postedWrite();
       return { data: [], error: null };
     },
-    platform_accounts: () => ({ data: { id: "acct-1", access_token: "a", refresh_token: "r", platform_user_id: "did:plc:me", ig_user_id: "178" }, error: null }),
+    platform_accounts: () => ({ data: { id: "acct-1", access_token: "a", refresh_token: "r", platform_user_id: "did:plc:me", ig_user_id: "178", team_id: "t", user_id: "u" }, error: null }),
     notification_preferences: () => ({ data: null, error: null }),
   });
 }
@@ -218,9 +224,14 @@ test("processing pass: a published Bluesky video whose save fails is parked, not
   await run(worker);
   assert.equal(failedWrites(db).length, 0);
   assert.deepEqual(worker.emails, []);
-  const parked = db.queries.find((q) => q.payload?.last_error && /may have been published/.test(q.payload.last_error));
-  assert.equal(parked?.payload.status, "posting", "moved out of ig_processing so the next run can't publish it again");
-  assert.ok(has(parked, "eq", "status", "ig_processing"));
+  // Moved out of ig_processing before publishing, so no other run can publish it too...
+  const marked = db.queries.filter((q) => q.payload?.last_error && /may have been published/.test(q.payload.last_error));
+  assert.equal(marked[0]?.payload.status, "posting", "moved out of ig_processing so the next run can't publish it again");
+  assert.ok(has(marked[0], "eq", "status", "ig_processing"));
+  // ...and then parked there with its id for the sweep.
+  const parked = marked.at(-1);
+  assert.equal(parked.payload.status, "posting");
+  assert.ok(has(parked, "eq", "status", "posting"));
   assert.equal(parked.payload.platform_post_id, "at://did:plc:me/app.bsky.feed.post/vid");
 });
 

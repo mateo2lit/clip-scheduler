@@ -78,7 +78,7 @@ function loadEmail() {
       throw new Error(`Unmocked import blocked: ${specifier}`);
     },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
   return { email: exports, sent };
 }
 
