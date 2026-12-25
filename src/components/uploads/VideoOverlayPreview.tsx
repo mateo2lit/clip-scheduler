@@ -139,7 +139,7 @@ export function VideoOverlayPreview({
 // ── Drag helper ───────────────────────────────────────────────────────────────
 
 function startDrag(
-  e: React.MouseEvent,
+  e: React.PointerEvent,
   containerRef: React.RefObject<HTMLDivElement>,
   onMove: (dx: number, dy: number) => void,
 ) {
@@ -150,15 +150,17 @@ function startDrag(
   const startX = e.clientX;
   const startY = e.clientY;
 
-  function onMouseMove(ev: MouseEvent) {
+  function onPointerMove(ev: PointerEvent) {
     onMove((ev.clientX - startX) / rect.width, (ev.clientY - startY) / rect.height);
   }
-  function onMouseUp() {
-    window.removeEventListener("mousemove", onMouseMove);
-    window.removeEventListener("mouseup", onMouseUp);
+  function onPointerEnd() {
+    window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerup", onPointerEnd);
+    window.removeEventListener("pointercancel", onPointerEnd);
   }
-  window.addEventListener("mousemove", onMouseMove);
-  window.addEventListener("mouseup", onMouseUp);
+  window.addEventListener("pointermove", onPointerMove);
+  window.addEventListener("pointerup", onPointerEnd);
+  window.addEventListener("pointercancel", onPointerEnd);
 }
 
 // ── Sub-components ────────────────────────────────────────────────────────────
@@ -192,7 +194,7 @@ function TitleLayerPreview({ layer, layerIndex, scale, containerRef, onLayerUpda
     bottom = `${marginV}px`;
   }
 
-  function handleMouseDown(e: React.MouseEvent) {
+  function handlePointerDown(e: React.PointerEvent) {
     if (!onLayerUpdate) return;
     const startY = layer.customY ?? (layer.position === "top" ? marginV / containerRef.current!.clientHeight : 1 - marginV / containerRef.current!.clientHeight);
     startDrag(e, containerRef, (_dx, dy) => {
@@ -204,7 +206,7 @@ function TitleLayerPreview({ layer, layerIndex, scale, containerRef, onLayerUpda
 
   return (
     <div
-      onMouseDown={handleMouseDown}
+      onPointerDown={handlePointerDown}
       style={{
         position: "absolute", left: "50%", top, bottom, transform,
         fontFamily: font, fontSize, fontWeight: layer.bold ? "900" : "400",
@@ -214,6 +216,8 @@ function TitleLayerPreview({ layer, layerIndex, scale, containerRef, onLayerUpda
         WebkitTextStroke: stroke.width > 0 ? `${stroke.width * scale}px ${stroke.color}` : undefined,
         lineHeight: 1.2, zIndex: 10,
         cursor: draggable ? "grab" : "default",
+        // Without this a finger drag scrolls the page instead of moving the layer.
+        touchAction: draggable ? "none" : undefined,
         outline: draggable ? "1px dashed rgba(255,255,255,0.25)" : "none",
         outlineOffset: 2,
       }}
@@ -235,7 +239,7 @@ function TextLayerPreview({ layer, layerIndex, scale, containerRef, onLayerUpdat
   const bg = layer.background;
   const draggable = !!onLayerUpdate;
 
-  function handleMouseDown(e: React.MouseEvent) {
+  function handlePointerDown(e: React.PointerEvent) {
     if (!onLayerUpdate) return;
     const startX = layer.x;
     const startY = layer.y;
@@ -249,7 +253,7 @@ function TextLayerPreview({ layer, layerIndex, scale, containerRef, onLayerUpdat
 
   return (
     <div
-      onMouseDown={handleMouseDown}
+      onPointerDown={handlePointerDown}
       style={{
         position: "absolute",
         left: `${layer.x * 100}%`,
@@ -262,6 +266,8 @@ function TextLayerPreview({ layer, layerIndex, scale, containerRef, onLayerUpdat
         background: bg.enabled ? hexAlpha(bg.color, bg.opacity) : "transparent",
         zIndex: 9,
         cursor: draggable ? "grab" : "default",
+        // Without this a finger drag scrolls the page instead of moving the layer.
+        touchAction: draggable ? "none" : undefined,
         outline: draggable ? "1px dashed rgba(255,255,255,0.25)" : "none",
         outlineOffset: 2,
       }}
@@ -284,7 +290,7 @@ function ImageLayerPreview({ layer, layerIndex, previewWidth, previewHeight, con
   const top = previewHeight * layer.y;
   const draggable = !!onLayerUpdate;
 
-  function handleMouseDown(e: React.MouseEvent) {
+  function handlePointerDown(e: React.PointerEvent) {
     if (!onLayerUpdate) return;
     const startX = layer.x;
     const startY = layer.y;
@@ -296,36 +302,25 @@ function ImageLayerPreview({ layer, layerIndex, previewWidth, previewHeight, con
     });
   }
 
-  function handleResizeMouseDown(e: React.MouseEvent) {
+  function handleResizePointerDown(e: React.PointerEvent) {
     if (!onLayerUpdate) return;
-    if (!containerRef.current) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const rect = containerRef.current.getBoundingClientRect();
-    const startClientX = e.clientX;
     const startWidth = layer.width;
-
-    function onMouseMove(ev: MouseEvent) {
-      const dx = (ev.clientX - startClientX) / rect.width;
-      onLayerUpdate!(layerIndex, {
+    startDrag(e, containerRef, (dx) => {
+      onLayerUpdate(layerIndex, {
         width: Math.max(0.04, Math.min(0.8, startWidth + dx)),
       } as Partial<ImageLayer>);
-    }
-    function onMouseUp() {
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseup", onMouseUp);
-    }
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseup", onMouseUp);
+    });
   }
 
   return (
     <div
-      onMouseDown={handleMouseDown}
+      onPointerDown={handlePointerDown}
       style={{
         position: "absolute", left, top,
         width: imgWidth,
         cursor: draggable ? "grab" : "default",
+        // Without this a finger drag scrolls the page instead of moving the layer.
+        touchAction: draggable ? "none" : undefined,
         zIndex: 8,
         outline: draggable ? "1px dashed rgba(255,255,255,0.25)" : "none",
         outlineOffset: 2,
@@ -334,10 +329,10 @@ function ImageLayerPreview({ layer, layerIndex, previewWidth, previewHeight, con
       <img src={layer.publicUrl} alt="" draggable={false} style={{ width: "100%", height: "auto", display: "block" }} />
       {draggable && (
         <div
-          onMouseDown={handleResizeMouseDown}
+          onPointerDown={handleResizePointerDown}
           style={{
-            position: "absolute", right: -5, bottom: -5,
-            width: 10, height: 10,
+            position: "absolute", right: -10, bottom: -10,
+            width: 20, height: 20, touchAction: "none",
             background: "white", border: "1.5px solid rgba(0,0,0,0.5)",
             borderRadius: 2, cursor: "se-resize", zIndex: 20,
           }}

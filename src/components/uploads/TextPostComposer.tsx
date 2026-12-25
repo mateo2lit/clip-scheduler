@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { countBlueskyGraphemes } from "@/lib/blueskyUtils";
+import { textPostCaption } from "@/lib/captionText";
 import { X as XIcon } from "@phosphor-icons/react/dist/ssr";
 
 export type LinkPreviewData = {
@@ -41,6 +42,8 @@ type TextPostComposerProps = {
   onLinkPreview: (data: LinkPreviewData | null) => void;
   onLinkPreviewLoadingChange: (loading: boolean) => void;
   platformDescOverrides: Record<string, string>;
+  /** Added to the end of every post, so they count towards each limit. */
+  hashtags: string[];
   accessToken: string | null;
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
 };
@@ -94,6 +97,7 @@ export default function TextPostComposer({
   onLinkPreview,
   onLinkPreviewLoadingChange,
   platformDescOverrides,
+  hashtags,
   accessToken,
   textareaRef: externalTextareaRef,
 }: TextPostComposerProps) {
@@ -158,7 +162,7 @@ export default function TextPostComposer({
     <div className="space-y-4">
       {/* ── Composer textarea ─────────────────────────────────────────────── */}
       <div>
-        <textarea
+        <textarea aria-label="Post text"
           ref={textareaRef as React.RefObject<HTMLTextAreaElement>}
           value={body}
           onChange={(e) => onBodyChange(e.target.value)}
@@ -172,7 +176,7 @@ export default function TextPostComposer({
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
             {platformsToCount.map((p) => {
               const cfg = TEXT_PLATFORM_LIMITS[p];
-              const text = platformDescOverrides[p] || body;
+              const text = textPostCaption(p, body, platformDescOverrides, hashtags);
               const count = getCount(p, text);
               const pct = count / cfg.limit;
               const isOver = count > cfg.limit;

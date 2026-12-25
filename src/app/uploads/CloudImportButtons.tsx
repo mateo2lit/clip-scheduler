@@ -242,7 +242,7 @@ export default function CloudImportButtons({ token, disabled, onStarted }: Props
         ready: dropboxReady,
         onClick: chooseFromDropbox,
       })}
-      {error && <p className="col-span-full px-1 text-xs text-red-400">{error}</p>}
+      {error && <p role="alert" className="col-span-full px-1 text-xs text-red-400">{error}</p>}
     </>
   );
 }

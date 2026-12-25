@@ -29,12 +29,13 @@ interface Props {
   cloudImport?: CloudImportStarted | null;
 }
 
-function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={label}
       onClick={() => onChange(!checked)}
       className={`relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
         checked ? "bg-blue-500" : "bg-white/15"
@@ -238,6 +239,7 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
           {!isActive && (
             <button
               onClick={onClose}
+              aria-label="Close"
               className="w-8 h-8 rounded-full bg-white/5 flex items-center justify-center text-white/40 hover:text-white/70 hover:bg-white/10 transition-colors"
             >
               <XIcon className="w-4 h-4" weight="bold" />
@@ -248,7 +250,7 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
         {/* URL input — only show before job starts */}
         {!job && (
           <div className="space-y-3">
-            <input
+            <input aria-label="Clip link"
               type="url"
               placeholder="https://clips.twitch.tv/... or kick.com/..."
               value={url}
@@ -257,7 +259,7 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
               className="w-full rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-white placeholder-white/25 focus:outline-none focus:border-white/20 transition-colors"
             />
             {submitError && (
-              <p className="text-xs text-red-400 px-1">{submitError}</p>
+              <p role="alert" className="text-xs text-red-400 px-1">{submitError}</p>
             )}
             <div className="flex gap-2 text-[11px] text-white/30 px-1 flex-wrap">
               <span>Twitch</span>
@@ -278,14 +280,14 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
                     <p className="mt-0.5 text-[11px] text-white/40">Reformat for TikTok, Reels, and Shorts.</p>
                   </div>
                 </div>
-                <Toggle checked={convertTo916} onChange={setConvertTo916} />
+                <Toggle checked={convertTo916} onChange={setConvertTo916} label="Convert to 9:16" />
               </div>
               {convertTo916 && (
                 <div className="mt-3 pt-3 border-t border-white/[0.06]">
                   <p className="text-[10px] uppercase tracking-[0.08em] text-white/30 mb-2">Style</p>
                   <div className="grid grid-cols-2 gap-1.5">
                     {(["blur", "crop"] as const).map((s) => (
-                      <button
+                      <button aria-pressed={convertStyle === s}
                         key={s}
                         type="button"
                         onClick={() => setConvertStyle(s)}
@@ -353,7 +355,7 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
                 </div>
               </div>
 
-              <p className="text-xs text-white/35">
+              <p role="status" className="text-xs text-white/35">
                 {isFailed ? (job.error || "Something went wrong.") : cfg.sublabel}
               </p>
             </div>
