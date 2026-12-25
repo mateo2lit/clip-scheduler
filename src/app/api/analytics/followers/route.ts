@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
+import { followerSeries, type FollowerSnapshot } from "@/lib/followerSeries";
 
 export const runtime = "nodejs";
 
@@ -24,41 +25,30 @@ export async function GET(req: Request) {
     const windowMs = rangeMs[range] ?? rangeMs["1m"];
     const sinceDate = new Date(Date.now() - windowMs).toISOString().split("T")[0];
 
-    const { data: snapshots, error } = await supabaseAdmin
-      .from("follower_snapshots")
-      .select("provider, follower_count, snapshot_date")
-      .eq("team_id", teamId)
-      .gte("snapshot_date", sinceDate)
-      .order("snapshot_date", { ascending: true });
+    // A week before the window gives each account a starting count for days it has no snapshot.
+    const readFrom = new Date(Date.now() - windowMs - 7 * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
 
-    if (error) {
-      return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
-    }
+    // The database returns at most 1,000 rows at a time, so read page by page, newest first.
+    const PAGE = 1000;
+    const snapshots: FollowerSnapshot[] = [];
+    for (let page = 0; page < 20; page++) {
+      const { data, error } = await supabaseAdmin
+        .from("follower_snapshots")
+        .select("platform_account_id, provider, follower_count, snapshot_date")
+        .eq("team_id", teamId)
+        .gte("snapshot_date", readFrom)
+        .order("snapshot_date", { ascending: false })
+        .order("platform_account_id", { ascending: true })
+        .range(page * PAGE, (page + 1) * PAGE - 1);
 
-    // Group by date, aggregate by platform
-    const byDate = new Map<string, Record<string, number>>();
-    for (const s of snapshots || []) {
-      const dateKey = s.snapshot_date;
-      if (!byDate.has(dateKey)) byDate.set(dateKey, {});
-      const day = byDate.get(dateKey)!;
-      // Sum if multiple accounts for same provider
-      day[s.provider] = (day[s.provider] || 0) + s.follower_count;
-    }
-
-    const chartData = Array.from(byDate.entries()).map(([date, platforms]) => ({
-      date,
-      ...platforms,
-      total: Object.values(platforms).reduce((s, v) => s + v, 0),
-    }));
-
-    // Get latest totals per platform
-    const latestTotals: Record<string, number> = {};
-    if (chartData.length > 0) {
-      const latest = chartData[chartData.length - 1];
-      for (const [key, val] of Object.entries(latest)) {
-        if (key !== "date" && key !== "total") latestTotals[key] = val as number;
+      if (error) {
+        return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
       }
+      snapshots.push(...(data ?? []));
+      if ((data ?? []).length < PAGE) break;
     }
+
+    const { chartData, latestTotals } = followerSeries(snapshots, sinceDate);
 
     return NextResponse.json({
       ok: true,

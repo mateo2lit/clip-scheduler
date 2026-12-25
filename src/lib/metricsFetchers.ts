@@ -1,11 +1,13 @@
 import { getYouTubeOAuthClient, getYouTubeApi } from "@/lib/youtube";
 import { GRAPH_FACEBOOK, GRAPH_INSTAGRAM } from "@/lib/platformVersions";
+import { settleInBatches } from "@/lib/settleInBatches";
 
 export type UnifiedMetric = {
   videoId: string;
   platform: "youtube" | "facebook" | "instagram" | "bluesky" | "tiktok" | "x" | "pinterest";
   title: string;
-  views: number;
+  /** null when the platform doesn't report views for this post. */
+  views: number | null;
   likes: number;
   comments: number;
   shares?: number;
@@ -25,6 +27,14 @@ type PostInfo = {
   posted_at: string | null;
   thumbnail_url?: string | null;
   lifetime_metrics?: Record<string, number> | null;
+};
+
+/** How many per-post requests to one platform run at the same time. */
+const POST_REQUESTS_AT_ONCE = 20;
+
+const count = (v: unknown): number | null => {
+  const n = typeof v === "string" ? parseInt(v, 10) : v;
+  return typeof n === "number" && Number.isFinite(n) ? n : null;
 };
 
 // ── YouTube ─────────────────────────────────────────────────────────
@@ -59,7 +69,7 @@ export async function fetchYouTubeMetrics(
           videoId: item.id ?? "",
           platform: "youtube",
           title: post?.title ?? item.snippet?.title ?? "Untitled",
-          views: parseInt(stats?.viewCount ?? "0", 10),
+          views: count(stats?.viewCount),
           likes: parseInt(stats?.likeCount ?? "0", 10),
           comments: parseInt(stats?.commentCount ?? "0", 10),
           postedAt: post?.posted_at ?? new Date().toISOString(),
@@ -80,10 +90,26 @@ export async function fetchFacebookMetrics(
   pageAccessToken: string
 ): Promise<{ metrics: UnifiedMetric[]; error?: string }> {
   try {
-    const results = await Promise.allSettled(
-      posts.map(async (post) => {
+    const results = await settleInBatches(
+      posts,
+      POST_REQUESTS_AT_ONCE,
+      async (post) => {
         const postId = post.platform_post_id;
         if (!postId) return null;
+
+        const listed = post.lifetime_metrics;
+        if (typeof listed?.reactions === "number") {
+          return {
+            videoId: postId,
+            platform: "facebook" as const,
+            title: post.title ?? "Untitled",
+            views: null,
+            likes: listed.reactions,
+            comments: listed.comments ?? 0,
+            shares: listed.shares ?? 0,
+            postedAt: post.posted_at ?? new Date().toISOString(),
+          };
+        }
 
         const url = `${GRAPH_FACEBOOK}/${postId}?fields=shares,comments.summary(true),reactions.summary(true)&access_token=${encodeURIComponent(pageAccessToken)}`;
         const res = await fetch(url);
@@ -97,12 +123,13 @@ export async function fetchFacebookMetrics(
           videoId: postId,
           platform: "facebook" as const,
           title: post.title ?? "Untitled",
-          views: 0, // Facebook doesn't expose video views via this endpoint
+          views: null, // Facebook doesn't expose video views via this endpoint
           likes: json.reactions?.summary?.total_count ?? 0,
           comments: json.comments?.summary?.total_count ?? 0,
+          shares: json.shares?.count ?? 0,
           postedAt: post.posted_at ?? new Date().toISOString(),
         };
-      })
+      }
     );
 
     const metrics: UnifiedMetric[] = [];
@@ -123,15 +150,29 @@ export async function fetchFacebookMetrics(
 
 // ── Instagram ───────────────────────────────────────────────────────
 
+/** Set once Instagram says this login may not read insights, so the remaining posts don't ask again. */
+type InsightsAccess = { denied: boolean };
+
 /** Lifetime media insights by metric name, or null when Instagram refuses the request. */
 async function fetchInstagramInsights(
   mediaId: string,
   metrics: string[],
-  accessToken: string
+  accessToken: string,
+  access: InsightsAccess
 ): Promise<Record<string, number> | null> {
+  if (access.denied) return null;
   const url = `${GRAPH_INSTAGRAM}/${mediaId}/insights?metric=${metrics.join(",")}&access_token=${encodeURIComponent(accessToken)}`;
   const res = await fetch(url);
-  if (!res.ok) return null;
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    // 10 and 200-299 are Meta's "permission not granted" codes. 10 is also used for one post
+    // with too few viewers, which says nothing about the others.
+    const { code, message } = errBody?.error ?? {};
+    if ((code === 10 || (code >= 200 && code <= 299)) && !/not enough viewers/i.test(message ?? "")) {
+      access.denied = true;
+    }
+    return null;
+  }
   const json = await res.json();
   const byName: Record<string, number> = {};
   for (const d of json.data ?? []) {
@@ -145,47 +186,53 @@ export async function fetchInstagramMetrics(
   accessToken: string
 ): Promise<{ metrics: UnifiedMetric[]; error?: string }> {
   try {
-    const results = await Promise.allSettled(
-      posts.map(async (post) => {
-        let mediaId = post.platform_media_id;
-        if (!mediaId && post.platform_post_id && !post.platform_post_id.startsWith("https://")) {
-          mediaId = post.platform_post_id;
-        }
-        if (!mediaId) return null;
+    const access: InsightsAccess = { denied: false };
+    const readPost = async (post: PostInfo) => {
+      let mediaId = post.platform_media_id;
+      if (!mediaId && post.platform_post_id && !post.platform_post_id.startsWith("https://")) {
+        mediaId = post.platform_post_id;
+      }
+      if (!mediaId) return null;
 
-        // "views" replaced "plays" (removed from every API version on 2025-04-21) and is valid
-        // for Reels, feed posts and Stories. likes/comments are not Story metrics, and one
-        // metric the media type doesn't support fails the whole call.
-        const insights = await fetchInstagramInsights(mediaId, ["views", "likes", "comments"], accessToken);
-        let views = insights?.views ?? 0;
-        let likes = insights?.likes ?? 0;
-        let comments = insights?.comments ?? 0;
+      // "views" replaced "plays" (removed from every API version on 2025-04-21) and is valid
+      // for Reels, feed posts and Stories. likes/comments are not Story metrics, and one
+      // metric the media type doesn't support fails the whole call.
+      const insights = await fetchInstagramInsights(mediaId, ["views", "likes", "comments"], accessToken, access);
+      let views = insights?.views ?? null;
+      let likes = insights?.likes ?? 0;
+      let comments = insights?.comments ?? 0;
 
-        if (!insights) {
-          // Degrade per number: views on its own, likes and comments from the media's fields.
-          const basicUrl = `${GRAPH_INSTAGRAM}/${mediaId}?fields=like_count,comments_count&access_token=${encodeURIComponent(accessToken)}`;
-          const [viewsOnly, basicRes] = await Promise.all([
-            fetchInstagramInsights(mediaId, ["views"], accessToken),
-            fetch(basicUrl),
-          ]);
-          const basicJson = basicRes.ok ? await basicRes.json() : null;
-          if (!viewsOnly && !basicJson) return null;
-          views = viewsOnly?.views ?? 0;
-          likes = basicJson?.like_count ?? 0;
-          comments = basicJson?.comments_count ?? 0;
-        }
+      if (!insights) {
+        // Degrade per number: views on its own, likes and comments from the media's fields.
+        const basicUrl = `${GRAPH_INSTAGRAM}/${mediaId}?fields=like_count,comments_count&access_token=${encodeURIComponent(accessToken)}`;
+        const listed = post.lifetime_metrics;
+        const [viewsOnly, basicJson] = await Promise.all([
+          fetchInstagramInsights(mediaId, ["views"], accessToken, access),
+          typeof listed?.comments_count === "number"
+            ? listed
+            : fetch(basicUrl).then((res) => (res.ok ? res.json() : null)),
+        ]);
+        if (!viewsOnly && !basicJson) return null;
+        views = viewsOnly?.views ?? null;
+        likes = basicJson?.like_count ?? 0;
+        comments = basicJson?.comments_count ?? 0;
+      }
 
-        return {
-          videoId: mediaId,
-          platform: "instagram" as const,
-          title: post.title ?? "Untitled",
-          views,
-          likes,
-          comments,
-          postedAt: post.posted_at ?? new Date().toISOString(),
-        };
-      })
-    );
+      return {
+        videoId: mediaId,
+        platform: "instagram" as const,
+        title: post.title ?? "Untitled",
+        views,
+        likes,
+        comments,
+        postedAt: post.posted_at ?? new Date().toISOString(),
+      };
+    };
+    // The first post goes alone: if insights aren't allowed, the others skip those requests.
+    const results = [
+      ...(await settleInBatches(posts.slice(0, 1), 1, readPost)),
+      ...(await settleInBatches(posts.slice(1), POST_REQUESTS_AT_ONCE, readPost)),
+    ];
 
     const metrics: UnifiedMetric[] = [];
     const errors: string[] = [];
@@ -210,13 +257,28 @@ export async function fetchTikTokMetrics(
   accessToken: string
 ): Promise<{ metrics: UnifiedMetric[]; error?: string }> {
   try {
-    const videoIds = posts
-      .map((p) => p.platform_post_id)
-      .filter((id): id is string => !!id);
-
-    if (videoIds.length === 0) return { metrics: [] };
-
     const metrics: UnifiedMetric[] = [];
+    const videoIds: string[] = [];
+    for (const post of posts) {
+      if (!post.platform_post_id) continue;
+      const listed = post.lifetime_metrics;
+      if (typeof listed?.view_count !== "number") {
+        videoIds.push(post.platform_post_id);
+        continue;
+      }
+      metrics.push({
+        videoId: post.platform_post_id,
+        platform: "tiktok",
+        title: post.title ?? "TikTok video",
+        views: listed.view_count,
+        likes: listed.like_count ?? 0,
+        comments: listed.comment_count ?? 0,
+        shares: listed.share_count ?? 0,
+        thumbnailUrl: post.thumbnail_url ?? null,
+        postedAt: post.posted_at ?? new Date().toISOString(),
+      });
+    }
+
     // TikTok allows up to 20 video IDs per request
     for (let i = 0; i < videoIds.length; i += 20) {
       const batch = videoIds.slice(i, i + 20);
@@ -244,7 +306,7 @@ export async function fetchTikTokMetrics(
           videoId: item.id,
           platform: "tiktok",
           title: post?.title ?? item.title ?? "TikTok video",
-          views: item.view_count ?? 0,
+          views: count(item.view_count),
           likes: item.like_count ?? 0,
           comments: item.comment_count ?? 0,
           shares: item.share_count ?? 0,
@@ -268,10 +330,26 @@ export async function fetchBlueskyMetrics(
   posts: PostInfo[]
 ): Promise<{ metrics: UnifiedMetric[]; error?: string }> {
   try {
-    const uris = posts.map((p) => p.platform_post_id).filter((u): u is string => !!u);
-    if (uris.length === 0) return { metrics: [] };
-
     const metrics: UnifiedMetric[] = [];
+    const uris: string[] = [];
+    for (const post of posts) {
+      if (!post.platform_post_id) continue;
+      const listed = post.lifetime_metrics;
+      if (typeof listed?.likeCount !== "number") {
+        uris.push(post.platform_post_id);
+        continue;
+      }
+      metrics.push({
+        videoId: post.platform_post_id,
+        platform: "bluesky",
+        title: post.title ?? "Bluesky post",
+        views: null, // Bluesky has no view counts
+        likes: listed.likeCount,
+        comments: listed.replyCount ?? 0,
+        postedAt: post.posted_at ?? new Date().toISOString(),
+      });
+    }
+
     // Bluesky allows up to 25 URIs per getPosts call
     for (let i = 0; i < uris.length; i += 25) {
       const batch = uris.slice(i, i + 25);
@@ -286,7 +364,7 @@ export async function fetchBlueskyMetrics(
           videoId: bPost.uri,
           platform: "bluesky",
           title: post?.title ?? (bPost.record?.text ?? "").slice(0, 120) ?? "Bluesky post",
-          views: 0,
+          views: null, // Bluesky has no view counts
           likes: bPost.likeCount ?? 0,
           comments: bPost.replyCount ?? 0,
           postedAt: post?.posted_at ?? bPost.record?.createdAt ?? new Date().toISOString(),
@@ -307,13 +385,26 @@ export async function fetchXMetrics(
   accessToken: string
 ): Promise<{ metrics: UnifiedMetric[]; error?: string }> {
   try {
-    const tweetIds = posts
-      .map((p) => p.platform_post_id)
-      .filter((id): id is string => !!id);
-
-    if (tweetIds.length === 0) return { metrics: [] };
-
     const metrics: UnifiedMetric[] = [];
+    const tweetIds: string[] = [];
+    for (const post of posts) {
+      if (!post.platform_post_id) continue;
+      const listed = post.lifetime_metrics;
+      if (typeof listed?.like_count !== "number") {
+        tweetIds.push(post.platform_post_id);
+        continue;
+      }
+      metrics.push({
+        videoId: post.platform_post_id,
+        platform: "x",
+        title: post.title ?? "X post",
+        views: count(listed.impression_count),
+        likes: listed.like_count,
+        comments: listed.reply_count ?? 0,
+        shares: (listed.retweet_count ?? 0) + (listed.quote_count ?? 0),
+        postedAt: post.posted_at ?? new Date().toISOString(),
+      });
+    }
 
     // X API allows up to 100 tweet IDs per request
     for (let i = 0; i < tweetIds.length; i += 100) {
@@ -336,7 +427,7 @@ export async function fetchXMetrics(
           videoId: tweet.id,
           platform: "x",
           title: post?.title ?? tweet.text?.slice(0, 120) ?? "X post",
-          views: pm.impression_count ?? 0,
+          views: count(pm.impression_count),
           likes: pm.like_count ?? 0,
           comments: pm.reply_count ?? 0,
           shares: (pm.retweet_count ?? 0) + (pm.quote_count ?? 0),
@@ -379,8 +470,10 @@ export async function fetchPinterestMetrics(
     const metricTypes = "IMPRESSION,SAVE,VIDEO_MRC_VIEW,PIN_CLICK,OUTBOUND_CLICK,TOTAL_COMMENTS";
 
     const errors: string[] = [];
-    const results = await Promise.allSettled(
-      posts.map(async (post) => {
+    const results = await settleInBatches(
+      posts,
+      POST_REQUESTS_AT_ONCE,
+      async (post) => {
         const pinId = post.platform_post_id;
         if (!pinId) return null;
 
@@ -409,7 +502,7 @@ export async function fetchPinterestMetrics(
           videoId: pinId,
           platform: "pinterest" as const,
           title: post.title ?? "Pinterest pin",
-          views: n(period.VIDEO_MRC_VIEW),
+          views: count(period.VIDEO_MRC_VIEW),
           likes: Math.max(n(period.SAVE), n(life.save)),
           comments: Math.max(n(period.TOTAL_COMMENTS), n(lifetimeTotals.TOTAL_COMMENTS), n(life.comment)),
           impressions: Math.max(n(period.IMPRESSION), n(life.impression)),
@@ -420,7 +513,7 @@ export async function fetchPinterestMetrics(
           thumbnailUrl: post.thumbnail_url ?? null,
           postedAt: post.posted_at ?? new Date().toISOString(),
         };
-      })
+      }
     );
 
     const metrics: UnifiedMetric[] = [];

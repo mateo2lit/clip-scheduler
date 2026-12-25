@@ -4,6 +4,7 @@ import { ChatCircle, Envelope, Question, Heart, ArrowsClockwise } from "@phospho
 
 export default function StatsBar({
   comments,
+  showDetails,
   unreadCount,
   lastFetchedAt,
   isRefreshing,
@@ -12,6 +13,8 @@ export default function StatsBar({
   onToggleAutoRefresh,
   secondsUntilRefresh,
 }: {
+  /** Phones only: also show the three summary cards. Wider screens always show them. */
+  showDetails: boolean;
   comments: EnrichedComment[];
   unreadCount: number;
   lastFetchedAt: Date | null;
@@ -131,7 +134,7 @@ export default function StatsBar({
               title={autoRefresh ? "Auto-refresh on" : "Auto-refresh off"}
             >
               <span className={`h-1.5 w-1.5 rounded-full ${autoRefresh ? "bg-emerald-400 animate-pulse" : "bg-white/20"}`} />
-              {autoRefresh ? `${secondsUntilRefresh}s` : "Auto"}
+              {autoRefresh ? secondsUntilRefresh > 60 ? `${Math.ceil(secondsUntilRefresh / 60)}m` : `${secondsUntilRefresh}s` : "Auto"}
             </button>
 
             <button
@@ -150,7 +153,7 @@ export default function StatsBar({
       </div>
 
       {/* Analytics row */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className={`${showDetails ? "grid" : "hidden"} grid-cols-1 sm:grid sm:grid-cols-3 gap-3`}>
         {/* Sentiment distribution */}
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
           <p className="text-[10px] font-semibold tracking-widest text-white/30 uppercase">Sentiment</p>

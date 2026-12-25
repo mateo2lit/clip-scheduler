@@ -15,12 +15,14 @@ import ExportReport from "@/components/analytics/ExportReport";
 import { ArrowUpRight, CaretLeft, Eye, Heart, ChatCircle, ShareNetwork, ChartBar, Binoculars, CursorClick, Warning } from "@phosphor-icons/react/dist/ssr";
 import { LogoLink } from "@/components/LogoLink";
 import { fetchRangeFor, splitPeriods, sumTotals } from "@/lib/analyticsPeriods";
+import { canCompare, coverageNotes, type AccountCoverage } from "@/lib/analyticsCoverage";
+import { engagementRate, knownViews } from "@/lib/engagement";
 
 type Metric = {
   videoId: string;
   platform: "youtube" | "facebook" | "instagram" | "bluesky" | "tiktok" | "x" | "pinterest";
   title: string;
-  views: number;
+  views: number | null;
   likes: number;
   comments: number;
   shares?: number;
@@ -42,16 +44,6 @@ const platformLabels: Record<string, string> = {
   tiktok: "TikTok",
   x: "X (Twitter)",
   pinterest: "Pinterest",
-};
-
-const PLATFORM_STATS: Record<string, { views: boolean; likes: boolean; comments: boolean; shares: boolean }> = {
-  youtube:   { views: true,  likes: true, comments: true,  shares: false },
-  tiktok:    { views: true,  likes: true, comments: true,  shares: true  },
-  instagram: { views: false, likes: true, comments: true,  shares: false },
-  facebook:  { views: false, likes: true, comments: true,  shares: false },
-  bluesky:   { views: false, likes: true, comments: true,  shares: false },
-  x:         { views: true,  likes: true, comments: true,  shares: true  },
-  pinterest: { views: true,  likes: true, comments: true,  shares: false },
 };
 
 // Tailwind needs literal class names, so map card counts to them.
@@ -79,13 +71,14 @@ function KpiCard({
   icon,
 }: {
   label: string;
-  value: number;
+  /** null shows a dash: the platforms in view don't report this number. */
+  value: number | null;
   prevValue?: number;
   loading: boolean;
   suffix?: string;
   icon: React.ReactNode;
 }) {
-  const change = prevValue !== undefined && prevValue > 0
+  const change = value !== null && prevValue !== undefined && prevValue > 0
     ? ((value - prevValue) / prevValue) * 100
     : null;
 
@@ -99,7 +92,7 @@ function KpiCard({
               <span className="inline-block w-16 h-8 rounded-lg bg-white/[0.06] animate-pulse" />
             ) : (
               <p className="text-2xl font-bold text-white tabular-nums">
-                {formatStat(value)}{suffix}
+                {value === null ? "--" : <>{formatStat(value)}{suffix}</>}
               </p>
             )}
           </div>
@@ -175,6 +168,7 @@ export default function AnalyticsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [coverage, setCoverage] = useState<AccountCoverage[]>([]);
   const [filter, setFilter] = useState<PlatformFilter>("all");
   const [range, setRange] = useState<RangeFilter>("1w");
   const [activeTab, setActiveTab] = useState<"overview" | "posts">("overview");
@@ -198,26 +192,29 @@ export default function AnalyticsPage() {
     return () => { cancelled = true; };
   }, []);
 
-  // Map range to its "previous period" equivalent for comparison
-  const prevRange: Record<string, string> = {
-    "24h": "24h",
-    "1w": "1w",
-    "1m": "1m",
-    "1y": "1y",
-  };
-
+  const signedIn = authToken !== null;
   useEffect(() => {
     let cancelled = false;
-    if (!authToken) return;
+    if (!signedIn) return;
 
     async function loadMetrics() {
       setLoading(true);
       setError(null);
       setWarnings([]);
+      setCoverage([]);
       try {
+        // The login token lasts an hour; getSession renews it when the page has been open longer.
+        const { data: auth } = await supabase.auth.getSession();
+        const token = auth.session?.access_token;
+        if (cancelled) return;
+        if (!token) {
+          setError("You've been signed out. Sign in again to see your analytics.");
+          return;
+        }
+        setAuthToken(token);
         // One request covers the selected period and, where the data allows, the one before it.
         const res = await fetch(`/api/analytics/metrics?range=${encodeURIComponent(fetchRangeFor(range))}`, {
-          headers: { Authorization: `Bearer ${authToken}` },
+          headers: { Authorization: `Bearer ${token}` },
         });
         const json = await res.json();
 
@@ -230,6 +227,7 @@ export default function AnalyticsPage() {
           // Per-platform failures come back alongside ok:true; without these a broken
           // integration just looks like "no data".
           setWarnings(Array.from(new Set<string>((json.errors ?? []).filter(Boolean))));
+          setCoverage(json.coverage ?? []);
           // No previous-period data (1y) means zero totals, which hides the comparison.
           setPrevMetrics(previous ?? []);
           setPrevTotals(sumTotals(previous ?? []));
@@ -245,7 +243,7 @@ export default function AnalyticsPage() {
 
     loadMetrics();
     return () => { cancelled = true; };
-  }, [authToken, range]);
+  }, [signedIn, range]);
 
   const filtered = filter === "all" ? metrics : metrics.filter((m) => m.platform === filter);
   const filteredPrev = filter === "all" ? prevMetrics : prevMetrics.filter((m) => m.platform === filter);
@@ -253,7 +251,7 @@ export default function AnalyticsPage() {
   const filteredTotals = filter === "all"
     ? totals
     : {
-        views: filtered.reduce((s, m) => s + m.views, 0),
+        views: filtered.reduce((s, m) => s + (m.views ?? 0), 0),
         likes: filtered.reduce((s, m) => s + m.likes, 0),
         comments: filtered.reduce((s, m) => s + m.comments, 0),
         shares: filtered.reduce((s, m) => s + (m.shares ?? 0), 0),
@@ -262,24 +260,26 @@ export default function AnalyticsPage() {
   const filteredPrevTotals = filter === "all"
     ? prevTotals
     : {
-        views: filteredPrev.reduce((s, m) => s + m.views, 0),
+        views: filteredPrev.reduce((s, m) => s + (m.views ?? 0), 0),
         likes: filteredPrev.reduce((s, m) => s + m.likes, 0),
         comments: filteredPrev.reduce((s, m) => s + m.comments, 0),
         shares: filteredPrev.reduce((s, m) => s + (m.shares ?? 0), 0),
       };
 
-  const engagementRate = filteredTotals.views > 0
-    ? ((filteredTotals.likes + filteredTotals.comments) / filteredTotals.views) * 100
-    : 0;
+  // Growth is only shown when every post of the previous period was read.
+  const now = Date.now();
+  const comparable = canCompare(coverage, range, filter, now);
+  const notes = coverageNotes(coverage, range, filter, platformLabels, now);
+  const comparison = comparable ? filteredPrevTotals : { views: 0, likes: 0, comments: 0, shares: 0 };
 
-  const prevEngagementRate = filteredPrevTotals.views > 0
-    ? ((filteredPrevTotals.likes + filteredPrevTotals.comments) / filteredPrevTotals.views) * 100
-    : 0;
+  const totalViews = filtered.length > 0 ? knownViews(filtered) : 0;
+  const rate = engagementRate(filtered);
+  const prevRate = comparable ? engagementRate(filteredPrev) : null;
 
-  const hasTikTok = filter === "tiktok" || (filter === "all" && metrics.some((m) => m.platform === "tiktok"));
-  const platformSupport = filter === "all" ? null : (PLATFORM_STATS[filter] ?? null);
-  const showViews = !platformSupport || platformSupport.views;
-  const showShares = hasTikTok && (!platformSupport || platformSupport.shares);
+  // Facebook and Bluesky never report views; Instagram only does with the insights permission.
+  const mayLackViews = filter === "facebook" || filter === "bluesky" || filter === "instagram";
+  const showViews = !mayLackViews || filtered.some((m) => m.views !== null);
+  const showShares = filtered.some((m) => m.shares !== undefined);
   // Impressions and clicks are Pinterest-only, so they'd be misleading next to other platforms' totals.
   const showReach = filter === "pinterest";
   const reach = {
@@ -312,17 +312,26 @@ export default function AnalyticsPage() {
 
       <div className="relative z-10 mx-auto max-w-7xl px-6 pt-8 pb-16">
         {/* Header */}
-        <div className="flex items-center justify-between mb-8">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
           <div className="flex items-center gap-3">
-            <Link href="/dashboard" className="text-white/30 hover:text-white/60 transition-colors">
+            <Link href="/dashboard" aria-label="Back to dashboard" className="text-white/30 hover:text-white/60 transition-colors">
               <CaretLeft className="w-5 h-5" weight="bold" />
             </Link>
             <h1 className="text-2xl font-bold">Analytics</h1>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
           {/* Export buttons */}
-          {!loading && <ExportReport metrics={filtered} totals={filteredTotals} range={range} />}
+          {!loading && (
+            <ExportReport
+              metrics={filtered}
+              totals={filteredTotals}
+              range={range}
+              platform={filter}
+              warnings={warnings}
+              notes={notes}
+            />
+          )}
 
           {/* View tabs */}
           <div className="flex rounded-xl border border-white/[0.07] bg-white/[0.02] p-0.5">
@@ -386,13 +395,13 @@ export default function AnalyticsPage() {
         </div>
 
         {error && (
-          <div className="rounded-2xl border border-red-500/20 bg-red-500/[0.05] p-4 mb-6">
+          <div role="alert" className="rounded-2xl border border-red-500/20 bg-red-500/[0.05] p-4 mb-6">
             <p className="text-sm text-red-400">{error}</p>
           </div>
         )}
 
         {!loading && warnings.length > 0 && (
-          <div className="rounded-2xl border border-amber-500/20 bg-amber-500/[0.05] p-4 mb-6 flex gap-3">
+          <div role="status" className="rounded-2xl border border-amber-500/20 bg-amber-500/[0.05] p-4 mb-6 flex gap-3">
             <Warning className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" weight="bold" />
             <div className="min-w-0">
               <p className="text-sm text-amber-300">Some platforms couldn&apos;t load — their numbers may be missing or incomplete.</p>
@@ -405,13 +414,21 @@ export default function AnalyticsPage() {
           </div>
         )}
 
+        {!loading && notes.length > 0 && (
+          <ul className="mb-6 space-y-0.5">
+            {notes.map((n) => (
+              <li key={n} className="text-xs text-white/45">{n}</li>
+            ))}
+          </ul>
+        )}
+
         {/* KPI Cards */}
         <div className={`grid gap-3 mb-6 grid-cols-2 ${kpiCols}`}>
           {showReach && (
             <KpiCard
               label="Impressions"
               value={reach.impressions}
-              prevValue={prevReach.impressions}
+              prevValue={comparable ? prevReach.impressions : undefined}
               loading={loading}
               icon={<Binoculars className="w-4 h-4" weight="duotone" />}
             />
@@ -419,8 +436,8 @@ export default function AnalyticsPage() {
           {showViews && (
             <KpiCard
               label="Views"
-              value={filteredTotals.views}
-              prevValue={filteredPrevTotals.views}
+              value={totalViews}
+              prevValue={comparison.views}
               loading={loading}
               icon={
                 <Eye className="w-4 h-4" weight="duotone" />
@@ -430,7 +447,7 @@ export default function AnalyticsPage() {
           <KpiCard
             label={filter === "pinterest" ? "Saves" : "Likes"}
             value={filteredTotals.likes}
-            prevValue={filteredPrevTotals.likes}
+            prevValue={comparison.likes}
             loading={loading}
             icon={
               <Heart className="w-4 h-4" weight="duotone" />
@@ -439,7 +456,7 @@ export default function AnalyticsPage() {
           <KpiCard
             label="Comments"
             value={filteredTotals.comments}
-            prevValue={filteredPrevTotals.comments}
+            prevValue={comparison.comments}
             loading={loading}
             icon={
               <ChatCircle className="w-4 h-4" weight="duotone" />
@@ -449,7 +466,7 @@ export default function AnalyticsPage() {
             <KpiCard
               label="Shares"
               value={filteredTotals.shares}
-              prevValue={filteredPrevTotals.shares}
+              prevValue={comparison.shares}
               loading={loading}
               icon={
                 <ShareNetwork className="w-4 h-4" weight="duotone" />
@@ -460,15 +477,15 @@ export default function AnalyticsPage() {
             <KpiCard
               label="Clicks"
               value={reach.clicks}
-              prevValue={prevReach.clicks}
+              prevValue={comparable ? prevReach.clicks : undefined}
               loading={loading}
               icon={<CursorClick className="w-4 h-4" weight="duotone" />}
             />
           )}
           <KpiCard
             label="Eng. Rate"
-            value={engagementRate}
-            prevValue={prevEngagementRate > 0 ? prevEngagementRate : undefined}
+            value={rate}
+            prevValue={prevRate ?? undefined}
             loading={loading}
             suffix="%"
             icon={
@@ -485,7 +502,7 @@ export default function AnalyticsPage() {
               <AiInsights
                 metrics={filtered}
                 totals={filteredTotals}
-                prevTotals={filteredPrevTotals}
+                prevTotals={comparison}
                 range={range}
                 authToken={authToken}
               />

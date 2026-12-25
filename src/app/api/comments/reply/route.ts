@@ -3,6 +3,8 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { getYouTubeOAuthClient, getYouTubeApi } from "@/lib/youtube";
 import { GRAPH_FACEBOOK, GRAPH_INSTAGRAM } from "@/lib/platformVersions";
+import { freshAccountToken } from "@/lib/freshAccountToken";
+import { BlueskyReplyError, blueskySessionRefresher, replyOnBluesky } from "@/lib/blueskyReply";
 
 export const runtime = "nodejs";
 
@@ -38,12 +40,12 @@ export async function POST(req: Request) {
     // Load platform account by ID — handles multi-account correctly
     const { data: account } = await supabaseAdmin
       .from("platform_accounts")
-      .select("provider, refresh_token, access_token, page_access_token")
+      .select("id, provider, refresh_token, access_token, page_access_token, platform_user_id, expiry")
       .eq("team_id", teamId)
       .eq("id", platformAccountId)
       .maybeSingle();
 
-    if (!account) {
+    if (!account || account.provider !== platform) {
       return NextResponse.json(
         { ok: false, error: `Account not found` },
         { status: 400 }
@@ -109,9 +111,40 @@ export async function POST(req: Request) {
           err?.error?.message || `Instagram API error ${res.status}`
         );
       }
+    } else if (platform === "bluesky") {
+      if (!account.platform_user_id || !account.refresh_token) {
+        return NextResponse.json(
+          { ok: false, error: "Reconnect Bluesky in Settings to reply to comments" },
+          { status: 400 }
+        );
+      }
+
+      let accessJwt: string;
+      try {
+        accessJwt = await freshAccountToken(supabaseAdmin, account, blueskySessionRefresher(account.platform_user_id));
+      } catch (e: any) {
+        console.error(`[comments] Bluesky login renewal failed for account ${account.id}:`, e?.message);
+        return NextResponse.json(
+          { ok: false, error: "ClipDash couldn't sign in to Bluesky. Try again, or reconnect Bluesky in Settings." },
+          { status: 502 }
+        );
+      }
+
+      try {
+        await replyOnBluesky({ did: account.platform_user_id, accessJwt, commentUri: commentId, text: text.trim() });
+      } catch (e: any) {
+        if (e instanceof BlueskyReplyError) {
+          return NextResponse.json({ ok: false, error: e.message }, { status: 400 });
+        }
+        console.error(`[comments] Bluesky reply failed for account ${account.id}:`, e?.message);
+        return NextResponse.json(
+          { ok: false, error: "Bluesky didn't accept the reply. Please try again." },
+          { status: 502 }
+        );
+      }
     } else {
       return NextResponse.json(
-        { ok: false, error: `Unsupported platform: ${platform}` },
+        { ok: false, error: "Replies from ClipDash aren't available for this platform. Open the comment there to reply." },
         { status: 400 }
       );
     }

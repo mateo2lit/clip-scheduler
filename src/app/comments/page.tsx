@@ -26,16 +26,19 @@ import SearchBar from "@/components/comments/SearchBar";
 import ViewToggle from "@/components/comments/ViewToggle";
 import KeyboardShortcutsHelp from "@/components/comments/KeyboardShortcutsHelp";
 import { LogoLink } from "@/components/LogoLink";
+import { CSV_BOM, csvText } from "@/lib/csv";
+
+/** Platforms limit how often comments may be read, so the inbox refreshes itself every 5 minutes. */
+const REFRESH_SECONDS = 300;
 
 function exportCSV(comments: EnrichedComment[], readIds: Record<string, true>) {
-  const escape = (s: string) => `"${(s ?? "").replace(/"/g, '""').replace(/\n/g, " ")}"`;
   const header = "Author,Platform,Post,Comment,Sentiment,Type,Date,Likes,Status";
   const rows = comments.map((c) =>
     [
-      escape(c.authorName),
+      csvText(c.authorName),
       c.platform,
-      escape(c.postTitle),
-      escape(c.text),
+      csvText(c.postTitle),
+      csvText(c.text),
       c.sentiment,
       c.commentType,
       c.publishedAt,
@@ -44,7 +47,7 @@ function exportCSV(comments: EnrichedComment[], readIds: Record<string, true>) {
     ].join(",")
   );
   const csv = [header, ...rows].join("\n");
-  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+  const blob = new Blob([CSV_BOM + csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -56,6 +59,9 @@ function exportCSV(comments: EnrichedComment[], readIds: Record<string, true>) {
 export default function CommentsPage() {
   const [comments, setComments] = useState<Comment[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
+  const [coverage, setCoverage] = useState<string[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
@@ -80,14 +86,14 @@ export default function CommentsPage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastFetchedAt, setLastFetchedAt] = useState<Date | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
-  const [secondsUntilRefresh, setSecondsUntilRefresh] = useState(60);
+  const [secondsUntilRefresh, setSecondsUntilRefresh] = useState(REFRESH_SECONDS);
+  const [showFilters, setShowFilters] = useState(false);
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
   const [likedCommentIds, setLikedCommentIds] = useState<Record<string, true>>({});
 
   const autoRefreshRef = useRef(autoRefresh);
   autoRefreshRef.current = autoRefresh;
-  const authTokenRef = useRef(authToken);
-  authTokenRef.current = authToken;
+  const lastFetchedRef = useRef(0);
   const dateRangeRef = useRef(dateRange);
   dateRangeRef.current = dateRange;
   const commentListRef = useRef<HTMLDivElement>(null);
@@ -130,18 +136,33 @@ export default function CommentsPage() {
     });
   }, []);
 
-  const fetchComments = useCallback(async (token: string, range: DateRange) => {
+  const fetchComments = useCallback(async (range: DateRange) => {
+    lastFetchedRef.current = Date.now();
     try {
+      // The login token lasts an hour; getSession renews it when the page has been open longer.
+      const { data: auth } = await supabase.auth.getSession();
+      const token = auth.session?.access_token;
+      if (!token) {
+        setLoadError("You've been signed out. Sign in again to see new comments.");
+        return;
+      }
+      setAuthToken(token);
+
       const res = await fetch(`/api/comments?range=${range}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       const json = await res.json();
-      if (json.ok) {
-        setComments(json.comments ?? []);
-        setErrors(json.errors ?? []);
-        setLastFetchedAt(new Date());
-      }
-    } catch {}
+      // The range was changed while this was loading; the newer request fills the list.
+      if (range !== dateRangeRef.current) return;
+      if (!json.ok) throw new Error(json.error || "Request failed");
+      setComments(json.comments ?? []);
+      setErrors(json.errors ?? []);
+      setCoverage(json.coverage ?? []);
+      setLastFetchedAt(new Date());
+      setLoadError(null);
+    } catch {
+      setLoadError("Comments couldn't be loaded just now. What you see may be out of date.");
+    }
   }, []);
 
   // Initial load
@@ -167,42 +188,35 @@ export default function CommentsPage() {
       } catch {}
 
       if (!teamOk) {
+        setLoadError("Comments couldn't be loaded just now. Refresh the page to try again.");
         setLoading(false);
         return;
       }
 
-      await fetchComments(token, dateRange);
+      await fetchComments(dateRangeRef.current);
       setLoading(false);
     }
 
     load();
   }, [fetchComments]);
 
-  // Auto-refresh polling (60s interval, pauses on blur)
+  // Auto-refresh. Pauses while the window is in the background and catches up on return.
   useEffect(() => {
     if (loading) return;
 
-    let countdown = 60;
-    setSecondsUntilRefresh(60);
+    let paused = false;
 
     const timer = setInterval(() => {
-      if (!autoRefreshRef.current) return;
-      countdown--;
-      setSecondsUntilRefresh(countdown);
-
-      if (countdown <= 0) {
-        countdown = 60;
-        setSecondsUntilRefresh(60);
-        const token = authTokenRef.current;
-        if (token) {
-          setIsRefreshing(true);
-          fetchComments(token, dateRangeRef.current).finally(() => setIsRefreshing(false));
-        }
-      }
+      if (!autoRefreshRef.current || paused || document.hidden) return;
+      const left = REFRESH_SECONDS - Math.floor((Date.now() - lastFetchedRef.current) / 1000);
+      setSecondsUntilRefresh(Math.max(left, 0));
+      if (left > 0) return;
+      setIsRefreshing(true);
+      fetchComments(dateRangeRef.current).finally(() => setIsRefreshing(false));
     }, 1000);
 
-    const onFocus = () => { countdown = 5; setSecondsUntilRefresh(5); };
-    const onBlur = () => { countdown = 999; };
+    const onFocus = () => { paused = false; };
+    const onBlur = () => { paused = true; };
     window.addEventListener("focus", onFocus);
     window.addEventListener("blur", onBlur);
 
@@ -316,24 +330,26 @@ export default function CommentsPage() {
   async function handleRefresh() {
     if (!authToken || isRefreshing) return;
     setIsRefreshing(true);
-    await fetchComments(authToken, dateRange);
+    await fetchComments(dateRange);
     setIsRefreshing(false);
-    setSecondsUntilRefresh(60);
+    setSecondsUntilRefresh(REFRESH_SECONDS);
   }
 
   async function handleDateRangeChange(range: DateRange) {
     setDateRange(range);
+    dateRangeRef.current = range;
     if (!authToken) return;
     setIsRefreshing(true);
-    await fetchComments(authToken, range);
+    await fetchComments(range);
     setIsRefreshing(false);
   }
 
   async function handleLikeComment(comment: EnrichedComment) {
     if (!authToken || likedCommentIds[comment.id]) return;
     setLikedCommentIds((prev) => ({ ...prev, [comment.id]: true }));
+    setActionError(null);
     try {
-      await fetch("/api/comments/like", {
+      const res = await fetch("/api/comments/like", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${authToken}`,
@@ -345,7 +361,10 @@ export default function CommentsPage() {
           platformAccountId: comment.accountId,
         }),
       });
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || "Like failed");
     } catch {
+      setActionError("That like didn't go through. Please try again.");
       setLikedCommentIds((prev) => {
         const next = { ...prev };
         delete next[comment.id];
@@ -545,6 +564,9 @@ export default function CommentsPage() {
     cards[focusedIndex]?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [focusedIndex]);
 
+  const hasFilters =
+    filter !== "all" || readFilter !== "all" || sentimentFilter !== "all" || commentTypeFilter !== "all" || archiveFilter !== "active";
+
   const reconnectErrors = errors.filter((e) => e.toLowerCase().includes("reconnect"));
   const otherErrors = errors.filter((e) => !e.toLowerCase().includes("reconnect"));
 
@@ -575,6 +597,7 @@ export default function CommentsPage() {
           <div className="flex items-center gap-3">
             <Link
               href="/dashboard"
+              aria-label="Back to dashboard"
               className="h-8 w-8 rounded-full border border-white/10 bg-white/5 flex items-center justify-center text-white/40 hover:text-white/70 hover:bg-white/10 transition-all"
             >
               <CaretLeft className="w-4 h-4" weight="bold" />
@@ -595,6 +618,7 @@ export default function CommentsPage() {
               onClick={() => setShowShortcutsHelp(true)}
               className="h-8 w-8 rounded-lg border border-white/[0.06] bg-white/[0.02] flex items-center justify-center text-white/25 hover:text-white/50 hover:bg-white/[0.05] transition-all"
               title="Keyboard shortcuts (?)"
+              aria-label="Keyboard shortcuts"
             >
               <kbd className="text-[10px] font-mono font-bold">?</kbd>
             </button>
@@ -605,6 +629,7 @@ export default function CommentsPage() {
         {!loading && enriched.length > 0 && (
           <StatsBar
             comments={enriched}
+            showDetails={showFilters}
             unreadCount={readCounts.unread}
             lastFetchedAt={lastFetchedAt}
             isRefreshing={isRefreshing}
@@ -614,6 +639,22 @@ export default function CommentsPage() {
             secondsUntilRefresh={secondsUntilRefresh}
           />
         )}
+
+        {/* What was read, and anything that failed */}
+        {!loading && coverage.length > 0 && (
+          <p className="mt-3 text-xs text-white/40">
+            Comments from the last {parseInt(dateRange, 10)} days. {coverage.join(" ")}
+          </p>
+        )}
+        {[loadError, actionError].filter(Boolean).map((msg) => (
+          <div
+            key={msg}
+            role="alert"
+            className="mt-4 rounded-xl border border-red-500/20 bg-red-500/5 px-4 py-3 text-sm text-red-300"
+          >
+            {msg}
+          </div>
+        ))}
 
         {/* Reconnect banners */}
         {reconnectErrors.map((err, i) => (
@@ -647,21 +688,32 @@ export default function CommentsPage() {
 
         <div className="mt-6 grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)] gap-4">
           {/* Sidebar filters */}
-          <Sidebar
-            comments={enriched}
-            filter={filter}
-            setFilter={setFilter}
-            readFilter={readFilter}
-            setReadFilter={setReadFilter}
-            readCounts={readCounts}
-            sentimentFilter={sentimentFilter}
-            setSentimentFilter={setSentimentFilter}
-            commentTypeFilter={commentTypeFilter}
-            setCommentTypeFilter={setCommentTypeFilter}
-            archiveFilter={archiveFilter}
-            setArchiveFilter={setArchiveFilter}
-            flagCounts={flagCounts}
-          />
+          <div>
+            <button
+              onClick={() => setShowFilters((v) => !v)}
+              aria-expanded={showFilters}
+              className="lg:hidden w-full rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2.5 text-sm text-white/70"
+            >
+              {showFilters ? "Hide filters" : hasFilters ? "Filters (on)" : "Filters"}
+            </button>
+            <div className={`${showFilters ? "block mt-3" : "hidden"} lg:block lg:mt-0`}>
+              <Sidebar
+                comments={enriched}
+                filter={filter}
+                setFilter={setFilter}
+                readFilter={readFilter}
+                setReadFilter={setReadFilter}
+                readCounts={readCounts}
+                sentimentFilter={sentimentFilter}
+                setSentimentFilter={setSentimentFilter}
+                commentTypeFilter={commentTypeFilter}
+                setCommentTypeFilter={setCommentTypeFilter}
+                archiveFilter={archiveFilter}
+                setArchiveFilter={setArchiveFilter}
+                flagCounts={flagCounts}
+              />
+            </div>
+          </div>
 
           {/* Main content */}
           <section className="space-y-4">

@@ -76,8 +76,10 @@ export function resolvePostPermalink(
         ? `https://www.youtube.com/shorts/${platformPostId}`
         : `https://www.youtube.com/watch?v=${platformPostId}`;
     case "tiktok":
-      if (handle) return `https://www.tiktok.com/@${handle}/video/${platformPostId}`;
-      return `https://www.tiktok.com/video/${platformPostId}`;
+      // Only a number is a public video id; posts still waiting for one hold TikTok's upload id.
+      // We store the display name, not the @username, and TikTok finds the video by its id.
+      if (!/^\d+$/.test(platformPostId)) return null;
+      return `https://www.tiktok.com/@_/video/${platformPostId}`;
     case "instagram":
       // New posts store the real permalink (fetched after publishing). Older posts only have a
       // numeric media ID, which can't be turned into a URL, so those fall back to the profile.

@@ -2,12 +2,14 @@
 
 import { useState } from "react";
 import { FileText, DownloadSimple } from "@phosphor-icons/react/dist/ssr";
+import { engagementRate, formatRate, knownViews } from "@/lib/engagement";
+import { analyticsCsv, pdfText, reportFilename } from "@/lib/analyticsReport";
 
 type Metric = {
   videoId: string;
   platform: string;
   title: string;
-  views: number;
+  views: number | null;
   likes: number;
   comments: number;
   shares?: number;
@@ -18,7 +20,8 @@ type Metric = {
 
 type Totals = { views: number; likes: number; comments: number; shares: number };
 
-function formatNum(n: number): string {
+function formatNum(n: number | null): string {
+  if (n === null) return "-";
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M";
   if (n >= 1_000) return (n / 1_000).toFixed(1).replace(/\.0$/, "") + "K";
   return String(n);
@@ -38,10 +41,19 @@ export default function ExportReport({
   metrics,
   totals,
   range,
+  platform,
+  warnings,
+  notes,
 }: {
   metrics: Metric[];
   totals: Totals;
   range: string;
+  /** The platform filter the numbers were made with, or "all". */
+  platform: string;
+  /** Platforms that failed to load. */
+  warnings: string[];
+  /** Accounts whose posts are only partly covered. */
+  notes: string[];
 }) {
   const [exporting, setExporting] = useState(false);
 
@@ -63,21 +75,44 @@ export default function ExportReport({
       doc.setFontSize(10);
       doc.setFont("helvetica", "normal");
       const rangeLabel = range === "24h" ? "Last 24 Hours" : range === "1w" ? "Last 7 Days" : range === "1m" ? "Last 30 Days" : "Last Year";
-      doc.text(`${rangeLabel} | Generated ${new Date().toLocaleDateString()}`, 20, 35);
+      const platformLabel = platform === "all" ? "All platforms" : PLATFORM_LABELS[platform] || platform;
+      doc.text(`${platformLabel} | ${rangeLabel} | Generated ${new Date().toLocaleDateString()}`, 20, 35);
 
       // KPI Summary
       let y = 55;
+
+      // What the numbers leave out
+      const caveats = [
+        ...(warnings.length > 0 ? ["Some platforms could not be loaded, so these numbers are incomplete."] : []),
+        ...notes,
+        ...(platform === "all" ? ["LinkedIn posts are not included in ClipDash analytics."] : []),
+        ...(metrics.some((m) => m.views === null)
+          ? ["A dash means the platform does not report views. The engagement rate leaves those posts out."]
+          : []),
+      ];
+      doc.setFontSize(8);
+      doc.setFont("helvetica", "normal");
+      doc.setTextColor(120, 120, 120);
+      for (const line of caveats) {
+        for (const part of doc.splitTextToSize(pdfText(line), pageWidth - 40) as string[]) {
+          doc.text(part, 20, y);
+          y += 4;
+        }
+      }
+      if (caveats.length > 0) y += 5;
+
       doc.setTextColor(30, 30, 30);
       doc.setFontSize(14);
       doc.setFont("helvetica", "bold");
       doc.text("Performance Summary", 20, y);
       y += 10;
 
+      const rate = engagementRate(metrics);
       const kpis = [
-        { label: "Total Views", value: formatNum(totals.views) },
+        { label: "Total Views", value: formatNum(knownViews(metrics)) },
         { label: "Total Likes", value: formatNum(totals.likes) },
         { label: "Total Comments", value: formatNum(totals.comments) },
-        { label: "Engagement Rate", value: totals.views > 0 ? ((totals.likes + totals.comments) / totals.views * 100).toFixed(2) + "%" : "0%" },
+        { label: "Engagement Rate", value: rate === null ? "-" : formatRate(rate, 2) },
       ];
 
       doc.setFontSize(10);
@@ -99,11 +134,11 @@ export default function ExportReport({
       y += 35;
 
       // Platform breakdown
-      const byPlatform = new Map<string, { posts: number; views: number; likes: number; comments: number }>();
+      const byPlatform = new Map<string, { posts: number; views: number | null; likes: number; comments: number }>();
       for (const m of metrics) {
-        const existing = byPlatform.get(m.platform) || { posts: 0, views: 0, likes: 0, comments: 0 };
+        const existing = byPlatform.get(m.platform) || { posts: 0, views: null, likes: 0, comments: 0 };
         existing.posts++;
-        existing.views += m.views;
+        if (m.views !== null) existing.views = (existing.views ?? 0) + m.views;
         existing.likes += m.likes;
         existing.comments += m.comments;
         byPlatform.set(m.platform, existing);
@@ -149,7 +184,7 @@ export default function ExportReport({
       y += 8;
 
       const topPosts = [...metrics]
-        .sort((a, b) => (b.views + b.likes + b.comments) - (a.views + a.likes + a.comments))
+        .sort((a, b) => ((b.views ?? 0) + b.likes + b.comments) - ((a.views ?? 0) + a.likes + a.comments))
         .slice(0, 15);
 
       // Table header
@@ -174,7 +209,8 @@ export default function ExportReport({
           y = 20;
         }
         doc.text(String(idx + 1), 23, y + 4);
-        const truncTitle = post.title.length > 45 ? post.title.slice(0, 42) + "..." : post.title;
+        const title = pdfText(post.title);
+        const truncTitle = title.length > 45 ? title.slice(0, 42) + "..." : title;
         doc.text(truncTitle, 30, y + 4);
         doc.text(PLATFORM_LABELS[post.platform] || post.platform, 110, y + 4);
         doc.text(formatNum(post.views), 140, y + 4);
@@ -190,7 +226,7 @@ export default function ExportReport({
       doc.text("Generated by ClipDash | clipdash.org", 20, y);
       doc.text(new Date().toISOString(), pageWidth - 60, y);
 
-      doc.save(`clipdash-analytics-${range}-${new Date().toISOString().split("T")[0]}.pdf`);
+      doc.save(reportFilename(platform, range, "pdf", new Date()));
     } catch (e: any) {
       console.error("PDF export failed:", e);
       alert("Failed to export PDF. Please try again.");
@@ -200,25 +236,11 @@ export default function ExportReport({
   }
 
   async function exportCSV() {
-    const headers = ["Title", "Platform", "Views", "Likes", "Comments", "Shares", "Impressions", "Clicks", "Posted At"];
-    const rows = metrics.map((m) => [
-      `"${m.title.replace(/"/g, '""')}"`,
-      m.platform,
-      m.views,
-      m.likes,
-      m.comments,
-      m.shares ?? 0,
-      m.impressions ?? "",
-      m.clicks ?? "",
-      m.postedAt,
-    ]);
-
-    const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
+    const blob = new Blob([analyticsCsv(metrics)], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `clipdash-analytics-${range}-${new Date().toISOString().split("T")[0]}.csv`;
+    a.download = reportFilename(platform, range, "csv", new Date());
     a.click();
     URL.revokeObjectURL(url);
   }

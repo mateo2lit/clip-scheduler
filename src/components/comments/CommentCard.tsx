@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { EnrichedComment, SavedReply } from "./types";
-import { platformLabels, platformColors, commentTypeColors } from "./types";
+import { platformLabels, platformColors, commentTypeColors, REPLY_PLATFORMS, LIKE_PLATFORMS } from "./types";
 import ReplyForm from "./ReplyForm";
 import { Star, Check, Heart, Archive, ArrowSquareOut, ArrowBendUpLeft } from "@phosphor-icons/react/dist/ssr";
 
@@ -103,6 +103,9 @@ export default function CommentCard({
           {bulkMode && (
             <button
               onClick={(e) => { e.stopPropagation(); onToggleSelect(); }}
+              role="checkbox"
+              aria-checked={isSelected}
+              aria-label={`Select comment by ${comment.authorName}`}
               className={`mt-1 shrink-0 h-4 w-4 rounded border transition-all flex items-center justify-center ${
                 isSelected
                   ? "bg-blue-500 border-blue-500"
@@ -151,10 +154,10 @@ export default function CommentCard({
               {/* Read toggle */}
               <button
                 onClick={(e) => { e.stopPropagation(); onToggleRead(); }}
-                className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all opacity-0 group-hover:opacity-100 ${
+                className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all ${
                   isRead
-                    ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/15 opacity-100"
-                    : "border-white/10 bg-white/[0.03] text-white/40 hover:text-white/70 hover:bg-white/[0.06]"
+                    ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/15"
+                    : "border-white/10 bg-white/[0.03] text-white/40 hover:text-white/70 hover:bg-white/[0.06] pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-visible:opacity-100"
                 }`}
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${isRead ? "bg-emerald-300" : "bg-white/30"}`} />
@@ -169,20 +172,27 @@ export default function CommentCard({
 
             {/* Actions row */}
             <div className="mt-3 pt-2.5 border-t border-white/[0.04] flex items-center gap-2 flex-wrap">
-              {/* Like count / like button */}
-              <button
-                onClick={(e) => { e.stopPropagation(); onLike(); }}
-                disabled={isLiked}
-                className={`flex items-center gap-1 text-xs rounded-lg border px-3 py-1.5 font-medium transition-all ${
-                  isLiked
-                    ? "border-red-500/20 bg-red-500/10 text-red-400"
-                    : "border-white/[0.06] bg-white/[0.02] text-white/30 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/5"
-                }`}
-                title={isLiked ? "Liked" : "Like this comment"}
-              >
-                <Heart className="w-3 h-3" weight={isLiked ? "fill" : "regular"} />
-                {comment.likeCount > 0 && <span className="tabular-nums">{comment.likeCount + (isLiked ? 1 : 0)}</span>}
-              </button>
+              {/* Like button where the platform allows it, otherwise just the count */}
+              {LIKE_PLATFORMS.has(comment.platform) ? (
+                <button
+                  onClick={(e) => { e.stopPropagation(); onLike(); }}
+                  disabled={isLiked}
+                  className={`flex items-center gap-1 text-xs rounded-lg border px-3 py-1.5 font-medium transition-all ${
+                    isLiked
+                      ? "border-red-500/20 bg-red-500/10 text-red-400"
+                      : "border-white/[0.06] bg-white/[0.02] text-white/30 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/5"
+                  }`}
+                  title={isLiked ? "Liked" : "Like this comment"}
+                >
+                  <Heart className="w-3 h-3" weight={isLiked ? "fill" : "regular"} />
+                  {comment.likeCount > 0 && <span className="tabular-nums">{comment.likeCount + (isLiked ? 1 : 0)}</span>}
+                </button>
+              ) : comment.likeCount > 0 ? (
+                <span className="flex items-center gap-1 px-1 py-1.5 text-xs text-white/30" title="Likes">
+                  <Heart className="w-3 h-3" weight="regular" />
+                  <span className="tabular-nums">{comment.likeCount}</span>
+                </span>
+              ) : null}
 
               {/* Star */}
               <button
@@ -223,13 +233,15 @@ export default function CommentCard({
                   View
                 </a>
               )}
-              <button
-                onClick={(e) => { e.stopPropagation(); setReplyOpen(!replyOpen); }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-1.5 text-xs font-medium text-white/50 hover:text-white/80 hover:bg-white/[0.06] hover:border-white/15 transition-all"
-              >
-                <ArrowBendUpLeft className="w-3 h-3" weight="bold" />
-                Reply
-              </button>
+              {REPLY_PLATFORMS.has(comment.platform) && (
+                <button
+                  onClick={(e) => { e.stopPropagation(); setReplyOpen(!replyOpen); }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-1.5 text-xs font-medium text-white/50 hover:text-white/80 hover:bg-white/[0.06] hover:border-white/15 transition-all"
+                >
+                  <ArrowBendUpLeft className="w-3 h-3" weight="bold" />
+                  Reply
+                </button>
+              )}
             </div>
 
             {/* Reply form */}

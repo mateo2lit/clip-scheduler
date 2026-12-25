@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { engagementRate, formatRate } from "@/lib/engagement";
 import {
   AreaChart,
   Area,
@@ -16,7 +17,7 @@ type Metric = {
   videoId: string;
   platform: string;
   title: string;
-  views: number;
+  views: number | null;
   likes: number;
   comments: number;
   shares?: number;
@@ -43,7 +44,7 @@ function CustomTooltip({ active, payload, label }: any) {
           <span className="text-white/60">{entry.name}:</span>
           <span className="font-semibold text-white tabular-nums">
             {entry.dataKey === "engagement"
-              ? `${entry.value.toFixed(2)}%`
+              ? formatRate(entry.value ?? null, 2)
               : entry.value.toLocaleString()}
           </span>
         </div>
@@ -67,7 +68,7 @@ export default function EngagementChart({
     if (metrics.length === 0) return [];
 
     // Group by date bucket
-    const buckets = new Map<string, { views: number; likes: number; comments: number; posts: number }>();
+    const buckets = new Map<string, { views: number; likes: number; comments: number; posts: Metric[] }>();
 
     const sorted = [...metrics].sort(
       (a, b) => new Date(a.postedAt).getTime() - new Date(b.postedAt).getTime()
@@ -85,11 +86,11 @@ export default function EngagementChart({
         key = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
       }
 
-      const existing = buckets.get(key) || { views: 0, likes: 0, comments: 0, posts: 0 };
-      existing.views += m.views;
+      const existing = buckets.get(key) || { views: 0, likes: 0, comments: 0, posts: [] };
+      existing.views += m.views ?? 0;
       existing.likes += m.likes;
       existing.comments += m.comments;
-      existing.posts += 1;
+      existing.posts.push(m);
       buckets.set(key, existing);
     }
 
@@ -98,7 +99,7 @@ export default function EngagementChart({
       views: data.views,
       likes: data.likes,
       comments: data.comments,
-      engagement: data.views > 0 ? ((data.likes + data.comments) / data.views) * 100 : 0,
+      engagement: engagementRate(data.posts),
     }));
   }, [metrics, range]);
 
@@ -124,11 +125,11 @@ export default function EngagementChart({
 
   return (
     <div className="rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] p-6">
-      <div className="flex items-center justify-between mb-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <h3 className="text-sm font-semibold text-white/70 uppercase tracking-wider">
           Performance Trends
         </h3>
-        <div className="flex gap-1.5">
+        <div className="flex flex-wrap gap-1.5">
           {(Object.keys(METRIC_CONFIG) as MetricKey[]).map((key) => (
             <button
               key={key}
@@ -226,6 +227,7 @@ export default function EngagementChart({
                 name="Engagement Rate"
                 stroke="#10b981"
                 fill="url(#engagementGrad)"
+                connectNulls
                 strokeWidth={2}
               />
             )}

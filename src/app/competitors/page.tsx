@@ -155,7 +155,7 @@ export default function CompetitorsPage() {
       <div className="relative z-10 mx-auto max-w-6xl px-6 pt-10 pb-16">
         <div className="flex items-start justify-between mb-6">
           <div className="flex items-center gap-3">
-            <Link href="/dashboard" className="text-white/30 hover:text-white/60 transition-colors">
+            <Link href="/dashboard" aria-label="Back to dashboard" className="text-white/30 hover:text-white/60 transition-colors">
               <CaretLeft className="w-5 h-5" weight="bold" />
             </Link>
             <div>
@@ -204,10 +204,11 @@ export default function CompetitorsPage() {
         {/* Add competitor */}
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 mb-8">
           <h3 className="text-sm font-semibold text-white/70 mb-3">Add a competitor</h3>
-          <div className="flex gap-3">
+          <div className="flex flex-col gap-3 sm:flex-row">
             <select
               value={addPlatform}
               onChange={(e) => setAddPlatform(e.target.value)}
+              aria-label="Platform"
               className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40"
             >
               {Object.entries(PLATFORM_LABELS).map(([key, label]) => (
@@ -223,7 +224,8 @@ export default function CompetitorsPage() {
               onChange={(e) => setAddHandle(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleAdd()}
               placeholder={addPlatform === "youtube" ? "@MrBeast or MrBeast" : addPlatform === "bluesky" ? "handle.bsky.social" : "username"}
-              className="flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/30 outline-none focus:border-blue-300/40"
+              aria-label="Handle"
+              className="min-w-0 flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/30 outline-none focus:border-blue-300/40"
             />
             <button
               onClick={handleAdd}
@@ -319,7 +321,7 @@ export default function CompetitorsPage() {
                           >
                             {PLATFORM_LABELS[comp.platform]}
                           </span>
-                          <span className="text-xs text-white/30 truncate">@{comp.handle}</span>
+                          <span className="text-xs text-white/30 truncate">@{comp.handle.replace(/^@+/, "")}</span>
                           {!isAuto && (
                             <span className="text-[9px] text-yellow-400/50">(manual)</span>
                           )}
@@ -411,6 +413,7 @@ export default function CompetitorsPage() {
                       onClick={() => handleRemove(comp.id)}
                       className="p-1.5 rounded-lg text-white/20 hover:text-red-400 hover:bg-red-500/10 transition-colors md:justify-self-end self-start"
                       title="Remove competitor"
+                      aria-label={`Remove ${comp.display_name || comp.handle}`}
                     >
                       <XIcon className="w-4 h-4" weight="bold" />
                     </button>

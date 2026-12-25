@@ -10,16 +10,27 @@ import {
   type UnifiedComment,
 } from "@/lib/commentFetchers";
 import {
-  fetchRecentYouTubePosts,
   fetchRecentFacebookPosts,
   fetchRecentInstagramPosts,
   fetchRecentBlueskyPosts,
   fetchRecentXPosts,
 } from "@/lib/recentPlatformPosts";
 import { getXAccessToken } from "@/lib/x";
+import { freshAccountToken } from "@/lib/freshAccountToken";
 import { settleProviders } from "@/lib/settleProviders";
+import { withDeadline } from "@/lib/withDeadline";
+import { commentCoverage } from "@/lib/commentCoverage";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
+
+/** An account that hasn't answered by then is reported as an error and the rest is shown. */
+const ACCOUNT_DEADLINE_MS = 35_000;
+
+/** Facebook, Instagram and Bluesky are read post by post, so only the newest posts are checked. */
+const LATEST_POSTS = 25;
+/** X charges per read: only recent posts are checked, and fewer of them. */
+const X_POSTS = 20;
 
 export async function GET(req: Request) {
   try {
@@ -49,99 +60,92 @@ export async function GET(req: Request) {
     const now = new Date();
     const sinceIso = new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
 
+    const truncatedPlatforms = new Set<string>();
+
+    /** Runs one account's fetch with a time limit and records its errors and whether it was cut short. */
+    async function readAccount(
+      a: any,
+      errors: string[],
+      platformLabel: string,
+      load: (label: string) => Promise<{
+        comments: UnifiedComment[];
+        errors: (string | undefined)[];
+        truncated?: boolean;
+      }>
+    ): Promise<UnifiedComment[]> {
+      const r = await withDeadline(
+        load(a.profile_name || a.label || platformLabel),
+        ACCOUNT_DEADLINE_MS,
+        `${platformLabel} took too long to answer. Try again in a few minutes.`
+      );
+      errors.push(...r.errors.filter((e): e is string => !!e));
+      if (r.truncated) truncatedPlatforms.add(a.provider);
+      return r.comments;
+    }
+
     // All platforms run at once; results and errors are merged in this order.
     const { items: allComments, errors } = await settleProviders<UnifiedComment>([
-      // ── YouTube ──────────────────────────────────────────────────────
+      // ── YouTube ──
       {
         accounts: (acctsByProvider.get("youtube") ?? [])
           .filter((a) => a.refresh_token),
         fetchError: "YouTube comment fetch error",
-        run: async (a, errors) => {
-          const label = a.profile_name || a.label || "YouTube";
-          const recent = await fetchRecentYouTubePosts({ refreshToken: a.refresh_token, maxResults: 20, sinceIso });
-          if (recent.error) errors.push(recent.error);
-          if (recent.posts.length === 0) return [] as UnifiedComment[];
-          const r = await fetchYouTubeComments(recent.posts, a.refresh_token, a.id, label);
-          if (r.error) errors.push(r.error);
-          return r.comments;
-        },
+        run: (a, errors) => readAccount(a, errors, "YouTube", async (label) => {
+          const r = await fetchYouTubeComments({ refreshToken: a.refresh_token, sinceIso, accountId: a.id, accountLabel: label });
+          return { comments: r.comments, errors: [r.error], truncated: r.truncated };
+        }),
       },
-      // ── Facebook ─────────────────────────────────────────────────────
+      // ── Facebook ──
       {
         accounts: (acctsByProvider.get("facebook") ?? [])
           .filter((a) => a.page_id && a.page_access_token),
         fetchError: "Facebook comment fetch error",
-        run: async (a, errors) => {
-          const label = a.profile_name || a.label || "Facebook";
-          const recent = await fetchRecentFacebookPosts({ pageId: a.page_id, pageAccessToken: a.page_access_token, maxResults: 20, sinceIso });
-          if (recent.error) errors.push(recent.error);
-          if (recent.posts.length === 0) return [] as UnifiedComment[];
-          const r = await fetchFacebookComments(recent.posts, a.page_access_token, a.id, label);
-          if (r.error) errors.push(r.error);
-          return r.comments;
-        },
+        run: (a, errors) => readAccount(a, errors, "Facebook", async (label) => {
+          const recent = await fetchRecentFacebookPosts({ pageId: a.page_id, pageAccessToken: a.page_access_token, maxResults: LATEST_POSTS });
+          const r = await fetchFacebookComments(recent.posts, a.page_access_token, a.id, label, sinceIso);
+          return { comments: r.comments, errors: [recent.error, r.error], truncated: r.truncated };
+        }),
       },
-      // ── Instagram ────────────────────────────────────────────────────
+      // ── Instagram ──
       {
         accounts: (acctsByProvider.get("instagram") ?? [])
           .filter((a) => a.ig_user_id && a.access_token),
         fetchError: "Instagram comment fetch error",
-        run: async (a, errors) => {
-          const label = a.profile_name || a.label || "Instagram";
-          const recent = await fetchRecentInstagramPosts({ igUserId: a.ig_user_id, accessToken: a.access_token, maxResults: 20, sinceIso });
-          if (recent.error) errors.push(recent.error);
-          if (recent.posts.length === 0) return [] as UnifiedComment[];
-          const r = await fetchInstagramComments(recent.posts, a.access_token, a.ig_user_id, a.id, label);
-          if (r.error) errors.push(r.error);
-          return r.comments;
-        },
+        run: (a, errors) => readAccount(a, errors, "Instagram", async (label) => {
+          const recent = await fetchRecentInstagramPosts({ igUserId: a.ig_user_id, accessToken: a.access_token, maxResults: LATEST_POSTS });
+          const r = await fetchInstagramComments(recent.posts, a.access_token, a.ig_user_id, a.id, label, sinceIso);
+          return { comments: r.comments, errors: [recent.error, r.error], truncated: r.truncated };
+        }),
       },
-      // ── Bluesky ──────────────────────────────────────────────────────
+      // ── Bluesky ──
       {
         accounts: (acctsByProvider.get("bluesky") ?? [])
           .filter((a) => a.platform_user_id),
         fetchError: "Bluesky comment fetch error",
-        run: async (a, errors) => {
-          const label = a.profile_name || a.label || "Bluesky";
-          const recent = await fetchRecentBlueskyPosts({ did: a.platform_user_id, maxResults: 20, sinceIso });
-          if (recent.error) errors.push(recent.error);
-          if (recent.posts.length === 0) return [] as UnifiedComment[];
-          const r = await fetchBlueskyComments(recent.posts, a.id, label);
-          if (r.error) errors.push(r.error);
-          return r.comments;
-        },
+        run: (a, errors) => readAccount(a, errors, "Bluesky", async (label) => {
+          const recent = await fetchRecentBlueskyPosts({ did: a.platform_user_id, maxResults: LATEST_POSTS });
+          const r = await fetchBlueskyComments(recent.posts, a.id, label, sinceIso);
+          return { comments: r.comments, errors: [recent.error, r.error], truncated: r.truncated };
+        }),
       },
-      // ── X (Twitter) ──────────────────────────────────────────────────
+      // ── X (Twitter) ──
       {
         accounts: (acctsByProvider.get("x") ?? [])
           .filter((a) => a.refresh_token && a.platform_user_id),
         fetchError: "X comment fetch error",
         run: async (a, errors) => {
-          const label = a.profile_name || a.label || "X";
-
-          // Get a fresh access token
-          const tokens = await getXAccessToken({
-            refreshToken: a.refresh_token,
-            accessToken: a.access_token,
-            expiresAt: a.expiry,
+          let accessToken: string;
+          try {
+            accessToken = await freshAccountToken(supabaseAdmin, a, getXAccessToken);
+          } catch (e: any) {
+            console.error(`[comments] X login renewal failed for account ${a.id}:`, e?.message);
+            throw new Error("ClipDash couldn't sign in to X. If this keeps happening, reconnect X in Settings.");
+          }
+          return readAccount(a, errors, "X", async (label) => {
+            const recent = await fetchRecentXPosts({ accessToken, platformUserId: a.platform_user_id, maxResults: X_POSTS, sinceIso });
+            const r = await fetchXComments(recent.posts, accessToken, a.id, label);
+            return { comments: r.comments, errors: [recent.error, r.error], truncated: r.truncated };
           });
-
-          // Persist refreshed tokens
-          await supabaseAdmin
-            .from("platform_accounts")
-            .update({
-              access_token: tokens.accessToken,
-              refresh_token: tokens.refreshToken,
-              expiry: tokens.expiresAt.toISOString(),
-            })
-            .eq("id", a.id);
-
-          const recent = await fetchRecentXPosts({ accessToken: tokens.accessToken, platformUserId: a.platform_user_id, maxResults: 20, sinceIso });
-          if (recent.error) errors.push(recent.error);
-          if (recent.posts.length === 0) return [] as UnifiedComment[];
-          const r = await fetchXComments(recent.posts, tokens.accessToken, a.id, label);
-          if (r.error) errors.push(r.error);
-          return r.comments;
         },
       },
     ]);
@@ -156,6 +160,7 @@ export async function GET(req: Request) {
       errors,
       commentCount: allComments.length,
       comments: allComments,
+      coverage: commentCoverage([...acctsByProvider.keys()], truncatedPlatforms, LATEST_POSTS),
     });
   } catch (e: any) {
     return NextResponse.json(

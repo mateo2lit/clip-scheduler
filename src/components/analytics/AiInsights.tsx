@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
 import { Sparkle } from "@phosphor-icons/react/dist/ssr";
 
 type Metric = {
   videoId: string;
   platform: string;
   title: string;
-  views: number;
+  views: number | null;
   likes: number;
   comments: number;
   shares?: number;
@@ -15,6 +15,12 @@ type Metric = {
 };
 
 type Totals = { views: number; likes: number; comments: number; shares: number };
+
+const CACHE_MS = 60 * 60 * 1000;
+// Outside the component, because switching range or tab removes it and every new run costs a model call.
+const cache = new Map<string, { insights: string[]; ts: number }>();
+
+const interactions = (m: Metric) => (m.views ?? 0) + m.likes + m.comments + (m.shares ?? 0);
 
 export default function AiInsights({
   metrics,
@@ -32,18 +38,20 @@ export default function AiInsights({
   const [insights, setInsights] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const cacheRef = useRef<{ key: string; insights: string[]; ts: number } | null>(null);
+
+  // Platforms, range and post count, not totals: those move with every view.
+  const platforms = [...new Set(metrics.map((m) => m.platform))].sort();
+  const cacheKey = `${platforms.join(",")}-${range}-${metrics.length}`;
+  const hasToken = Boolean(authToken);
 
   useEffect(() => {
-    if (metrics.length === 0 || !authToken) return;
+    if (metrics.length === 0 || !hasToken) return;
 
-    // Cache key based on metrics count + range + totals
-    const cacheKey = `${metrics.length}-${range}-${totals.views}-${totals.likes}`;
-    const now = Date.now();
-
-    // Use cache if less than 1 hour old
-    if (cacheRef.current && cacheRef.current.key === cacheKey && now - cacheRef.current.ts < 3600000) {
-      setInsights(cacheRef.current.insights);
+    const cached = cache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < CACHE_MS) {
+      setInsights(cached.insights);
+      setLoading(false);
+      setError(null);
       return;
     }
 
@@ -58,19 +66,26 @@ export default function AiInsights({
         Authorization: `Bearer ${authToken}`,
       },
       body: JSON.stringify({
-        metrics: metrics.slice(0, 20),
+        // Best posts first: the first ones are described to the model as the top posts.
+        metrics: [...metrics]
+          .sort((a, b) => interactions(b) - interactions(a))
+          .slice(0, 500)
+          .map(({ platform, title, views, likes, comments, postedAt }) => ({
+            platform, title: title.slice(0, 120), views, likes, comments, postedAt,
+          })),
         totals,
         prevTotals,
         range,
-        platforms: [...new Set(metrics.map((m) => m.platform))],
+        platforms,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       }),
     })
       .then((res) => res.json())
       .then((json) => {
+        if (json.ok && json.insights) cache.set(cacheKey, { insights: json.insights, ts: Date.now() });
         if (cancelled) return;
         if (json.ok && json.insights) {
           setInsights(json.insights);
-          cacheRef.current = { key: cacheKey, insights: json.insights, ts: Date.now() };
         } else {
           setError(json.error || "Failed to generate insights");
         }
@@ -83,7 +98,7 @@ export default function AiInsights({
       });
 
     return () => { cancelled = true; };
-  }, [metrics, totals, prevTotals, range, authToken]);
+  }, [cacheKey, hasToken]); // one run per platforms, range and post count, not per render
 
   if (metrics.length === 0) return null;
 
@@ -106,7 +121,7 @@ export default function AiInsights({
           ))}
         </div>
       ) : error ? (
-        <p className="text-xs text-white/30">{error}</p>
+        <p role="alert" className="text-xs text-white/50">{error}</p>
       ) : (
         <ul className="space-y-2">
           {insights.map((insight, i) => (

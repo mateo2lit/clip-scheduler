@@ -1,13 +1,14 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { engagementRate, formatRate } from "@/lib/engagement";
 import { CaretDown } from "@phosphor-icons/react/dist/ssr";
 
 type Metric = {
   videoId: string;
   platform: string;
   title: string;
-  views: number;
+  views: number | null;
   likes: number;
   comments: number;
   shares?: number;
@@ -16,7 +17,7 @@ type Metric = {
   postedAt: string;
 };
 
-type SortKey = "views" | "likes" | "comments" | "engagement" | "date";
+type SortKey = "views" | "likes" | "comments" | "engagement" | "rate" | "date";
 
 const PLATFORM_LABELS: Record<string, string> = {
   youtube: "YouTube",
@@ -53,18 +54,15 @@ export default function TopPosts({ metrics }: { metrics: Metric[] }) {
   const sorted = useMemo(() => {
     const withEngagement = metrics.map((m) => ({
       ...m,
-      engagement: m.views + m.likes + m.comments + (m.shares ?? 0),
-      engagementRate:
-        m.views > 0
-          ? ((m.likes + m.comments) / m.views) * 100
-          : 0,
+      engagement: (m.views ?? 0) + m.likes + m.comments + (m.shares ?? 0),
+      engagementRate: engagementRate([m]),
     }));
 
     return withEngagement.sort((a, b) => {
       let diff = 0;
       switch (sortBy) {
         case "views":
-          diff = a.views - b.views;
+          diff = (a.views ?? -1) - (b.views ?? -1);
           break;
         case "likes":
           diff = a.likes - b.likes;
@@ -74,6 +72,9 @@ export default function TopPosts({ metrics }: { metrics: Metric[] }) {
           break;
         case "engagement":
           diff = a.engagement - b.engagement;
+          break;
+        case "rate":
+          diff = (a.engagementRate ?? -1) - (b.engagementRate ?? -1);
           break;
         case "date":
           diff = new Date(a.postedAt).getTime() - new Date(b.postedAt).getTime();
@@ -131,13 +132,13 @@ export default function TopPosts({ metrics }: { metrics: Metric[] }) {
       </div>
 
       {/* Table header */}
-      <div className="grid grid-cols-[1fr_80px_70px_70px_80px_90px] gap-2 px-3 py-2 border-b border-white/[0.06] mb-1">
+      <div className="grid grid-cols-[minmax(0,1fr)_52px_52px] sm:grid-cols-[minmax(0,1fr)_80px_70px_70px_80px_90px] gap-2 px-0 sm:px-3 py-2 border-b border-white/[0.06] mb-1">
         <SortHeader label="Post" sortKey="date" />
         <SortHeader label="Views" sortKey="views" className="justify-end" />
         <SortHeader label="Likes" sortKey="likes" className="justify-end" />
-        <SortHeader label="Comments" sortKey="comments" className="justify-end" />
-        <SortHeader label="Eng. Rate" sortKey="engagement" className="justify-end" />
-        <span className="text-[10px] text-white/25 uppercase tracking-wider text-right">
+        <SortHeader label="Comments" sortKey="comments" className="hidden sm:flex justify-end" />
+        <SortHeader label="Eng. Rate" sortKey="rate" className="hidden sm:flex justify-end" />
+        <span className="hidden sm:block text-[10px] text-white/25 uppercase tracking-wider text-right">
           Date
         </span>
       </div>
@@ -147,11 +148,11 @@ export default function TopPosts({ metrics }: { metrics: Metric[] }) {
         {displayed.map((m, idx) => (
           <div
             key={`${m.platform}-${m.videoId}`}
-            className="grid grid-cols-[1fr_80px_70px_70px_80px_90px] gap-2 items-center px-3 py-2.5 rounded-xl transition-colors hover:bg-white/[0.03] group"
+            className="grid grid-cols-[minmax(0,1fr)_52px_52px] sm:grid-cols-[minmax(0,1fr)_80px_70px_70px_80px_90px] gap-2 items-center px-0 sm:px-3 py-2.5 rounded-xl transition-colors hover:bg-white/[0.03] group"
           >
             {/* Post info */}
             <div className="flex items-center gap-3 min-w-0">
-              <span className="text-xs text-white/15 font-mono w-5 shrink-0 tabular-nums">
+              <span className="hidden sm:inline text-xs text-white/15 font-mono w-5 shrink-0 tabular-nums">
                 {idx + 1}
               </span>
               {m.thumbnailUrl ? (
@@ -182,24 +183,24 @@ export default function TopPosts({ metrics }: { metrics: Metric[] }) {
 
             {/* Metrics */}
             <p className="text-sm text-right text-white/70 font-medium tabular-nums">
-              {m.views > 0 ? formatNum(m.views) : "--"}
+              {m.views === null ? "--" : formatNum(m.views)}
             </p>
             <p className="text-sm text-right text-white/70 font-medium tabular-nums">
               {formatNum(m.likes)}
             </p>
-            <p className="text-sm text-right text-white/70 font-medium tabular-nums">
+            <p className="hidden sm:block text-sm text-right text-white/70 font-medium tabular-nums">
               {formatNum(m.comments)}
             </p>
-            <p className="text-sm text-right font-medium tabular-nums">
-              {m.engagementRate > 0 ? (
+            <p className="hidden sm:block text-sm text-right font-medium tabular-nums">
+              {m.engagementRate !== null ? (
                 <span className="text-emerald-400">
-                  {m.engagementRate.toFixed(1)}%
+                  {formatRate(m.engagementRate)}
                 </span>
               ) : (
                 <span className="text-white/25">--</span>
               )}
             </p>
-            <p className="text-xs text-right text-white/30">
+            <p className="hidden sm:block text-xs text-right text-white/30">
               {new Date(m.postedAt).toLocaleDateString(undefined, {
                 month: "short",
                 day: "numeric",

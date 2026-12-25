@@ -3,10 +3,13 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
-import { CaretLeft, Camera, Plus, X as XIcon } from "@phosphor-icons/react/dist/ssr";
+import { ArrowDown, ArrowUp, CaretLeft, Camera, Plus, X as XIcon } from "@phosphor-icons/react/dist/ssr";
 import { LogoLink } from "@/components/LogoLink";
 
 type BioLink = {
+  /** Set for links that are already saved, so saving again keeps their click count. */
+  id?: string;
+  clicks?: number;
   title: string;
   url: string;
   icon: string;
@@ -29,6 +32,7 @@ export default function LinkInBioSettingsPage() {
   const [showRecentPosts, setShowRecentPosts] = useState(true);
   const [links, setLinks] = useState<BioLink[]>([]);
   const [existingSlug, setExistingSlug] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
     async function boot() {
@@ -40,12 +44,15 @@ export default function LinkInBioSettingsPage() {
       setAuthToken(auth.session.access_token);
 
       // Load existing bio page
-      const res = await fetch("/api/bio", {
+      const json = await fetch("/api/bio", {
         headers: { Authorization: `Bearer ${auth.session.access_token}` },
-      });
-      const json = await res.json();
+      })
+        .then((res) => res.json())
+        .catch(() => null);
 
-      if (json.ok && json.page) {
+      // Don't open an empty form over a page that exists: saving it would replace the real one.
+      if (!json?.ok) setLoadError(true);
+      if (json?.ok && json.page) {
         setSlug(json.page.slug);
         setDisplayName(json.page.display_name);
         setBio(json.page.bio || "");
@@ -56,6 +63,8 @@ export default function LinkInBioSettingsPage() {
         setExistingSlug(json.page.slug);
         setLinks(
           (json.links || []).map((l: any) => ({
+            id: l.id,
+            clicks: l.clicks ?? 0,
             title: l.title,
             url: l.url,
             icon: l.icon || "",
@@ -88,7 +97,9 @@ export default function LinkInBioSettingsPage() {
           theme,
           accent_color: accentColor,
           show_recent_posts: showRecentPosts,
-          links: links.filter((l) => l.title && l.url),
+          links: links
+            .filter((l) => l.title && l.url)
+            .map(({ id, title, url, icon }) => ({ id, title, url, icon })),
         }),
       });
 
@@ -141,6 +152,13 @@ export default function LinkInBioSettingsPage() {
     setLinks(links.filter((_, i) => i !== idx));
   }
 
+  function moveLink(idx: number, by: -1 | 1) {
+    const next = [...links];
+    const [moved] = next.splice(idx, 1);
+    next.splice(idx + by, 0, moved);
+    setLinks(next);
+  }
+
   function updateLink(idx: number, field: keyof BioLink, value: string) {
     setLinks(links.map((l, i) => (i === idx ? { ...l, [field]: value } : l)));
   }
@@ -153,10 +171,24 @@ export default function LinkInBioSettingsPage() {
     );
   }
 
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-[#050505] flex flex-col items-center justify-center gap-4 text-white">
+        <p className="text-sm text-white/60">Your bio page couldn&apos;t be loaded. Nothing was changed.</p>
+        <button
+          onClick={() => window.location.reload()}
+          className="rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-white/80 hover:bg-white/10 transition-colors"
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+
   const siteUrl = typeof window !== "undefined" ? window.location.origin : "";
 
   return (
-    <main className="min-h-screen bg-[#050505] text-white relative overflow-hidden">
+    <main className="min-h-screen bg-[#050505] text-white relative overflow-x-clip">
       <nav className="relative z-10 border-b border-white/5">
         <div className="mx-auto max-w-4xl px-6 py-4 flex items-center justify-between">
           <LogoLink className="flex items-center" />
@@ -168,7 +200,7 @@ export default function LinkInBioSettingsPage() {
 
       <div className="relative z-10 mx-auto max-w-4xl px-6 pt-10 pb-16">
         <div className="flex items-center gap-3 mb-8">
-          <Link href="/dashboard" className="text-white/30 hover:text-white/60 transition-colors">
+          <Link href="/dashboard" aria-label="Back to dashboard" className="text-white/30 hover:text-white/60 transition-colors">
             <CaretLeft className="w-5 h-5" weight="bold" />
           </Link>
           <h1 className="text-2xl font-bold">Link in Bio</h1>
@@ -190,6 +222,11 @@ export default function LinkInBioSettingsPage() {
                   className="flex-1 bg-transparent px-1 py-2.5 text-sm text-white outline-none"
                 />
               </div>
+              {existingSlug && slug && slug !== existingSlug && (
+                <p className="mt-2 text-xs text-amber-300/80">
+                  When you save, /bio/{existingSlug} stops working. Update the link everywhere you shared it.
+                </p>
+              )}
             </div>
 
             {/* Profile */}
@@ -215,7 +252,7 @@ export default function LinkInBioSettingsPage() {
                     ) : (
                       displayName?.[0]?.toUpperCase() || "?"
                     )}
-                    <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center rounded-full">
+                    <div className="absolute inset-0 bg-black/50 opacity-60 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 transition-opacity flex items-center justify-center rounded-full">
                       <Camera className="w-5 h-5 text-white" weight="bold" />
                     </div>
                   </div>
@@ -340,6 +377,7 @@ export default function LinkInBioSettingsPage() {
                         value={link.title}
                         onChange={(e) => updateLink(idx, "title", e.target.value)}
                         placeholder="Link title"
+                        aria-label={`Link ${idx + 1} title`}
                         className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-white placeholder-white/30 outline-none focus:border-blue-300/40"
                       />
                       <input
@@ -347,15 +385,40 @@ export default function LinkInBioSettingsPage() {
                         value={link.url}
                         onChange={(e) => updateLink(idx, "url", e.target.value)}
                         placeholder="https://..."
+                        aria-label={`Link ${idx + 1} address`}
                         className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-white placeholder-white/30 outline-none focus:border-blue-300/40"
                       />
+                      {link.id && (
+                        <p className="text-[11px] text-white/35 tabular-nums">
+                          {link.clicks ?? 0} {link.clicks === 1 ? "click" : "clicks"}
+                        </p>
+                      )}
                     </div>
-                    <button
-                      onClick={() => removeLink(idx)}
-                      className="mt-1.5 p-1.5 rounded-lg text-white/30 hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                    >
-                      <XIcon className="w-4 h-4" weight="bold" />
-                    </button>
+                    <div className="flex flex-col">
+                      <button
+                        onClick={() => removeLink(idx)}
+                        aria-label={`Remove link ${link.title || idx + 1}`}
+                        className="p-1.5 rounded-lg text-white/30 hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                      >
+                        <XIcon className="w-4 h-4" weight="bold" />
+                      </button>
+                      <button
+                        onClick={() => moveLink(idx, -1)}
+                        disabled={idx === 0}
+                        aria-label={`Move link ${link.title || idx + 1} up`}
+                        className="p-1.5 rounded-lg text-white/30 hover:text-white/70 hover:bg-white/5 transition-colors disabled:opacity-30"
+                      >
+                        <ArrowUp className="w-4 h-4" weight="bold" />
+                      </button>
+                      <button
+                        onClick={() => moveLink(idx, 1)}
+                        disabled={idx === links.length - 1}
+                        aria-label={`Move link ${link.title || idx + 1} down`}
+                        className="p-1.5 rounded-lg text-white/30 hover:text-white/70 hover:bg-white/5 transition-colors disabled:opacity-30"
+                      >
+                        <ArrowDown className="w-4 h-4" weight="bold" />
+                      </button>
+                    </div>
                   </div>
                 ))}
                 {links.length === 0 && (
@@ -365,6 +428,7 @@ export default function LinkInBioSettingsPage() {
             </div>
 
             {/* Save */}
+            <p role="status" className="sr-only">{saved ? "Bio page saved" : ""}</p>
             <button
               onClick={handleSave}
               disabled={saving || !slug}

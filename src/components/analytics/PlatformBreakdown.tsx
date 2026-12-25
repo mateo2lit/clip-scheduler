@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { engagementRate, formatRate, knownViews } from "@/lib/engagement";
 import {
   BarChart,
   Bar,
@@ -15,7 +16,7 @@ type Metric = {
   videoId: string;
   platform: string;
   title: string;
-  views: number;
+  views: number | null;
   likes: number;
   comments: number;
   shares?: number;
@@ -55,7 +56,7 @@ function CustomTooltip({ active, payload }: any) {
         </div>
         <div className="flex justify-between gap-6">
           <span className="text-white/50">Views</span>
-          <span className="text-white font-medium tabular-nums">{d.views.toLocaleString()}</span>
+          <span className="text-white font-medium tabular-nums">{d.views === null ? "--" : d.views.toLocaleString()}</span>
         </div>
         <div className="flex justify-between gap-6">
           <span className="text-white/50">Likes</span>
@@ -63,7 +64,7 @@ function CustomTooltip({ active, payload }: any) {
         </div>
         <div className="flex justify-between gap-6">
           <span className="text-white/50">Engagement</span>
-          <span className="text-white font-medium tabular-nums">{d.engagementRate}%</span>
+          <span className="text-white font-medium tabular-nums">{d.engagementRate}</span>
         </div>
       </div>
     </div>
@@ -72,34 +73,26 @@ function CustomTooltip({ active, payload }: any) {
 
 export default function PlatformBreakdown({ metrics }: { metrics: Metric[] }) {
   const data = useMemo(() => {
-    const byPlatform = new Map<
-      string,
-      { views: number; likes: number; comments: number; posts: number }
-    >();
-
+    const byPlatform = new Map<string, Metric[]>();
     for (const m of metrics) {
-      const existing = byPlatform.get(m.platform) || {
-        views: 0,
-        likes: 0,
-        comments: 0,
-        posts: 0,
-      };
-      existing.views += m.views;
-      existing.likes += m.likes;
-      existing.comments += m.comments;
-      existing.posts += 1;
-      byPlatform.set(m.platform, existing);
+      byPlatform.set(m.platform, [...(byPlatform.get(m.platform) ?? []), m]);
     }
 
     return Array.from(byPlatform.entries())
-      .map(([platform, d]) => ({
-        platform,
-        label: PLATFORM_LABELS[platform] || platform,
-        color: PLATFORM_COLORS[platform] || "#6b7280",
-        ...d,
-        engagement: d.likes + d.comments,
-        engagementRate: d.views > 0 ? ((d.likes + d.comments) / d.views * 100).toFixed(1) : "0.0",
-      }))
+      .map(([platform, posts]) => {
+        const likes = posts.reduce((s, m) => s + m.likes, 0);
+        const comments = posts.reduce((s, m) => s + m.comments, 0);
+        return {
+          platform,
+          label: PLATFORM_LABELS[platform] || platform,
+          color: PLATFORM_COLORS[platform] || "#6b7280",
+          posts: posts.length,
+          views: knownViews(posts),
+          likes,
+          engagement: likes + comments,
+          engagementRate: formatRate(engagementRate(posts)),
+        };
+      })
       .sort((a, b) => b.engagement - a.engagement);
   }, [metrics]);
 

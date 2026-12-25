@@ -8,8 +8,24 @@ export type RecentPost = {
   platform_media_id?: string | null;
   posted_at: string | null;
   thumbnail_url?: string | null;
-  /** Lifetime counters the listing call already returned (Pinterest `pin_metrics`), keyed by the platform's own names. */
+  /** Lifetime counters the listing call already returned, keyed by the platform's own names. */
   lifetime_metrics?: Record<string, number> | null;
+};
+
+export type RecentPosts = {
+  posts: RecentPost[];
+  /** True when a cap, the time budget or an error stopped the listing before the whole period was read. */
+  truncated?: boolean;
+  /** Date of the oldest post read, so the page can say how far back the numbers go. */
+  oldest?: string | null;
+  error?: string;
+};
+
+type ListParams = {
+  /** Most posts to return. */
+  maxResults: number;
+  /** Only posts from this date on. Without it: the latest `maxResults` posts, whatever their age. */
+  sinceIso?: string;
 };
 
 function isAfterSince(dateIso: string | null | undefined, sinceIso?: string): boolean {
@@ -18,327 +34,438 @@ function isAfterSince(dateIso: string | null | undefined, sinceIso?: string): bo
   return new Date(dateIso).getTime() >= new Date(sinceIso).getTime();
 }
 
-export async function fetchRecentYouTubePosts(params: {
-  refreshToken: string;
-  maxResults: number;
-  sinceIso?: string;
-}): Promise<{ posts: RecentPost[]; error?: string }> {
+// ── Paging ───────────────────────────────────────────────────────────
+
+/** No listing keeps asking for pages after this long; what was read by then is used. */
+const LISTING_BUDGET_MS = 12_000;
+
+type Page = {
+  /** `post` is null for entries that count for the date but aren't shown (a photo, a repost). */
+  items: { postedAt: string | null; post: RecentPost | null }[];
+  next: string | null;
+};
+
+/** Reads pages, newest first, until the period, the cap or the time budget is used up. */
+async function collectPages(
+  label: string,
+  { maxResults, sinceIso }: ListParams,
+  loadPage: (cursor: string | null) => Promise<Page>,
+  { maxPages = 20, looseOrder = false }: { maxPages?: number; looseOrder?: boolean } = {}
+): Promise<RecentPosts> {
+  const startedAt = Date.now();
+  const posts: RecentPost[] = [];
+  let oldest: string | null = null;
+  let cursor: string | null = null;
+
+  for (let page = 1; ; page++) {
+    let result: Page;
+    try {
+      result = await loadPage(cursor);
+    } catch (e: any) {
+      const error = `${label} recent posts: ${e?.message || "Unknown error"}`;
+      return page === 1 ? { posts: [], error } : { posts, truncated: true, oldest, error };
+    }
+
+    let inside = 0;
+    let older = 0;
+    for (const { postedAt, post } of result.items) {
+      if (!isAfterSince(postedAt, sinceIso)) {
+        older++;
+        continue;
+      }
+      inside++;
+      if (posts.length >= maxResults) return { posts, truncated: true, oldest };
+      if (postedAt && (!oldest || postedAt < oldest)) oldest = postedAt;
+      if (post) posts.push(post);
+    }
+
+    // Lists are newest first, so an older post means the period is covered. YouTube lists by
+    // upload time, not publish time, so there a whole page has to be older.
+    const periodCovered = older > 0 && (!looseOrder || inside === 0);
+    if (!result.next || periodCovered) return { posts, truncated: false, oldest };
+    if (posts.length >= maxResults || page >= maxPages || Date.now() - startedAt > LISTING_BUDGET_MS) {
+      return { posts, truncated: true, oldest };
+    }
+    cursor = result.next;
+  }
+}
+
+const pageSize = (maxResults: number, limit: number) => String(Math.min(Math.max(maxResults, 1), limit));
+
+// ── YouTube ──────────────────────────────────────────────────────────
+
+/**
+ * Reads the channel's uploads playlist: 1 quota unit for the channel and 1 per 50 videos.
+ * search.list is not used because Google allows only about 100 of those calls a day for the
+ * whole app. Like search with forMine, the owner's playlist includes private and unlisted videos.
+ */
+export async function fetchRecentYouTubePosts(
+  params: ListParams & { refreshToken: string }
+): Promise<RecentPosts> {
   try {
     const auth = await getYouTubeOAuthClient({ refreshToken: params.refreshToken });
     const youtube = getYouTubeApi(auth);
 
-    const res = await youtube.search.list({
-      part: ["snippet"],
-      forMine: true,
-      type: ["video"],
-      order: "date",
-      maxResults: Math.min(Math.max(params.maxResults, 1), 50),
-    });
+    const channels = await youtube.channels.list({ part: ["contentDetails"], mine: true });
+    const channel = channels.data.items?.[0];
+    const playlistId =
+      channel?.contentDetails?.relatedPlaylists?.uploads || channel?.id?.replace(/^UC/, "UU");
+    if (!playlistId) return { posts: [], truncated: false, oldest: null };
 
-    const posts: RecentPost[] = [];
-    for (const item of res.data.items ?? []) {
-      const videoId = item.id?.videoId ?? null;
-      const publishedAt = item.snippet?.publishedAt ?? null;
-      if (!videoId) continue;
-      if (!isAfterSince(publishedAt, params.sinceIso)) continue;
-
-      posts.push({
-        id: `yt-${videoId}`,
-        title: item.snippet?.title ?? "Untitled",
-        platform_post_id: videoId,
-        posted_at: publishedAt,
-        thumbnail_url:
-          item.snippet?.thumbnails?.medium?.url ||
-          item.snippet?.thumbnails?.high?.url ||
-          item.snippet?.thumbnails?.default?.url ||
-          null,
-      });
-    }
-
-    return { posts };
+    return await collectPages(
+      "YouTube",
+      params,
+      async (cursor) => {
+        let data;
+        try {
+          const res = await youtube.playlistItems.list({
+            part: ["snippet", "contentDetails"],
+            playlistId,
+            maxResults: 50,
+            ...(cursor ? { pageToken: cursor } : {}),
+          });
+          data = res.data;
+        } catch (e: any) {
+          // A channel that never uploaded has no uploads playlist yet.
+          if ((e?.code ?? e?.status ?? e?.response?.status) == 404) return { items: [], next: null };
+          throw e;
+        }
+        return {
+          next: data.nextPageToken ?? null,
+          items: (data.items ?? []).map((item) => {
+            const videoId = item.contentDetails?.videoId ?? item.snippet?.resourceId?.videoId ?? null;
+            // videoPublishedAt is missing on videos that were never public.
+            const postedAt = item.contentDetails?.videoPublishedAt ?? item.snippet?.publishedAt ?? null;
+            return {
+              postedAt,
+              post: videoId
+                ? {
+                    id: `yt-${videoId}`,
+                    title: item.snippet?.title ?? "Untitled",
+                    platform_post_id: videoId,
+                    posted_at: postedAt,
+                    thumbnail_url:
+                      item.snippet?.thumbnails?.medium?.url ||
+                      item.snippet?.thumbnails?.high?.url ||
+                      item.snippet?.thumbnails?.default?.url ||
+                      null,
+                  }
+                : null,
+            };
+          }),
+        };
+      },
+      { looseOrder: true }
+    );
   } catch (e: any) {
     return { posts: [], error: `YouTube recent posts: ${e?.message || "Unknown error"}` };
   }
 }
 
-export async function fetchRecentFacebookPosts(params: {
-  pageId: string;
-  pageAccessToken: string;
-  maxResults: number;
-  sinceIso?: string;
-}): Promise<{ posts: RecentPost[]; error?: string }> {
-  try {
-    const url = `${GRAPH_FACEBOOK}/${params.pageId}/posts?fields=id,message,created_time,full_picture&limit=${Math.min(
-      Math.max(params.maxResults, 1),
-      50
-    )}&access_token=${encodeURIComponent(params.pageAccessToken)}`;
+// ── Facebook ─────────────────────────────────────────────────────────
 
-    const res = await fetch(url);
+/** The cursor for the next page of a Graph API list, or null on the last page. */
+const graphNext = (json: any): string | null =>
+  json.paging?.next ? json.paging?.cursors?.after ?? null : null;
+
+export async function fetchRecentFacebookPosts(
+  params: ListParams & { pageId: string; pageAccessToken: string }
+): Promise<RecentPosts> {
+  const basic = "id,message,created_time,full_picture";
+  // The counters come with the list, which saves one request per post.
+  const withCounts = `${basic},shares,comments.limit(0).summary(true),reactions.limit(0).summary(true)`;
+  let fields = withCounts;
+
+  return collectPages("Facebook", params, async (cursor) => {
+    const load = () => {
+      const qs = new URLSearchParams({
+        fields,
+        limit: pageSize(params.maxResults, 50),
+        access_token: params.pageAccessToken,
+      });
+      if (cursor) qs.set("after", cursor);
+      return fetch(`${GRAPH_FACEBOOK}/${params.pageId}/posts?${qs}`);
+    };
+
+    let res = await load();
+    if (!res.ok && fields === withCounts) {
+      // Facebook can refuse a list that asks for too much; the plain list is enough, and
+      // fetchFacebookMetrics then reads the counters post by post.
+      fields = basic;
+      res = await load();
+    }
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
-      return {
-        posts: [],
-        error: `Facebook recent posts: ${errBody?.error?.message || `HTTP ${res.status}`}`,
-      };
+      throw new Error(errBody?.error?.message || `HTTP ${res.status}`);
     }
 
     const json = await res.json();
-    const posts: RecentPost[] = [];
-    for (const item of json.data ?? []) {
-      const createdAt = item.created_time ?? null;
-      if (!isAfterSince(createdAt, params.sinceIso)) continue;
-      posts.push({
-        id: `fb-${item.id}`,
-        title: item.message?.slice(0, 120) ?? "Facebook post",
-        platform_post_id: item.id ?? null,
-        posted_at: createdAt,
-        thumbnail_url: item.full_picture ?? null,
-      });
-    }
-
-    return { posts };
-  } catch (e: any) {
-    return { posts: [], error: `Facebook recent posts: ${e?.message || "Unknown error"}` };
-  }
+    return {
+      next: graphNext(json),
+      items: (json.data ?? []).map((item: any) => ({
+        postedAt: item.created_time ?? null,
+        post: {
+          id: `fb-${item.id}`,
+          title: item.message?.slice(0, 120) ?? "Facebook post",
+          platform_post_id: item.id ?? null,
+          posted_at: item.created_time ?? null,
+          thumbnail_url: item.full_picture ?? null,
+          lifetime_metrics:
+            item.reactions?.summary && item.comments?.summary
+              ? {
+                  reactions: item.reactions.summary.total_count ?? 0,
+                  comments: item.comments.summary.total_count ?? 0,
+                  shares: item.shares?.count ?? 0,
+                }
+              : null,
+        },
+      })),
+    };
+  });
 }
 
-export async function fetchRecentInstagramPosts(params: {
-  igUserId: string;
-  accessToken: string;
-  maxResults: number;
-  sinceIso?: string;
-}): Promise<{ posts: RecentPost[]; error?: string }> {
-  try {
-    const url = `${GRAPH_INSTAGRAM}/${params.igUserId}/media?fields=id,caption,timestamp,permalink,media_type,media_url,thumbnail_url&limit=${Math.min(
-      Math.max(params.maxResults, 1),
-      50
-    )}&access_token=${encodeURIComponent(params.accessToken)}`;
+// ── Instagram ────────────────────────────────────────────────────────
 
-    const res = await fetch(url);
+export async function fetchRecentInstagramPosts(
+  params: ListParams & { igUserId: string; accessToken: string }
+): Promise<RecentPosts> {
+  return collectPages("Instagram", params, async (cursor) => {
+    const qs = new URLSearchParams({
+      fields: "id,caption,timestamp,permalink,media_type,media_url,thumbnail_url,like_count,comments_count",
+      limit: pageSize(params.maxResults, 50),
+      access_token: params.accessToken,
+    });
+    if (cursor) qs.set("after", cursor);
+    const res = await fetch(`${GRAPH_INSTAGRAM}/${params.igUserId}/media?${qs}`);
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
-      return {
-        posts: [],
-        error: `Instagram recent posts: ${errBody?.error?.message || `HTTP ${res.status}`}`,
-      };
+      throw new Error(errBody?.error?.message || `HTTP ${res.status}`);
     }
 
     const json = await res.json();
-    const posts: RecentPost[] = [];
-    for (const item of json.data ?? []) {
-      const createdAt = item.timestamp ?? null;
-      if (!isAfterSince(createdAt, params.sinceIso)) continue;
-      posts.push({
-        id: `ig-${item.id}`,
-        title: item.caption?.slice(0, 120) ?? "Instagram post",
-        platform_post_id: item.permalink || item.id || null,
-        platform_media_id: item.id ?? null,
-        posted_at: createdAt,
-        thumbnail_url: item.thumbnail_url || item.media_url || null,
-      });
-    }
-
-    return { posts };
-  } catch (e: any) {
-    return { posts: [], error: `Instagram recent posts: ${e?.message || "Unknown error"}` };
-  }
+    return {
+      next: graphNext(json),
+      items: (json.data ?? []).map((item: any) => ({
+        postedAt: item.timestamp ?? null,
+        post: {
+          id: `ig-${item.id}`,
+          title: item.caption?.slice(0, 120) ?? "Instagram post",
+          platform_post_id: item.permalink || item.id || null,
+          platform_media_id: item.id ?? null,
+          posted_at: item.timestamp ?? null,
+          thumbnail_url: item.thumbnail_url || item.media_url || null,
+          // like_count is left out when the owner hides likes.
+          lifetime_metrics:
+            typeof item.comments_count === "number"
+              ? { like_count: item.like_count ?? 0, comments_count: item.comments_count }
+              : null,
+        },
+      })),
+    };
+  });
 }
 
-export async function fetchRecentTikTokPosts(params: {
-  accessToken: string;
-  maxResults: number;
-  sinceIso?: string;
-}): Promise<{ posts: RecentPost[]; error?: string }> {
-  try {
-    const maxCount = Math.min(Math.max(params.maxResults, 1), 20);
+// ── TikTok ───────────────────────────────────────────────────────────
+
+export async function fetchRecentTikTokPosts(
+  params: ListParams & { accessToken: string }
+): Promise<RecentPosts> {
+  return collectPages("TikTok", params, async (cursor) => {
     const res = await fetch(
-      `https://open.tiktokapis.com/v2/video/list/?fields=id,title,create_time,cover_image_url`,
+      "https://open.tiktokapis.com/v2/video/list/?fields=id,title,create_time,cover_image_url,view_count,like_count,comment_count,share_count",
       {
         method: "POST",
         headers: {
           Authorization: `Bearer ${params.accessToken}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ max_count: maxCount }),
+        // TikTok returns at most 20 videos per page.
+        body: JSON.stringify({
+          max_count: Number(pageSize(params.maxResults, 20)),
+          ...(cursor ? { cursor: Number(cursor) } : {}),
+        }),
       }
     );
 
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
-      return {
-        posts: [],
-        error: `TikTok recent posts: ${errBody?.error?.message || `HTTP ${res.status}`}`,
-      };
+      throw new Error(errBody?.error?.message || `HTTP ${res.status}`);
     }
 
     const json = await res.json();
-    const posts: RecentPost[] = [];
-    for (const item of json.data?.videos ?? []) {
-      const createdAt = item.create_time
-        ? new Date(item.create_time * 1000).toISOString()
-        : null;
-      if (!isAfterSince(createdAt, params.sinceIso)) continue;
-      posts.push({
-        id: `tt-${item.id}`,
-        title: item.title || "TikTok video",
-        platform_post_id: item.id ?? null,
-        posted_at: createdAt,
-        thumbnail_url: item.cover_image_url ?? null,
-      });
-    }
-
-    return { posts };
-  } catch (e: any) {
-    return { posts: [], error: `TikTok recent posts: ${e?.message || "Unknown error"}` };
-  }
+    return {
+      next: json.data?.has_more && json.data?.cursor ? String(json.data.cursor) : null,
+      items: (json.data?.videos ?? []).map((item: any) => {
+        const postedAt = item.create_time ? new Date(item.create_time * 1000).toISOString() : null;
+        return {
+          postedAt,
+          post: {
+            id: `tt-${item.id}`,
+            title: item.title || "TikTok video",
+            platform_post_id: item.id ?? null,
+            posted_at: postedAt,
+            thumbnail_url: item.cover_image_url ?? null,
+            lifetime_metrics:
+              typeof item.view_count === "number"
+                ? {
+                    view_count: item.view_count,
+                    like_count: item.like_count ?? 0,
+                    comment_count: item.comment_count ?? 0,
+                    share_count: item.share_count ?? 0,
+                  }
+                : null,
+          },
+        };
+      }),
+    };
+  });
 }
 
-export async function fetchRecentBlueskyPosts(params: {
-  did: string;
-  maxResults: number;
-  sinceIso?: string;
-}): Promise<{ posts: RecentPost[]; error?: string }> {
-  try {
-    const limit = Math.min(Math.max(params.maxResults, 1), 100);
-    const url = `https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=${encodeURIComponent(params.did)}&filter=posts_no_replies&limit=${limit}`;
-    const res = await fetch(url);
-    if (!res.ok) {
-      return { posts: [], error: `Bluesky recent posts: HTTP ${res.status}` };
-    }
+// ── Bluesky ──────────────────────────────────────────────────────────
+
+export async function fetchRecentBlueskyPosts(
+  params: ListParams & { did: string }
+): Promise<RecentPosts> {
+  return collectPages("Bluesky", params, async (cursor) => {
+    const qs = new URLSearchParams({
+      actor: params.did,
+      filter: "posts_no_replies",
+      limit: pageSize(params.maxResults, 100),
+    });
+    if (cursor) qs.set("cursor", cursor);
+    const res = await fetch(`https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?${qs}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
     const json = await res.json();
-    const posts: RecentPost[] = [];
-    for (const item of json.feed ?? []) {
-      const post = item.post;
-      if (!post?.uri) continue;
-      const createdAt: string | null = post.record?.createdAt ?? post.indexedAt ?? null;
-      if (!isAfterSince(createdAt, params.sinceIso)) continue;
-      posts.push({
-        id: `bsky-${post.uri}`,
-        title: (post.record?.text ?? "").slice(0, 120) || "Bluesky post",
-        platform_post_id: post.uri,
-        posted_at: createdAt,
-        thumbnail_url: null,
-      });
-    }
-    return { posts };
-  } catch (e: any) {
-    return { posts: [], error: `Bluesky recent posts: ${e?.message || "Unknown error"}` };
-  }
+    return {
+      next: json.cursor ?? null,
+      items: (json.feed ?? [])
+        // The feed also carries reposts of other people's posts; those aren't this account's numbers.
+        .filter((item: any) => item.post?.uri && !item.reason && (!item.post.author?.did || item.post.author.did === params.did))
+        .map(({ post }: any) => {
+          const postedAt: string | null = post.record?.createdAt ?? post.indexedAt ?? null;
+          return {
+            postedAt,
+            post: {
+              id: `bsky-${post.uri}`,
+              title: (post.record?.text ?? "").slice(0, 120) || "Bluesky post",
+              platform_post_id: post.uri,
+              posted_at: postedAt,
+              thumbnail_url: null,
+              lifetime_metrics:
+                typeof post.likeCount === "number"
+                  ? { likeCount: post.likeCount, replyCount: post.replyCount ?? 0 }
+                  : null,
+            },
+          };
+        }),
+    };
+  });
 }
-
 
 // ── X (Twitter) ──────────────────────────────────────────────────────
 
-export async function fetchRecentXPosts(params: {
-  accessToken: string;
-  platformUserId: string;
-  maxResults: number;
-  sinceIso?: string;
-}): Promise<{ posts: RecentPost[]; error?: string }> {
-  try {
-    const maxCount = Math.min(params.maxResults, 100);
-    const url = `https://api.twitter.com/2/users/${encodeURIComponent(params.platformUserId)}/tweets?tweet.fields=created_at,attachments&expansions=attachments.media_keys&media.fields=type&max_results=${maxCount}`;
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${params.accessToken}` },
-    });
-
-    if (!res.ok) {
-      const errBody = await res.json().catch(() => ({}));
-      throw new Error(errBody?.errors?.[0]?.message || `HTTP ${res.status}`);
-    }
-
-    const json = await res.json();
-
-    // Build a set of tweet IDs that have video media attached
-    const mediaMap = new Map<string, string>(); // media_key -> type
-    for (const m of json.includes?.media ?? []) {
-      mediaMap.set(m.media_key, m.type);
-    }
-
-    const posts: RecentPost[] = [];
-    for (const tweet of json.data ?? []) {
-      // Only include tweets with video attachments
-      const mediaKeys: string[] = tweet.attachments?.media_keys ?? [];
-      const hasVideo = mediaKeys.some((k) => mediaMap.get(k) === "video");
-      if (!hasVideo) continue;
-
-      const createdAt: string | null = tweet.created_at ?? null;
-      if (!isAfterSince(createdAt, params.sinceIso)) continue;
-
-      posts.push({
-        id: `x-${tweet.id}`,
-        title: tweet.text?.slice(0, 120) ?? "X post",
-        platform_post_id: tweet.id,
-        posted_at: createdAt,
-        thumbnail_url: null,
+export async function fetchRecentXPosts(
+  params: ListParams & { accessToken: string; platformUserId: string }
+): Promise<RecentPosts> {
+  return collectPages(
+    "X",
+    params,
+    async () => {
+      const qs = new URLSearchParams({
+        "tweet.fields": "created_at,attachments,public_metrics",
+        expansions: "attachments.media_keys",
+        "media.fields": "type",
+        max_results: String(Math.max(Number(pageSize(params.maxResults, 100)), 5)),
       });
-    }
+      // X charges per post read, so don't read posts from before the period.
+      if (params.sinceIso) qs.set("start_time", params.sinceIso.replace(/\.\d+Z$/, "Z"));
+      const res = await fetch(
+        `https://api.twitter.com/2/users/${encodeURIComponent(params.platformUserId)}/tweets?${qs}`,
+        { headers: { Authorization: `Bearer ${params.accessToken}` } }
+      );
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody?.errors?.[0]?.message || `HTTP ${res.status}`);
+      }
 
-    return { posts };
-  } catch (e: any) {
-    return { posts: [], error: `X recent posts: ${e?.message || "Unknown error"}` };
-  }
+      const json = await res.json();
+      const mediaTypes = new Map<string, string>(); // media_key -> type
+      for (const m of json.includes?.media ?? []) mediaTypes.set(m.media_key, m.type);
+
+      return {
+        next: json.meta?.next_token ?? null,
+        items: (json.data ?? []).map((tweet: any) => {
+          // Only include tweets with video attachments
+          const mediaKeys: string[] = tweet.attachments?.media_keys ?? [];
+          const hasVideo = mediaKeys.some((k) => mediaTypes.get(k) === "video");
+          const postedAt: string | null = tweet.created_at ?? null;
+          return {
+            postedAt,
+            post: hasVideo
+              ? {
+                  id: `x-${tweet.id}`,
+                  title: tweet.text?.slice(0, 120) ?? "X post",
+                  platform_post_id: tweet.id,
+                  posted_at: postedAt,
+                  thumbnail_url: null,
+                  lifetime_metrics: tweet.public_metrics ?? null,
+                }
+              : null,
+          };
+        }),
+      };
+    },
+    // One page only, because every post read is charged.
+    { maxPages: 1 }
+  );
 }
 
 // ── Pinterest ────────────────────────────────────────────────────────
 
-export async function fetchRecentPinterestPosts(params: {
-  accessToken: string;
-  maxResults: number;
-  sinceIso?: string;
-}): Promise<{ posts: RecentPost[]; error?: string }> {
-  try {
-    // `pin_type` only accepts PRIVATE, so video pins are picked out by media_type
-    // below. `pin_metrics=true` returns lifetime counters with the listing, which
-    // fetchPinterestMetrics uses for pins older than the analytics API's 90-day window.
-    const maxResults = Math.max(params.maxResults, 1);
-    const posts: RecentPost[] = [];
-    let bookmark: string | null = null;
-
-    for (let page = 0; page < 10 && posts.length < maxResults; page++) {
+export async function fetchRecentPinterestPosts(
+  params: ListParams & { accessToken: string }
+): Promise<RecentPosts> {
+  // `pin_type` only accepts PRIVATE, so video pins are picked out by media_type
+  // below. `pin_metrics=true` returns lifetime counters with the listing, which
+  // fetchPinterestMetrics uses for pins older than the analytics API's 90-day window.
+  return collectPages(
+    "Pinterest",
+    params,
+    async (cursor) => {
       const qs = new URLSearchParams({ page_size: "100", pin_metrics: "true" });
-      if (bookmark) qs.set("bookmark", bookmark);
+      if (cursor) qs.set("bookmark", cursor);
       const res = await fetch(`https://api.pinterest.com/v5/pins?${qs}`, {
         headers: { Authorization: `Bearer ${params.accessToken}` },
       });
-
       if (!res.ok) {
         const errBody = await res.json().catch(() => ({}));
-        return {
-          posts,
-          error: `Pinterest recent posts: ${errBody?.message || `HTTP ${res.status}`}`,
-        };
+        throw new Error(errBody?.message || `HTTP ${res.status}`);
       }
 
       const json = await res.json();
-      let reachedOlder = false;
-      for (const item of json.items ?? []) {
-        const createdAt: string | null = item.created_at ?? null;
-        if (!isAfterSince(createdAt, params.sinceIso)) {
-          reachedOlder = true;
-          continue;
-        }
-        const mediaType = String(item.media?.media_type ?? "");
-        if (mediaType !== "video" && mediaType !== "multiple_videos") continue;
-        posts.push({
-          id: `pt-${item.id}`,
-          title: item.title || "Pinterest pin",
-          platform_post_id: item.id ?? null,
-          posted_at: createdAt,
-          thumbnail_url: item.media?.cover_image_url ?? item.media?.images?.["150x150"]?.url ?? null,
-          lifetime_metrics: item.pin_metrics?.lifetime_metrics ?? null,
-        });
-        if (posts.length >= maxResults) break;
-      }
-
-      bookmark = json.bookmark ?? null;
-      // Pins come back newest first, so once we pass the window there's nothing left to find.
-      if (!bookmark || reachedOlder) break;
-    }
-
-    return { posts };
-  } catch (e: any) {
-    return { posts: [], error: `Pinterest recent posts: ${e?.message || "Unknown error"}` };
-  }
+      return {
+        next: json.bookmark ?? null,
+        items: (json.items ?? []).map((item: any) => {
+          const postedAt: string | null = item.created_at ?? null;
+          const mediaType = String(item.media?.media_type ?? "");
+          const isVideo = mediaType === "video" || mediaType === "multiple_videos";
+          return {
+            postedAt,
+            post: isVideo
+              ? {
+                  id: `pt-${item.id}`,
+                  title: item.title || "Pinterest pin",
+                  platform_post_id: item.id ?? null,
+                  posted_at: postedAt,
+                  thumbnail_url: item.media?.cover_image_url ?? item.media?.images?.["150x150"]?.url ?? null,
+                  lifetime_metrics: item.pin_metrics?.lifetime_metrics ?? null,
+                }
+              : null,
+          };
+        }),
+      };
+    },
+    { maxPages: 10 }
+  );
 }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { fetchPublicProfile } from "@/lib/competitorFetchers";
+import { cleanHandle, daysAgo, growthOver, type CompetitorSnapshot } from "@/lib/competitorGrowth";
 
 export const runtime = "nodejs";
 
@@ -19,33 +20,34 @@ export async function GET(req: Request) {
       .eq("team_id", teamId)
       .order("follower_count", { ascending: false });
 
-    // Get history for growth calculations (last 30 days)
-    const competitorData = [];
-    for (const c of competitors || []) {
-      const { data: snapshots } = await supabaseAdmin
-        .from("competitor_snapshots")
-        .select("follower_count, post_count, snapshot_date")
-        .eq("competitor_id", c.id)
-        .order("snapshot_date", { ascending: true })
-        .limit(30);
+    // Snapshots for all competitors in one query. 40 days covers the 30-day figures with some slack.
+    const now = Date.now();
+    const ids = (competitors || []).map((c) => c.id);
+    const { data: snapshots } = ids.length
+      ? await supabaseAdmin
+          .from("competitor_snapshots")
+          .select("competitor_id, follower_count, post_count, snapshot_date")
+          .in("competitor_id", ids)
+          .gte("snapshot_date", daysAgo(40, now))
+          .order("snapshot_date", { ascending: true })
+      : { data: [] };
 
-      // Calculate 7-day and 30-day growth
-      const history = snapshots || [];
-      const current = c.follower_count;
-      const weekAgo = history.find(
-        (s: any) => new Date(s.snapshot_date).getTime() <= Date.now() - 7 * 24 * 60 * 60 * 1000
-      );
-      const monthAgo = history[0];
-      const growth7d = weekAgo ? current - weekAgo.follower_count : null;
-      const growth30d = monthAgo && history.length >= 2 ? current - monthAgo.follower_count : null;
-
-      competitorData.push({
-        ...c,
-        history,
-        growth7d,
-        growth30d,
-      });
+    const byCompetitor = new Map<string, CompetitorSnapshot[]>();
+    for (const { competitor_id, ...s } of snapshots || []) {
+      if (!byCompetitor.has(competitor_id)) byCompetitor.set(competitor_id, []);
+      byCompetitor.get(competitor_id)!.push(s);
     }
+
+    const chartFrom = daysAgo(30, now);
+    const competitorData = (competitors || []).map((c) => {
+      const all = byCompetitor.get(c.id) ?? [];
+      return {
+        ...c,
+        history: all.filter((s) => s.snapshot_date >= chartFrom),
+        growth7d: growthOver(c.follower_count, all, 7, now),
+        growth30d: growthOver(c.follower_count, all, 30, now),
+      };
+    });
 
     // Get user's own stats per platform for side-by-side comparison
     const { data: ownAccounts } = await supabaseAdmin
@@ -103,7 +105,8 @@ export async function POST(req: Request) {
     if (!result.ok) return result.error;
 
     const body = await req.json();
-    const { platform, handle } = body;
+    const platform = typeof body.platform === "string" ? body.platform : "";
+    const handle = typeof body.handle === "string" ? cleanHandle(platform, body.handle) : "";
 
     if (!platform || !handle) {
       return NextResponse.json({ ok: false, error: "Platform and handle are required" }, { status: 400 });
@@ -121,6 +124,14 @@ export async function POST(req: Request) {
 
     // Fetch public profile data
     const profile = await fetchPublicProfile(platform, handle);
+
+    // These two can be looked up, so an empty answer means there is nothing to track.
+    if (!profile && (platform === "youtube" || platform === "bluesky")) {
+      return NextResponse.json(
+        { ok: false, error: "We couldn't find that account. Check the handle and try again." },
+        { status: 404 }
+      );
+    }
 
     const { data: created, error: createErr } = await supabaseAdmin
       .from("competitor_profiles")

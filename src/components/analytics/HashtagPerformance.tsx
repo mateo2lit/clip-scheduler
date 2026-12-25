@@ -6,7 +6,7 @@ type Metric = {
   videoId: string;
   platform: string;
   title: string;
-  views: number;
+  views: number | null;
   likes: number;
   comments: number;
   shares?: number;
@@ -36,7 +36,7 @@ export default function HashtagPerformance({ metrics }: { metrics: Metric[] }) {
       for (const rawTag of tags) {
         const tag = rawTag.toLowerCase();
         const existing = tagMap.get(tag) || { views: 0, likes: 0, comments: 0, count: 0 };
-        existing.views += m.views;
+        existing.views += m.views ?? 0;
         existing.likes += m.likes;
         existing.comments += m.comments;
         existing.count += 1;
