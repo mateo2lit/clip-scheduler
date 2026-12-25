@@ -130,7 +130,7 @@ function renderEmail(args: RenderEmailArgs) {
 
                   <div style="margin-top:22px;padding-top:16px;border-top:1px solid rgba(255,255,255,0.1);color:${mutedColor};font-size:12px;line-height:1.6;">
                     ${escapeHtml(footerNote)}<br/>
-                    ${BRAND_NAME} - <a href="${appUrl("/settings")}" style="color:${textColor};text-decoration:underline;">Manage notification settings</a>
+                    ${BRAND_NAME} - <a href="${appUrl("/settings?tab=notifications")}" style="color:${textColor};text-decoration:underline;">Manage notification settings</a>
                   </div>
                 </td>
               </tr>
@@ -149,7 +149,7 @@ function renderEmail(args: RenderEmailArgs) {
     `Open ${BRAND_NAME}: ${args.primaryCtaUrl || appUrl("/dashboard")}`,
     args.secondaryCtaUrl ? `More: ${args.secondaryCtaUrl}` : "",
     "",
-    `${BRAND_NAME} settings: ${appUrl("/settings")}`,
+    `${BRAND_NAME} settings: ${appUrl("/settings?tab=notifications")}`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -157,23 +157,54 @@ function renderEmail(args: RenderEmailArgs) {
   return { html, text };
 }
 
-async function sendEmail(to: string, subject: string, rendered: { html: string; text: string }) {
-  if (!resend) return;
-  await resend.emails.send({
-    from: FROM_EMAIL,
-    to,
-    subject,
-    html: rendered.html,
-    text: rendered.text,
-  });
+/** Error text for the logs, with any email address taken out. */
+function loggable(e: any): string {
+  const text = [e?.name, e?.message ?? (typeof e === "string" ? e : "")].filter(Boolean).join(": ");
+  return (text || "unknown error").replace(/[^\s@<>"'(),:;]+@[^\s@<>"'(),:;]+/g, "[address]");
+}
+
+let warnedNoKey = false;
+/** False when no email can be sent from here. Says so in the logs once. */
+function canSend(): boolean {
+  if (resend) return true;
+  if (!warnedNoKey) console.warn("RESEND_API_KEY is not set: no emails will be sent.");
+  warnedNoKey = true;
+  return false;
+}
+
+/**
+ * True only when Resend accepted the email. Resend reports a refusal in `error` instead of
+ * throwing, so it is checked and logged here, without the recipient.
+ */
+async function sendEmail(to: string, subject: string, rendered: { html: string; text: string }): Promise<boolean> {
+  if (!resend) return false;
+  const send = () =>
+    resend.emails.send({
+      from: FROM_EMAIL,
+      to,
+      subject,
+      html: rendered.html,
+      text: rendered.text,
+    });
+
+  let { error } = await send();
+  if (error?.name === "rate_limit_exceeded") {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    ({ error } = await send());
+  }
+  if (error) {
+    console.error(`Email not sent ("${loggable(subject)}"):`, loggable(error));
+    return false;
+  }
+  return true;
 }
 
 export async function sendPostSuccessEmail(
   to: string,
   postTitle: string,
   platforms: string[]
-) {
-  if (!resend) return;
+): Promise<boolean> {
+  if (!canSend()) return false;
 
   const platformNames = platforms.map(providerLabel);
   const platformText = humanList(platformNames);
@@ -195,9 +226,10 @@ export async function sendPostSuccessEmail(
       footerNote: "Tip: Keep a weekly queue loaded so you can publish consistently even on busy days.",
     });
 
-    await sendEmail(to, "Your post is live", rendered);
+    return await sendEmail(to, "Your post is live", rendered);
   } catch (e) {
-    console.error("Failed to send success email:", e);
+    console.error("Failed to send success email:", loggable(e));
+    return false;
   }
 }
 
@@ -206,8 +238,8 @@ export async function sendPostFailedEmail(
   postTitle: string,
   platform: string,
   error: string
-) {
-  if (!resend) return;
+): Promise<boolean> {
+  if (!canSend()) return false;
 
   const platformName = providerLabel(platform);
   const safeTitle = escapeHtml(postTitle || "Untitled");
@@ -228,13 +260,14 @@ export async function sendPostFailedEmail(
       primaryCtaLabel: "Open scheduled posts",
       primaryCtaUrl: appUrl("/scheduled"),
       secondaryCtaLabel: "Reconnect accounts in Settings",
-      secondaryCtaUrl: appUrl("/settings"),
+      secondaryCtaUrl: appUrl("/settings?tab=connected"),
       footerNote: "Reliable publishing depends on active platform authorization and policy-compliant video settings.",
     });
 
-    await sendEmail(to, "Post upload failed", rendered);
+    return await sendEmail(to, "Post upload failed", rendered);
   } catch (e) {
-    console.error("Failed to send failure email:", e);
+    console.error("Failed to send failure email:", loggable(e));
+    return false;
   }
 }
 
@@ -245,8 +278,8 @@ export async function sendGroupSummaryEmail(
   // Set after a retry: the group's other platforms, finished in an earlier run. `results` is
   // then only what was retried, and the email reads as a retry instead of a fresh publish.
   earlier: Array<{ platform: string; ok: boolean; error?: string }> = []
-) {
-  if (!resend) return;
+): Promise<boolean> {
+  if (!canSend()) return false;
 
   const failed = results.filter((r) => !r.ok);
   const succeeded = results.filter((r) => r.ok);
@@ -329,9 +362,10 @@ export async function sendGroupSummaryEmail(
       footerNote: "Grouped summaries help your team quickly spot issues without digging through each post.",
     });
 
-    await sendEmail(to, subject, rendered);
+    return await sendEmail(to, subject, rendered);
   } catch (e) {
-    console.error("Failed to send group summary email:", e);
+    console.error("Failed to send group summary email:", loggable(e));
+    return false;
   }
 }
 
@@ -339,10 +373,9 @@ export async function sendTeamInviteEmail(
   to: string,
   inviterName: string,
   teamName: string
-) {
-  if (!resend) return;
+): Promise<boolean> {
+  if (!canSend()) return false;
 
-  const signupUrl = appUrl(`/login?invite=1&email=${encodeURIComponent(to)}`);
   const safeInviter = escapeHtml(inviterName || "A teammate");
   const safeTeam = escapeHtml(teamName || "your team");
 
@@ -353,50 +386,20 @@ export async function sendTeamInviteEmail(
       heading: "You have been invited",
       bodyHtml: `
         <p style="margin:0 0 12px 0;"><strong>${safeInviter}</strong> invited you to join <strong>${safeTeam}</strong> on ${BRAND_NAME}.</p>
-        <p style="margin:0;">Join the workspace to collaborate on scheduling, publishing, and notifications in one shared dashboard.</p>
+        <p style="margin:0 0 12px 0;">You join only when you accept. Sign in or create an account with this email address, then accept the invite on the Invites page.</p>
+        <p style="margin:0;">After that you can schedule and publish posts together in one shared workspace.</p>
       `,
-      primaryCtaLabel: "Accept invitation",
-      primaryCtaUrl: signupUrl,
+      primaryCtaLabel: "See the invitation",
+      primaryCtaUrl: appUrl("/invites"),
       secondaryCtaLabel: "Learn more about ClipDash",
       secondaryCtaUrl: APP_URL,
       footerNote: "If this invite was not expected, you can safely ignore this email.",
     });
 
-    await sendEmail(to, `${inviterName} invited you to join ${teamName} on ClipDash`, rendered);
+    return await sendEmail(to, `${inviterName} invited you to join ${teamName} on ClipDash`, rendered);
   } catch (e) {
-    console.error("Failed to send team invite email:", e);
-  }
-}
-
-export async function sendTeamJoinedEmail(
-  to: string,
-  inviterName: string,
-  teamName: string
-) {
-  if (!resend) return;
-
-  const safeInviter = escapeHtml(inviterName || "A teammate");
-  const safeTeam = escapeHtml(teamName || "your team");
-
-  try {
-    const rendered = renderEmail({
-      preview: `You were added to ${teamName} on ${BRAND_NAME}.`,
-      theme: "success",
-      heading: "You were added to a team",
-      bodyHtml: `
-        <p style="margin:0 0 12px 0;"><strong>${safeInviter}</strong> added you to <strong>${safeTeam}</strong>.</p>
-        <p style="margin:0;">You can now collaborate on uploads, schedules, and account management based on your team role.</p>
-      `,
-      primaryCtaLabel: "Open dashboard",
-      primaryCtaUrl: appUrl("/dashboard"),
-      secondaryCtaLabel: "Review team settings",
-      secondaryCtaUrl: appUrl("/settings?tab=team"),
-      footerNote: "Use team roles to control who can connect accounts, schedule posts, and manage billing.",
-    });
-
-    await sendEmail(to, `${inviterName} added you to ${teamName} on ClipDash`, rendered);
-  } catch (e) {
-    console.error("Failed to send team joined email:", e);
+    console.error("Failed to send team invite email:", loggable(e));
+    return false;
   }
 }
 
@@ -404,8 +407,8 @@ export async function sendSupportTicketUserEmail(
   to: string,
   subject: string,
   ticketId: string
-) {
-  if (!resend) return;
+): Promise<boolean> {
+  if (!canSend()) return false;
 
   const safeSubject = escapeHtml(subject || "your issue");
 
@@ -423,9 +426,10 @@ export async function sendSupportTicketUserEmail(
       footerNote: "You are receiving this because you submitted a support ticket.",
     });
 
-    await sendEmail(to, `Support ticket received — ${subject}`, rendered);
+    return await sendEmail(to, `Support ticket received — ${subject}`, rendered);
   } catch (e) {
-    console.error("Failed to send support ticket user email:", e);
+    console.error("Failed to send support ticket user email:", loggable(e));
+    return false;
   }
 }
 
@@ -435,9 +439,12 @@ export async function sendSupportTicketAdminEmail(
   type: string,
   userEmail: string,
   ticketId: string
-) {
-  if (!process.env.SUPPORT_EMAIL) return;
-  if (!resend) return;
+): Promise<boolean> {
+  if (!process.env.SUPPORT_EMAIL) {
+    console.warn("SUPPORT_EMAIL is not set: support emails are not sent.");
+    return false;
+  }
+  if (!canSend()) return false;
 
   const typeLabels: Record<string, string> = {
     bug: "Bug Report",
@@ -449,7 +456,6 @@ export async function sendSupportTicketAdminEmail(
   const safeSubject = escapeHtml(ticketSubject || "(no subject)");
   const safeEmail = escapeHtml(userEmail || "");
   const safeDescription = escapeHtml(description || "").replace(/\n/g, "<br/>");
-  const resolveUrl = appUrl(`/api/support/tickets/${ticketId}/resolve?secret=${process.env.SUPPORT_ADMIN_SECRET}`);
   const replyUrl = `mailto:${userEmail}?subject=${encodeURIComponent("Re: " + ticketSubject)}`;
 
   try {
@@ -465,22 +471,27 @@ export async function sendSupportTicketAdminEmail(
         </table>
         <div style="padding:10px 12px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.04);border-radius:8px;color:#cbd5e1;font-size:13px;line-height:1.6;white-space:pre-wrap;">${safeDescription}</div>
       `,
-      primaryCtaLabel: "Resolve this ticket",
-      primaryCtaUrl: resolveUrl,
+      // A plain link: the inbox page asks for the admin secret itself, so it never travels by email.
+      primaryCtaLabel: "Open support tickets",
+      primaryCtaUrl: appUrl("/admin/support"),
       secondaryCtaLabel: `Reply via email to ${userEmail}`,
       secondaryCtaUrl: replyUrl,
       footerNote: "This notification was sent to the support inbox.",
     });
 
-    await sendEmail(process.env.SUPPORT_EMAIL, `[Support] ${typeLabel} — ${ticketSubject}`, rendered);
+    return await sendEmail(process.env.SUPPORT_EMAIL, `[Support] ${typeLabel} — ${ticketSubject}`, rendered);
   } catch (e) {
-    console.error("Failed to send support ticket admin email:", e);
+    console.error("Failed to send support ticket admin email:", loggable(e));
+    return false;
   }
 }
 
-export async function sendStuckPostsAlertEmail(stuckCount: number, oldestMinutes: number) {
-  if (!process.env.SUPPORT_EMAIL) return;
-  if (!resend) return;
+export async function sendStuckPostsAlertEmail(stuckCount: number, oldestMinutes: number): Promise<boolean> {
+  if (!process.env.SUPPORT_EMAIL) {
+    console.warn("SUPPORT_EMAIL is not set: support emails are not sent.");
+    return false;
+  }
+  if (!canSend()) return false;
 
   const oldest = oldestMinutes >= 120 ? `${Math.floor(oldestMinutes / 60)} hours` : `${oldestMinutes} minutes`;
   const posts = stuckCount === 1 ? "1 post is" : `${stuckCount} posts are`;
@@ -505,9 +516,10 @@ export async function sendStuckPostsAlertEmail(stuckCount: number, oldestMinutes
       footerNote: "This alert was sent to the support inbox by /api/health/stuck-posts.",
     });
 
-    await sendEmail(process.env.SUPPORT_EMAIL, `[Alert] ${posts} stuck, the post worker isn't running`, rendered);
+    return await sendEmail(process.env.SUPPORT_EMAIL, `[Alert] ${posts} stuck, the post worker isn't running`, rendered);
   } catch (e) {
-    console.error("Failed to send stuck posts alert email:", e);
+    console.error("Failed to send stuck posts alert email:", loggable(e));
+    return false;
   }
 }
 
@@ -515,8 +527,8 @@ export async function sendSupportTicketResolvedEmail(
   to: string,
   ticketSubject: string,
   replyMessage: string | null | undefined
-) {
-  if (!resend) return;
+): Promise<boolean> {
+  if (!canSend()) return false;
 
   const safeSubject = escapeHtml(ticketSubject || "your issue");
   const replyBlock = replyMessage
@@ -537,9 +549,10 @@ export async function sendSupportTicketResolvedEmail(
       footerNote: "You are receiving this because your support ticket was resolved.",
     });
 
-    await sendEmail(to, "Your support ticket has been resolved", rendered);
+    return await sendEmail(to, "Your support ticket has been resolved", rendered);
   } catch (e) {
-    console.error("Failed to send support ticket resolved email:", e);
+    console.error("Failed to send support ticket resolved email:", loggable(e));
+    return false;
   }
 }
 
@@ -548,7 +561,7 @@ export async function sendReconnectEmail(
   to: string,
   platform: string
 ): Promise<boolean> {
-  if (!resend) return false;
+  if (!canSend()) return false;
 
   const platformName = providerLabel(platform);
 
@@ -562,7 +575,7 @@ export async function sendReconnectEmail(
         <p style="margin:0;">This usually happens when tokens expire or permissions are revoked. Reconnecting now prevents future posts from failing.</p>
       `,
       primaryCtaLabel: "Reconnect in Settings",
-      primaryCtaUrl: appUrl("/settings"),
+      primaryCtaUrl: appUrl("/settings?tab=connected"),
       secondaryCtaLabel: "View scheduled posts",
       secondaryCtaUrl: appUrl("/scheduled"),
       footerNote: "Pro tip: reconnecting proactively is the easiest way to protect your posting streak.",
@@ -570,7 +583,7 @@ export async function sendReconnectEmail(
 
     return await sendEmail(to, "Platform reconnection needed", rendered);
   } catch (e) {
-    console.error("Failed to send reconnect email:", e);
+    console.error("Failed to send reconnect email:", loggable(e));
     return false;
   }
 }

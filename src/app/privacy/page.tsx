@@ -1,5 +1,11 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { CaretLeft } from "@phosphor-icons/react/dist/ssr";
+
+export const metadata: Metadata = {
+  title: "Privacy Policy",
+  description: "How Clip Dash collects, uses, stores, and shares your information.",
+};
 
 export default function PrivacyPolicyPage() {
   return (
@@ -18,7 +24,7 @@ export default function PrivacyPolicyPage() {
 
         <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-8">
           <h1 className="text-3xl font-semibold tracking-tight">Privacy Policy</h1>
-          <p className="mt-2 text-sm text-white/50">Last updated: August 2026</p>
+          <p className="mt-2 text-sm text-white/50">Last updated: December 2026</p>
           <p className="mt-5 text-sm text-white/70 max-w-3xl">
             This Privacy Policy explains how Clip Dash collects, uses, stores, and shares your information when you use our video scheduling service. Please read it carefully.
           </p>
@@ -43,10 +49,10 @@ export default function PrivacyPolicyPage() {
                   <strong className="text-white/80">Account Information:</strong> Your email address and hashed password when you register. Managed through Supabase authentication.
                 </li>
                 <li>
-                  <strong className="text-white/80">Platform Authorization Tokens:</strong> When you connect social media accounts (YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, Pinterest), we store OAuth access tokens, refresh tokens, and platform-specific identifiers (user IDs, page IDs, DID handles) to act on your behalf. We do not store your social media passwords.
+                  <strong className="text-white/80">Platform Authorization Tokens:</strong> When you connect social media accounts (YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, Pinterest), we store access tokens, refresh tokens, and platform-specific identifiers (user IDs, page IDs, DID handles) to act on your behalf. We do not store your social media passwords. Your Bluesky app password is used once to sign in and is not stored.
                 </li>
                 <li>
-                  <strong className="text-white/80">Uploaded Content:</strong> Video files and thumbnail images you upload for scheduling. Stored in Supabase Storage and used solely to publish to your connected platforms.
+                  <strong className="text-white/80">Uploaded Content:</strong> Video files and thumbnail images you upload for scheduling. Stored in Supabase Storage and used to publish to your connected platforms and to run the video tools you start (imports, vertical conversion, text overlays, AI Clips).
                 </li>
                 <li>
                   <strong className="text-white/80">Post Metadata:</strong> Titles, descriptions, hashtags, captions, scheduling times, privacy settings, and platform-specific settings you configure.
@@ -55,10 +61,16 @@ export default function PrivacyPolicyPage() {
                   <strong className="text-white/80">Profile Information:</strong> Platform usernames, channel/page names, profile pictures, and account identifiers received via platform APIs when you connect an account.
                 </li>
                 <li>
-                  <strong className="text-white/80">Team and Billing Information:</strong> Team name, member email addresses, subscription plan, and Stripe customer ID. Payment card details are processed and stored by Stripe — we do not store card numbers.
+                  <strong className="text-white/80">Platform Activity:</strong> Post statistics (such as views, likes, and comment counts), follower counts, and comments on your posts, read from your connected platforms to show you analytics and your comments inbox.
                 </li>
                 <li>
-                  <strong className="text-white/80">Usage and Log Data:</strong> IP addresses, browser type, device information, pages visited, feature usage, and error logs. Collected automatically by our infrastructure (Vercel, Supabase).
+                  <strong className="text-white/80">Imported Files:</strong> When you import a video by link (for example Twitch or Kick) or from Google Drive or Dropbox, we receive the link or the file you pick, its name and size, and short-lived access to that file.
+                </li>
+                <li>
+                  <strong className="text-white/80">Team and Billing Information:</strong> Team name, member email addresses, subscription plan and status, and Stripe customer and subscription IDs. Payment card details are processed and stored by Stripe — we do not store card numbers.
+                </li>
+                <li>
+                  <strong className="text-white/80">Usage and Log Data:</strong> IP addresses, browser type, device information, pages visited, feature usage, and error logs. Collected automatically by our infrastructure (Vercel, Supabase) and by Google Analytics (see section 10).
                 </li>
                 <li>
                   <strong className="text-white/80">Communications:</strong> Messages you send us via email or support channels.
@@ -75,7 +87,7 @@ export default function PrivacyPolicyPage() {
                 <li>Processing payments and managing subscriptions via Stripe</li>
                 <li>Maintaining and automatically refreshing platform OAuth connections</li>
                 <li>Sending transactional notifications (post success, failure, reconnect alerts)</li>
-                <li>Generating AI-powered hashtag suggestions using Anthropic Claude (your caption/title text may be sent to Anthropic's API)</li>
+                <li>Running the AI features you use (hashtag and caption suggestions, post scoring, AI Insights, and AI Clips) with Anthropic Claude, as described in section 6</li>
                 <li>Detecting and preventing fraud, abuse, and security incidents</li>
                 <li>Complying with legal obligations</li>
                 <li>Improving the Service based on aggregate, anonymized usage patterns</li>
@@ -104,14 +116,20 @@ export default function PrivacyPolicyPage() {
               </p>
               <p className="mb-2">Specifically regarding Google/YouTube data:</p>
               <ul className="list-disc list-inside space-y-1 text-white/60">
-                <li>We only request YouTube API scopes necessary to upload and manage your videos</li>
+                <li>We request YouTube API scopes to upload and manage your videos, read their statistics, and read and reply to their comments</li>
                 <li>We do not use Google user data for advertising, profiling, or any purpose other than providing the scheduling Service</li>
                 <li>We do not sell, transfer, or share Google user data with third parties except as necessary to operate the Service</li>
+                <li>When you open the Analytics page, the titles and statistics (views, likes, comments) of your posts, including YouTube videos, are sent to Anthropic to write the AI Insights shown there</li>
+                <li>If you import from Google Drive, we only get access to the files you pick</li>
                 <li>We do not use Google user data to train AI or machine learning models</li>
                 <li>Human access to Google user data is strictly limited to troubleshooting issues at your direct request</li>
                 <li>YouTube OAuth tokens are stored server-side, never exposed to the browser or third parties</li>
                 <li>You can revoke Clip Dash&apos;s YouTube access at any time via Settings or through your <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer" className="text-white/80 underline">Google Account permissions</a></li>
               </ul>
+              <p className="mt-3">
+                By using Clip Dash&apos;s YouTube features you agree to be bound by the{" "}
+                <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer" className="text-white/80 underline">YouTube Terms of Service</a>.
+              </p>
             </section>
 
             <section>
@@ -123,16 +141,20 @@ export default function PrivacyPolicyPage() {
                 <li><strong className="text-white/80">Facebook (Meta Platforms, Inc.):</strong> Video publishing to Facebook Pages via Meta Graph API. Governed by <a href="https://www.meta.com/privacy/policy/" target="_blank" rel="noopener noreferrer" className="text-white/80 underline">Meta Privacy Policy</a>.</li>
                 <li><strong className="text-white/80">Instagram (Meta Platforms, Inc.):</strong> Reel/Story publishing via Instagram Graph API (Business and Creator accounts only). Governed by Meta Privacy Policy.</li>
                 <li><strong className="text-white/80">LinkedIn (LinkedIn Corporation):</strong> Video publishing to LinkedIn profiles via LinkedIn API. Governed by <a href="https://www.linkedin.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-white/80 underline">LinkedIn Privacy Policy</a>.</li>
-                <li><strong className="text-white/80">Bluesky (Bluesky PBLLC):</strong> Video publishing via AT Protocol to bsky.social. Governed by <a href="https://bsky.social/about/support/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-white/80 underline">Bluesky Privacy Policy</a>. App passwords are stored server-side and never exposed to the browser.</li>
+                <li><strong className="text-white/80">Bluesky (Bluesky PBLLC):</strong> Video publishing via AT Protocol to bsky.social. Governed by <a href="https://bsky.social/about/support/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-white/80 underline">Bluesky Privacy Policy</a>. App passwords are used once to sign in and are not stored.</li>
+                <li><strong className="text-white/80">X (X Corp.):</strong> Video publishing via the X API. Governed by <a href="https://x.com/en/privacy" target="_blank" rel="noopener noreferrer" className="text-white/80 underline">X Privacy Policy</a>.</li>
                 <li><strong className="text-white/80">Pinterest (Pinterest, Inc.):</strong> Video pin publishing to boards you choose via Pinterest API v5. We read your board list so you can pick where each pin is saved. Governed by <a href="https://policy.pinterest.com/privacy-policy" target="_blank" rel="noopener noreferrer" className="text-white/80 underline">Pinterest Privacy Policy</a>.</li>
                 <li><strong className="text-white/80">Supabase (Supabase Inc.):</strong> Database, authentication, and file storage infrastructure. Data stored in Supabase-managed PostgreSQL and object storage.</li>
                 <li><strong className="text-white/80">Vercel Inc.:</strong> Cloud hosting and serverless function execution. May process request logs and IP addresses.</li>
-                <li><strong className="text-white/80">Stripe Inc.:</strong> Payment processing and subscription management. Stripe processes payment card data directly and is PCI-DSS compliant. We store only your Stripe customer ID.</li>
-                <li><strong className="text-white/80">Anthropic PBC:</strong> AI-powered hashtag suggestions. When you use this feature, your post title and description are sent to Anthropic&apos;s Claude API. Anthropic does not use this data to train models by default.</li>
+                <li><strong className="text-white/80">Stripe Inc.:</strong> Payment processing and subscription management. Stripe processes payment card data directly and is PCI-DSS compliant. We store only your Stripe customer and subscription IDs.</li>
+                <li><strong className="text-white/80">Anthropic PBC:</strong> AI features. Hashtag and caption suggestions and post scoring send the text you entered for the post (such as title, description, hashtags, and file name) to Anthropic&apos;s Claude API when you use them. AI Insights sends post titles and statistics from your connected platforms when you open the Analytics page. AI Clips, when you use it, sends a transcript of your video, not the video itself. Anthropic does not use this data to train models by default.</li>
+                <li><strong className="text-white/80">GitHub, Inc.:</strong> Video processing. Link, Google Drive, and Dropbox imports, vertical conversion, text overlays, and AI Clips (including transcription) run on temporary servers provided by GitHub Actions, which download your video, process it, and save the result to our storage.</li>
+                <li><strong className="text-white/80">Google Analytics (Google LLC):</strong> Website usage statistics, on public pages and in the app. See section 10.</li>
+                <li><strong className="text-white/80">Google Drive (Google LLC) and Dropbox (Dropbox, Inc.):</strong> Only if you choose to import a video from them.</li>
                 <li><strong className="text-white/80">Resend Inc.:</strong> Transactional email delivery (post status notifications, team invitations).</li>
               </ul>
               <p className="mt-3">
-                We only transmit your content and data to these platforms as necessary to perform the actions you request. Video files are sent directly to the platform API at the scheduled time and are not forwarded to any other party.
+                We transmit your content and data to these services as necessary to perform the actions you request. Video files are sent to the platforms you select at the scheduled time. If you use the video tools listed under GitHub above, your video is also processed there.
               </p>
             </section>
 
@@ -146,7 +168,7 @@ export default function PrivacyPolicyPage() {
               </p>
               <ul className="list-disc list-inside space-y-1 text-white/60">
                 <li>HTTPS encryption for all data in transit</li>
-                <li>OAuth tokens and app passwords stored server-side only, never exposed to the browser</li>
+                <li>OAuth tokens stored server-side only, never exposed to the browser</li>
                 <li>Database access restricted via service role credentials not accessible to client code</li>
                 <li>Row-Level Security policies on database tables</li>
                 <li>Access controls limiting employee and contractor access to user data</li>
@@ -164,10 +186,10 @@ export default function PrivacyPolicyPage() {
               <p className="mb-2">We retain your data as follows:</p>
               <ul className="space-y-2 text-white/60">
                 <li><strong className="text-white/80">Account data:</strong> Retained while your account is active. Deleted within 30 days of account deletion.</li>
-                <li><strong className="text-white/80">Uploaded video files:</strong> Retained until you delete them or your account is closed.</li>
+                <li><strong className="text-white/80">Uploaded video files:</strong> Deleted automatically after the video has posted to every platform you selected. The file of a failed post may be deleted once about 30 days have passed since its scheduled time. Drafts and unscheduled uploads are kept until you delete them or your account is closed.</li>
                 <li><strong className="text-white/80">Scheduled and posted content metadata:</strong> Retained while your account is active.</li>
                 <li><strong className="text-white/80">OAuth tokens:</strong> Retained while the platform connection is active. Deleted immediately upon disconnection.</li>
-                <li><strong className="text-white/80">Bluesky app passwords:</strong> Retained while the connection is active. Deleted immediately upon disconnection.</li>
+                <li><strong className="text-white/80">Bluesky app passwords:</strong> Not stored. The session tokens Bluesky gives us are handled like the OAuth tokens above.</li>
                 <li><strong className="text-white/80">Billing records:</strong> Retained for up to 7 years as required by financial regulations.</li>
                 <li><strong className="text-white/80">Server logs:</strong> Retained for up to 90 days for security and debugging purposes.</li>
               </ul>
@@ -178,10 +200,10 @@ export default function PrivacyPolicyPage() {
               <p className="mb-2">You can request deletion of your data at any time:</p>
               <ul className="space-y-2 text-white/60">
                 <li>
-                  <strong className="text-white/80">Disconnect a platform:</strong> Go to Settings → Connections and click "Disconnect." This immediately deletes all stored tokens and platform-specific identifiers for that connection.
+                  <strong className="text-white/80">Disconnect a platform:</strong> Go to Settings → Connected Accounts and click "Disconnect." This immediately deletes all stored tokens and platform-specific identifiers for that connection.
                 </li>
                 <li>
-                  <strong className="text-white/80">Delete your account:</strong> Use the "Delete Account" option in Settings → Account. This permanently removes your account, uploaded files, scheduled posts, and all platform tokens. Account deletion is processed within 30 days.
+                  <strong className="text-white/80">Delete your account:</strong> Use the "Delete Account" option in Settings → Danger Zone. This permanently removes your account, uploaded files, scheduled posts, and all platform tokens. Account deletion is processed within 30 days.
                 </li>
                 <li>
                   <strong className="text-white/80">Facebook/Instagram data deletion:</strong> If you connected Facebook or Instagram, you may request data deletion directly through Facebook at{" "}
@@ -202,10 +224,11 @@ export default function PrivacyPolicyPage() {
               <ul className="list-disc list-inside space-y-1 text-white/60">
                 <li><strong className="text-white/80">Authentication:</strong> Supabase session cookies to keep you logged in across page visits</li>
                 <li><strong className="text-white/80">Security:</strong> CSRF protection and OAuth state validation tokens</li>
-                <li><strong className="text-white/80">Preferences:</strong> Local storage for UI settings (e.g., platform defaults)</li>
+                <li><strong className="text-white/80">Preferences:</strong> Local storage for UI settings (e.g., saved templates and display options)</li>
+                <li><strong className="text-white/80">Analytics:</strong> Google Analytics cookies, which measure visits, pages viewed, and which campaign link brought you here</li>
               </ul>
               <p className="mt-3">
-                We do not use third-party advertising cookies or behavioral tracking. You can clear cookies via your browser settings, which will log you out of the Service.
+                We do not use advertising cookies. Google Analytics loads on every page. You can opt out with the <a href="https://tools.google.com/dlpage/gaoptout" target="_blank" rel="noopener noreferrer" className="text-white/80 underline">Google Analytics opt-out browser add-on</a>. You can also clear cookies via your browser settings, which will log you out of the Service.
               </p>
             </section>
 
@@ -254,7 +277,7 @@ export default function PrivacyPolicyPage() {
             <section>
               <h2 className="text-base font-medium text-white mb-3">14. Automated Decision-Making</h2>
               <p>
-                We do not make any decisions about you based solely on automated processing that produce legal or similarly significant effects. The AI hashtag suggestion feature generates suggestions that you review and apply manually — it does not make automated decisions about your account.
+                We do not make any decisions about you based solely on automated processing that produce legal or similarly significant effects. The AI features (hashtag and caption suggestions, post scoring, AI Insights, and AI Clips) produce suggestions, scores, and draft clips. They do not make decisions about your account.
               </p>
             </section>
 

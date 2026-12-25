@@ -21,11 +21,17 @@ export async function GET(req: Request) {
   if (!result.ok) return result.error;
   const { teamId } = result.ctx;
 
-  const { data } = await supabaseAdmin
+  const { data, error } = await supabaseAdmin
     .from("teams")
     .select("queue_schedule")
     .eq("id", teamId)
     .maybeSingle();
+
+  // Not "no schedule yet": the page sets up default times for that and would replace the saved ones.
+  if (error) {
+    console.error("GET /api/queue: could not read the schedule:", error.message);
+    return NextResponse.json({ ok: false, error: "Couldn't load your queue. Please try again." }, { status: 500 });
+  }
 
   return NextResponse.json({ ok: true, schedule: data?.queue_schedule ?? null });
 }

@@ -24,7 +24,7 @@ export async function POST(req: Request) {
 
     const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
     const body = await req.json().catch(() => ({}));
-    const base = { customer: team.stripe_customer_id, return_url: `${siteUrl}/settings` };
+    const base = { customer: team.stripe_customer_id, return_url: `${siteUrl}/settings?tab=subscription` };
 
     // { flow: "change_plan" } opens the portal straight on the plan picker. That needs
     // "Customers can switch plans" enabled in Stripe's portal settings; if it isn't (or
@@ -36,7 +36,7 @@ export async function POST(req: Request) {
           flow_data: {
             type: "subscription_update",
             subscription_update: { subscription: team.stripe_subscription_id },
-            after_completion: { type: "redirect", redirect: { return_url: `${siteUrl}/settings?upgraded=1` } },
+            after_completion: { type: "redirect", redirect: { return_url: `${siteUrl}/settings?tab=subscription&upgraded=1` } },
           },
         });
         return NextResponse.json({ url: session.url });

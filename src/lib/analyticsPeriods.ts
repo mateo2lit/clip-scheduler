@@ -48,9 +48,9 @@ export function splitPeriods<T extends Dated>(
 
 export type MetricTotals = { views: number; likes: number; comments: number; shares: number };
 
-export function sumTotals(metrics: { views: number; likes: number; comments: number; shares?: number }[]): MetricTotals {
+export function sumTotals(metrics: { views: number | null; likes: number; comments: number; shares?: number }[]): MetricTotals {
   return {
-    views: metrics.reduce((s, m) => s + m.views, 0),
+    views: metrics.reduce((s, m) => s + (m.views ?? 0), 0),
     likes: metrics.reduce((s, m) => s + m.likes, 0),
     comments: metrics.reduce((s, m) => s + m.comments, 0),
     shares: metrics.reduce((s, m) => s + (m.shares ?? 0), 0),
