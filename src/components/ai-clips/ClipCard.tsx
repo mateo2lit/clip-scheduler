@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, useCallback, type CSSProperties } from "re
 import { SubtitleStyle, type ConvertMode } from "@/app/ai-clips/types";
 import { SubtitlePreview } from "@/components/ai-clips/SubtitlePreview";
 import { renderLabel, renderBarPct, RENDER_WHY } from "@/app/ai-clips/waitCopy";
-import { Play, Calendar, DownloadSimple, Prohibit, ArrowsOut } from "@phosphor-icons/react/dist/ssr";
+import { Play, Pause, Calendar, DownloadSimple, Prohibit, ArrowsOut } from "@phosphor-icons/react/dist/ssr";
 
 type TimedWord = { start: number; end: number; word: string };
 
@@ -452,9 +452,10 @@ export function ClipCard({
 
       await new Promise<void>((resolve, reject) => {
         const poll = setInterval(async () => {
-          if (Date.now() - startTime > 4 * 60 * 1000) {
+          // A render takes 2 to 3 minutes once it starts, but it can wait in line first
+          if (Date.now() - startTime > 20 * 60 * 1000) {
             clearInterval(poll);
-            reject(new Error("Burn timed out."));
+            reject(new Error("Adding captions took too long. Please try again."));
             return;
           }
           try {
@@ -568,13 +569,20 @@ export function ClipCard({
           cardScale={cardScale}
         />
 
-        {/* Play button overlay */}
-        {videoUrl && !playing && (
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
-            <div className="w-11 h-11 rounded-full bg-black/50 backdrop-blur-sm border border-white/20 flex items-center justify-center">
-              <Play className="w-5 h-5 text-white ml-0.5" weight="fill" />
-            </div>
-          </div>
+        {/* Play button. While playing it stays reachable by keyboard and shows on focus; clicks go to the video. */}
+        {videoUrl && (
+          <button
+            type="button"
+            onClick={togglePlay}
+            aria-label={playing ? `Pause clip ${index + 1}` : `Play clip ${index + 1}`}
+            className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full bg-black/50 backdrop-blur-sm border border-white/20 flex items-center justify-center focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-400 ${
+              playing ? "opacity-0 pointer-events-none" : ""
+            }`}
+          >
+            {playing
+              ? <Pause className="w-5 h-5 text-white" weight="fill" />
+              : <Play className="w-5 h-5 text-white ml-0.5" weight="fill" />}
+          </button>
         )}
 
         {/* Caption — live time-synced when playing, static preview otherwise */}

@@ -18,32 +18,98 @@ jobs:
   build-matrix:
     runs-on: ubuntu-latest
     outputs:
-      indices: ${{ steps.gen.outputs.indices }}
+      batches: ${{ steps.gen.outputs.batches }}
+      language: ${{ steps.lang.outputs.language }}
     env:
+      JOB_ID: ${{ inputs.job_id }}
       CHUNKS_TOTAL: ${{ inputs.chunks_total }}
     steps:
-      - name: Generate chunk index matrix
+      # GitHub allows 256 jobs per matrix. One job takes a run of chunks, so installing Whisper is
+      # paid once per batch and the number of jobs stays small however the audio was cut: 10 chunks a
+      # job, more when there would be over 100 jobs.
+      - name: Group the chunks into batches
         id: gen
         run: |
           N=$(printf '%s' "$CHUNKS_TOTAL" | tr -cd '0-9')
           # json.dumps prints one line, so nothing extra can reach GITHUB_OUTPUT
-          INDICES=$(python3 -c "import json, sys; print(json.dumps(list(range(int(sys.argv[1])))))" "$N")
-          echo "indices=$INDICES" >> $GITHUB_OUTPUT
+          BATCHES=$(python3 -c "import json, sys; n = int(sys.argv[1]); size = max(10, -(-n // 100)); print(json.dumps([{'first': i, 'last': min(i + size, n) - 1} for i in range(0, n, size)]))" "$N")
+          echo "batches=$BATCHES" >> $GITHUB_OUTPUT
+
+      # The language is decided once for the whole video, from up to five chunks spread across it, so
+      # it can't change halfway on music or silence. These steps are best effort: with no answer the
+      # audio is treated as English.
+      - name: Download samples
+        continue-on-error: true
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          mkdir -p /tmp/samples
+          N=$(printf '%s' "$CHUNKS_TOTAL" | tr -cd '0-9')
+          for INDEX in $(python3 -c "import sys; n = int(sys.argv[1]); print(*sorted({n * k // 10 for k in (1, 3, 5, 7, 9)}))" "$N"); do
+            curl -fsS --retry 3 --retry-all-errors -o "/tmp/samples/${INDEX}.opus" \
+              "${SUPABASE_URL}/storage/v1/object/clips/ai_audio_chunks/${JOB_ID}/chunk_$(printf '%03d' "$INDEX").opus" \
+              -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+              -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" || true
+          done
+
+      - name: Restore Whisper model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-base-v1
+
+      # No secrets in this step: it runs third-party packages
+      - name: Detect the language
+        id: lang
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          # PyAV 19 removed av.open(metadata_errors=...), which faster-whisper 1.2.x still passes
+          pip install -q faster-whisper "av<19"
+          python3 - <<'PYEOF'
+          import glob, os, re
+          from faster_whisper import WhisperModel
+
+          model = WhisperModel("base", device="cpu", compute_type="int8")
+          votes = {}
+          for path in sorted(glob.glob("/tmp/samples/*.opus")):
+              try:
+                  # The language is known before any segment is read, so nothing is transcribed here
+                  _, info = model.transcribe(path, vad_filter=True)
+              except Exception as e:
+                  print(f"Sample skipped ({type(e).__name__})", flush=True)
+                  continue
+              # Music and silence give a confident-looking guess about nothing
+              if info.duration_after_vad < 5:
+                  continue
+              votes[info.language] = votes.get(info.language, 0) + info.language_probability
+
+          best = max(votes, key=votes.get) if votes else "en"
+          if not re.fullmatch(r"[a-z]{2,3}", best):
+              best = "en"
+          print(f"Language: {best} (from {len(votes)} candidates)", flush=True)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"language={best}\n")
+          PYEOF
 
   transcribe:
     needs: build-matrix
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       # Leaves runners free for other users' imports and renders while a long video transcribes.
       max-parallel: 6
       matrix:
-        chunk_index: ${{ fromJSON(needs.build-matrix.outputs.indices) }}
+        batch: ${{ fromJSON(needs.build-matrix.outputs.batches) }}
     continue-on-error: true
     env:
       JOB_ID: ${{ inputs.job_id }}
-      CHUNK_INDEX: ${{ matrix.chunk_index }}
+      BATCH_FIRST: ${{ matrix.batch.first }}
+      BATCH_LAST: ${{ matrix.batch.last }}
+      # Not LANGUAGE: that is the system's own locale setting
+      AUDIO_LANGUAGE: ${{ needs.build-matrix.outputs.language }}
     steps:
       # Only the word cleanup module (GTA spelled "G -T -A" etc.); the rest of the repo isn't needed
       - uses: actions/checkout@v4
@@ -58,40 +124,51 @@ jobs:
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
           # PyAV 19 removed av.open(metadata_errors=...), which faster-whisper 1.2.x still passes
-          pip install -q faster-whisper "av<19"
+          for ATTEMPT in 1 2 3; do
+            if pip install -q faster-whisper "av<19"; then exit 0; fi
+            sleep $((ATTEMPT * 10))
+          done
+          exit 1
 
-      # The Whisper model is the same every run; restore it instead of downloading it per chunk.
-      - name: Restore Whisper model
+      # The Whisper model is the same every run; restore it instead of downloading it per batch.
+      - name: Restore Whisper model (other languages)
+        if: needs.build-matrix.outputs.language != '' && needs.build-matrix.outputs.language != 'en'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-small-v1
+
+      - name: Restore Whisper model (English)
+        if: needs.build-matrix.outputs.language == '' || needs.build-matrix.outputs.language == 'en'
         uses: actions/cache@v4
         with:
           path: ~/.cache/huggingface
           key: whisper-distil-medium.en-v1
 
-      - name: Download chunk
+      - name: Download chunks
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          PADDED=$(printf "%03d" "$CHUNK_INDEX")
-          STORAGE_PATH="ai_audio_chunks/${JOB_ID}/chunk_${PADDED}.opus"
-          curl -fsS -o /tmp/chunk.opus \
-            "${SUPABASE_URL}/storage/v1/object/clips/${STORAGE_PATH}" \
-            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}"
-          ls -la /tmp/chunk.opus
-
-      - name: Mark chunk as transcribing
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: |
+          mkdir -p /tmp/chunks /tmp/results
           curl -sS -X PATCH \
-            "${SUPABASE_URL}/rest/v1/ai_clip_audio_chunks?job_id=eq.${JOB_ID}&chunk_index=eq.${CHUNK_INDEX}" \
+            "${SUPABASE_URL}/rest/v1/ai_clip_audio_chunks?job_id=eq.${JOB_ID}&chunk_index=gte.${BATCH_FIRST}&chunk_index=lte.${BATCH_LAST}" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: application/json" \
             -d '{"status":"transcribing","updated_at":"'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'"}'
+          for INDEX in $(seq "$BATCH_FIRST" "$BATCH_LAST"); do
+            PADDED=$(printf "%03d" "$INDEX")
+            curl -fsS --retry 3 --retry-all-errors -o "/tmp/chunks/${INDEX}.opus" \
+              "${SUPABASE_URL}/storage/v1/object/clips/ai_audio_chunks/${JOB_ID}/chunk_${PADDED}.opus" \
+              -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+              -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+              || echo "Chunk ${INDEX}: download failed"
+          done
+          echo "Downloaded $(ls /tmp/chunks | wc -l) chunks"
 
-      - name: Transcribe with distil-whisper
+      # No secrets in this step: it runs third-party packages
+      - name: Transcribe with Whisper
         run: |
           python3 - <<'PYEOF'
           import json, os, sys
@@ -99,57 +176,77 @@ jobs:
           sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "scripts"))
           from ai_clips_words import normalize_text, normalize_words
 
-          # distil-whisper-medium.en is fast on CPU and high quality for English.
-          model = WhisperModel("distil-medium.en", device="cpu", compute_type="int8")
-          segments, info = model.transcribe(
-              "/tmp/chunk.opus",
-              beam_size=5,
-              language="en",
-              vad_filter=True,
-              word_timestamps=True,
-          )
+          # distil-whisper-medium.en is fast on CPU and high quality, but English only.
+          language = os.environ.get("AUDIO_LANGUAGE") or "en"
+          model = WhisperModel("distil-medium.en" if language == "en" else "small", device="cpu", compute_type="int8")
 
-          words = []
-          lines = []
-          for seg in segments:
-              lines.append(normalize_text(seg.text.strip()))
-              if seg.words:
-                  for w in seg.words:
-                      words.append({"start": round(w.start, 3), "end": round(w.end, 3), "word": w.word.strip()})
+          def transcribe(path):
+              """Word times count from the start of the chunk; the merge adds where the chunk starts."""
+              segments, info = model.transcribe(
+                  path,
+                  beam_size=5,
+                  language=language,
+                  vad_filter=True,
+                  word_timestamps=True,
+              )
+              words = []
+              lines = []
+              for seg in segments:
+                  lines.append(normalize_text(seg.text.strip()))
+                  if seg.words:
+                      for w in seg.words:
+                          words.append({"start": round(w.start, 3), "end": round(w.end, 3), "word": w.word.strip()})
+              return {"transcript": " ".join(lines), "word_segments_json": normalize_words(words)}
 
-          out = {"transcript": " ".join(lines), "word_segments_json": normalize_words(words)}
-          with open("/tmp/result.json", "w") as f:
-              json.dump(out, f)
-          print(f"Transcribed {len(words)} words")
+          for index in range(int(os.environ["BATCH_FIRST"]), int(os.environ["BATCH_LAST"]) + 1):
+              path = f"/tmp/chunks/{index}.opus"
+              if not os.path.exists(path):
+                  continue
+              for attempt in (1, 2):
+                  try:
+                      result = transcribe(path)
+                      break
+                  except Exception as e:
+                      print(f"Chunk {index}: attempt {attempt} failed ({type(e).__name__})", flush=True)
+                      result = None
+              if result is None:
+                  continue
+              with open("/tmp/result.tmp", "w") as f:
+                  json.dump(result, f)
+              os.replace("/tmp/result.tmp", f"/tmp/results/{index}.json")
+              print(f"Chunk {index}: {len(result['word_segments_json'])} words", flush=True)
           PYEOF
 
-      - name: Persist chunk result
+      # always(): chunks finished before an error or the job timeout are still saved, and every other
+      # chunk of the batch is marked failed so the merge step can tell.
+      - name: Save chunk results
+        if: always()
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          # status "done" is what the merge workflow checks; without it every chunk reads as failed.
-          jq '. + {status: "done", updated_at: (now | todate)}' /tmp/result.json > /tmp/body.json
-          curl -fsS -X PATCH \
-            "${SUPABASE_URL}/rest/v1/ai_clip_audio_chunks?job_id=eq.${JOB_ID}&chunk_index=eq.${CHUNK_INDEX}" \
-            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
-            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
-            -H "Content-Type: application/json" \
-            -d @/tmp/body.json
-
-      - name: Mark chunk failed on error
-        # cancelled() covers the job timeout and manual cancels, which skip failure() steps
-        if: failure() || cancelled()
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: |
-          curl -sS -X PATCH \
-            "${SUPABASE_URL}/rest/v1/ai_clip_audio_chunks?job_id=eq.${JOB_ID}&chunk_index=eq.${CHUNK_INDEX}" \
-            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
-            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
-            -H "Content-Type: application/json" \
-            -d '{"status":"failed","error":"transcribe job failed"}'
+          patch_chunk() {
+            curl -fsS --retry 3 --retry-all-errors -X PATCH \
+              "${SUPABASE_URL}/rest/v1/ai_clip_audio_chunks?job_id=eq.${JOB_ID}&chunk_index=eq.$1" \
+              -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+              -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+              -H "Content-Type: application/json" \
+              -d @/tmp/body.json
+          }
+          FAILED=0
+          for INDEX in $(seq "$BATCH_FIRST" "$BATCH_LAST"); do
+            # status "done" is what the merge workflow checks; without it every chunk reads as failed.
+            if [ -s "/tmp/results/${INDEX}.json" ] \
+              && jq '. + {status: "done", updated_at: (now | todate)}' "/tmp/results/${INDEX}.json" > /tmp/body.json \
+              && patch_chunk "$INDEX"; then
+              continue
+            fi
+            FAILED=$((FAILED + 1))
+            echo '{"status":"failed","error":"transcribe job failed"}' > /tmp/body.json
+            patch_chunk "$INDEX" || true
+          done
+          echo "Chunks failed: $FAILED"
+          [ "$FAILED" = 0 ]
 
   trigger-merge:
     needs: transcribe

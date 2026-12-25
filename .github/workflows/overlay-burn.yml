@@ -20,6 +20,28 @@ jobs:
     timeout-minutes: 20
 
     steps:
+      # The repo is public, so run logs are public. Later steps get the team and user through env, and
+      # GitHub prints those in each step's log header, so both are masked before anything else runs.
+      # Read from the event file, not env, so this step's own header doesn't print them.
+      - name: Mask the team and user in the logs
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, re, sys
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+              inputs = json.load(f).get("inputs") or {}
+          for name in ("team_id", "user_id"):
+              value = str(inputs.get(name) or "")
+              if not re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value):
+                  sys.exit(f"Invalid {name}")
+              print("::add-mask::" + value, flush=True)
+          PYEOF
+
+      # Only the font installer; the rest of the repo isn't needed
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/install_burn_fonts.py
+          sparse-checkout-cone-mode: false
+
       - name: Check ffmpeg
         run: |
           if command -v ffmpeg &>/dev/null; then
@@ -30,20 +52,18 @@ jobs:
           fi
           ffmpeg -version 2>&1 | head -1
 
+      - name: Restore caption fonts
+        uses: actions/cache@v4
+        with:
+          path: ~/clip-fonts
+          key: clip-fonts-v1
+
       - name: Install fonts and faster-whisper
         run: |
           sudo apt-get install -y --no-install-recommends fonts-liberation fonts-noto-core fontconfig 2>/dev/null || true
-          sudo mkdir -p /usr/local/share/fonts/clip-dash || true
-          BASE="https://github.com/google/fonts/raw/main/ofl"
-          wget -q --timeout=15 "${BASE}/montserrat/static/Montserrat-Regular.ttf" -O /usr/local/share/fonts/clip-dash/Montserrat-Regular.ttf || true
-          wget -q --timeout=15 "${BASE}/montserrat/static/Montserrat-Bold.ttf"    -O /usr/local/share/fonts/clip-dash/Montserrat-Bold.ttf    || true
-          wget -q --timeout=15 "${BASE}/montserrat/static/Montserrat-Black.ttf"   -O /usr/local/share/fonts/clip-dash/Montserrat-Black.ttf   || true
-          wget -q --timeout=15 "${BASE}/oswald/static/Oswald-Regular.ttf"         -O /usr/local/share/fonts/clip-dash/Oswald-Regular.ttf     || true
-          wget -q --timeout=15 "${BASE}/oswald/static/Oswald-Bold.ttf"            -O /usr/local/share/fonts/clip-dash/Oswald-Bold.ttf        || true
-          wget -q --timeout=15 "${BASE}/anton/Anton-Regular.ttf"                  -O /usr/local/share/fonts/clip-dash/Anton-Regular.ttf      || true
-          wget -q --timeout=15 "${BASE}/bebasneuethin/BebasNeue-Regular.ttf"      -O /usr/local/share/fonts/clip-dash/BebasNeue-Regular.ttf  || true
-          wget -q --timeout=15 "${BASE}/poppins/Poppins-Bold.ttf"                 -O /usr/local/share/fonts/clip-dash/Poppins-Bold.ttf       || true
-          wget -q --timeout=15 "${BASE}/rubik/static/Rubik-Bold.ttf"              -O /usr/local/share/fonts/clip-dash/Rubik-Bold.ttf         || true
+          sudo mkdir -p /usr/local/share/fonts/clip-dash
+          sudo chown "$(id -u)" /usr/local/share/fonts/clip-dash
+          python3 -I scripts/install_burn_fonts.py /usr/local/share/fonts/clip-dash ~/clip-fonts
           fc-cache -f /usr/local/share/fonts/clip-dash 2>/dev/null || true
           pip install faster-whisper "av<19" 2>&1 | tail -3
 
@@ -127,7 +147,7 @@ jobs:
           SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           SOURCE_PATH=$(cat /tmp/source_path.txt)
-          echo "Downloading: $SOURCE_PATH"
+          echo "Downloading the source video"
           HTTP_STATUS=$(curl -sS -o /tmp/source.mp4 -w "%{http_code}" \
             --max-time 600 \
             "${SUPABASE_URL}/storage/v1/object/authenticated/clips/${SOURCE_PATH}" \
@@ -176,7 +196,6 @@ jobs:
 
           all_words = []
           for seg in segments:
-              print(f"  {seg.start:.1f}s: {seg.text.strip()[:80]}", flush=True)
               if seg.words:
                   for w in seg.words:
                       all_words.append({"start": round(w.start, 3), "end": round(w.end, 3), "word": w.word.strip()})
@@ -371,6 +390,14 @@ jobs:
 
           FULLY_TRANSPARENT = "&HFF000000"
 
+          def border_fields(bg_on, back_ass, stroke_ass, stroke_px, font_px):
+              """(OutlineColour, BackColour, BorderStyle, Outline, Shadow). libass draws no box for a
+              transparent outline in border style 3, so a background uses style 4: one box behind the
+              whole text in BackColour, padded by Shadow, and the outline stays free for the stroke."""
+              if bg_on:
+                  return stroke_ass, back_ass, 4, stroke_px, max(4, round(font_px * 0.15))
+              return stroke_ass, FULLY_TRANSPARENT, 1, stroke_px, 0
+
           # ── Build ASS header + styles ────────────────────────────────────────────
           styles = []
           events = []
@@ -399,6 +426,8 @@ jobs:
               text_color   = hex_to_ass(primary_hex)
               outline_col  = hex_to_ass(stroke_color)
               bold_num     = 1 if font_weight in ("Bold", "Black") else 0
+              # A style only knows bold or not bold; the 900 weight needs a tag. These families have one.
+              weight_tag   = "{\\b900}" if font_weight == "Black" and font_family in ("Montserrat", "Poppins", "Rubik") else ""
               shadow_depth = round(shadow_y) if shadow_on else 0
 
               if position in ("auto", "bottom"):
@@ -445,13 +474,13 @@ jobs:
                                   parts.append(f"{{\\c{highlight_color_ass}}}{txt}{{\\c{text_color}}}")
                               else:
                                   parts.append(txt)
-                          events.append(f"Dialogue: 0,{fmt_time(active_word['start'])},{fmt_time(active_word['end'])},Default,,0,0,0,,{cap_pos}{' '.join(parts)}")
+                          events.append(f"Dialogue: 0,{fmt_time(active_word['start'])},{fmt_time(active_word['end'])},Default,,0,0,0,,{cap_pos}{weight_tag}{' '.join(parts)}")
               elif animation == "line":
                   groups = [words[i:i+WORDS_PER_GROUP] for i in range(0, len(words), WORDS_PER_GROUP)]
                   for group in groups:
                       if not group: continue
                       text = " ".join(esc(w["word"].upper() if uppercase else w["word"]) for w in group)
-                      events.append(f"Dialogue: 0,{fmt_time(group[0]['start'])},{fmt_time(group[-1]['end'])},Default,,0,0,0,,{cap_pos}{text}")
+                      events.append(f"Dialogue: 0,{fmt_time(group[0]['start'])},{fmt_time(group[-1]['end'])},Default,,0,0,0,,{cap_pos}{weight_tag}{text}")
 
           # Overlay layers: title, text
           for i, layer in enumerate(layers):
@@ -485,22 +514,16 @@ jobs:
                   stroke_ass  = hex_to_ass(stroke_c) if stroke_w > 0 else FULLY_TRANSPARENT
                   bg_alpha    = max(0, min(255, round((1 - bg_opacity / 100) * 255)))
 
-                  if bg_enabled and bg_opacity > 0:
-                      back_ass     = hex_to_ass_alpha(bg_color, bg_alpha)
-                      border_style = 3
-                      outline_px   = stroke_w
-                  else:
-                      back_ass     = FULLY_TRANSPARENT
-                      border_style = 1
-                      outline_px   = stroke_w
+                  outline_ass, back_ass, border_style, outline_px, shadow_px = border_fields(
+                      bg_enabled and bg_opacity > 0, hex_to_ass_alpha(bg_color, bg_alpha), stroke_ass, stroke_w, font_size)
 
                   valign   = 8 if title_pos == "top" else 2
                   margin_v = 25
                   style_name = f"TitleLayer{i}"
                   styles.append(
                       f"Style: {style_name},{font},{font_size},{primary_ass},&H000000FF,"
-                      f"{stroke_ass},{back_ass},{1 if bold else 0},0,0,0,100,100,0,0,"
-                      f"{border_style},{outline_px},0,{valign},{margin_v},{margin_v},{margin_v},1"
+                      f"{outline_ass},{back_ass},{1 if bold else 0},0,0,0,100,100,0,0,"
+                      f"{border_style},{outline_px},{shadow_px},{valign},{margin_v},{margin_v},{margin_v},1"
                   )
 
                   pos_tag = ""
@@ -539,14 +562,14 @@ jobs:
 
                   primary_ass = hex_to_ass(color)
                   bg_alpha    = max(0, min(255, round((1 - bg_opacity / 100) * 255)))
-                  back_ass    = hex_to_ass_alpha(bg_color, bg_alpha) if (bg_enabled and bg_opacity > 0) else FULLY_TRANSPARENT
-                  border_style = 3 if (bg_enabled and bg_opacity > 0) else 1
+                  outline_ass, back_ass, border_style, outline_px, shadow_px = border_fields(
+                      bg_enabled and bg_opacity > 0, hex_to_ass_alpha(bg_color, bg_alpha), FULLY_TRANSPARENT, 0, font_size)
 
                   style_name = f"TextLayer{i}"
                   styles.append(
                       f"Style: {style_name},{font},{font_size},{primary_ass},&H000000FF,"
-                      f"{FULLY_TRANSPARENT},{back_ass},{1 if bold else 0},0,0,0,100,100,0,0,"
-                      f"{border_style},0,0,5,10,10,10,1"
+                      f"{outline_ass},{back_ass},{1 if bold else 0},0,0,0,100,100,0,0,"
+                      f"{border_style},{outline_px},{shadow_px},5,10,10,10,1"
                   )
                   pos_tag = f"{{\\an5\\pos({x_px},{y_px})}}"
                   events.append(f"Dialogue: 0,{fmt_time(0)},{fmt_time(clip_duration)},{style_name},,0,0,0,,{pos_tag}{txt}")
@@ -666,14 +689,14 @@ jobs:
             --max-time 300 \
             -X POST \
             "${SUPABASE_URL}/storage/v1/object/clips/${OUTPUT_PATH}" \
+            -H "apikey: ${SERVICE_KEY}" \
             -H "Authorization: Bearer ${SERVICE_KEY}" \
             -H "Content-Type: video/mp4" \
             --data-binary @/tmp/burned.mp4)
 
           echo "Upload HTTP status: $HTTP_STATUS"
           if [ "$HTTP_STATUS" != "200" ] && [ "$HTTP_STATUS" != "201" ]; then
-            echo "Upload failed:"
-            cat /tmp/upload_resp.txt
+            echo "Upload failed"
             exit 1
           fi
 
@@ -755,9 +778,9 @@ jobs:
           elif [ ! -f /tmp/overlay_config.json ]; then
             ERRMSG="Could not fetch overlay configuration"
           elif [ ! -f /tmp/burned.mp4 ] || [ ! -s /tmp/burned.mp4 ]; then
-            ERRMSG="FFmpeg burn failed — check GitHub Actions logs"
+            ERRMSG="Your text and images couldn't be added to this video. Please try again."
           else
-            ERRMSG="Upload or finalization failed — check GitHub Actions logs"
+            ERRMSG="The finished video couldn't be saved. Please try again."
           fi
           curl -sS -X PATCH \
             "${SUPABASE_URL}/rest/v1/overlay_burn_jobs?id=eq.${JOB_ID}" \

@@ -66,7 +66,7 @@ export function planReads(samples: AacSample[]): { start: number; end: number; f
 }
 
 /**
- * Yields ~chunkSeconds-long ADTS chunks. Reads happen lazily as chunks are
+ * Yields ~chunkSeconds-long ADTS chunks, ending one early when it would pass maxBytes. Reads happen lazily as chunks are
  * consumed, so a slow consumer (the upload) applies backpressure to file reads.
  */
 export async function* aacChunksFromSamples(
@@ -74,25 +74,29 @@ export async function* aacChunksFromSamples(
   cfg: AdtsConfig,
   readRange: (start: number, end: number) => Promise<Uint8Array>,
   chunkSeconds: number,
+  maxBytes = Infinity,
 ): AsyncGenerator<AacChunk> {
   let index = 0;
   let parts: Uint8Array<ArrayBuffer>[] = [];
   let startSec = 0;
   let endSec = 0;
+  let size = 0;
 
   for (const read of planReads(samples)) {
     const bytes = await readRange(read.start, read.end);
     for (let i = read.first; i <= read.last; i++) {
       const s = samples[i];
       const sampleStart = s.dts / s.timescale;
-      if (parts.length && sampleStart - startSec >= chunkSeconds) {
+      if (parts.length && (sampleStart - startSec >= chunkSeconds || size + s.size + 7 > maxBytes)) {
         yield { index: index++, startSec, endSec, parts };
         parts = [];
+        size = 0;
         startSec = sampleStart;
       }
       if (!parts.length) startSec = sampleStart;
       const at = s.offset - read.start;
       parts.push(adtsHeader(cfg, s.size), bytes.slice(at, at + s.size) as Uint8Array<ArrayBuffer>);
+      size += s.size + 7;
       endSec = (s.dts + s.duration) / s.timescale;
     }
   }

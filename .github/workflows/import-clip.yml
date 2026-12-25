@@ -7,7 +7,7 @@ on:
         description: "import_jobs row ID"
         required: true
       # Everything below is legacy. Inputs are public (public repo), so the link, team, user and
-      # Kick direct link are read from the job row instead. They stay declared only so a dispatch
+      # Kick direct link are read from the database instead. They stay declared only so a dispatch
       # from an older deploy isn't rejected.
       url:
         description: "Legacy, ignored: read from the import_jobs row"
@@ -22,7 +22,7 @@ on:
         required: false
         default: ""
       direct_url:
-        description: "Legacy, ignored: read from the import_jobs row"
+        description: "Legacy: only used for a Kick job with no stored link"
         required: false
         default: ""
       prefetched_title:
@@ -94,8 +94,12 @@ jobs:
           curl -sSf "${AUTH[@]}" \
             "$REST/import_jobs?id=eq.$JOB_ID&select=team_id,user_id,url,title,duration_seconds,status,source_platform" \
             -o /tmp/job.json
-          (umask 077; curl -sSf "${AUTH[@]}" \
-            "$REST/import_job_secrets?job_id=eq.$JOB_ID&select=secret" -o /tmp/secret.json)
+          # Only Kick jobs have a stored link, so a failed read (say, the table isn't there yet) counts
+          # as none: the other sources go on, and Kick stops below with its own message.
+          if ! (umask 077; curl -sSf "${AUTH[@]}" \
+            "$REST/import_job_secrets?job_id=eq.$JOB_ID&select=secret" -o /tmp/secret.json); then
+            (umask 077; rm -f /tmp/secret.json; echo '[]' > /tmp/secret.json)
+          fi
 
           # Writes the link, title and any direct link (mode 600) to files, masks what later steps
           # could print, and writes non-secret outputs. Its stdout carries only ::add-mask:: commands.
@@ -146,8 +150,21 @@ jobs:
               duration = 0
           direct = (secrets[0].get("secret") or "") if secrets else ""
           direct = direct.replace("\r", "").replace("\n", "")
+          if platform == "kick" and not direct:
+              # An older deploy sends the link as an input and stores none. Read from the event file, not
+              # env, so it is masked before anything prints it. "Download clip" checks it like a stored one.
+              try:
+                  with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+                      inputs = json.load(f).get("inputs") or {}
+              except (KeyError, OSError, ValueError):
+                  inputs = {}
+              direct = str(inputs.get("direct_url") or "").replace("\r", "").replace("\n", "")
           mask(url)
           mask(direct)
+          if platform == "kick" and not direct:
+              open("/tmp/user_error.txt", "w").write(
+                  "Kick imports aren't working right now. Download the clip from Kick and upload the file instead.")
+              sys.exit("Kick job without a stored link")
 
           with open("/tmp/job_source_url.txt", "w", encoding="utf-8") as f:
               f.write(url)
@@ -392,13 +409,14 @@ jobs:
             --max-time 600 \
             -X POST \
             "${SUPABASE_URL}/storage/v1/object/clips/${FILE_PATH}" \
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: video/mp4" \
             --data-binary @/tmp/clip.mp4)
 
           if [ "$HTTP_STATUS" != "200" ] && [ "$HTTP_STATUS" != "201" ]; then
-            echo "Storage upload failed with status $HTTP_STATUS:" | tee -a /tmp/download_log.txt
-            cat /tmp/upload_response.txt | tee -a /tmp/download_log.txt
+            echo "Storage upload failed with status $HTTP_STATUS"
+            echo "Couldn't save the video to Clip Dash storage. Try again." > /tmp/user_error.txt
             exit 1
           fi
 
@@ -425,8 +443,7 @@ jobs:
             -d "{\"id\":\"${UPLOAD_ID}\",\"user_id\":\"${USER_ID}\",\"team_id\":\"${TEAM_ID}\",\"bucket\":\"clips\",\"file_path\":\"${FILE_PATH}\",\"file_size\":${ACTUAL_SIZE},\"storage_deleted\":false}")
 
           if [ "$UPLOAD_STATUS" != "201" ] && [ "$UPLOAD_STATUS" != "200" ]; then
-            echo "Failed to create uploads row (status $UPLOAD_STATUS):"
-            cat /tmp/upload_row_response.txt
+            echo "Failed to create uploads row (status $UPLOAD_STATUS)"
             exit 1
           fi
 
@@ -440,7 +457,8 @@ jobs:
 
 
       - name: Mark failed on error
-        if: failure()
+        # cancelled() covers the job timeout and manual cancels, which skip failure() steps
+        if: failure() || cancelled()
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

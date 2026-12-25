@@ -45,11 +45,31 @@ jobs:
     # and the scripts printed in the logs contain no values.
     env:
       BURN_JOB_ID: ${{ inputs.burn_job_id }}
-      OUTPUT_PATH: ${{ inputs.output_path }}
-      TEAM_ID: ${{ inputs.team_id }}
       UPLOAD_ID: ${{ inputs.upload_id }}
 
     steps:
+      # The repo is public, so run logs are public. Later steps get the team and user through env, and
+      # GitHub prints those in each step's log header, so both are masked before anything else runs.
+      # Read from the event file, not env, so this step's own header doesn't print them.
+      - name: Mask the team and user in the logs
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, re, sys
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+              inputs = json.load(f).get("inputs") or {}
+          for name in ("team_id", "user_id"):
+              value = str(inputs.get(name) or "")
+              if not re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value):
+                  sys.exit(f"Invalid {name}")
+              print("::add-mask::" + value, flush=True)
+          PYEOF
+
+      # Only the font installer; the rest of the repo isn't needed
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/install_burn_fonts.py
+          sparse-checkout-cone-mode: false
+
       # A pinned static ffmpeg, cached between runs, instead of apt-installing it every time (~25 s).
       - name: Restore static ffmpeg
         id: ffcache
@@ -84,22 +104,18 @@ jobs:
             ffmpeg -version | head -1
           fi
 
+      - name: Restore caption fonts
+        uses: actions/cache@v4
+        with:
+          path: ~/clip-fonts
+          key: clip-fonts-v1
+
       - name: Install fonts
         run: |
           sudo apt-get install -y --no-install-recommends fonts-liberation fonts-noto-core fontconfig 2>/dev/null || true
-          sudo mkdir -p /usr/local/share/fonts/clip-dash || true
-          BASE="https://github.com/google/fonts/raw/main/ofl"
-          wget -q --timeout=15 "${BASE}/montserrat/static/Montserrat-Regular.ttf" -O /usr/local/share/fonts/clip-dash/Montserrat-Regular.ttf || true
-          wget -q --timeout=15 "${BASE}/montserrat/static/Montserrat-Bold.ttf" -O /usr/local/share/fonts/clip-dash/Montserrat-Bold.ttf || true
-          wget -q --timeout=15 "${BASE}/montserrat/static/Montserrat-Black.ttf" -O /usr/local/share/fonts/clip-dash/Montserrat-Black.ttf || true
-          wget -q --timeout=15 "${BASE}/oswald/static/Oswald-Regular.ttf" -O /usr/local/share/fonts/clip-dash/Oswald-Regular.ttf || true
-          wget -q --timeout=15 "${BASE}/oswald/static/Oswald-Bold.ttf" -O /usr/local/share/fonts/clip-dash/Oswald-Bold.ttf || true
-          wget -q --timeout=15 "${BASE}/anton/Anton-Regular.ttf" -O /usr/local/share/fonts/clip-dash/Anton-Regular.ttf || true
-          wget -q --timeout=15 "${BASE}/bebasneuethin/BebasNeue-Regular.ttf" -O /usr/local/share/fonts/clip-dash/BebasNeue-Regular.ttf || true
-          wget -q --timeout=15 "${BASE}/poppins/Poppins-Bold.ttf" -O /usr/local/share/fonts/clip-dash/Poppins-Bold.ttf || true
-          wget -q --timeout=15 "${BASE}/poppins/Poppins-ExtraBold.ttf" -O /usr/local/share/fonts/clip-dash/Poppins-ExtraBold.ttf || true
-          wget -q --timeout=15 "${BASE}/rubik/static/Rubik-Bold.ttf" -O /usr/local/share/fonts/clip-dash/Rubik-Bold.ttf || true
-          wget -q --timeout=15 "${BASE}/rubik/static/Rubik-ExtraBold.ttf" -O /usr/local/share/fonts/clip-dash/Rubik-ExtraBold.ttf || true
+          sudo mkdir -p /usr/local/share/fonts/clip-dash
+          sudo chown "$(id -u)" /usr/local/share/fonts/clip-dash
+          python3 -I scripts/install_burn_fonts.py /usr/local/share/fonts/clip-dash ~/clip-fonts
           # Default caption font (Liberation Sans) also goes in fontsdir, so libass finds it
           # even if the static build's fontconfig can't read the system fonts.
           sudo cp /usr/share/fonts/truetype/liberation/*.ttf /usr/local/share/fonts/clip-dash/ 2>/dev/null || true
@@ -141,8 +157,6 @@ jobs:
           service_key  = os.environ.get("SERVICE_KEY", "")
           burn_job_id  = os.environ.get("BURN_JOB_ID", "")
 
-          print(f"burn_job_id={burn_job_id}, supabase_url={supabase_url[:40]}", flush=True)
-
           if not supabase_url or not service_key or not burn_job_id:
               write_status("missing-env")
               raise RuntimeError(f"Missing env: url={bool(supabase_url)} key={bool(service_key)} id={bool(burn_job_id)}")
@@ -156,7 +170,7 @@ jobs:
               )
               with urllib.request.urlopen(req, timeout=15) as resp:
                   rows = json.loads(resp.read().decode())
-              print(f"DB rows: {rows}", flush=True)
+              print(f"DB rows: {len(rows)}", flush=True)
           except urllib.error.HTTPError as e:
               body = e.read().decode()[:200]
               write_status(f"db-http-{e.code}")
@@ -167,17 +181,13 @@ jobs:
 
           if not rows or not rows[0].get("source_clip_path"):
               write_status("path-missing")
-              raise RuntimeError(f"source_clip_path empty/missing. rows={rows}")
+              raise RuntimeError("source_clip_path empty/missing")
 
           clip_path = rows[0]["source_clip_path"]
-          print(f"Clip path: {clip_path}", flush=True)
-          # Save path separately so failure handler can include it
-          with open("/tmp/clip_path.txt", "w") as f:
-              f.write(clip_path)
           # 2. Direct authenticated download — service role key has full storage access
           download_url = f"{supabase_url}/storage/v1/object/authenticated/clips/{clip_path}"
           write_status("downloading")
-          print(f"Downloading (authenticated): {download_url[:80]}...", flush=True)
+          print("Downloading the clip", flush=True)
 
           try:
               dl_req = urllib.request.Request(
@@ -635,6 +645,8 @@ jobs:
           outline_color   = hex_to_ass(stroke_color)
 
           bold          = 1 if font_weight in ("Bold", "Black") else 0
+          # A style only knows bold or not bold; the 900 weight needs a tag. These families have one.
+          weight_tag    = "{\\b900}" if font_weight == "Black" and font_family in ("Montserrat", "Poppins", "Rubik") else ""
           ass_italic    = 1 if italic else 0
           ass_underline = 1 if underline else 0
           shadow_depth  = round(shadow_y) if shadow_on else 0
@@ -764,7 +776,7 @@ jobs:
                           else:
                               parts.append(word_text)
                       text = " ".join(parts)
-                      events.append(f"Dialogue: 0,{fmt_time(w_start)},{fmt_time(w_end)},Default,,0,0,0,,{CAPTION_POS}{text}")
+                      events.append(f"Dialogue: 0,{fmt_time(w_start)},{fmt_time(w_end)},Default,,0,0,0,,{CAPTION_POS}{weight_tag}{text}")
 
           elif words and animation == "line":
               groups = [words[i:i+WORDS_PER_GROUP] for i in range(0, len(words), WORDS_PER_GROUP)]
@@ -774,7 +786,7 @@ jobs:
                   line_start = group[0]["start"]
                   line_end   = group[-1]["end"]
                   text = " ".join(apply_case(esc(w["word"])) for w in group)
-                  events.append(f"Dialogue: 0,{fmt_time(line_start)},{fmt_time(line_end)},Default,,0,0,0,,{CAPTION_POS}{text}")
+                  events.append(f"Dialogue: 0,{fmt_time(line_start)},{fmt_time(line_end)},Default,,0,0,0,,{CAPTION_POS}{weight_tag}{text}")
 
           # ── Title overlay ────────────────────────────────────────────────────────
           def esc_title(t):
@@ -863,6 +875,8 @@ jobs:
 
       - name: Upload burned clip to Supabase Storage
         env:
+          TEAM_ID: ${{ inputs.team_id }}
+          OUTPUT_PATH: ${{ inputs.output_path }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
@@ -871,6 +885,7 @@ jobs:
             --max-time 300 \
             -X POST \
             "${SUPABASE_URL}/storage/v1/object/clips/${OUTPUT_PATH}" \
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: video/mp4" \
             -H "x-upsert: true" \
@@ -878,8 +893,7 @@ jobs:
 
           echo "Upload status: $HTTP_STATUS"
           if [ "$HTTP_STATUS" != "200" ] && [ "$HTTP_STATUS" != "201" ]; then
-            echo "Upload failed:"
-            cat /tmp/burn_upload_resp.txt
+            echo "Upload failed"
             exit 1
           fi
           echo "BURNED_FILE_SIZE=${FILE_SIZE}" >> $GITHUB_ENV
@@ -891,6 +905,7 @@ jobs:
             THUMB_PATH=$(printf '%s' "${TEAM_ID}/thumbnails/ai_burned_${BURN_JOB_ID}.jpg" | tr -d '\r\n')
             curl -sS -o /dev/null -w "thumb upload %{http_code}\n" -X POST \
               "${SUPABASE_URL}/storage/v1/object/clips/${THUMB_PATH}" \
+              -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
               -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
               -H "Content-Type: image/jpeg" -H "x-upsert: true" \
               --data-binary @/tmp/thumb.jpg || true
@@ -991,13 +1006,11 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           if [ ! -s /tmp/clip.mp4 ]; then
-            DL_STATUS=$(cat /tmp/dl_status.txt 2>/dev/null || echo "no-response")
-            CLIP_PATH=$(cat /tmp/clip_path.txt 2>/dev/null || echo "")
-            ERR_MSG="Download failed (status: ${DL_STATUS}${CLIP_PATH:+, path: ${CLIP_PATH}}). Check Actions log."
+            ERR_MSG="We couldn't open this clip to add captions. Please try again."
           elif [ ! -s /tmp/burned.mp4 ]; then
-            ERR_MSG="FFmpeg processing failed. Check Actions log for details."
+            ERR_MSG="Adding captions to this clip failed. Please try again."
           else
-            ERR_MSG="Burn upload or finalization failed."
+            ERR_MSG="The captioned clip couldn't be saved. Please try again."
           fi
           curl -sS -X PATCH \
             "${SUPABASE_URL}/rest/v1/ai_clip_burn_jobs?id=eq.${BURN_JOB_ID}" \

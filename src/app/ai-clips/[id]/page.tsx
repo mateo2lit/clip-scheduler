@@ -13,6 +13,8 @@ import { SubtitleStylePicker } from "@/components/ai-clips/SubtitleStylePicker";
 import { ClipCard, viralityTier, type DownloadInfo } from "@/components/ai-clips/ClipCard";
 import { CaretLeft, CaretRight, X as XIcon } from "@phosphor-icons/react/dist/ssr";
 import type { FinishProgress } from "@/lib/aiClips/finishLargeJob";
+import { pollJob } from "@/lib/aiClips/pollJob";
+import { loadCaptionStyle, saveCaptionStyle } from "@/app/ai-clips/captionStylePref";
 
 type AiClipJobStatus =
   | "pending" | "uploading" | "transcribing" | "detecting" | "cutting" | "done" | "failed";
@@ -168,6 +170,12 @@ function SubtitleQuickBar({
   );
 }
 
+/** The current sign-in token. Supabase renews it about hourly, so long jobs ask again each time. */
+async function freshToken(fallback: string): Promise<string> {
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token ?? fallback;
+}
+
 // ── Main Page ────────────────────────────────────────────────────────────────
 
 export default function AiClipProjectPage() {
@@ -179,7 +187,16 @@ export default function AiClipProjectPage() {
   const [job, setJob] = useState<AiClipJob | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(DEFAULT_SUBTITLE_STYLE);
+  const [subtitleStyle, setSubtitleStyleState] = useState<SubtitleStyle>(DEFAULT_SUBTITLE_STYLE);
+  // Starts from the look picked on the AI Clips page, and remembers changes for the next project
+  useEffect(() => { setSubtitleStyleState(loadCaptionStyle(DEFAULT_SUBTITLE_STYLE)); }, []);
+  const setSubtitleStyle = useCallback((next: SubtitleStyle | ((s: SubtitleStyle) => SubtitleStyle)) => {
+    setSubtitleStyleState((prev) => {
+      const style = typeof next === "function" ? next(prev) : next;
+      saveCaptionStyle(style);
+      return style;
+    });
+  }, []);
   const [expandedCaption, setExpandedCaption] = useState(false);
   const [convertMode, setConvertMode] = useState<ConvertMode>("portrait_auto");
   const [previewClipIndex, setPreviewClipIndex] = useState<number | null>(null);
@@ -193,7 +210,7 @@ export default function AiClipProjectPage() {
   const [finishError, setFinishError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const stopPollingRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -226,27 +243,31 @@ export default function AiClipProjectPage() {
     }
 
     boot();
-    return () => { cancelled = true; if (pollRef.current) clearInterval(pollRef.current); };
+    return () => { cancelled = true; stopPollingRef.current?.(); };
   }, [jobId]);
+
+  // Keep the token current while the page stays open; an old one is refused after about an hour.
+  useEffect(() => {
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.access_token) setAuthToken(session.access_token);
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
 
   useEffect(() => {
     if (previewClipIndex !== null) setModalIndex(previewClipIndex);
   }, [previewClipIndex]);
 
   function startPolling(token: string) {
-    if (pollRef.current) clearInterval(pollRef.current);
-    const startTime = Date.now();
-    pollRef.current = setInterval(async () => {
-      if (Date.now() - startTime > 20 * 60 * 1000) { clearInterval(pollRef.current!); return; }
-      try {
-        const res = await fetch(`/api/ai-clips/${jobId}`, { headers: { Authorization: `Bearer ${token}` } });
+    stopPollingRef.current?.();
+    stopPollingRef.current = pollJob<AiClipJob>(
+      async () => {
+        const res = await fetch(`/api/ai-clips/${jobId}`, { headers: { Authorization: `Bearer ${await freshToken(token)}` } });
         const json = await res.json();
-        if (json.ok && json.job) {
-          setJob(json.job);
-          if (json.job.status === "done" || json.job.status === "failed") clearInterval(pollRef.current!);
-        }
-      } catch {}
-    }, 2500);
+        return json.ok && json.job ? json.job : null;
+      },
+      setJob,
+    );
   }
 
   async function finishWithFile(file: File) {
@@ -255,7 +276,7 @@ export default function AiClipProjectPage() {
     setFinishing({ phase: "cutting", clip: 1, total: job.result_moments_json?.length || 1 });
     try {
       const { finishLargeJob } = await import("@/lib/aiClips/finishLargeJob");
-      await finishLargeJob(file, job, authToken, setFinishing);
+      await finishLargeJob(file, job, () => freshToken(authToken), setFinishing);
       const res = await fetch(`/api/ai-clips/${jobId}`, { headers: { Authorization: `Bearer ${authToken}` } });
       const json = await res.json();
       if (json.ok && json.job) setJob(json.job);
