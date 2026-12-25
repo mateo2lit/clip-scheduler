@@ -2,7 +2,7 @@
 title: "How to Automatically Cross-Post Videos to Multiple Social Media Accounts"
 description: "Cross-posting the same video to YouTube, TikTok, Instagram, Facebook, LinkedIn, and Bluesky manually takes an hour per video. Here's how to set up automatic cross-posting that takes 3 minutes instead."
 date: "2026-03-16"
-updated: "2026-09-26"
+updated: "2026-12-25"
 slug: "automatically-cross-post-videos-multiple-social-media"
 readTime: "7 min read"
 tags: ["cross-posting", "video scheduling", "social media automation"]
@@ -38,14 +38,14 @@ Each platform has its own API with different requirements. A proper cross-postin
 
 **TikTok**
 - TikTok Content Posting API (requires approval)
-- Title, caption, privacy level (public/friends/private), duet, stitch, custom thumbnail
-- Up to 4 GB / 60 minutes
+- Title, caption, privacy level (public/friends/private), comments, duet, stitch, cover frame
+- Up to 4 GB; the maximum length for posts sent by scheduling tools depends on your TikTok account, up to 10 minutes
 
 **Instagram**
 - Meta Graph API (Instagram Business or Creator account required)
 - Caption, cover image
 - Two-phase process: create container → poll until ready → publish
-- Up to 1 GB / 15 minutes (Reels)
+- Up to 300 MB / 15 minutes (Reels)
 
 **Facebook**
 - Meta Graph API
@@ -53,13 +53,13 @@ Each platform has its own API with different requirements. A proper cross-postin
 - Requires a Facebook Page (not personal profile)
 
 **LinkedIn**
-- LinkedIn Member Data Portability API
+- LinkedIn's official API
 - Caption, visibility (public or connections only)
-- Up to 5 GB / 10 hours
+- LinkedIn's developer docs list 3 seconds to 30 minutes, up to 500 MB
 
 **Bluesky**
 - AT Protocol (open standard)
-- Caption, up to 100 MB / 3 minutes
+- Caption, up to 300 MB / 10 minutes
 
 ## Setting Up Multi-Platform Cross-Posting with Clip Dash
 
@@ -67,7 +67,7 @@ Each platform has its own API with different requirements. A proper cross-postin
 
 ### Step 1: Connect your accounts
 
-For each platform, complete the OAuth flow to grant Clip Dash access. This is done once per account. After that, Clip Dash holds a secure access token (not your password) and uses it for every post.
+For each platform, sign in on the platform's own page to grant Clip Dash access. Bluesky uses an app password instead. This is done once per account. After that, Clip Dash holds a secure access token (not your password) and uses it for every post.
 
 You can connect multiple accounts per platform — multiple YouTube channels, multiple TikTok accounts. When scheduling, you pick which accounts to post to.
 
@@ -77,20 +77,20 @@ Platform defaults let you set a standard title format, caption template, and pri
 
 ### Step 3: Upload or import
 
-**Upload:** Drop a video file. Max file sizes vary by scheduler.
+**Upload:** Drop a video file. Files count toward your plan's active storage (25 GB on Creator, 50 GB on Team) until they've posted.
 
-**Import from URL:** If your video is already online — a Twitch clip, a Kick clip, a YouTube video — paste the URL and the scheduler imports it directly. Clip Dash supports Twitch, Kick, and other sources via URL import. No local download required.
+**Import from URL:** If your video is already online as a Twitch or Kick clip, paste the URL and the scheduler imports it directly. Clip Dash also takes Reddit and Vimeo links. YouTube, TikTok, Instagram, Facebook, and X links aren't supported, so upload those files instead.
 
 ### Step 4: Fill in metadata
 
 - Title (used for YouTube; some platforms use caption only)
 - Description / caption (can set platform-specific overrides — different TikTok caption vs. LinkedIn caption)
 - Tags / hashtags (AI suggestions can generate a starting set)
-- Thumbnail (custom upload or auto-generated)
+- Thumbnail (custom upload or auto-generated; on TikTok you choose a cover frame from the video)
 
 ### Step 5: Select platforms and accounts
 
-Check YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky. If you have multiple accounts on any platform, select which ones.
+Check YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, or Pinterest. If you have multiple accounts on any platform, select which ones.
 
 ### Step 6: Schedule
 
@@ -106,7 +106,7 @@ Platform-specific overrides let you write a default description and modify it pe
 
 ## Multiple Accounts Per Platform
 
-If you have two YouTube channels, two TikTok accounts, or two Instagram profiles, you can post to all of them simultaneously. Select both when scheduling and one upload posts to all of them.
+If you have two YouTube channels, two TikTok accounts, or two Instagram profiles, you can post to all of them simultaneously. Select both when scheduling and one upload posts to all of them. X is the exception: its rules allow one X account per post.
 
 This is useful for:
 - A personal channel and a brand/gaming channel on the same platform
@@ -141,7 +141,7 @@ For maximum reach, native cross-posting is strongly preferred. TikTok's algorith
 
 **Posting everything at once.** Spreading posts across different times can maximize per-platform reach. A queue with platform-appropriate time slots handles this automatically.
 
-**Not accounting for platform-specific limits.** Bluesky caps video at 300 MB and 10 minutes. Instagram Reels max out at 15 minutes. TikTok has different limits for regular accounts vs. accounts above certain follower thresholds. A good scheduler handles these limits gracefully.
+**Not accounting for platform-specific limits.** Bluesky caps video at 300 MB and 10 minutes. Instagram Reels sent by scheduling tools max out at 300 MB and 15 minutes. TikTok's maximum length depends on the account. A good scheduler handles these limits gracefully.
 
 ---
 

@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { LogoLink } from '@/components/LogoLink'
 
 export const metadata: Metadata = {
-  title: 'Blog — Clip Dash',
+  title: 'Blog',
   description: 'Guides, tips, and workflows for video creators who want to cross-post faster across YouTube, TikTok, Instagram, Facebook, LinkedIn, and Bluesky.',
   openGraph: {
     title: 'Blog — Clip Dash',
@@ -25,7 +25,7 @@ export default function BlogPage() {
         <div className="mx-auto max-w-4xl px-6 py-4 flex items-center justify-between">
           <LogoLink className="" />
           <Link
-            href="/login"
+            href="/login?mode=signup"
             className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
           >
             Get Started
@@ -83,7 +83,7 @@ export default function BlogPage() {
           <div className="flex items-center gap-6 text-sm text-white/40">
             <Link href="/" className="hover:text-white/70 transition-colors">Home</Link>
             <Link href="/support" className="hover:text-white/70 transition-colors">Support</Link>
-            <Link href="/login" className="hover:text-white/70 transition-colors">Get Started</Link>
+            <Link href="/login?mode=signup" className="hover:text-white/70 transition-colors">Get Started</Link>
           </div>
         </div>
       </footer>

@@ -1,14 +1,14 @@
 ---
 title: "How to Schedule Bluesky Posts (And Why You Should)"
-description: "Bluesky is growing fast and most schedulers don't support it. Here's how to schedule Bluesky posts in advance, what the AT Protocol means for you, and how to roll Bluesky into your cross-platform workflow."
+description: "Here's how to schedule Bluesky posts in advance, what the AT Protocol means for you, and how to roll Bluesky into your cross-platform workflow."
 date: "2026-04-24"
-updated: "2026-09-26"
+updated: "2026-12-25"
 slug: "how-to-schedule-bluesky-posts"
 readTime: "6 min read"
 tags: ["Bluesky", "AT Protocol", "video scheduling", "content workflow"]
 ---
 
-Bluesky crossed 30 million users in early 2026 and has become a real distribution channel for creators — especially in tech, gaming, and creator-economy niches where the audience left other platforms. But most major scheduling tools still don't support it, which means most creators on Bluesky are still posting manually.
+Bluesky has become a real distribution channel for creators, especially in tech and gaming niches. Scheduling support has caught up too: Buffer, Hootsuite, Metricool, and Clip Dash all post to it, though not every scheduler does.
 
 This guide covers how to schedule Bluesky posts in advance, what's different about Bluesky's API (the AT Protocol), and how to combine Bluesky with your other platforms in one workflow.
 
@@ -16,9 +16,9 @@ This guide covers how to schedule Bluesky posts in advance, what's different abo
 
 Bluesky runs on the AT Protocol, which is fundamentally different from the closed APIs that platforms like TikTok, Instagram, and X use. Key differences for scheduling:
 
-**Open API by default.** Any third-party tool can integrate with Bluesky without an approval process. You don't need a developer account, an app review, or restricted scopes. This is why Bluesky support has rolled out faster on smaller tools than on the big enterprise schedulers — there's no gatekeeping.
+**Open API by default.** Any third-party tool can integrate with Bluesky without an approval process. There's no app review to pass first.
 
-**App passwords, not OAuth.** Bluesky uses app passwords for third-party access. You generate an app password in your Bluesky settings and the scheduler uses that to post on your behalf. App passwords can be revoked at any time without changing your main account password.
+**App passwords.** Bluesky supports two ways to connect a tool: a sign-in page (OAuth) and app passwords. Clip Dash uses an app password. You generate one in your Bluesky settings and the scheduler uses it to connect to your account. App passwords can be revoked at any time without changing your main account password.
 
 **Public profile data.** Avatar, follower count, recent posts — all publicly readable through the AT Protocol. Schedulers can show you analytics without needing extra permissions.
 
@@ -47,17 +47,17 @@ Copy the password — it's only shown once.
 
 ### Step 2: Connect Bluesky in Clip Dash
 
-Settings → Connections → Connect Bluesky. Enter your handle (the one ending in `.bsky.social` or your custom domain) and the app password.
+Settings → Connected Accounts → Connect Bluesky. Enter your handle (the one ending in `.bsky.social` or your custom domain) and the app password.
 
 You can connect multiple Bluesky accounts to the same workspace.
 
 ### Step 3: Create the post
 
-Drop in your video, image, or write text-only. Bluesky-specific fields:
+Drop in your video, or write a text-only post. Bluesky-specific fields:
 
 - **Caption** — up to 300 characters
-- **Media** — video (up to 10 minutes), image, or text-only
-- **Reply settings** — public by default
+- **Media** — video (up to 10 minutes), or text-only
+- **Reply settings** — choose who can reply
 
 If you're cross-posting from a longer video, the platform-specific caption override lets you write a tighter, more conversational version for Bluesky without changing what goes to TikTok or YouTube.
 
@@ -75,27 +75,27 @@ Bluesky allows videos up to 10 minutes and 300 MB, so almost any clip goes up as
 
 ## Limits and Things to Know
 
-**No edits after posting.** Bluesky doesn't allow post edits, so scheduled copy is final.
+**Edits are limited.** Bluesky introduced post editing in December 2026, but only for the text and only within five minutes of posting. Proofread scheduled posts before they go out.
 
 **Custom domain handles.** If you use a custom domain (like `mateo.com` instead of `mateo.bsky.social`), the scheduler should accept it. Test with a small post first.
 
 **Rate limits.** Bluesky has reasonable rate limits but they're not infinite. Most creators won't hit them; bulk-importers might.
 
-**Image alt text.** Bluesky encourages alt text on images for accessibility. If your scheduler doesn't support alt text fields, that's a flag.
+**Alt text.** Bluesky encourages alt text for accessibility. Clip Dash has an alt text field for Bluesky videos.
 
 ## What to Look For in a Bluesky Scheduler
 
 When evaluating tools:
 
 1. **Native AT Protocol integration** — not "via Buffer" or some intermediate
-2. **Video upload support** — many tools added Bluesky text-only first and never added video
+2. **Video upload support** — check the size and length limits. Some tools cap Bluesky videos below Bluesky's own 300 MB and 10 minutes
 3. **Multiple account support** — if you run more than one handle
 4. **Per-platform caption** — don't post Twitter copy to Bluesky verbatim
 5. **App password flow** — should accept the standard Bluesky app password format
 
 ## The Bottom Line
 
-Bluesky has open API access, real audience growth, and minimal scheduler competition. That's a rare combination — most platforms are either locked down or oversaturated.
+Bluesky has open API access and an active creator community, and you don't have to post to it by hand.
 
 For creators already posting to TikTok, YouTube, and Instagram, adding Bluesky to your cross-posting workflow takes about a minute of setup. After that, every video can also go to Bluesky with a tailored caption — without ever opening the Bluesky app.
 
@@ -107,4 +107,4 @@ For creators already posting to TikTok, YouTube, and Instagram, adding Bluesky t
 
 ---
 
-*Start free for 7 days. Connect Bluesky, schedule your first post, and add it alongside YouTube, TikTok, Instagram, Facebook, LinkedIn, X, and Pinterest. No credit card required.*
+*Start free for 7 days. Connect Bluesky, schedule your first post, and add it alongside YouTube, TikTok, Instagram, Facebook, LinkedIn, X, and Pinterest. No charge until the trial ends, and you can cancel anytime.*
