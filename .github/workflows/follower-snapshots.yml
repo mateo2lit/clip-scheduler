@@ -5,6 +5,8 @@ name: Daily Follower Snapshots
 on:
   workflow_dispatch: {}
 
+permissions: {}
+
 jobs:
   snapshot:
     runs-on: ubuntu-latest

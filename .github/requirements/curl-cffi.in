@@ -1,0 +1,2 @@
+# Optional for yt-dlp, which names the versions it accepts (0.17 today)
+curl_cffi

@@ -8,6 +8,9 @@ on:
         description: "ai_clip_jobs row ID"
         required: true
 
+permissions:
+  contents: read
+
 jobs:
   merge:
     runs-on: ubuntu-latest
@@ -22,7 +25,9 @@ jobs:
           node-version: 24
 
       - name: Install minimal deps
-        run: npm install --no-save @anthropic-ai/sdk@^0.74.0 @supabase/supabase-js@^2.93.3 tsx
+        # The exact versions in package-lock.json, the ones the website runs, and no install scripts:
+        # the next step holds the database key.
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
       - name: Fetch chunk results + run merge
         env:
@@ -31,11 +36,10 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           JOB_ID: ${{ inputs.job_id }}
-        # Written to a file because tsx doesn't transform a script piped on stdin:
-        # node gets raw TypeScript and dies on the first `!`.
+        # Node 24 runs TypeScript files as they are. Written to a file because that goes by the name.
         run: |
           cat > merge-job.mts <<'TSEOF'
-          import { mergeChunkTranscripts } from "./src/lib/aiClipsTranscriptMerge.ts";
+          import { chunkCoverage, mergeChunkTranscripts } from "./src/lib/aiClipsTranscriptMerge.ts";
           import Anthropic from "@anthropic-ai/sdk";
           import { execFileSync } from "node:child_process";
           import { writeFileSync } from "node:fs";
@@ -87,14 +91,17 @@ jobs:
           const chunks: any[] = await rest(`ai_clip_audio_chunks?job_id=eq.${JOB}&order=chunk_index.asc&select=*`);
           if (!chunks.length) throw new Error("no chunks");
 
-          const failed = chunks.filter((c) => c.status !== "done");
-          if (failed.length) {
+          // A few seconds without words are better than no clips: go on when at least 90% is there.
+          const done = chunks.filter((c) => c.status === "done");
+          const { share, gaps } = chunkCoverage(chunks, done);
+          if (share < 0.9) {
             fail("Part of the audio couldn't be transcribed, so no clips were made and no minutes were used. Please try again.",
-              `${failed.length} of ${chunks.length} chunks failed to transcribe`);
+              `${chunks.length - done.length} of ${chunks.length} chunks failed to transcribe`);
           }
+          if (gaps.length) console.warn(`${chunks.length - done.length} of ${chunks.length} chunks are missing; going on without them`);
 
           // 2. Merge
-          const merged = mergeChunkTranscripts(chunks);
+          const merged = mergeChunkTranscripts(done);
           await rest(`ai_clip_jobs?id=eq.${JOB}`, {
             method: "PATCH",
             body: JSON.stringify({
@@ -125,6 +132,9 @@ jobs:
             }
           }
           if (line) lines.push(`[${line.start.toFixed(1)}s-${line.end.toFixed(1)}s] ${line.words.join(" ")}`);
+          for (const gap of gaps) lines.push(`[${gap.start.toFixed(1)}s-${gap.end.toFixed(1)}s] [This part couldn't be transcribed. Don't pick it.]`);
+          const startOf = (l: string) => Number(l.slice(1, l.indexOf("s-")));
+          if (gaps.length) lines.sort((a, b) => startOf(a) - startOf(b));
           const timedTranscript = lines.join("\n");
 
           const settings = {
@@ -157,7 +167,9 @@ jobs:
               ? ""
               : resp.content.map((b) => (b.type === "text" ? b.text : "")).join("");
             // Best first, inside the video, never padded
-            moments = momentFinder({ op: "moments", settings, duration: durationSec, reply }).moments;
+            moments = momentFinder({ op: "moments", settings, duration: durationSec, reply }).moments
+              // A clip over a missing part would have no captions there
+              .filter((m: any) => !gaps.some((gap) => m.start < gap.end && m.end > gap.start));
             console.log(`Claude ${attempt}: ${reply.length} chars, stop_reason=${resp.stop_reason}, tokens in=${resp.usage.input_tokens} out=${resp.usage.output_tokens}, moments=${moments.length}`);
           }
           if (!moments.length) {
@@ -233,7 +245,7 @@ jobs:
 
           console.log("Merge + detection complete.");
           TSEOF
-          npx tsx merge-job.mts
+          node merge-job.mts
 
       - name: Mark job failed on error
         # cancelled() covers the job timeout and manual cancels, which skip failure() steps

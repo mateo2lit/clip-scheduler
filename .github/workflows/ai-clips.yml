@@ -50,6 +50,9 @@ on:
         required: false
         default: ""
 
+permissions:
+  contents: read
+
 jobs:
   generate:
     runs-on: ubuntu-latest
@@ -68,14 +71,16 @@ jobs:
       JOB_ID: ${{ inputs.job_id }}
 
     steps:
-      # Only the word cleanup module (GTA spelled "G -T -A" etc.), the moment finder's prompt and the
-      # link guard; the rest of the repo isn't needed
+      # Only the word cleanup module (GTA spelled "G -T -A" etc.), the moment finder's prompt, the link
+      # guard, the length check and the package list; the rest of the repo isn't needed
       - uses: actions/checkout@v4
         with:
           sparse-checkout: |
             scripts/ai_clips_words.py
             scripts/ai_clips_moments.py
             scripts/import_url_guard.py
+            scripts/ai_clips_allowance.py
+            .github/requirements/ai-clips.txt
           sparse-checkout-cone-mode: false
 
       # The job's settings come from its DB row, not from inputs (public). GitHub prints every
@@ -168,6 +173,14 @@ jobs:
                 + f", clips={values['CLIP_COUNT']}, prompt={'yes' if prompt else 'no'}", flush=True)
           PYEOF
 
+      # Read before the video is, so the steps that handle the link and the file can stop a job that
+      # is too long before any of the slow work.
+      - name: Work out the minutes left
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python3 -I scripts/ai_clips_allowance.py left /tmp/minutes_left.txt
+
       - name: Install dependencies
         run: |
           # ffmpeg is pre-installed on ubuntu-latest runners; check before installing
@@ -178,19 +191,22 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
-          # PyAV 19 removed av.open(metadata_errors=...), which faster-whisper 1.2.x still passes
-          pip install faster-whisper "av<19" anthropic yt-dlp 2>&1 | tail -5
-          pip install -U yt-dlp 2>&1 | tail -3
-          echo "yt-dlp version: $(yt-dlp --version)"
+          # Exact versions, checked by hash: later steps hold the database key. See .github/requirements.
+          for ATTEMPT in 1 2 3; do
+            if pip install -q --require-hashes -r .github/requirements/ai-clips.txt; then exit 0; fi
+            sleep $((ATTEMPT * 10))
+          done
+          exit 1
 
-      - name: Acquire source video
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      # No secrets in this step. yt-dlp is always the newest version, because an older one stops working
+      # when a site changes, so it is installed for links only and runs in a step without the key.
+      - name: Download the link
         run: |
           # From a file, not env: GitHub prints env values in each step's log header
           SOURCE_URL=$(cat /tmp/job_source_url.txt 2>/dev/null || true)
           if [ -n "$SOURCE_URL" ]; then
+            pip install -q --upgrade --no-deps yt-dlp || pip install -q --upgrade --no-deps yt-dlp
+            echo "yt-dlp version: $(yt-dlp --version)"
             # Not echoed, and yt-dlp's output goes to a file only: run logs are public.
             echo "Downloading from URL"
             # Before any download: a blocked host (even after a redirect) or a non-Twitch extractor
@@ -217,9 +233,23 @@ jobs:
               if [ "$rc" = 124 ]; then touch /tmp/download_timed_out; fi
               return "$rc"
             }
+            # The length, when Twitch gives one, is checked before downloading hours of video.
+            timeout 120 yt-dlp --use-extractors "twitch:.*" --skip-download --print duration \
+              --socket-timeout 30 --force-ipv4 --no-warnings "$SOURCE_URL" \
+              > /tmp/link_length.txt 2>/tmp/link_length_error.txt || true
+            python3 -I scripts/ai_clips_allowance.py check /tmp/minutes_left.txt /tmp/user_error.txt "$(head -1 /tmp/link_length.txt)"
             # YouTube links aren't accepted (prepare-url): YouTube bot-blocks GitHub's IPs.
             fetch_source
           else
+            echo "The source is an uploaded file"
+          fi
+
+      - name: Acquire source video
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ ! -s /tmp/job_source_url.txt ]; then
             echo "Downloading from Supabase Storage"
             HTTP_STATUS=$(curl -sS -o /tmp/source.mp4 -w "%{http_code}" \
               --max-time 600 \
@@ -245,6 +275,8 @@ jobs:
             -of default=noprint_wrappers=1:nokey=1 /tmp/source.mp4 2>/dev/null || echo "0")
           DURATION_MINS=$(python3 -c "d=float('${DURATION_SECS}' or '0'); print(round(d/60,1))")
           echo "Duration: ${DURATION_MINS} min"
+          # The real length: a link's isn't always known earlier, and a file's came from the browser
+          python3 -I scripts/ai_clips_allowance.py check /tmp/minutes_left.txt /tmp/user_error.txt "${DURATION_SECS}"
           curl -sS -X PATCH \
             "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
