@@ -8,8 +8,9 @@ export type UnifiedMetric = {
   title: string;
   /** null when the platform doesn't report views for this post. */
   views: number | null;
-  likes: number;
-  comments: number;
+  /** null when the platform doesn't share them, for example because the owner hides likes. */
+  likes: number | null;
+  comments: number | null;
   shares?: number;
   /** Times the post was shown. Only reported where the platform exposes it (Pinterest). */
   impressions?: number;
@@ -17,6 +18,8 @@ export type UnifiedMetric = {
   clicks?: number;
   thumbnailUrl?: string | null;
   postedAt: string;
+  /** Every hashtag in the post's full text, lowercase. */
+  hashtags?: string[];
 };
 
 type PostInfo = {
@@ -70,8 +73,9 @@ export async function fetchYouTubeMetrics(
           platform: "youtube",
           title: post?.title ?? item.snippet?.title ?? "Untitled",
           views: count(stats?.viewCount),
-          likes: parseInt(stats?.likeCount ?? "0", 10),
-          comments: parseInt(stats?.commentCount ?? "0", 10),
+          // YouTube leaves these out when the owner hides likes or turns comments off.
+          likes: count(stats?.likeCount),
+          comments: count(stats?.commentCount),
           postedAt: post?.posted_at ?? new Date().toISOString(),
         });
       }
@@ -176,7 +180,8 @@ async function fetchInstagramInsights(
   const json = await res.json();
   const byName: Record<string, number> = {};
   for (const d of json.data ?? []) {
-    byName[d.name] = d.values?.[0]?.value ?? d.total_value?.value ?? 0;
+    const value = count(d.values?.[0]?.value ?? d.total_value?.value);
+    if (value !== null) byName[d.name] = value;
   }
   return byName;
 }
@@ -184,7 +189,7 @@ async function fetchInstagramInsights(
 export async function fetchInstagramMetrics(
   posts: PostInfo[],
   accessToken: string
-): Promise<{ metrics: UnifiedMetric[]; error?: string }> {
+): Promise<{ metrics: UnifiedMetric[]; error?: string; /** Instagram doesn't allow this login to see views. */ viewsRefused?: boolean }> {
   try {
     const access: InsightsAccess = { denied: false };
     const readPost = async (post: PostInfo) => {
@@ -198,25 +203,22 @@ export async function fetchInstagramMetrics(
       // for Reels, feed posts and Stories. likes/comments are not Story metrics, and one
       // metric the media type doesn't support fails the whole call.
       const insights = await fetchInstagramInsights(mediaId, ["views", "likes", "comments"], accessToken, access);
-      let views = insights?.views ?? null;
-      let likes = insights?.likes ?? 0;
-      let comments = insights?.comments ?? 0;
-
-      if (!insights) {
-        // Degrade per number: views on its own, likes and comments from the media's fields.
-        const basicUrl = `${GRAPH_INSTAGRAM}/${mediaId}?fields=like_count,comments_count&access_token=${encodeURIComponent(accessToken)}`;
-        const listed = post.lifetime_metrics;
-        const [viewsOnly, basicJson] = await Promise.all([
-          fetchInstagramInsights(mediaId, ["views"], accessToken, access),
-          typeof listed?.comments_count === "number"
-            ? listed
-            : fetch(basicUrl).then((res) => (res.ok ? res.json() : null)),
-        ]);
-        if (!viewsOnly && !basicJson) return null;
-        views = viewsOnly?.views ?? null;
-        likes = basicJson?.like_count ?? 0;
-        comments = basicJson?.comments_count ?? 0;
-      }
+      const listed = post.lifetime_metrics;
+      const basicUrl = `${GRAPH_INSTAGRAM}/${mediaId}?fields=like_count,comments_count&access_token=${encodeURIComponent(accessToken)}`;
+      const missesCounts = insights?.likes === undefined || insights.comments === undefined;
+      // Degrade per number: views on its own, likes and comments from the media's fields.
+      const [viewsOnly, counts] = await Promise.all([
+        insights ?? fetchInstagramInsights(mediaId, ["views"], accessToken, access),
+        !missesCounts
+          ? null
+          : typeof listed?.comments_count === "number"
+          ? listed
+          : fetch(basicUrl).then((res) => (res.ok ? res.json() : null)),
+      ]);
+      if (!viewsOnly && !counts) return null;
+      const views = viewsOnly?.views ?? null;
+      const likes = insights?.likes ?? count(counts?.like_count);
+      const comments = insights?.comments ?? count(counts?.comments_count);
 
       return {
         videoId: mediaId,
@@ -241,9 +243,13 @@ export async function fetchInstagramMetrics(
       else if (r.status === "rejected") errors.push(r.reason?.message);
     }
 
+    const unread = results.filter((r) => r.status === "fulfilled" && r.value === null).length;
+    if (unread > 0) errors.push(`${unread === 1 ? "1 post" : `${unread} posts`} couldn't be read and ${unread === 1 ? "is" : "are"} not counted.`);
+
     return {
       metrics,
       error: errors.length > 0 ? `Instagram: ${errors[0]}` : undefined,
+      ...(access.denied ? { viewsRefused: true } : {}),
     };
   } catch (e: any) {
     return { metrics: [], error: `Instagram: ${e?.message || "Unknown error"}` };

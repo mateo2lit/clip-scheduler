@@ -1,31 +1,32 @@
 // Text of the analytics PDF and CSV exports. Client-safe.
 
 import { CSV_BOM, csvText } from "./csv";
+import { UNKNOWN } from "./engagement";
 
 export type ReportPost = {
   title: string;
   platform: string;
   views: number | null;
-  likes: number;
-  comments: number;
+  likes: number | null;
+  comments: number | null;
   shares?: number;
   impressions?: number;
   clicks?: number;
   postedAt: string;
 };
 
-/** CSV of the posts. A number the platform doesn't report is left empty, never written as 0. */
+/** CSV of the posts. A number the platform doesn't report is written as "--", never as 0. */
 export function analyticsCsv(posts: ReportPost[]): string {
   const headers = ["Title", "Platform", "Views", "Likes", "Comments", "Shares", "Impressions", "Clicks", "Posted At"];
   const rows = posts.map((m) => [
     csvText(m.title),
     m.platform,
-    m.views ?? "",
-    m.likes,
-    m.comments,
-    m.shares ?? "",
-    m.impressions ?? "",
-    m.clicks ?? "",
+    m.views ?? UNKNOWN,
+    m.likes ?? UNKNOWN,
+    m.comments ?? UNKNOWN,
+    m.shares ?? UNKNOWN,
+    m.impressions ?? UNKNOWN,
+    m.clicks ?? UNKNOWN,
     m.postedAt,
   ]);
   return CSV_BOM + [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");

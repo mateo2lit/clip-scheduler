@@ -1,35 +1,41 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
-import Link from "next/link";
+import dynamic from "next/dynamic";
 import { supabase } from "@/app/login/supabaseClient";
-import EngagementChart from "@/components/analytics/EngagementChart";
-import PlatformBreakdown from "@/components/analytics/PlatformBreakdown";
 import BestTimeHeatmap from "@/components/analytics/BestTimeHeatmap";
 import TopPosts from "@/components/analytics/TopPosts";
 import AiInsights from "@/components/analytics/AiInsights";
-import ContentTypeChart from "@/components/analytics/ContentTypeChart";
 import HashtagPerformance from "@/components/analytics/HashtagPerformance";
-import FollowerGrowth from "@/components/analytics/FollowerGrowth";
 import ExportReport from "@/components/analytics/ExportReport";
-import { ArrowUpRight, CaretLeft, Eye, Heart, ChatCircle, ShareNetwork, ChartBar, Binoculars, CursorClick, Warning } from "@phosphor-icons/react/dist/ssr";
-import { LogoLink } from "@/components/LogoLink";
+import { ArrowUpRight, Eye, Heart, ChatCircle, ShareNetwork, ChartBar, Binoculars, CursorClick, Warning } from "@phosphor-icons/react/dist/ssr";
+import { AppNav } from "@/components/AppNav";
 import { fetchRangeFor, splitPeriods, sumTotals } from "@/lib/analyticsPeriods";
 import { canCompare, coverageNotes, type AccountCoverage } from "@/lib/analyticsCoverage";
-import { engagementRate, knownViews } from "@/lib/engagement";
+import { engagementRate, knownTotal, knownViews } from "@/lib/engagement";
+
+// The charting library is large, so it loads after the page instead of with it.
+const ChartLoading = () => (
+  <div className="h-[360px] rounded-3xl border border-white/[0.06] bg-white/[0.02] animate-pulse" />
+);
+const EngagementChart = dynamic(() => import("@/components/analytics/EngagementChart"), { ssr: false, loading: ChartLoading });
+const PlatformBreakdown = dynamic(() => import("@/components/analytics/PlatformBreakdown"), { ssr: false, loading: ChartLoading });
+const ContentTypeChart = dynamic(() => import("@/components/analytics/ContentTypeChart"), { ssr: false, loading: ChartLoading });
+const FollowerGrowth = dynamic(() => import("@/components/analytics/FollowerGrowth"), { ssr: false, loading: ChartLoading });
 
 type Metric = {
   videoId: string;
   platform: "youtube" | "facebook" | "instagram" | "bluesky" | "tiktok" | "x" | "pinterest";
   title: string;
   views: number | null;
-  likes: number;
-  comments: number;
+  likes: number | null;
+  comments: number | null;
   shares?: number;
   impressions?: number;
   clicks?: number;
   thumbnailUrl?: string | null;
   postedAt: string;
+  hashtags?: string[];
 };
 
 type Totals = { views: number; likes: number; comments: number; shares: number };
@@ -86,7 +92,7 @@ function KpiCard({
     <div className="rounded-2xl border border-white/[0.07] bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-5 py-4 relative overflow-hidden group hover:border-white/[0.12] transition-colors">
       <div className="flex items-start justify-between">
         <div>
-          <p className="text-[11px] text-white/35 uppercase tracking-wider font-medium">{label}</p>
+          <p className="text-[11px] text-white/60 uppercase tracking-wider font-medium">{label}</p>
           <div className="mt-1.5">
             {loading ? (
               <span className="inline-block w-16 h-8 rounded-lg bg-white/[0.06] animate-pulse" />
@@ -97,7 +103,7 @@ function KpiCard({
             )}
           </div>
         </div>
-        <div className="w-9 h-9 rounded-xl bg-white/[0.04] flex items-center justify-center text-white/20 group-hover:text-white/30 transition-colors">
+        <div className="w-9 h-9 rounded-xl bg-white/[0.04] flex items-center justify-center text-white/60 group-hover:text-white/90 transition-colors">
           {icon}
         </div>
       </div>
@@ -114,7 +120,7 @@ function KpiCard({
             />
             {Math.abs(change).toFixed(1)}%
           </span>
-          <span className="text-[10px] text-white/20">vs prev period</span>
+          <span className="text-[10px] text-white/60">vs prev period</span>
         </div>
       )}
     </div>
@@ -150,7 +156,7 @@ function PlatformPill({
           ? platform === "all"
             ? "bg-white/10 text-white border-white/20"
             : colorMap[platform] || "bg-white/10 text-white border-white/20"
-          : "text-white/35 hover:text-white/50 hover:bg-white/[0.03] border-transparent"
+          : "text-white/60 hover:text-white/90 hover:bg-white/[0.03] border-transparent"
       }`}
     >
       {label}
@@ -159,7 +165,6 @@ function PlatformPill({
 }
 
 export default function AnalyticsPage() {
-  const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<Metric[]>([]);
   const [prevMetrics, setPrevMetrics] = useState<Metric[]>([]);
@@ -184,7 +189,6 @@ export default function AnalyticsPage() {
       }
 
       if (cancelled) return;
-      setSessionEmail(auth.session.user.email ?? null);
       setAuthToken(auth.session.access_token);
     }
 
@@ -252,8 +256,8 @@ export default function AnalyticsPage() {
     ? totals
     : {
         views: filtered.reduce((s, m) => s + (m.views ?? 0), 0),
-        likes: filtered.reduce((s, m) => s + m.likes, 0),
-        comments: filtered.reduce((s, m) => s + m.comments, 0),
+        likes: filtered.reduce((s, m) => s + (m.likes ?? 0), 0),
+        comments: filtered.reduce((s, m) => s + (m.comments ?? 0), 0),
         shares: filtered.reduce((s, m) => s + (m.shares ?? 0), 0),
       };
 
@@ -261,8 +265,8 @@ export default function AnalyticsPage() {
     ? prevTotals
     : {
         views: filteredPrev.reduce((s, m) => s + (m.views ?? 0), 0),
-        likes: filteredPrev.reduce((s, m) => s + m.likes, 0),
-        comments: filteredPrev.reduce((s, m) => s + m.comments, 0),
+        likes: filteredPrev.reduce((s, m) => s + (m.likes ?? 0), 0),
+        comments: filteredPrev.reduce((s, m) => s + (m.comments ?? 0), 0),
         shares: filteredPrev.reduce((s, m) => s + (m.shares ?? 0), 0),
       };
 
@@ -273,6 +277,8 @@ export default function AnalyticsPage() {
   const comparison = comparable ? filteredPrevTotals : { views: 0, likes: 0, comments: 0, shares: 0 };
 
   const totalViews = filtered.length > 0 ? knownViews(filtered) : 0;
+  const totalLikes = filtered.length > 0 ? knownTotal(filtered.map((m) => m.likes)) : 0;
+  const totalComments = filtered.length > 0 ? knownTotal(filtered.map((m) => m.comments)) : 0;
   const rate = engagementRate(filtered);
   const prevRate = comparable ? engagementRate(filteredPrev) : null;
 
@@ -295,37 +301,18 @@ export default function AnalyticsPage() {
 
   return (
     <main className="min-h-screen bg-[#050505] text-white relative overflow-hidden">
-      {/* Nav */}
-      <nav className="relative z-10 border-b border-white/5">
-        <div className="mx-auto max-w-7xl px-6 py-4 flex items-center justify-between">
-          <LogoLink className="flex items-center" />
-          <div className="flex items-center gap-3">
-            <Link href="/settings" className="text-sm text-white/40 hover:text-white/70 transition-colors">
-              Settings
-            </Link>
-            <div className="h-7 w-7 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-[11px] font-semibold">
-              {sessionEmail ? sessionEmail[0].toUpperCase() : "?"}
-            </div>
-          </div>
-        </div>
-      </nav>
+      <AppNav />
 
       <div className="relative z-10 mx-auto max-w-7xl px-6 pt-8 pb-16">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
-          <div className="flex items-center gap-3">
-            <Link href="/dashboard" aria-label="Back to dashboard" className="text-white/30 hover:text-white/60 transition-colors">
-              <CaretLeft className="w-5 h-5" weight="bold" />
-            </Link>
-            <h1 className="text-2xl font-bold">Analytics</h1>
-          </div>
+          <h1 className="text-2xl font-bold">Analytics</h1>
 
           <div className="flex flex-wrap items-center gap-3">
           {/* Export buttons */}
           {!loading && (
             <ExportReport
               metrics={filtered}
-              totals={filteredTotals}
               range={range}
               platform={filter}
               warnings={warnings}
@@ -340,7 +327,7 @@ export default function AnalyticsPage() {
               className={`px-4 py-1.5 rounded-lg text-sm font-medium transition-all ${
                 activeTab === "overview"
                   ? "bg-white/10 text-white"
-                  : "text-white/35 hover:text-white/50"
+                  : "text-white/60 hover:text-white/90"
               }`}
             >
               Overview
@@ -350,7 +337,7 @@ export default function AnalyticsPage() {
               className={`px-4 py-1.5 rounded-lg text-sm font-medium transition-all ${
                 activeTab === "posts"
                   ? "bg-white/10 text-white"
-                  : "text-white/35 hover:text-white/50"
+                  : "text-white/60 hover:text-white/90"
               }`}
             >
               Posts
@@ -370,7 +357,7 @@ export default function AnalyticsPage() {
                 className={`px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all ${
                   range === r
                     ? "bg-blue-500/20 text-blue-200"
-                    : "text-white/30 hover:text-white/50"
+                    : "text-white/60 hover:text-white/90"
                 }`}
               >
                 {r === "24h" ? "24h" : r === "1w" ? "7d" : r === "1m" ? "30d" : "1y"}
@@ -378,7 +365,7 @@ export default function AnalyticsPage() {
             ))}
           </div>
 
-          <div className="w-px h-6 bg-white/[0.06]" />
+          <div className="hidden h-6 w-px bg-white/[0.06] xl:block" />
 
           {/* Platform filters */}
           <div className="flex flex-wrap gap-1.5">
@@ -417,7 +404,7 @@ export default function AnalyticsPage() {
         {!loading && notes.length > 0 && (
           <ul className="mb-6 space-y-0.5">
             {notes.map((n) => (
-              <li key={n} className="text-xs text-white/45">{n}</li>
+              <li key={n} className="text-xs text-white/60">{n}</li>
             ))}
           </ul>
         )}
@@ -446,7 +433,7 @@ export default function AnalyticsPage() {
           )}
           <KpiCard
             label={filter === "pinterest" ? "Saves" : "Likes"}
-            value={filteredTotals.likes}
+            value={totalLikes}
             prevValue={comparison.likes}
             loading={loading}
             icon={
@@ -455,7 +442,7 @@ export default function AnalyticsPage() {
           />
           <KpiCard
             label="Comments"
-            value={filteredTotals.comments}
+            value={totalComments}
             prevValue={comparison.comments}
             loading={loading}
             icon={
@@ -520,7 +507,7 @@ export default function AnalyticsPage() {
 
             {/* Three-column: Platform breakdown + Content mix + Best time heatmap */}
             {!loading && (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <div className={`grid grid-cols-1 gap-6 ${filtered.length > 0 ? "lg:grid-cols-3" : "lg:grid-cols-2"}`}>
                 <PlatformBreakdown metrics={filtered} />
                 <ContentTypeChart metrics={filtered} />
                 <BestTimeHeatmap metrics={filtered} />
@@ -548,7 +535,7 @@ export default function AnalyticsPage() {
               </div>
             ) : filtered.length === 0 ? (
               <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-10 text-center">
-                <p className="text-white/40">No posted content yet. Metrics will appear here once your posts are published.</p>
+                <p className="text-white/60">No posted content yet. Metrics will appear here once your posts are published.</p>
               </div>
             ) : (
               <TopPosts metrics={filtered} />

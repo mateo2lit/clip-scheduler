@@ -14,12 +14,14 @@ import {
   fetchRecentInstagramPosts,
   fetchRecentBlueskyPosts,
   fetchRecentXPosts,
+  type RecentPosts,
 } from "@/lib/recentPlatformPosts";
 import { getXAccessToken } from "@/lib/x";
 import { freshAccountToken } from "@/lib/freshAccountToken";
 import { settleProviders } from "@/lib/settleProviders";
+import { X_COMMENTS_MAX_AGE_MS, cachedXRead } from "@/lib/xReadCache";
 import { withDeadline } from "@/lib/withDeadline";
-import { commentCoverage } from "@/lib/commentCoverage";
+import { commentCoverage, type PostsRead } from "@/lib/commentCoverage";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -27,8 +29,11 @@ export const maxDuration = 60;
 /** An account that hasn't answered by then is reported as an error and the rest is shown. */
 const ACCOUNT_DEADLINE_MS = 35_000;
 
-/** Facebook, Instagram and Bluesky are read post by post, so only the newest posts are checked. */
-const LATEST_POSTS = 25;
+/**
+ * Facebook, Instagram and Bluesky are read post by post, so only the newest posts are checked.
+ * 100 posts are 1 or 2 list requests, plus one request for each post that has comments.
+ */
+const LATEST_POSTS = 100;
 /** X charges per read: only recent posts are checked, and fewer of them. */
 const X_POSTS = 20;
 
@@ -61,6 +66,8 @@ export async function GET(req: Request) {
     const sinceIso = new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
 
     const truncatedPlatforms = new Set<string>();
+    const postsRead: PostsRead[] = [];
+    let xSaved = false;
 
     /** Runs one account's fetch with a time limit and records its errors and whether it was cut short. */
     async function readAccount(
@@ -71,6 +78,8 @@ export async function GET(req: Request) {
         comments: UnifiedComment[];
         errors: (string | undefined)[];
         truncated?: boolean;
+        /** The post list, where comments are read post by post. */
+        recent?: RecentPosts;
       }>
     ): Promise<UnifiedComment[]> {
       const r = await withDeadline(
@@ -80,6 +89,15 @@ export async function GET(req: Request) {
       );
       errors.push(...r.errors.filter((e): e is string => !!e));
       if (r.truncated) truncatedPlatforms.add(a.provider);
+      // A list that failed outright is left out: its error says enough.
+      if (r.recent && !(r.recent.error && r.recent.posts.length === 0)) {
+        postsRead.push({
+          platform: a.provider,
+          posts: r.recent.posts.length,
+          allPosts: !r.recent.truncated,
+          oldest: r.recent.oldest ? new Date(r.recent.oldest).toISOString() : null,
+        });
+      }
       return r.comments;
     }
 
@@ -103,7 +121,7 @@ export async function GET(req: Request) {
         run: (a, errors) => readAccount(a, errors, "Facebook", async (label) => {
           const recent = await fetchRecentFacebookPosts({ pageId: a.page_id, pageAccessToken: a.page_access_token, maxResults: LATEST_POSTS });
           const r = await fetchFacebookComments(recent.posts, a.page_access_token, a.id, label, sinceIso);
-          return { comments: r.comments, errors: [recent.error, r.error], truncated: r.truncated };
+          return { comments: r.comments, errors: [recent.error, r.error], truncated: r.truncated, recent };
         }),
       },
       // ── Instagram ──
@@ -114,7 +132,7 @@ export async function GET(req: Request) {
         run: (a, errors) => readAccount(a, errors, "Instagram", async (label) => {
           const recent = await fetchRecentInstagramPosts({ igUserId: a.ig_user_id, accessToken: a.access_token, maxResults: LATEST_POSTS });
           const r = await fetchInstagramComments(recent.posts, a.access_token, a.ig_user_id, a.id, label, sinceIso);
-          return { comments: r.comments, errors: [recent.error, r.error], truncated: r.truncated };
+          return { comments: r.comments, errors: [recent.error, r.error], truncated: r.truncated, recent };
         }),
       },
       // ── Bluesky ──
@@ -125,7 +143,7 @@ export async function GET(req: Request) {
         run: (a, errors) => readAccount(a, errors, "Bluesky", async (label) => {
           const recent = await fetchRecentBlueskyPosts({ did: a.platform_user_id, maxResults: LATEST_POSTS });
           const r = await fetchBlueskyComments(recent.posts, a.id, label, sinceIso);
-          return { comments: r.comments, errors: [recent.error, r.error], truncated: r.truncated };
+          return { comments: r.comments, errors: [recent.error, r.error], truncated: r.truncated, recent };
         }),
       },
       // ── X (Twitter) ──
@@ -133,20 +151,22 @@ export async function GET(req: Request) {
         accounts: (acctsByProvider.get("x") ?? [])
           .filter((a) => a.refresh_token && a.platform_user_id),
         fetchError: "X comment fetch error",
-        run: async (a, errors) => {
-          let accessToken: string;
-          try {
-            accessToken = await freshAccountToken(supabaseAdmin, a, getXAccessToken);
-          } catch (e: any) {
-            console.error(`[comments] X login renewal failed for account ${a.id}:`, e?.message);
-            throw new Error("ClipDash couldn't sign in to X. If this keeps happening, reconnect X in Settings.");
-          }
-          return readAccount(a, errors, "X", async (label) => {
+        run: (a, errors) => readAccount(a, errors, "X", async (label) => {
+          const r = await cachedXRead(supabaseAdmin, a.id, `comments:${days}d`, X_COMMENTS_MAX_AGE_MS, async () => {
+            let accessToken: string;
+            try {
+              accessToken = await freshAccountToken(supabaseAdmin, a, getXAccessToken);
+            } catch (e: any) {
+              console.error(`[comments] X login renewal failed for account ${a.id}:`, e?.message);
+              throw new Error("ClipDash couldn't sign in to X. If this keeps happening, reconnect X in Settings.");
+            }
             const recent = await fetchRecentXPosts({ accessToken, platformUserId: a.platform_user_id, maxResults: X_POSTS, sinceIso });
-            const r = await fetchXComments(recent.posts, accessToken, a.id, label);
-            return { comments: r.comments, errors: [recent.error, r.error], truncated: r.truncated };
+            const read = await fetchXComments(recent.posts, accessToken, a.id, label);
+            return { comments: read.comments, errors: [recent.error, read.error].filter((e): e is string => !!e) };
           });
-        },
+          if (r.checkedAt) xSaved = true;
+          return { comments: r.comments, errors: r.errors };
+        }),
       },
     ]);
 
@@ -160,7 +180,7 @@ export async function GET(req: Request) {
       errors,
       commentCount: allComments.length,
       comments: allComments,
-      coverage: commentCoverage([...acctsByProvider.keys()], truncatedPlatforms, LATEST_POSTS),
+      coverage: commentCoverage([...acctsByProvider.keys()], postsRead, truncatedPlatforms, LATEST_POSTS, xSaved),
     });
   } catch (e: any) {
     return NextResponse.json(

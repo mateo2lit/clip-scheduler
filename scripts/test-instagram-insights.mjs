@@ -106,6 +106,20 @@ test("total_value-shaped insight values are read too", async () => {
   assert.equal(metrics[0].views, 77);
 });
 
+test("numbers missing from insights come from the listed counts, and hidden likes stay unknown", async () => {
+  const viewsOnly = (u) => isInsights(u) && { body: { data: [insight("views", 90), { name: "likes", values: [{}] }] } };
+  const read = async (lifetime_metrics, respond = viewsOnly) => {
+    const { exports, requests } = loadFetchers(respond);
+    const { metrics } = await exports.fetchInstagramMetrics([{ ...post, lifetime_metrics }], "tok");
+    return { numbers: [metrics[0].views, metrics[0].likes, metrics[0].comments], requests: requests.length };
+  };
+  assert.deepEqual(await read({ like_count: 7, comments_count: 2 }), { numbers: [90, 7, 2], requests: 1 });
+  assert.deepEqual(await read({ comments_count: 2 }), { numbers: [90, null, 2], requests: 1 });
+  // Not listed: asked for once more, and unknown when that fails too.
+  assert.deepEqual(await read(null, (u) => viewsOnly(u) || { body: { comments_count: 3 } }), { numbers: [90, null, 3], requests: 2 });
+  assert.deepEqual(await read(null, (u) => viewsOnly(u) || { status: 500 }), { numbers: [90, null, null], requests: 2 });
+});
+
 test("nothing reachable at all leaves the post out, as before", async () => {
   const { exports } = loadFetchers(() => ({ status: 400, body: { error: { message: "Invalid OAuth access token", code: 190 } } }));
   const { metrics } = await exports.fetchInstagramMetrics([post], "tok");

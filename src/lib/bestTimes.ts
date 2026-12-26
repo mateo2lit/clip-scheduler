@@ -39,8 +39,8 @@ export function bestTimes(posts: TimedPost[], now: number): { slots: TimeSlot[][
   const grid: number[][][] = Array.from({ length: 7 }, () => Array.from({ length: SLOTS_PER_DAY }, () => []));
   for (const group of byPlatform.values()) {
     const hasViews = group.some((p) => p.views !== null);
-    const measured = hasViews ? group.filter((p) => p.views !== null) : group;
-    const valueOf = (p: TimedPost) => (hasViews ? p.views! : p.likes + p.comments);
+    const measured = group.filter((p) => (hasViews ? p.views !== null : p.likes !== null && p.comments !== null));
+    const valueOf = (p: TimedPost) => (hasViews ? p.views! : p.likes! + p.comments!);
     const usual = Math.max(median(measured.map(valueOf)), 1);
     for (const p of measured) {
       const d = new Date(p.postedAt);

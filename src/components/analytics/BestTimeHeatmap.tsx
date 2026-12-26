@@ -8,8 +8,8 @@ type Metric = {
   platform: string;
   title: string;
   views: number | null;
-  likes: number;
-  comments: number;
+  likes: number | null;
+  comments: number | null;
   shares?: number;
   postedAt: string;
 };
@@ -53,7 +53,7 @@ export default function BestTimeHeatmap({ metrics }: { metrics: Metric[] }) {
           Best Time to Post
         </h3>
         {enough && (
-          <div className="flex items-center gap-2 text-[10px] text-white/30">
+          <div className="flex items-center gap-2 text-[10px] text-white/60">
             <span>Low</span>
             <div className="flex gap-0.5">
               {[0.1, 0.3, 0.5, 0.7, 0.9].map((t) => (
@@ -71,8 +71,8 @@ export default function BestTimeHeatmap({ metrics }: { metrics: Metric[] }) {
 
       {!enough ? (
         <div className="py-10 text-center">
-          <p className="text-white/50 text-sm">Not enough posts yet to recommend a time.</p>
-          <p className="mt-1.5 text-xs text-white/40">
+          <p className="text-white/60 text-sm">Not enough posts yet to recommend a time.</p>
+          <p className="mt-1.5 text-xs text-white/60">
             {settledPosts < MIN_POSTS
               ? `${settledPosts} of ${MIN_POSTS} posts in this view are at least 2 days old. Try a longer range.`
               : `No time of the week has ${MIN_PER_SLOT} posts yet. Try a longer range.`}
@@ -83,7 +83,7 @@ export default function BestTimeHeatmap({ metrics }: { metrics: Metric[] }) {
           {/* Time labels */}
           <div className="flex ml-10 gap-[2px]">
             {SLOTS.map((s) => (
-              <div key={s} className="flex-1 text-[10px] text-white/40 text-center">
+              <div key={s} className="flex-1 text-[10px] text-white/60 text-center">
                 {slotLabel(s)}
               </div>
             ))}
@@ -93,7 +93,7 @@ export default function BestTimeHeatmap({ metrics }: { metrics: Metric[] }) {
           <div className="space-y-1 mt-1">
             {DAYS.map((day, dayIdx) => (
               <div key={day} className="flex items-center gap-2">
-                <span className="w-8 text-[11px] text-white/35 text-right font-medium shrink-0">
+                <span className="w-8 text-[11px] text-white/60 text-right font-medium shrink-0">
                   {day}
                 </span>
                 <div className="flex-1 flex gap-[2px]">
@@ -122,7 +122,7 @@ export default function BestTimeHeatmap({ metrics }: { metrics: Metric[] }) {
                       >
                         <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:block z-20">
                           <div className="rounded-lg border border-white/10 bg-[#0a0a0a]/95 backdrop-blur-sm px-3 py-2 shadow-xl whitespace-nowrap">
-                            <p className="text-[10px] text-white/50">
+                            <p className="text-[10px] text-white/60">
                               {day} {slotLabel(s)}
                             </p>
                             <p className="text-xs font-semibold text-white tabular-nums">{detail}</p>
@@ -135,7 +135,7 @@ export default function BestTimeHeatmap({ metrics }: { metrics: Metric[] }) {
               </div>
             ))}
           </div>
-          <p className="mt-3 text-[11px] text-white/40">
+          <p className="mt-3 text-[11px] text-white/60">
             Compared with the usual result on each platform. Grey times have fewer than {MIN_PER_SLOT} posts.
           </p>
         </div>
