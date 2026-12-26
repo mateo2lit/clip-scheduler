@@ -32,7 +32,7 @@ export function PastDueBanner({ isOwner, className = "" }: { isOwner: boolean; c
 
   return (
     <div
-      role="alert"
+      role="status"
       className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-sm text-amber-300 ${className}`}
     >
       <div>
@@ -41,7 +41,7 @@ export function PastDueBanner({ isOwner, className = "" }: { isOwner: boolean; c
             ? "Your last payment failed. Update your card to keep scheduling."
             : "Your team's last payment failed. Ask the team owner to update the card to keep scheduling."}
         </p>
-        {error && <p className="mt-1 text-red-400">{error}</p>}
+        {error && <p role="alert" className="mt-1 text-red-400">{error}</p>}
       </div>
       {isOwner && (
         <button

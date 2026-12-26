@@ -90,7 +90,7 @@ export default function RenderProgressBanner({ burnJobId, token, onDone }: Props
       <div className="flex items-center justify-between gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
         <span>
           Couldn&apos;t add captions. Retry, and any posts for this video go out once the captions are ready.
-          {retryError && <span className="mt-1 block text-xs text-red-300/80">{retryError}</span>}
+          {retryError && <span role="alert" className="mt-1 block text-xs text-red-300/80">{retryError}</span>}
         </span>
         <button
           onClick={retry}

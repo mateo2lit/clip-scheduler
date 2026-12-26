@@ -37,16 +37,19 @@ function parseCustomPresets(raw: string | null): CustomPreset[] {
 // ── Color input ───────────────────────────────────────────────────────────────
 
 function ColorInput({
+  label,
   value,
   onChange,
 }: {
+  /** Read out by screen readers */
+  label: string;
   value: string;
   onChange: (v: string) => void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   const display = value.replace("#", "").toUpperCase().padEnd(6, "0");
   return (
-    <div className="flex items-center gap-2 cursor-pointer" onClick={() => ref.current?.click()}>
+    <div className="flex items-center gap-2 cursor-pointer rounded-lg has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-blue-300/75" onClick={() => ref.current?.click()}>
       <div
         className="w-6 h-6 rounded-full border border-white/20 flex-shrink-0"
         style={{ backgroundColor: value }}
@@ -54,20 +57,25 @@ function ColorInput({
       <input
         ref={ref}
         type="color"
+        aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className="sr-only"
       />
-      <span className="text-xs text-white/50 font-mono">{display}</span>
+      <span className="text-xs text-white/60 font-mono">{display}</span>
     </div>
   );
 }
 
 // ── Toggle ────────────────────────────────────────────────────────────────────
 
-function Toggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
+function Toggle({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
   return (
     <button
+      type="button"
+      role="switch"
+      aria-checked={value}
+      aria-label={label}
       onClick={() => onChange(!value)}
       className={`relative inline-flex h-5 w-9 flex-shrink-0 items-center rounded-full transition-colors ${
         value ? "bg-green-500" : "bg-white/20"
@@ -85,12 +93,14 @@ function Toggle({ value, onChange }: { value: boolean; onChange: (v: boolean) =>
 // ── Number input ──────────────────────────────────────────────────────────────
 
 function NumInput({
+  label,
   value,
   onChange,
   min = 0,
   max = 999,
   className = "",
 }: {
+  label: string;
   value: number;
   onChange: (v: number) => void;
   min?: number;
@@ -100,6 +110,7 @@ function NumInput({
   return (
     <input
       type="number"
+      aria-label={label}
       value={value}
       onChange={(e) => onChange(Math.max(min, Math.min(max, Number(e.target.value))))}
       className={`bg-white/5 border border-white/10 rounded-lg text-sm text-white text-center [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${className}`}
@@ -116,7 +127,7 @@ function PresetCardText({ preset }: { preset: SubtitleStyle }) {
     return (
       <div className="flex flex-col items-center justify-center gap-1.5">
         <Prohibit className="w-6 h-6 text-white/25" weight="regular" />
-        <span className="text-[10px] text-white/25">No captions</span>
+        <span className="text-[10px] text-white/60">No captions</span>
       </div>
     );
   }
@@ -213,7 +224,7 @@ function PresetsTab({
       {/* Custom presets section */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <p className="text-xs text-white/40 font-medium">Custom Presets</p>
+          <p className="text-xs text-white/60 font-medium">Custom Presets</p>
           {!showSave && (
             <button
               onClick={() => { setShowSave(true); setSaveName(""); }}
@@ -232,12 +243,13 @@ function PresetsTab({
               value={saveName}
               onChange={(e) => setSaveName(e.target.value)}
               placeholder="Name this preset…"
+              aria-label="Preset name"
               autoFocus
               onKeyDown={(e) => {
                 if (e.key === "Enter") handleSave();
                 if (e.key === "Escape") setShowSave(false);
               }}
-              className="flex-1 bg-[#111] border border-white/15 rounded-lg px-2 py-1.5 text-xs text-white placeholder:text-white/20 focus:outline-none focus:border-violet-400/50"
+              className="flex-1 bg-[#111] border border-white/15 rounded-lg px-2 py-1.5 text-xs text-white placeholder:text-white/50 focus:outline-none focus:border-violet-400/50"
             />
             <button
               onClick={handleSave}
@@ -248,7 +260,8 @@ function PresetsTab({
             </button>
             <button
               onClick={() => setShowSave(false)}
-              className="px-2 py-1 rounded-lg text-xs bg-white/5 text-white/40 hover:text-white/60 transition-colors"
+              aria-label="Don't save"
+              className="px-2 py-1 rounded-lg text-xs bg-white/5 text-white/60 hover:text-white/90 transition-colors"
             >
               ✕
             </button>
@@ -260,7 +273,7 @@ function PresetsTab({
             <p className="text-xs text-white/80">
               {legacyCount} saved {legacyCount === 1 ? "preset" : "presets"} found in this browser
             </p>
-            <p className="mt-0.5 text-[11px] text-white/40">Saved before presets were tied to accounts, possibly by another account.</p>
+            <p className="mt-0.5 text-[11px] text-white/60">Saved before presets were tied to accounts, possibly by another account.</p>
             <div className="mt-2 flex gap-2">
               <button type="button" onClick={onClaimLegacy} className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium text-black hover:bg-white/90">
                 Add to this account
@@ -274,7 +287,7 @@ function PresetsTab({
 
         {/* Empty state */}
         {customPresets.length === 0 && !showSave && legacyCount === 0 && (
-          <p className="text-[11px] text-white/20 italic">No saved presets yet — tweak any style and save it here.</p>
+          <p className="text-[11px] text-white/60 italic">No saved presets yet — tweak any style and save it here.</p>
         )}
 
         {/* Custom preset list */}
@@ -302,7 +315,7 @@ function PresetsTab({
                   type="button"
                   onClick={() => onDeleteCustom(cp.id)}
                   aria-label={`Delete preset ${cp.name}`}
-                  className="px-2.5 py-2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-white/25 hover:text-red-400 transition-all text-xs leading-none flex-shrink-0"
+                  className="px-2.5 py-2 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-visible:opacity-100 text-white/60 hover:text-red-400 transition-all text-xs leading-none flex-shrink-0"
                   title="Delete preset"
                 >
                   ✕
@@ -365,7 +378,7 @@ function FontPicker({
               className="text-[10px] leading-tight whitespace-nowrap"
               style={{
                 fontFamily: `${opt.value}, sans-serif`,
-                color: "rgba(255,255,255,0.3)",
+                color: "rgba(255,255,255,0.6)",
               }}
             >
               Aa Bb 123
@@ -399,11 +412,12 @@ function FontTab({
       {/* Size slider */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
-          <p className="text-xs text-white/40">Size</p>
-          <span className="text-[11px] text-white/40 tabular-nums">{style.fontSize}px</span>
+          <p className="text-xs text-white/60">Size</p>
+          <span className="text-[11px] text-white/60 tabular-nums">{style.fontSize}px</span>
         </div>
         <input
           type="range" min={8} max={120} step={1}
+          aria-label="Caption size"
           value={style.fontSize}
           onChange={(e) => onUpdate("fontSize", Number(e.target.value))}
           className="w-full accent-violet-400"
@@ -412,8 +426,9 @@ function FontTab({
 
       {/* Weight */}
       <div className="space-y-1.5">
-        <p className="text-xs text-white/40">Weight</p>
+        <p className="text-xs text-white/60">Weight</p>
         <select
+          aria-label="Caption weight"
           value={style.fontWeight}
           onChange={(e) => onUpdate("fontWeight", e.target.value as SubtitleStyle["fontWeight"])}
           className="w-full bg-[#1a1a1a] border border-white/10 rounded-lg px-2 py-1.5 text-sm text-white"
@@ -426,34 +441,37 @@ function FontTab({
 
       {/* Text color */}
       <div className="space-y-1.5">
-        <p className="text-xs text-white/40">Text color</p>
-        <ColorInput value={style.primaryColor} onChange={(v) => onUpdate("primaryColor", v)} />
+        <p className="text-xs text-white/60">Text color</p>
+        <ColorInput label="Text color" value={style.primaryColor} onChange={(v) => onUpdate("primaryColor", v)} />
       </div>
 
       {/* Style toggles */}
       <div className="space-y-1.5">
-        <p className="text-xs text-white/40">Style</p>
+        <p className="text-xs text-white/60">Style</p>
         <div className="flex items-center gap-2">
           <button
             onClick={() => onUpdate("italic", !style.italic)}
+            aria-pressed={!!style.italic}
             className={`px-3 py-1.5 rounded-lg text-xs border transition-colors italic font-medium ${
-              style.italic ? "bg-white/15 border-white/20 text-white" : "border-white/10 text-white/40 hover:text-white/60"
+              style.italic ? "bg-white/15 border-white/20 text-white" : "border-white/10 text-white/60 hover:text-white/90"
             }`}
           >
             Italic
           </button>
           <button
             onClick={() => onUpdate("underline", !style.underline)}
+            aria-pressed={!!style.underline}
             className={`px-3 py-1.5 rounded-lg text-xs border transition-colors underline font-medium ${
-              style.underline ? "bg-white/15 border-white/20 text-white" : "border-white/10 text-white/40 hover:text-white/60"
+              style.underline ? "bg-white/15 border-white/20 text-white" : "border-white/10 text-white/60 hover:text-white/90"
             }`}
           >
             Underline
           </button>
           <button
             onClick={() => onUpdate("uppercase", !style.uppercase)}
+            aria-pressed={!!style.uppercase}
             className={`px-3 py-1.5 rounded-lg text-xs border transition-colors font-medium ${
-              style.uppercase ? "bg-white/15 border-white/20 text-white" : "border-white/10 text-white/40 hover:text-white/60"
+              style.uppercase ? "bg-white/15 border-white/20 text-white" : "border-white/10 text-white/60 hover:text-white/90"
             }`}
           >
             ALL CAPS
@@ -463,17 +481,18 @@ function FontTab({
 
       {/* Outline */}
       <div className="space-y-1.5">
-        <p className="text-xs text-white/40">Outline (stroke)</p>
+        <p className="text-xs text-white/60">Outline (stroke)</p>
         <div className="space-y-1.5">
           <div className="flex items-center gap-2">
-            <ColorInput value={style.strokeColor} onChange={(v) => onUpdate("strokeColor", v)} />
+            <ColorInput label="Outline color" value={style.strokeColor} onChange={(v) => onUpdate("strokeColor", v)} />
             <input
               type="range" min={0} max={20} step={1}
+              aria-label="Outline width"
               value={style.strokeWidth}
               onChange={(e) => onUpdate("strokeWidth", Number(e.target.value))}
               className="flex-1 accent-violet-400"
             />
-            <span className="text-[11px] text-white/40 w-5 tabular-nums text-right">{style.strokeWidth}</span>
+            <span className="text-[11px] text-white/60 w-5 tabular-nums text-right">{style.strokeWidth}</span>
           </div>
         </div>
       </div>
@@ -482,20 +501,20 @@ function FontTab({
       <div className="space-y-2">
         <div className="flex items-center justify-between">
           <div>
-            <p className="text-xs text-white/40">Drop shadow</p>
-            <p className="text-[10px] text-white/25">Adds shadow behind text for readability</p>
+            <p className="text-xs text-white/60">Drop shadow</p>
+            <p className="text-[10px] text-white/60">Adds shadow behind text for readability</p>
           </div>
-          <Toggle value={style.shadowEnabled} onChange={(v) => onUpdate("shadowEnabled", v)} />
+          <Toggle label="Drop shadow" value={style.shadowEnabled} onChange={(v) => onUpdate("shadowEnabled", v)} />
         </div>
         {style.shadowEnabled && (
           <div className="flex items-center gap-4 ml-2">
             <div className="flex flex-col items-center gap-0.5">
-              <NumInput value={style.shadowY} onChange={(v) => onUpdate("shadowY", v)} min={0} max={20} className="w-10 px-1 py-1 text-xs" />
-              <span className="text-[9px] text-white/30">depth</span>
+              <NumInput label="Shadow distance" value={style.shadowY} onChange={(v) => onUpdate("shadowY", v)} min={0} max={20} className="w-10 px-1 py-1 text-xs" />
+              <span className="text-[9px] text-white/60">depth</span>
             </div>
             <div className="flex flex-col items-center gap-0.5">
-              <NumInput value={style.shadowBlur} onChange={(v) => onUpdate("shadowBlur", v)} min={0} max={20} className="w-10 px-1 py-1 text-xs" />
-              <span className="text-[9px] text-white/30">softness</span>
+              <NumInput label="Shadow blur" value={style.shadowBlur} onChange={(v) => onUpdate("shadowBlur", v)} min={0} max={20} className="w-10 px-1 py-1 text-xs" />
+              <span className="text-[9px] text-white/60">softness</span>
             </div>
           </div>
         )}
@@ -504,9 +523,9 @@ function FontTab({
       {/* Highlight color */}
       {style.animation === "word_highlight" && (
         <div className="space-y-1.5">
-          <p className="text-xs text-white/40">Highlight color</p>
-          <p className="text-[10px] text-white/25">Color of the active spoken word</p>
-          <ColorInput value={style.highlightColor} onChange={(v) => onUpdate("highlightColor", v)} />
+          <p className="text-xs text-white/60">Highlight color</p>
+          <p className="text-[10px] text-white/60">Color of the active spoken word</p>
+          <ColorInput label="Highlighted word color" value={style.highlightColor} onChange={(v) => onUpdate("highlightColor", v)} />
         </div>
       )}
     </div>
@@ -524,19 +543,20 @@ function EffectsTab({
 }) {
   const segBtn = (active: boolean) =>
     `px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
-      active ? "bg-white text-black" : "text-white/50 hover:text-white/80"
+      active ? "bg-white text-black" : "text-white/60 hover:text-white/90"
     }`;
 
   return (
     <div className="space-y-5">
       {/* Position */}
       <div className="space-y-2">
-        <p className="text-xs text-white/40">Position</p>
+        <p className="text-xs text-white/60">Position</p>
         <div className="flex gap-1 flex-wrap">
           {(["auto", "top", "middle", "bottom"] as const).map((p) => (
             <button
               key={p}
               onClick={() => onUpdate("position", p)}
+              aria-pressed={style.position === p}
               className={segBtn(style.position === p)}
             >
               {p.charAt(0).toUpperCase() + p.slice(1)}
@@ -547,8 +567,9 @@ function EffectsTab({
 
       {/* Animation */}
       <div className="space-y-2">
-        <p className="text-xs text-white/40">Animation</p>
+        <p className="text-xs text-white/60">Animation</p>
         <select
+          aria-label="Caption animation"
           value={style.animation}
           onChange={(e) =>
             onUpdate("animation", e.target.value as SubtitleStyle["animation"])
@@ -564,16 +585,18 @@ function EffectsTab({
       {/* Lines */}
       {style.animation !== "none" && (
         <div className="space-y-2">
-          <p className="text-xs text-white/40">Lines</p>
+          <p className="text-xs text-white/60">Lines</p>
           <div className="flex gap-1">
             <button
               onClick={() => onUpdate("lines", 3)}
+              aria-pressed={style.lines === 3}
               className={segBtn(style.lines === 3)}
             >
               Three lines
             </button>
             <button
               onClick={() => onUpdate("lines", 1)}
+              aria-pressed={style.lines === 1}
               className={segBtn(style.lines === 1)}
             >
               One line
@@ -585,8 +608,9 @@ function EffectsTab({
       {/* Highlighted word color */}
       {style.animation === "word_highlight" && (
         <div className="flex items-center justify-between">
-          <p className="text-xs text-white/40">Highlighted word color</p>
+          <p className="text-xs text-white/60">Highlighted word color</p>
           <ColorInput
+            label="Highlighted word color"
             value={style.highlightColor}
             onChange={(v) => onUpdate("highlightColor", v)}
           />
@@ -607,7 +631,7 @@ function TitleTab({
 }) {
   const segBtn = (active: boolean) =>
     `px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
-      active ? "bg-white text-black" : "text-white/50 hover:text-white/80"
+      active ? "bg-white text-black" : "text-white/60 hover:text-white/90"
     }`;
 
   const titleEnabled = style.titleEnabled ?? true;
@@ -617,29 +641,31 @@ function TitleTab({
       {/* On/off */}
       <div className="flex items-center justify-between">
         <span className="text-sm text-white/70 font-medium">Title card</span>
-        <Toggle value={titleEnabled} onChange={(v) => onUpdate("titleEnabled", v)} />
+        <Toggle label="Title card" value={titleEnabled} onChange={(v) => onUpdate("titleEnabled", v)} />
       </div>
 
       {titleEnabled && (
         <>
           {/* Custom text */}
           <div className="space-y-1.5">
-            <p className="text-xs text-white/40">Title text</p>
+            <p className="text-xs text-white/60">Title text</p>
             <input
               type="text"
+              aria-label="Title text"
               value={style.titleText ?? ""}
               onChange={(e) => onUpdate("titleText", e.target.value)}
               placeholder="Leave blank to use AI-generated title"
-              className="w-full bg-[#111111] border border-white/10 rounded-lg px-3 py-2 text-sm text-white placeholder:text-white/20 focus:outline-none focus:border-white/25"
+              className="w-full bg-[#111111] border border-white/10 rounded-lg px-3 py-2 text-sm text-white placeholder:text-white/50 focus:outline-none focus:border-white/25"
             />
           </div>
 
           {/* Position */}
           <div className="space-y-2">
-            <p className="text-xs text-white/40">Position</p>
+            <p className="text-xs text-white/60">Position</p>
             <div className="flex gap-1">
               {(["top", "bottom"] as const).map((p) => (
                 <button key={p} onClick={() => onUpdate("titlePosition", p)}
+                  aria-pressed={(style.titlePosition ?? "top") === p}
                   className={segBtn((style.titlePosition ?? "top") === p)}>
                   {p.charAt(0).toUpperCase() + p.slice(1)}
                 </button>
@@ -649,25 +675,26 @@ function TitleTab({
 
           {/* Background */}
           <div className="space-y-2">
-            <p className="text-xs text-white/40">Background</p>
+            <p className="text-xs text-white/60">Background</p>
             <div className="flex items-center gap-3">
-              <ColorInput value={style.titleBgColor ?? "#FFFFFF"} onChange={(v) => onUpdate("titleBgColor", v)} />
+              <ColorInput label="Title background color" value={style.titleBgColor ?? "#FFFFFF"} onChange={(v) => onUpdate("titleBgColor", v)} />
               <div className="flex items-center gap-1.5 flex-1">
                 <input
                   type="range" min={0} max={100}
+                  aria-label="Title background opacity"
                   value={style.titleBgOpacity ?? 100}
                   onChange={(e) => onUpdate("titleBgOpacity", Number(e.target.value))}
                   className="flex-1 accent-violet-400"
                 />
-                <span className="text-[11px] text-white/40 w-8 tabular-nums text-right">{style.titleBgOpacity ?? 100}%</span>
+                <span className="text-[11px] text-white/60 w-8 tabular-nums text-right">{style.titleBgOpacity ?? 100}%</span>
               </div>
             </div>
-            <p className="text-[10px] text-white/25 ml-0.5">Set opacity to 0% to remove the background box</p>
+            <p className="text-[10px] text-white/60 ml-0.5">Set opacity to 0% to remove the background box</p>
           </div>
 
           {/* Font */}
           <div className="space-y-3">
-            <p className="text-xs text-white/40">Font</p>
+            <p className="text-xs text-white/60">Font</p>
             <FontPicker
               value={(style.titleFontFamily ?? "Montserrat") as FontFamily}
               onChange={(v) => onUpdate("titleFontFamily", v)}
@@ -675,12 +702,12 @@ function TitleTab({
 
             {/* Text color + bold */}
             <div className="space-y-1.5">
-              <p className="text-xs text-white/40">Text color</p>
+              <p className="text-xs text-white/60">Text color</p>
               <div className="flex items-center gap-3">
-                <ColorInput value={style.titleColor ?? "#000000"} onChange={(v) => onUpdate("titleColor", v)} />
+                <ColorInput label="Title text color" value={style.titleColor ?? "#000000"} onChange={(v) => onUpdate("titleColor", v)} />
                 <div className="flex items-center gap-1.5 ml-auto">
-                  <Toggle value={style.titleBold ?? true} onChange={(v) => onUpdate("titleBold", v)} />
-                  <span className="text-xs text-white/40">Bold</span>
+                  <Toggle label="Bold title" value={style.titleBold ?? true} onChange={(v) => onUpdate("titleBold", v)} />
+                  <span className="text-xs text-white/60">Bold</span>
                 </div>
               </div>
             </div>
@@ -688,11 +715,12 @@ function TitleTab({
             {/* Title size slider */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <p className="text-xs text-white/40">Size</p>
-                <span className="text-[11px] text-white/40 tabular-nums">{style.titleFontSize ?? 48}px</span>
+                <p className="text-xs text-white/60">Size</p>
+                <span className="text-[11px] text-white/60 tabular-nums">{style.titleFontSize ?? 48}px</span>
               </div>
               <input
                 type="range" min={12} max={120} step={1}
+                aria-label="Title size"
                 value={style.titleFontSize ?? 48}
                 onChange={(e) => onUpdate("titleFontSize", Number(e.target.value))}
                 className="w-full accent-violet-400"
@@ -701,16 +729,17 @@ function TitleTab({
 
             {/* Title stroke/outline */}
             <div className="space-y-1.5">
-              <p className="text-xs text-white/40">Outline (stroke)</p>
+              <p className="text-xs text-white/60">Outline (stroke)</p>
               <div className="flex items-center gap-2">
-                <ColorInput value={style.titleStrokeColor ?? "#000000"} onChange={(v) => onUpdate("titleStrokeColor", v)} />
+                <ColorInput label="Title outline color" value={style.titleStrokeColor ?? "#000000"} onChange={(v) => onUpdate("titleStrokeColor", v)} />
                 <input
                   type="range" min={0} max={16} step={1}
+                  aria-label="Title outline width"
                   value={style.titleStrokeWidth ?? 0}
                   onChange={(e) => onUpdate("titleStrokeWidth", Number(e.target.value))}
                   className="flex-1 accent-violet-400"
                 />
-                <span className="text-[11px] text-white/40 w-5 tabular-nums text-right">{style.titleStrokeWidth ?? 0}</span>
+                <span className="text-[11px] text-white/60 w-5 tabular-nums text-right">{style.titleStrokeWidth ?? 0}</span>
               </div>
             </div>
           </div>
@@ -839,7 +868,7 @@ export function SubtitleStylePicker({
     `px-3 py-2.5 text-sm font-medium transition-colors ${
       tab === t
         ? "text-white border-b-2 border-white"
-        : "text-white/40 hover:text-white/60 border-b-2 border-transparent"
+        : "text-white/60 hover:text-white/90 border-b-2 border-transparent"
     }`;
 
   return (
@@ -930,7 +959,7 @@ export function SubtitleStylePicker({
       ) : (
         <div className="mx-4 mb-4 space-y-1">
           {previewSkippedForSize && (
-            <p className="text-[10px] text-white/40 text-center pb-1">
+            <p className="text-[10px] text-white/60 text-center pb-1">
               Live video preview disabled for files over 2 GB to avoid memory issues. Caption styling will still be applied.
             </p>
           )}
@@ -956,8 +985,8 @@ export function SubtitleStylePicker({
             </div>
           )}
           {style.animation !== "none" && (
-            <div className="relative h-10 rounded-lg bg-black/40 border border-white/10 overflow-hidden flex items-center justify-center">
-              <SubtitlePreview style={style} preview />
+            <div className="relative h-20 rounded-lg bg-black/40 border border-white/10 overflow-hidden flex items-center justify-center">
+              <SubtitlePreview style={style} preview positionY={0.5} />
             </div>
           )}
         </div>

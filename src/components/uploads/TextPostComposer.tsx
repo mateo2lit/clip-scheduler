@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { countBlueskyGraphemes } from "@/lib/blueskyUtils";
-import { textPostCaption } from "@/lib/captionText";
+import { textPostCaption, xWeightedLength } from "@/lib/captionText";
 import { X as XIcon } from "@phosphor-icons/react/dist/ssr";
 
 export type LinkPreviewData = {
@@ -24,7 +24,7 @@ const TEXT_PLATFORM_LIMITS: Record<string, { label: string; limit: number; count
   facebook: { label: "Facebook", limit: 63206 },
   threads: { label: "Threads", limit: 500 },
   bluesky: { label: "Bluesky", limit: 300, countFn: countBlueskyGraphemes },
-  x: { label: "X", limit: 280 },
+  x: { label: "X", limit: 280, countFn: xWeightedLength },
 };
 
 function getCount(platform: string, text: string): number {

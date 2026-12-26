@@ -108,7 +108,7 @@ function TitleOverlay({
         style={{
           color,
           fontWeight: bold ? 900 : 400,
-          fontFamily,
+          fontFamily: `${fontFamily}, sans-serif`,
           fontSize: `${scaledFontSize}px`,
           WebkitTextStroke: strokeWidth > 0 ? `${strokeWidth}px ${strokeColor}` : undefined,
           paintOrder: "stroke fill" as any,
@@ -241,7 +241,7 @@ function ViralityBadge({ score, reason }: { score: number; reason?: string }) {
   const tier = viralityTier(score);
   return (
     <div
-      className={`absolute top-2 left-2 z-20 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums shadow-lg ${tier.classes}`}
+      className={`absolute bottom-2 right-2 z-20 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums shadow-lg ${tier.classes}`}
       title={reason ? `${tier.label} · ${score}/100 — ${reason}` : `${tier.label} · ${score}/100`}
     >
       {score}
@@ -265,7 +265,7 @@ function DownloadOverlay({ active, progress, stageIdx, label }: { active: boolea
         />
       </div>
       <p className="text-[10px] text-white/80 text-center font-medium">{label}</p>
-      <p className="text-[9px] text-white/50 text-center leading-snug">{RENDER_WHY}</p>
+      <p className="text-[9px] text-white/60 text-center leading-snug">{RENDER_WHY}</p>
       <div className="flex gap-1">
         {RENDER_STAGES.map((_, i) => (
           <div
@@ -606,7 +606,7 @@ export function ClipCard({
             )
           ) : (
             <div className="absolute bottom-8 left-0 right-0 flex justify-center pointer-events-none">
-              <span className="text-[9px] text-white/40 bg-black/50 rounded px-1.5 py-0.5">No speech detected</span>
+              <span className="text-[9px] text-white/60 bg-black/50 rounded px-1.5 py-0.5">No speech detected</span>
             </div>
           )
         )}
@@ -640,7 +640,7 @@ export function ClipCard({
         )}
 
         {/* Clip number badge */}
-        <div className="absolute bottom-2 left-2 z-20 rounded-full bg-black/60 px-1.5 py-0.5 text-[9px] text-white/50 font-medium pointer-events-none">
+        <div className="absolute bottom-2 left-2 z-20 rounded-full bg-black/60 px-1.5 py-0.5 text-[9px] text-white/60 font-medium pointer-events-none">
           Clip {index + 1}
         </div>
 
@@ -668,7 +668,7 @@ export function ClipCard({
           onClick={handleDownload}
           disabled={(!videoUrl && !needsBurn) || downloading}
           title={needsBurn ? "Download with effects" : "Download clip"}
-          className="p-1.5 rounded-lg bg-white/[0.06] border border-white/10 text-white/50 hover:text-white/80 transition-colors disabled:opacity-30"
+          className="p-1.5 rounded-lg bg-white/[0.06] border border-white/10 text-white/60 hover:text-white/90 transition-colors disabled:opacity-30"
         >
           {downloading ? (
             <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-white/30 border-t-white animate-spin" />
@@ -682,7 +682,7 @@ export function ClipCard({
             onClick={() => handleSchedule(false)}
             disabled={burning}
             title="Post without subtitles"
-            className="p-1.5 rounded-lg bg-white/[0.06] border border-white/10 text-white/50 hover:text-white/80 transition-colors disabled:opacity-30"
+            className="p-1.5 rounded-lg bg-white/[0.06] border border-white/10 text-white/60 hover:text-white/90 transition-colors disabled:opacity-30"
           >
             <Prohibit className="w-3.5 h-3.5" weight="bold" />
           </button>
@@ -692,15 +692,15 @@ export function ClipCard({
           <button
             onClick={onExpand}
             title="Larger preview"
-            className="p-1.5 rounded-lg bg-white/[0.06] border border-white/10 text-white/50 hover:text-white/80 transition-colors"
+            className="p-1.5 rounded-lg bg-white/[0.06] border border-white/10 text-white/60 hover:text-white/90 transition-colors"
           >
             <ArrowsOut className="w-3.5 h-3.5" weight="bold" />
           </button>
         )}
       </div>
 
-      {burnError && <p className="text-[10px] text-red-400 text-center mt-1 px-1">{burnError}</p>}
-      <p className="text-[11px] text-white/50 text-center mt-1 px-1 line-clamp-2 leading-tight">{title}</p>
+      {burnError && <p role="alert" className="text-[10px] text-red-400 text-center mt-1 px-1">{burnError}</p>}
+      <p className="text-[11px] text-white/60 text-center mt-1 px-1 line-clamp-2 leading-tight">{title}</p>
     </div>
   );
 }

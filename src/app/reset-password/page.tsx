@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../login/supabaseClient";
+import { LogoLink } from "@/components/LogoLink";
 
 export default function ResetPasswordPage() {
   const router = useRouter();
@@ -63,28 +64,29 @@ export default function ResetPasswordPage() {
   };
 
   return (
-    <main className="min-h-screen w-full flex items-center justify-center p-6 bg-slate-950">
+    <main className="flex min-h-screen w-full flex-col items-center justify-center bg-[#050505] p-6 text-white">
+      <LogoLink className="mb-8 inline-flex items-center justify-center" />
       <div
-        className="w-full max-w-md rounded-2xl border border-white/10 bg-white/[0.06] backdrop-blur p-6 shadow-2xl"
+        className="w-full max-w-sm rounded-2xl border border-white/10 bg-white/[0.02] p-8"
         style={{ position: "relative", zIndex: 999999, pointerEvents: "auto" }}
       >
-        <h1 className="text-2xl font-semibold text-white">Reset password</h1>
-        <p className="mt-2 text-sm text-slate-300">
+        <h1 className="text-center text-2xl font-bold tracking-tight">Reset password</h1>
+        <p className="mt-2 text-center text-sm text-white/60">
           Set a new password for your account.
         </p>
 
         {!ready ? (
-          <p className="mt-6 text-sm text-slate-300">Loading...</p>
+          <p className="mt-6 text-center text-sm text-white/60">Loading...</p>
         ) : (
           <form onSubmit={onSubmit} className="mt-6 space-y-4">
             <div className="space-y-1.5">
-              <label className="text-sm font-medium text-slate-200">New password</label>
+              <label htmlFor="new-password" className="block text-sm font-medium text-white/80">New password</label>
               <input
+                id="new-password"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-white/[0.10] px-3 py-2 text-white outline-none focus:border-white/30"
-                placeholder="••••••••"
+                className="w-full rounded-full border border-white/10 bg-white/5 px-5 py-3 text-sm text-white outline-none transition-colors focus:border-white/20"
                 autoComplete="new-password"
                 required
                 minLength={6}
@@ -93,13 +95,13 @@ export default function ResetPasswordPage() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-sm font-medium text-slate-200">Confirm password</label>
+              <label htmlFor="confirm-password" className="block text-sm font-medium text-white/80">Confirm password</label>
               <input
+                id="confirm-password"
                 type="password"
                 value={confirm}
                 onChange={(e) => setConfirm(e.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-white/[0.10] px-3 py-2 text-white outline-none focus:border-white/30"
-                placeholder="••••••••"
+                className="w-full rounded-full border border-white/10 bg-white/5 px-5 py-3 text-sm text-white outline-none transition-colors focus:border-white/20"
                 autoComplete="new-password"
                 required
                 minLength={6}
@@ -107,22 +109,26 @@ export default function ResetPasswordPage() {
               />
             </div>
 
-            {error && (
-              <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
-                {error}
-              </div>
-            )}
-
-            {ok && (
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">
-                {ok}
-              </div>
-            )}
+            {/* Always in the page, so a new message is read out */}
+            <div role="alert">
+              {error && (
+                <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+                  {error}
+                </div>
+              )}
+            </div>
+            <div role="status">
+              {ok && (
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">
+                  {ok}
+                </div>
+              )}
+            </div>
 
             <button
               type="submit"
               disabled={loading}
-              className="w-full rounded-xl bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-60"
+              className="w-full rounded-full bg-white px-5 py-3 text-sm font-semibold text-black transition-colors hover:bg-white/90 disabled:opacity-60"
               style={{ pointerEvents: "auto", position: "relative", zIndex: 999999 }}
             >
               {loading ? "Updating..." : "Update password"}

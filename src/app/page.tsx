@@ -24,7 +24,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Is the link in bio page really free?",
-    a: "Yes — it's included with every Clip Dash subscription at no extra cost, on both the Creator and Team plans. You get a page at your own handle with unlimited links, a click count for each link, a custom avatar, bio, accent colour, and light or dark theme. It also fills its Recent Content grid automatically from the videos you've already published through Clip Dash, so it stays current without you touching it.",
+    a: "Yes — it's included with every Clip Dash subscription at no extra cost, on both the Creator and Team plans. You get a page at your own handle with up to 50 links, a click count for each link, a custom avatar, bio, accent colour, and light or dark theme. It also fills its Recent Content grid automatically from the videos you've already published through Clip Dash, so it stays current without you touching it.",
   },
   {
     q: "How many social accounts can I connect per platform?",
@@ -78,7 +78,7 @@ function FaqAccordion() {
     <section className="relative z-10 mx-auto max-w-3xl px-6 py-20">
       <div className="text-center mb-12">
         <h2 className="text-3xl sm:text-4xl font-bold tracking-tight">Frequently asked questions</h2>
-        <p className="mt-4 text-white/40 text-lg">Everything you need to know before getting started.</p>
+        <p className="mt-4 text-white/60 text-lg">Everything you need to know before getting started.</p>
       </div>
       <div className="divide-y divide-white/10 rounded-2xl border border-white/10 bg-white/[0.02] overflow-hidden">
         {FAQ_ITEMS.map((item, i) => (
@@ -90,7 +90,7 @@ function FaqAccordion() {
               aria-expanded={open === i}
             >
               <span className="text-base font-medium text-white/90">{item.q}</span>
-              <span className="shrink-0 text-lg text-white/40 leading-none">{open === i ? "−" : "+"}</span>
+              <span className="shrink-0 text-lg text-white/60 leading-none">{open === i ? "−" : "+"}</span>
             </button>
             {open === i && (
               <div className="px-6 pb-5 text-sm text-white/55 leading-relaxed border-t border-white/5">
@@ -140,7 +140,7 @@ export default function Home() {
           <div className="flex items-center gap-3">
             {user ? (
               <>
-                <span className="hidden sm:inline text-sm text-white/40">{user.email}</span>
+                <span className="hidden sm:inline text-sm text-white/60">{user.email}</span>
                 <a
                   href="/dashboard"
                   className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
@@ -183,7 +183,7 @@ export default function Home() {
             Post everywhere.
           </span>
         </h1>
-        <p className="mt-6 text-lg sm:text-xl text-white/50 max-w-2xl mx-auto leading-relaxed">
+        <p className="mt-6 text-lg sm:text-xl text-white/60 max-w-2xl mx-auto leading-relaxed">
           Stop logging into 8 apps to post the same video. Upload once or use a Twitch/Kick clip link to auto-publish to YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, and Pinterest.</p>
         <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-4">
           {user ? (
@@ -357,7 +357,7 @@ export default function Home() {
       <section id="how" className="relative z-10 mx-auto max-w-6xl px-6 py-20">
         <div className="text-center mb-14">
           <h2 className="text-3xl sm:text-4xl font-bold tracking-tight">How it works</h2>
-          <p className="mt-4 text-white/40 text-lg">Upload once, pick your platforms, and Clip Dash posts for you.</p>
+          <p className="mt-4 text-white/60 text-lg">Upload once, pick your platforms, and Clip Dash posts for you.</p>
         </div>
         <div className="flex flex-col sm:flex-row gap-4">
           {[
@@ -371,10 +371,10 @@ export default function Home() {
                   {s.step}
                 </div>
                 <h3 className="text-lg font-semibold">{s.title}</h3>
-                <p className="mt-2 text-sm text-white/50 leading-relaxed">{s.desc}</p>
+                <p className="mt-2 text-sm text-white/60 leading-relaxed">{s.desc}</p>
               </div>
               {i < 2 && (
-                <div className="hidden sm:flex items-center justify-center shrink-0 w-6 text-white/25">
+                <div className="hidden sm:flex items-center justify-center shrink-0 w-6 text-white/60">
                   <ArrowRight className="w-5 h-5" weight="bold" />
                 </div>
               )}
@@ -389,7 +389,7 @@ export default function Home() {
           <h2 className="text-3xl sm:text-4xl font-bold tracking-tight">
             Your entire content calendar,<br className="hidden sm:block" /> across all platforms.
           </h2>
-          <p className="mt-4 text-white/40 text-lg max-w-2xl mx-auto">
+          <p className="mt-4 text-white/60 text-lg max-w-2xl mx-auto">
             Every scheduled post across YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, and Pinterest — visible in one view.
           </p>
         </div>
@@ -403,7 +403,7 @@ export default function Home() {
             className="h-auto w-full rounded-xl"
           />
         </div>
-        <div className="mt-6 flex items-center justify-center flex-wrap gap-5 text-sm text-white/45">
+        <div className="mt-6 flex items-center justify-center flex-wrap gap-5 text-sm text-white/60">
           {[
             { dot: "bg-red-400",  name: "YouTube" },
             { dot: "bg-white/60", name: "TikTok" },
@@ -437,14 +437,14 @@ export default function Home() {
                   free with every plan.
                 </span>
               </h2>
-              <p className="mt-5 text-white/45 text-base leading-relaxed max-w-md">
+              <p className="mt-5 text-white/60 text-base leading-relaxed max-w-md">
                 Most creators pay for a link-in-bio tool and a scheduler separately. With Clip Dash the link page comes free with your subscription — and because it already knows what you published, it fills itself in.
               </p>
               <ul className="mt-7 space-y-3.5">
                 {[
                   "A clean clipdash.org page at your own handle — set it up in about a minute.",
                   "Your latest videos appear automatically, pulled from the posts you already scheduled.",
-                  "Unlimited links, each with its own click count, so you can see what your audience taps.",
+                  "Up to 50 links, each with its own click count, so you can see what your audience taps.",
                   "Custom avatar, bio, accent colour, and light or dark theme.",
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-2.5 text-sm text-white/60 leading-relaxed">
@@ -469,7 +469,7 @@ export default function Home() {
                 <div className="text-center">
                   <div className="mx-auto mb-3 h-14 w-14 rounded-full bg-gradient-to-br from-emerald-400/30 to-teal-400/20 ring-2 ring-emerald-400/40" />
                   <div className="text-sm font-semibold text-white">@yourhandle</div>
-                  <div className="mt-1 text-[11px] text-white/35">Clips, uploads, and everything else</div>
+                  <div className="mt-1 text-[11px] text-white/60">Clips, uploads, and everything else</div>
                 </div>
                 {/* Links */}
                 <div className="mt-5 space-y-2">
@@ -484,7 +484,7 @@ export default function Home() {
                 </div>
                 {/* Auto-populated recent grid */}
                 <div className="mt-5">
-                  <div className="mb-2 text-[9px] uppercase tracking-wider text-white/30">Recent content</div>
+                  <div className="mb-2 text-[9px] uppercase tracking-wider text-white/60">Recent content</div>
                   <div className="grid grid-cols-3 gap-1.5">
                     {[
                       "from-red-500/35 to-red-500/10",
@@ -510,7 +510,7 @@ export default function Home() {
           <div className="grid grid-cols-1 lg:grid-cols-2">
             {/* Left — headline */}
             <div className="p-10 lg:p-14 flex flex-col justify-center border-b lg:border-b-0 lg:border-r border-white/[0.07]">
-              <div className="inline-block rounded-full border border-white/10 bg-white/5 px-3.5 py-1 text-xs text-white/50 mb-6 w-fit">
+              <div className="inline-block rounded-full border border-white/10 bg-white/5 px-3.5 py-1 text-xs text-white/60 mb-6 w-fit">
                 The math is simple
               </div>
               <h2 className="text-3xl sm:text-4xl font-bold tracking-tight leading-tight">
@@ -519,10 +519,10 @@ export default function Home() {
                   on distribution.
                 </span>
               </h2>
-              <p className="mt-5 text-white/45 text-base leading-relaxed max-w-md">
+              <p className="mt-5 text-white/60 text-base leading-relaxed max-w-md">
                 Posting one clip to eight apps means eight logins, eight uploads and eight rewritten captions. That's time that should go into making content, not managing it.
               </p>
-              <p className="mt-3 text-white/45 text-base leading-relaxed max-w-md">
+              <p className="mt-3 text-white/60 text-base leading-relaxed max-w-md">
                 With Clip Dash you upload and schedule once, and it publishes to every platform you picked.
               </p>
             </div>
@@ -564,7 +564,7 @@ export default function Home() {
                   </div>
                   <div>
                     <p className="text-xs text-white/55 leading-snug">{s.label}</p>
-                    <p className="text-[10px] text-white/25 mt-0.5">{s.sub}</p>
+                    <p className="text-[10px] text-white/60 mt-0.5">{s.sub}</p>
                   </div>
                 </div>
               ))}
@@ -582,7 +582,7 @@ export default function Home() {
           <h2 className="mt-5 text-4xl sm:text-5xl font-bold tracking-tight">
             Friendly pricing for <span className="bg-gradient-to-r from-blue-300 via-violet-300 to-fuchsia-300 bg-clip-text text-transparent">creators</span>
           </h2>
-          <p className="mt-4 text-white/45 text-lg max-w-2xl mx-auto">Start saving time immediately with Clip Dash.</p>
+          <p className="mt-4 text-white/60 text-lg max-w-2xl mx-auto">Start saving time immediately with Clip Dash.</p>
         </div>
         {/* Billing period toggle */}
         <div className="flex flex-col items-center gap-4 mb-10">
@@ -590,14 +590,14 @@ export default function Home() {
             <button
               aria-pressed={billingPeriod === "monthly"}
               onClick={() => setBillingPeriod("monthly")}
-              className={`rounded-full px-4 py-2 font-medium transition-all ${billingPeriod === "monthly" ? "bg-white text-black shadow-[0_8px_24px_rgba(255,255,255,0.12)]" : "text-white/50 hover:text-white/80"}`}
+              className={`rounded-full px-4 py-2 font-medium transition-all ${billingPeriod === "monthly" ? "bg-white text-black shadow-[0_8px_24px_rgba(255,255,255,0.12)]" : "text-white/60 hover:text-white/90"}`}
             >
               Monthly
             </button>
             <button
               aria-pressed={billingPeriod === "annual"}
               onClick={() => setBillingPeriod("annual")}
-              className={`rounded-full px-4 py-2 font-medium transition-all ${billingPeriod === "annual" ? "bg-gradient-to-r from-blue-300 via-violet-300 to-fuchsia-300 text-black shadow-[0_10px_30px_rgba(167,139,250,0.25)]" : "text-white/50 hover:text-white/80"}`}
+              className={`rounded-full px-4 py-2 font-medium transition-all ${billingPeriod === "annual" ? "bg-gradient-to-r from-blue-300 via-violet-300 to-fuchsia-300 text-black shadow-[0_10px_30px_rgba(167,139,250,0.25)]" : "text-white/60 hover:text-white/90"}`}
             >
               Yearly <span className={`ml-1 text-xs font-bold ${billingPeriod === "annual" ? "text-black/70" : "text-emerald-400"}`}>Save 17%</span>
             </button>
@@ -633,19 +633,19 @@ export default function Home() {
               For solo creators
             </div>
             <h3 className="mt-4 text-2xl font-semibold">Creator</h3>
-            <p className="mt-2 text-sm leading-6 text-white/48">Best if you are posting your own videos and want one clean system for scheduling, comments, and analytics.</p>
+            <p className="mt-2 text-sm leading-6 text-white/60">Best if you are posting your own videos and want one clean system for scheduling, comments, and analytics.</p>
             <div className="mt-3 mb-5">
               {billingPeriod === "annual" ? (
                 <>
                   <span className="text-5xl font-bold">$8.17</span>
-                  <span className="text-white/40 text-sm ml-1">/month</span>
-                  <div className="text-xs text-white/40 mt-1">$98 billed yearly · Save $22</div>
+                  <span className="text-white/60 text-sm ml-1">/month</span>
+                  <div className="text-xs text-white/60 mt-1">$98 billed yearly · Save $22</div>
                 </>
               ) : (
                 <>
                   <span className="text-5xl font-bold">$9.99</span>
-                  <span className="text-white/40 text-sm ml-1">/month</span>
-                  <div className="text-xs text-white/40 mt-1">Billed monthly</div>
+                  <span className="text-white/60 text-sm ml-1">/month</span>
+                  <div className="text-xs text-white/60 mt-1">Billed monthly</div>
                 </>
               )}
             </div>
@@ -692,7 +692,7 @@ export default function Home() {
             >
               {billingPeriod === "annual" ? "Start free — 7 days, then $98/yr" : "Start free — 7 days, then $9.99/mo"}
             </a>
-            <p className="mt-2 text-center text-xs text-white/40">Card required at checkout. No charge until the trial ends.</p>
+            <p className="mt-2 text-center text-xs text-white/60">Card required at checkout. No charge until the trial ends.</p>
           </div>
 
           {/* Team */}
@@ -707,19 +707,19 @@ export default function Home() {
               For editors, brands, and teams
             </div>
             <h3 className="mt-4 text-2xl font-semibold">Team</h3>
-            <p className="mt-2 text-sm leading-6 text-white/48">Built for shared workflows when more than one person needs access to uploads, scheduling, comments, and AI Clips.</p>
+            <p className="mt-2 text-sm leading-6 text-white/60">Built for shared workflows when more than one person needs access to uploads, scheduling, comments, and AI Clips.</p>
             <div className="mt-3 mb-5">
               {billingPeriod === "annual" ? (
                 <>
                   <span className="text-5xl font-bold">$16.58</span>
-                  <span className="text-white/40 text-sm ml-1">/month</span>
-                  <div className="text-xs text-white/40 mt-1">$199 billed yearly · Save $41</div>
+                  <span className="text-white/60 text-sm ml-1">/month</span>
+                  <div className="text-xs text-white/60 mt-1">$199 billed yearly · Save $41</div>
                 </>
               ) : (
                 <>
                   <span className="text-5xl font-bold">$19.99</span>
-                  <span className="text-white/40 text-sm ml-1">/month</span>
-                  <div className="text-xs text-white/40 mt-1">Billed monthly</div>
+                  <span className="text-white/60 text-sm ml-1">/month</span>
+                  <div className="text-xs text-white/60 mt-1">Billed monthly</div>
                 </>
               )}
             </div>
@@ -762,7 +762,7 @@ export default function Home() {
             >
               {billingPeriod === "annual" ? "Start free — 7 days, then $199/yr" : "Start free — 7 days, then $19.99/mo"}
             </a>
-            <p className="mt-2 text-center text-xs text-violet-100/50">Card required at checkout. No charge until the trial ends.</p>
+            <p className="mt-2 text-center text-xs text-violet-100/70">Card required at checkout. No charge until the trial ends.</p>
           </div>
         </div>
       </section>
@@ -771,7 +771,7 @@ export default function Home() {
       <section className="relative z-10 mx-auto max-w-5xl px-6 py-20">
         <div className="text-center mb-12">
           <h2 className="text-3xl sm:text-4xl font-bold tracking-tight">Supported Platforms</h2>
-          <p className="mt-3 text-white/40 max-w-md mx-auto">
+          <p className="mt-3 text-white/60 max-w-md mx-auto">
             Post to all 8 platforms from a single upload.
           </p>
         </div>
@@ -812,7 +812,7 @@ export default function Home() {
         <h2 className="text-3xl sm:text-4xl font-bold tracking-tight">
           Stop posting manually. Start growing.
         </h2>
-        <p className="mt-4 text-white/40 text-lg max-w-xl mx-auto">
+        <p className="mt-4 text-white/60 text-lg max-w-xl mx-auto">
           Try Clip Dash free for 7 days. A card is required to start the trial, and you aren't charged until it ends. Cancel anytime.
         </p>
         <div className="mt-8">
@@ -838,18 +838,18 @@ export default function Home() {
       <footer className="relative z-10 border-t border-white/5">
         <div className="mx-auto max-w-6xl px-6 py-10">
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="text-sm text-white/30">
+            <div className="text-sm text-white/60">
               &copy; {new Date().getFullYear()} Clip Dash. All rights reserved.{" "}
               Clip Dash is operated by Shaky Ventures LLC.
             </div>
-            <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-sm text-white/40">
-              <a href="/dashboard" className="hover:text-white/70 transition-colors">Dashboard</a>
-              <a href="/blog" className="hover:text-white/70 transition-colors">Blog</a>
-              <a href="/platforms" className="hover:text-white/70 transition-colors">Platforms</a>
-              <a href="/support" className="hover:text-white/70 transition-colors">Support</a>
-              <a href="/terms" className="hover:text-white/70 transition-colors">Terms</a>
-              <a href="/privacy" className="hover:text-white/70 transition-colors">Privacy</a>
-              <a href="#pricing" className="hover:text-white/70 transition-colors">Pricing</a>
+            <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-sm text-white/60">
+              <a href="/dashboard" className="hover:text-white/90 transition-colors">Dashboard</a>
+              <a href="/blog" className="hover:text-white/90 transition-colors">Blog</a>
+              <a href="/platforms" className="hover:text-white/90 transition-colors">Platforms</a>
+              <a href="/support" className="hover:text-white/90 transition-colors">Support</a>
+              <a href="/terms" className="hover:text-white/90 transition-colors">Terms</a>
+              <a href="/privacy" className="hover:text-white/90 transition-colors">Privacy</a>
+              <a href="#pricing" className="hover:text-white/90 transition-colors">Pricing</a>
             </div>
           </div>
         </div>

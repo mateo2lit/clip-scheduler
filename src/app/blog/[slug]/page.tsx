@@ -108,7 +108,7 @@ export default async function BlogPostPage({ params }: Props) {
       {/* Article */}
       <article className="relative z-10 mx-auto max-w-3xl px-6 pt-12 pb-24">
         {/* Back */}
-        <Link href="/blog" className="inline-flex items-center gap-1.5 text-sm text-white/40 hover:text-white/70 transition-colors mb-10">
+        <Link href="/blog" className="inline-flex items-center gap-1.5 text-sm text-white/60 hover:text-white/90 transition-colors mb-10">
           <ArrowLeft className="w-4 h-4" weight="bold" />
           All articles
         </Link>
@@ -118,7 +118,7 @@ export default async function BlogPostPage({ params }: Props) {
           {post.tags.map((tag) => (
             <span
               key={tag}
-              className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-xs text-white/45"
+              className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-xs text-white/60"
             >
               {tag}
             </span>
@@ -131,7 +131,7 @@ export default async function BlogPostPage({ params }: Props) {
         </h1>
 
         {/* Meta */}
-        <div className="mt-5 flex items-center gap-4 text-sm text-white/35 border-b border-white/10 pb-8 mb-8">
+        <div className="mt-5 flex items-center gap-4 text-sm text-white/60 border-b border-white/10 pb-8 mb-8">
           <time dateTime={post.date}>
             {new Date(post.date).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })}
           </time>
@@ -151,7 +151,7 @@ export default async function BlogPostPage({ params }: Props) {
         {/* CTA */}
         <div className="mt-16 rounded-2xl border border-blue-500/20 bg-blue-500/[0.05] p-8 text-center">
           <h2 className="text-xl sm:text-2xl font-bold">Ready to stop posting manually?</h2>
-          <p className="mt-3 text-white/50 text-sm max-w-md mx-auto">
+          <p className="mt-3 text-white/60 text-sm max-w-md mx-auto">
             Clip Dash auto-publishes to YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, and Pinterest from one upload. Start free for 7 days.
           </p>
           <Link
@@ -166,11 +166,11 @@ export default async function BlogPostPage({ params }: Props) {
       {/* Footer */}
       <footer className="relative z-10 border-t border-white/5">
         <div className="mx-auto max-w-3xl px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="text-sm text-white/30">&copy; {new Date().getFullYear()} Clip Dash</div>
-          <div className="flex items-center gap-6 text-sm text-white/40">
-            <Link href="/blog" className="hover:text-white/70 transition-colors">Blog</Link>
-            <Link href="/support" className="hover:text-white/70 transition-colors">Support</Link>
-            <Link href="/login?mode=signup" className="hover:text-white/70 transition-colors">Get Started</Link>
+          <div className="text-sm text-white/60">&copy; {new Date().getFullYear()} Clip Dash</div>
+          <div className="flex items-center gap-6 text-sm text-white/60">
+            <Link href="/blog" className="hover:text-white/90 transition-colors">Blog</Link>
+            <Link href="/support" className="hover:text-white/90 transition-colors">Support</Link>
+            <Link href="/login?mode=signup" className="hover:text-white/90 transition-colors">Get Started</Link>
           </div>
         </div>
       </footer>

@@ -1,3 +1,4 @@
+import { Modal } from "@/components/Modal";
 import { X as XIcon } from "@phosphor-icons/react/dist/ssr";
 
 export default function KeyboardShortcutsHelp({ onClose }: { onClose: () => void }) {
@@ -12,15 +13,14 @@ export default function KeyboardShortcutsHelp({ onClose }: { onClose: () => void
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative rounded-2xl border border-white/10 bg-[#0a0a0a] shadow-2xl w-full max-w-sm mx-4 overflow-hidden">
+    <Modal labelledBy="shortcuts-title" onClose={onClose} className="max-w-sm">
+      <div className="rounded-2xl border border-white/10 bg-[#0a0a0a] shadow-2xl overflow-hidden">
         <div className="px-6 py-4 border-b border-white/[0.06] flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-white/90">Keyboard Shortcuts</h3>
+          <h3 id="shortcuts-title" className="text-sm font-semibold text-white/90">Keyboard Shortcuts</h3>
           <button
             onClick={onClose}
             aria-label="Close"
-            className="text-white/30 hover:text-white/60 transition-colors"
+            className="text-white/60 hover:text-white/90 transition-colors"
           >
             <XIcon className="w-4 h-4" weight="bold" />
           </button>
@@ -29,16 +29,16 @@ export default function KeyboardShortcutsHelp({ onClose }: { onClose: () => void
           {shortcuts.map(({ key, desc }) => (
             <div key={key} className="flex items-center justify-between">
               <span className="text-sm text-white/60">{desc}</span>
-              <kbd className="inline-flex items-center rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-xs font-mono font-medium text-white/50">
+              <kbd className="inline-flex items-center rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-xs font-mono font-medium text-white/60">
                 {key}
               </kbd>
             </div>
           ))}
         </div>
         <div className="px-6 py-3 border-t border-white/[0.06]">
-          <p className="text-[11px] text-white/20 text-center">Press ? or Esc to close</p>
+          <p className="text-[11px] text-white/60 text-center">Press ? or Esc to close</p>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
