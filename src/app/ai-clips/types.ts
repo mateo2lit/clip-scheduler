@@ -1,27 +1,32 @@
 export type SubtitleStyle = {
+  // 2: sizes as described below. Missing: saved before that, see upgradeCaptionStyle in src/lib/captionStyle.ts.
+  styleVersion?: number;
   preset: "none" | "karaoke" | "beasty" | "deep_diver" | "youshaei" | "pod_p" | "custom";
   animation: "word_highlight" | "line" | "none";
   // Font
   fontFamily: "Montserrat" | "Oswald" | "Arial" | "Anton" | "Bebas Neue" | "Poppins" | "Rubik";
-  fontSize: number;
+  fontSize: number;       // height of a capital letter, px on a 1080x1920 frame (77 = 4% of the height)
   fontWeight: "Regular" | "Bold" | "Black";
   italic: boolean;
   underline: boolean;
   uppercase: boolean;
   // Stroke
   strokeColor: string;  // hex e.g. "#000000"
-  strokeWidth: number;  // px
+  strokeWidth: number;  // width around the letters, % of the capital letter height
   // Shadow
   shadowEnabled: boolean;
   shadowX: number;
   shadowY: number;
-  shadowBlur: number;
+  shadowBlur: number;     // distances in px on a 1080x1920 frame
   // Colors
   primaryColor: string;    // hex, main text
   highlightColor: string;  // hex, active/highlighted word
   // Effects
   position: "auto" | "top" | "middle" | "bottom";
-  lines: 1 | 3;
+  lines: 1 | 3;           // 1: two or three words at a time, 3: up to six
+  // Picked by the user, so choosing a preset keeps them
+  sizeChosen?: boolean;
+  positionChosen?: boolean;
   // Title overlay (optional — workflow and UI default if absent)
   titleEnabled?: boolean;
   titlePosition?: "top" | "bottom";
@@ -30,7 +35,7 @@ export type SubtitleStyle = {
   titleBgColor?: string;
   titleBgOpacity?: number;
   titleFontFamily?: "Montserrat" | "Oswald" | "Arial" | "Anton" | "Bebas Neue" | "Poppins" | "Rubik";
-  titleFontSize?: number;
+  titleFontSize?: number; // CSS px on a 1080x1920 frame
   titleColor?: string;
   titleBold?: boolean;
   // Custom drag positions (0–1, fraction of video height from top; overrides position/titlePosition)
@@ -46,9 +51,10 @@ export type PresetKey = "none" | "karaoke" | "beasty" | "deep_diver" | "youshaei
 export const PRESETS: Record<PresetKey, SubtitleStyle> = {
   none: {
     preset: "none",
+    styleVersion: 2,
     animation: "none",
     fontFamily: "Montserrat",
-    fontSize: 40,
+    fontSize: 77,
     fontWeight: "Black",
     italic: false,
     underline: false,
@@ -56,9 +62,9 @@ export const PRESETS: Record<PresetKey, SubtitleStyle> = {
     strokeColor: "#000000",
     strokeWidth: 8,
     shadowEnabled: false,
-    shadowX: 2,
-    shadowY: 2,
-    shadowBlur: 2,
+    shadowX: 4,
+    shadowY: 4,
+    shadowBlur: 4,
     primaryColor: "#FFFFFF",
     highlightColor: "#04F827",
     position: "bottom",
@@ -66,9 +72,10 @@ export const PRESETS: Record<PresetKey, SubtitleStyle> = {
   },
   karaoke: {
     preset: "karaoke",
+    styleVersion: 2,
     animation: "word_highlight",
     fontFamily: "Montserrat",
-    fontSize: 40,
+    fontSize: 77,
     fontWeight: "Black",
     italic: false,
     underline: false,
@@ -76,9 +83,9 @@ export const PRESETS: Record<PresetKey, SubtitleStyle> = {
     strokeColor: "#000000",
     strokeWidth: 8,
     shadowEnabled: true,
-    shadowX: 2,
-    shadowY: 2,
-    shadowBlur: 2,
+    shadowX: 4,
+    shadowY: 4,
+    shadowBlur: 4,
     primaryColor: "#FFFFFF",
     highlightColor: "#04F827",
     position: "bottom",
@@ -86,19 +93,20 @@ export const PRESETS: Record<PresetKey, SubtitleStyle> = {
   },
   beasty: {
     preset: "beasty",
+    styleVersion: 2,
     animation: "word_highlight",
     fontFamily: "Montserrat",
-    fontSize: 44,
+    fontSize: 84,
     fontWeight: "Black",
     italic: false,
     underline: false,
     uppercase: true,
     strokeColor: "#000000",
-    strokeWidth: 6,
+    strokeWidth: 8,
     shadowEnabled: false,
-    shadowX: 2,
-    shadowY: 2,
-    shadowBlur: 2,
+    shadowX: 4,
+    shadowY: 4,
+    shadowBlur: 4,
     primaryColor: "#FFFFFF",
     highlightColor: "#FFFD03",
     position: "bottom",
@@ -106,19 +114,20 @@ export const PRESETS: Record<PresetKey, SubtitleStyle> = {
   },
   deep_diver: {
     preset: "deep_diver",
+    styleVersion: 2,
     animation: "word_highlight",
     fontFamily: "Montserrat",
-    fontSize: 36,
+    fontSize: 68,
     fontWeight: "Bold",
     italic: false,
     underline: false,
     uppercase: false,
     strokeColor: "#000000",
-    strokeWidth: 4,
+    strokeWidth: 7,
     shadowEnabled: false,
-    shadowX: 2,
-    shadowY: 2,
-    shadowBlur: 2,
+    shadowX: 4,
+    shadowY: 4,
+    shadowBlur: 4,
     primaryColor: "#FFFFFF",
     highlightColor: "#00FFFF",
     position: "middle",
@@ -126,9 +135,10 @@ export const PRESETS: Record<PresetKey, SubtitleStyle> = {
   },
   youshaei: {
     preset: "youshaei",
+    styleVersion: 2,
     animation: "word_highlight",
     fontFamily: "Oswald",
-    fontSize: 48,
+    fontSize: 84,
     fontWeight: "Bold",
     italic: false,
     underline: false,
@@ -136,9 +146,9 @@ export const PRESETS: Record<PresetKey, SubtitleStyle> = {
     strokeColor: "#000000",
     strokeWidth: 8,
     shadowEnabled: true,
-    shadowX: 2,
-    shadowY: 2,
-    shadowBlur: 2,
+    shadowX: 4,
+    shadowY: 4,
+    shadowBlur: 4,
     primaryColor: "#04F827",
     highlightColor: "#FFFD03",
     position: "bottom",
@@ -146,19 +156,20 @@ export const PRESETS: Record<PresetKey, SubtitleStyle> = {
   },
   pod_p: {
     preset: "pod_p",
+    styleVersion: 2,
     animation: "line",
     fontFamily: "Montserrat",
-    fontSize: 38,
+    fontSize: 68,
     fontWeight: "Bold",
     italic: false,
     underline: false,
     uppercase: false,
     strokeColor: "#000000",
-    strokeWidth: 4,
+    strokeWidth: 7,
     shadowEnabled: false,
-    shadowX: 2,
-    shadowY: 2,
-    shadowBlur: 2,
+    shadowX: 4,
+    shadowY: 4,
+    shadowBlur: 4,
     primaryColor: "#FFFFFF",
     highlightColor: "#FFFFFF",
     position: "bottom",
@@ -177,7 +188,6 @@ export const PRESET_LABELS: Record<PresetKey, string> = {
 
 export const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
   ...PRESETS.karaoke,
-  fontSize: 80,
   titleEnabled: true,
   titlePosition: "top",
   titleText: "",

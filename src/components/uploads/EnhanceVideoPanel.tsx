@@ -203,6 +203,8 @@ export function EnhanceVideoPanel({
   const isRunning = burnStatus === "pending" || burnStatus === "transcribing" || burnStatus === "burning";
 
   // Landscape preview fits 260px column at height 140; portrait at height 260
+  // The 9:16 conversion is 1080x1920, while videoWidth and videoHeight are the uploaded file's.
+  const converted = sourceIsVertical && !(videoWidth && videoHeight && videoHeight > videoWidth);
   const previewHeight = config.mode === "landscape" && !sourceIsVertical ? 140 : 260;
 
   return (
@@ -327,8 +329,8 @@ export function EnhanceVideoPanel({
               <VideoOverlayPreview
                 config={config}
                 thumbnailUrl={thumbnailUrl}
-                videoWidth={videoWidth}
-                videoHeight={videoHeight}
+                videoWidth={converted ? 1080 : videoWidth}
+                videoHeight={converted ? 1920 : videoHeight}
                 previewHeight={previewHeight}
                 onLayerUpdate={(idx, updates) => updateLayer(idx, updates)}
               />
