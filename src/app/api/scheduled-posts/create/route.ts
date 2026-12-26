@@ -135,6 +135,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Something went wrong. Please try again." }, { status: 500 });
     };
 
+    const fileRemoved = () => NextResponse.json(
+      { ok: false, error: "This video was removed from storage. Upload it again to post it.", code: "file_removed" },
+      { status: 410 }
+    );
+
     if (upload_id) {
       const { data: upload, error: uploadError } = await supabaseAdmin
         .from("uploads")
@@ -145,12 +150,7 @@ export async function POST(req: Request) {
       if (!upload || !sameOwner(owner, upload)) {
         return NextResponse.json({ ok: false, error: "That video isn't in your team." }, { status: 403 });
       }
-      if (upload.storage_deleted === true) {
-        return NextResponse.json(
-          { ok: false, error: "This video was removed from storage. Upload it again to post it.", code: "file_removed" },
-          { status: 410 }
-        );
-      }
+      if (upload.storage_deleted === true) return fileRemoved();
     }
 
     let accountId: string | null = platform_account_id || null;
@@ -271,6 +271,23 @@ export async function POST(req: Request) {
     if (error) {
       console.error("scheduled_posts insert error:", error);
       return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    // The video may have been deleted since it was checked above. Deleting marks the upload and then
+    // looks for posts, so with this second look one of the two always sees the other. When it can't be
+    // read, the post stays: most likely nothing happened to the video.
+    if (upload_id) {
+      const { data: after, error: afterError } = await supabaseAdmin
+        .from("uploads")
+        .select("storage_deleted")
+        .eq("id", upload_id)
+        .maybeSingle();
+      if (afterError) console.error("[scheduled-posts/create] second upload lookup failed:", afterError.message);
+      if (after?.storage_deleted === true) {
+        const { error: removeError } = await supabaseAdmin.from("scheduled_posts").delete().eq("id", data.id).eq("team_id", teamId);
+        if (removeError) console.error("[scheduled-posts/create] could not remove a post without a video:", removeError.message);
+        return fileRemoved();
+      }
     }
 
     return NextResponse.json({ scheduledPost: data });

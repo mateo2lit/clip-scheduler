@@ -20,6 +20,18 @@ type SessionState = {
   refreshJwt: string;
 };
 
+/**
+ * Called with the new pair right after each renewal. Bluesky soon stops accepting the old one, so
+ * the pair has to be saved then, whatever happens to the post afterwards. Must not throw.
+ */
+type OnSession = (session: { accessJwt: string; refreshJwt: string }) => Promise<void>;
+
+/** Longest wait for an answer that only tells how an upload is doing. No answer: the next run asks again. */
+const STATUS_TIMEOUT_MS = 15_000;
+
+/** Longest wait for a renewal: longer, because its answer carries a login that exists nowhere else. */
+const REFRESH_TIMEOUT_MS = 20_000;
+
 export async function refreshBlueskySession(serviceUrl: string, refreshJwt: string): Promise<{
   did: string;
   handle: string;
@@ -37,17 +49,23 @@ async function refreshSession(serviceUrl: string, refreshJwt: string): Promise<{
   accessJwt: string;
   refreshJwt: string;
 }> {
+  const signal = AbortSignal.timeout(REFRESH_TIMEOUT_MS);
+  // Worded so it reads neither as "log in again" nor as "the post may have gone out".
+  const noAnswer = (e: any): never => {
+    throw signal.aborted ? new Error("Bluesky token refresh failed: no answer within 20 seconds") : e;
+  };
   const res = await fetch(`${serviceUrl}/xrpc/com.atproto.server.refreshSession`, {
     method: "POST",
     headers: { Authorization: `Bearer ${refreshJwt}` },
-  });
+    signal,
+  }).catch(noAnswer);
 
   if (!res.ok) {
-    const text = await res.text();
+    const text = await res.text().catch(noAnswer);
     throw new Error(`Bluesky token refresh failed: ${res.status} ${text}`);
   }
 
-  const data = await res.json();
+  const data = await res.json().catch(noAnswer);
   if (data.error) throw new Error(`Bluesky token refresh error: ${data.message || data.error}`);
 
   return { did: data.did, handle: data.handle, accessJwt: data.accessJwt, refreshJwt: data.refreshJwt };
@@ -70,7 +88,7 @@ function parsePdsFromDidDoc(doc: any): string | null {
 async function resolvePdsServiceUrl(did: string): Promise<string> {
   try {
     if (did.startsWith("did:plc:")) {
-      const res = await fetch(`https://plc.directory/${encodeURIComponent(did)}`);
+      const res = await fetch(`https://plc.directory/${encodeURIComponent(did)}`, { signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) });
       if (res.ok) {
         const doc = await res.json();
         const parsed = parsePdsFromDidDoc(doc);
@@ -81,7 +99,7 @@ async function resolvePdsServiceUrl(did: string): Promise<string> {
     if (did.startsWith("did:web:")) {
       const webId = did.slice("did:web:".length).replace(/:/g, "/");
       const didJsonUrl = `https://${webId}/.well-known/did.json`;
-      const res = await fetch(didJsonUrl);
+      const res = await fetch(didJsonUrl, { signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) });
       if (res.ok) {
         const doc = await res.json();
         const parsed = parsePdsFromDidDoc(doc);
@@ -171,14 +189,18 @@ export function detectBlueskyFacets(text: string): BlueskyFacet[] {
 export { countBlueskyGraphemes } from "./blueskyUtils";
 
 /** Refreshes the session up front and returns a caller that retries once more on an expired token. */
-async function openSession(serviceUrl: string, accessJwt: string, refreshJwt: string) {
+async function openSession(serviceUrl: string, accessJwt: string, refreshJwt: string, onSession?: OnSession) {
   const session: SessionState = { accessJwt, refreshJwt };
-
-  // Always refresh first so scheduled posts don't depend on a short-lived access token.
-  try {
+  const renew = async () => {
     const refreshed = await refreshSession(serviceUrl, session.refreshJwt);
     session.accessJwt = refreshed.accessJwt;
     session.refreshJwt = refreshed.refreshJwt;
+    await onSession?.({ accessJwt: session.accessJwt, refreshJwt: session.refreshJwt });
+  };
+
+  // Always refresh first so scheduled posts don't depend on a short-lived access token.
+  try {
+    await renew();
   } catch (e: any) {
     if (isRevokedTokenError(e.message || "")) {
       throw new Error("Bluesky session has been revoked — please reconnect your Bluesky account.");
@@ -203,17 +225,14 @@ async function openSession(serviceUrl: string, accessJwt: string, refreshJwt: st
         throw new Error(`${failurePrefix}: ${res.status} ${text}`);
       }
 
-      let refreshed;
       try {
-        refreshed = await refreshSession(serviceUrl, session.refreshJwt);
+        await renew();
       } catch (e: any) {
         if (isRevokedTokenError(e.message || "")) {
           throw new Error("Bluesky session has been revoked — please reconnect your Bluesky account.");
         }
         throw e;
       }
-      session.accessJwt = refreshed.accessJwt;
-      session.refreshJwt = refreshed.refreshJwt;
       refreshAttempts += 1;
 
       res = await requestFactory(session.accessJwt);
@@ -248,6 +267,9 @@ type UploadToBlueskyArgs = {
   replyGate?: BlueskyReplyGate;
   labels?: string[];
   disableQuotes?: true;
+  /** Called right before the request that publishes; until then nothing can be public. */
+  onPublish?: () => void;
+  onSession?: OnSession;
 };
 
 export async function uploadToBluesky(args: UploadToBlueskyArgs): Promise<{
@@ -256,9 +278,9 @@ export async function uploadToBluesky(args: UploadToBlueskyArgs): Promise<{
   accessJwt: string;
   refreshJwt: string;
 }> {
-  const { did, bucket, storagePath, caption, langs, alt, replyGate, labels, disableQuotes } = args;
+  const { did, bucket, storagePath, caption, langs, alt, replyGate, labels, disableQuotes, onPublish } = args;
   const serviceUrl = await resolvePdsServiceUrl(did);
-  const opened = await openSession(serviceUrl, args.accessJwt, args.refreshJwt);
+  const opened = await openSession(serviceUrl, args.accessJwt, args.refreshJwt, args.onSession);
   const { callWithRefresh } = opened;
 
   // Download video from Supabase Storage
@@ -308,7 +330,7 @@ export async function uploadToBluesky(args: UploadToBlueskyArgs): Promise<{
   // After remux the blob server should store as video/mp4. Use whatever the
   // server actually returned — atproto strictly enforces that the embed
   // reference matches the stored blob's mimeType.
-  return createVideoPostRecord(serviceUrl, opened, { did, blob: uploadData.blob, caption, langs, alt, replyGate, labels, disableQuotes });
+  return createVideoPostRecord(serviceUrl, opened, { did, blob: uploadData.blob, caption, langs, alt, replyGate, labels, disableQuotes, onPublish });
 }
 
 // ── Large video posts (two phases, via Bluesky's video service) ───────────────
@@ -339,6 +361,7 @@ type StartBlueskyVideoArgs = {
   refreshJwt: string;
   bucket: string;
   storagePath: string;
+  onSession?: OnSession;
 };
 
 /** Phase 1: upload the video to Bluesky's video service and return its processing job ID. */
@@ -349,7 +372,7 @@ export async function startBlueskyVideoJob(args: StartBlueskyVideoArgs): Promise
 }> {
   const { did, bucket, storagePath } = args;
   const serviceUrl = await resolvePdsServiceUrl(did);
-  const { session, callWithRefresh } = await openSession(serviceUrl, args.accessJwt, args.refreshJwt);
+  const { session, callWithRefresh } = await openSession(serviceUrl, args.accessJwt, args.refreshJwt, args.onSession);
 
   // The video service writes the finished blob to the user's PDS, so it needs a
   // token addressed to that PDS for uploadBlob. 30 minutes covers a slow upload.
@@ -419,7 +442,8 @@ export async function checkBlueskyVideoJob(jobId: string): Promise<
   { status: "processing" } | { status: "done"; blob: unknown } | { status: "failed"; error: string }
 > {
   const res = await fetch(
-    `${BSKY_VIDEO_SERVICE}/xrpc/app.bsky.video.getJobStatus?jobId=${encodeURIComponent(jobId)}`
+    `${BSKY_VIDEO_SERVICE}/xrpc/app.bsky.video.getJobStatus?jobId=${encodeURIComponent(jobId)}`,
+    { signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) }
   );
   const text = await res.text();
   let job: BlueskyJobStatus = {};
@@ -452,6 +476,9 @@ type PublishBlueskyVideoArgs = {
   replyGate?: BlueskyReplyGate;
   labels?: string[];
   disableQuotes?: true;
+  /** Called right before the request that publishes; until then nothing can be public. */
+  onPublish?: () => void;
+  onSession?: OnSession;
 };
 
 /** Phase 2b: create the post that embeds a processed video blob. */
@@ -462,7 +489,7 @@ export async function publishBlueskyVideoPost(args: PublishBlueskyVideoArgs): Pr
   refreshJwt: string;
 }> {
   const serviceUrl = await resolvePdsServiceUrl(args.did);
-  const opened = await openSession(serviceUrl, args.accessJwt, args.refreshJwt);
+  const opened = await openSession(serviceUrl, args.accessJwt, args.refreshJwt, args.onSession);
   return createVideoPostRecord(serviceUrl, opened, args);
 }
 
@@ -470,7 +497,7 @@ export async function publishBlueskyVideoPost(args: PublishBlueskyVideoArgs): Pr
 async function createVideoPostRecord(
   serviceUrl: string,
   { session, callWithRefresh }: Awaited<ReturnType<typeof openSession>>,
-  { did, blob, caption, langs, alt, replyGate, labels, disableQuotes }: Omit<PublishBlueskyVideoArgs, "accessJwt" | "refreshJwt">
+  { did, blob, caption, langs, alt, replyGate, labels, disableQuotes, onPublish }: Omit<PublishBlueskyVideoArgs, "accessJwt" | "refreshJwt">
 ): Promise<{ uri: string; cid: string; accessJwt: string; refreshJwt: string }> {
   // Create post record with video embed
   const now = new Date().toISOString();
@@ -505,6 +532,7 @@ async function createVideoPostRecord(
         record,
       }),
     });
+  onPublish?.();
   const createRes = await callWithRefresh(createRecord, "Bluesky post creation failed");
 
   const createData = await createRes.json();
@@ -573,6 +601,9 @@ async function createVideoPostRecord(
 
 // ── Text-only post ────────────────────────────────────────────────────────────
 
+/** Bluesky's own limit for the picture on a link card. */
+const BLUESKY_THUMB_MAX_BYTES = 1_000_000;
+
 type PostTextToBlueskyArgs = {
   did: string;
   accessJwt: string;
@@ -584,6 +615,9 @@ type PostTextToBlueskyArgs = {
     description: string;
     thumbUrl?: string; // optional OG image URL to upload as thumb blob
   };
+  /** Called right before the request that publishes; until then nothing can be public. */
+  onPublish?: () => void;
+  onSession?: OnSession;
 };
 
 /**
@@ -598,70 +632,22 @@ export async function postTextToBluesky(args: PostTextToBlueskyArgs): Promise<{
   refreshJwt: string;
 }> {
   const { did, linkCard } = args;
-  const session: SessionState = { accessJwt: args.accessJwt, refreshJwt: args.refreshJwt };
   const serviceUrl = await resolvePdsServiceUrl(did);
-
-  // Always refresh first
-  try {
-    const refreshed = await refreshSession(serviceUrl, session.refreshJwt);
-    session.accessJwt = refreshed.accessJwt;
-    session.refreshJwt = refreshed.refreshJwt;
-  } catch (e: any) {
-    if (isRevokedTokenError(e.message || "")) {
-      throw new Error("Bluesky session has been revoked — please reconnect your Bluesky account.");
-    }
-  }
-
-  function callWithRefresh(
-    requestFactory: (jwt: string) => Promise<Response>,
-    failurePrefix: string
-  ): Promise<Response> {
-    let refreshAttempts = 0;
-
-    async function attempt(): Promise<Response> {
-      let res = await requestFactory(session.accessJwt);
-
-      while (!res.ok) {
-        const text = await res.text();
-        if (!hasExpiredTokenSignal(res.status, text)) {
-          throw new Error(`${failurePrefix}: ${res.status} ${text}`);
-        }
-        if (refreshAttempts >= 2) {
-          throw new Error(`${failurePrefix}: ${res.status} ${text}`);
-        }
-        let refreshed;
-        try {
-          refreshed = await refreshSession(serviceUrl, session.refreshJwt);
-        } catch (e: any) {
-          if (isRevokedTokenError(e.message || "")) {
-            throw new Error("Bluesky session has been revoked — please reconnect your Bluesky account.");
-          }
-          throw e;
-        }
-        session.accessJwt = refreshed.accessJwt;
-        session.refreshJwt = refreshed.refreshJwt;
-        refreshAttempts += 1;
-        res = await requestFactory(session.accessJwt);
-      }
-      return res;
-    }
-
-    return attempt();
-  }
+  const { session, callWithRefresh } = await openSession(serviceUrl, args.accessJwt, args.refreshJwt, args.onSession);
 
   // Optionally upload link card thumbnail blob
   let thumbBlob: any = undefined;
   if (linkCard?.thumbUrl) {
     try {
-      const thumbFetch = await fetch(linkCard.thumbUrl, { signal: AbortSignal.timeout(5000) });
-      if (thumbFetch.ok) {
-        const thumbBuffer = Buffer.from(await thumbFetch.arrayBuffer());
-        const contentType = thumbFetch.headers.get("content-type") || "image/jpeg";
+      // The address comes from the customer. Loaded here because only these posts need it.
+      const { fetchPublicImage } = await import("./publicImage");
+      const image = await fetchPublicImage(linkCard.thumbUrl, BLUESKY_THUMB_MAX_BYTES);
+      if (image) {
         const uploadThumb = (jwt: string) =>
           fetch(`${serviceUrl}/xrpc/com.atproto.repo.uploadBlob`, {
             method: "POST",
-            headers: { Authorization: `Bearer ${jwt}`, "Content-Type": contentType },
-            body: thumbBuffer,
+            headers: { Authorization: `Bearer ${jwt}`, "Content-Type": image.contentType },
+            body: image.bytes as BodyInit,
           });
         const thumbRes = await callWithRefresh(uploadThumb, "Bluesky thumb upload failed");
         const thumbData = await thumbRes.json();
@@ -702,6 +688,7 @@ export async function postTextToBluesky(args: PostTextToBlueskyArgs): Promise<{
       body: JSON.stringify({ repo: did, collection: "app.bsky.feed.post", record }),
     });
 
+  args.onPublish?.();
   const createRes = await callWithRefresh(createRecord, "Bluesky text post creation failed");
   const createData = await createRes.json();
   if (createData.error) throw new Error(`Bluesky text post error: ${createData.message || createData.error}`);

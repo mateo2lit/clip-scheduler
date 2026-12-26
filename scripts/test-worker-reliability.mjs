@@ -86,7 +86,8 @@ test("the claim uses the post as it is now: a later edit goes out, a moved post 
 });
 
 test("the source file is only marked deleted when Storage deleted it", async () => {
-  const r = await run({ posts: [post()], edit: (d) => {
+  const facebook = { "@/lib/facebookUpload": { uploadSupabaseVideoToFacebook: async () => ({ facebookVideoId: "fb1" }) } };
+  const r = await run({ posts: [post({ provider: "facebook" })], accounts: [account({ provider: "facebook", page_id: "pg", page_access_token: "pt" })], mocks: facebook, edit: (d) => {
     const from = d.client.storage.from;
     d.client.storage.from = (b) => ({ ...from(b), remove: async () => ({ data: null, error: { message: "down" } }) });
   } });
@@ -167,6 +168,8 @@ test("YouTube: a rejected video fails with the reason, and Retry may send it aga
   assert.equal(r.row().status, "failed");
   assert.equal(r.row().last_error, "YouTube processing failed: duplicate");
   assert.equal(r.row().ig_container_id, null);
+  const deleted = await run({ posts: [processing()], mocks: youtube({ status: { uploadStatus: "deleted" } }) });
+  assert.equal(deleted.row().last_error, "YouTube processing failed: deleted");
 });
 
 test("YouTube: removed access asks for a reconnect and keeps the upload for a later check", async () => {
@@ -181,8 +184,10 @@ test("YouTube: removed access asks for a reconnect and keeps the upload for a la
 test("YouTube: a Short's thumbnail is set once processing is done, not at upload", async () => {
   const thumbs = [];
   const done = { processingDetails: { processingStatus: "succeeded" }, status: {} };
-  await run({ posts: [processing({ thumbnail_path: "t/th.jpg" })], mocks: youtube(done, (a) => thumbs.push(a)) });
+  await run({ posts: [processing({ thumbnail_path: "t/th.jpg", youtube_settings: { is_short: true } })], mocks: youtube(done, (a) => thumbs.push(a)) });
   assert.deepEqual(thumbs, [["c1", "clips", "t/th.jpg"]]);
+  await run({ posts: [processing({ thumbnail_path: "t/th.jpg" })], mocks: youtube(done, (a) => thumbs.push(a)) });
+  assert.equal(thumbs.length, 1, "a regular video already has it");
   const r = await run({ posts: [post({ thumbnail_path: "t/th.jpg", youtube_settings: { is_short: true } })] });
   assert.equal(r.calls.youtube[0].thumbnailPath, undefined);
   assert.equal(r.row().status, "ig_processing");
@@ -272,24 +277,36 @@ test("Instagram: the first comment is posted after a Reel, not a Story, and its 
 const bluesky = (publish) => ({ "@/lib/blueskyUpload": { checkBlueskyVideoJob: async () => ({ status: "done", blob: {} }), publishBlueskyVideoPost: publish } });
 
 test("Bluesky: two overlapping runs publish once", async () => {
+  // The second run starts, and finishes, while the first is still asking about the video.
   let d;
-  let published = 0;
-  const seed = { posts: [processing({ provider: "bluesky" })], accounts: [account({ provider: "bluesky" })] };
-  const again = async () => {
-    const w = await loadWorker(d.client, bluesky(async () => { published++; return { uri: "at://2", accessJwt: "a", refreshJwt: "r" }; }), { Date: fixedDate(NOW) });
+  const published = [];
+  const publish = (uri) => async (a) => { a.onPublish(); published.push(uri); return { uri, accessJwt: "a", refreshJwt: "r" }; };
+  const second = async () => {
+    const w = await loadWorker(d.client, bluesky(publish("at://2")), { Date: fixedDate(NOW) });
     await w.exports.GET(new Request("https://clipdash.test/api/worker/run-scheduled?token=s"));
   };
-  const r = await run({ ...seed, edit: (x) => { d = x; }, mocks: bluesky(async () => { published++; await again(); return { uri: "at://1", accessJwt: "a", refreshJwt: "r" }; }) });
-  assert.equal(published, 1);
+  const mocks = bluesky(publish("at://1"));
+  mocks["@/lib/blueskyUpload"].checkBlueskyVideoJob = async () => { await second(); return { status: "done", blob: {} }; };
+  const r = await run({ posts: [processing({ provider: "bluesky" })], accounts: [account({ provider: "bluesky" })], edit: (x) => { d = x; }, mocks });
+  assert.deepEqual(published, ["at://2"]);
   assert.equal(r.row().status, "posted");
-  assert.equal(r.row().platform_post_id, "at://1");
+  assert.equal(r.row().platform_post_id, "at://2");
+});
+
+test("Bluesky: a problem before the post was sent waits for the next run; a renewed login is kept", async () => {
+  const start = ago(3);
+  const r = await run({ posts: [processing({ provider: "bluesky", ig_container_created_at: start })], accounts: [account({ provider: "bluesky" })],
+    mocks: bluesky(async (a) => { await a.onSession({ accessJwt: "a2", refreshJwt: "r2" }); throw new Error("fetch failed"); }) });
+  assert.equal(r.row().status, "ig_processing");
+  assert.equal(r.row().ig_container_created_at, start);
+  assert.deepEqual([r.d.tables.platform_accounts[0].access_token, r.d.tables.platform_accounts[0].refresh_token], ["a2", "r2"]);
 });
 
 test("Bluesky: when the answer to publishing is lost, the user is told to check before retrying", async () => {
-  const r = await run({ posts: [processing({ provider: "bluesky" })], accounts: [account({ provider: "bluesky" })], mocks: bluesky(async () => { throw new Error("fetch failed"); }) });
+  const r = await run({ posts: [processing({ provider: "bluesky" })], accounts: [account({ provider: "bluesky" })], mocks: bluesky(async (a) => { a.onPublish(); throw new Error("fetch failed"); }) });
   assert.equal(r.row().status, "failed");
   assert.match(r.row().last_error, /may have been published/);
-  const refused = await run({ posts: [processing({ provider: "bluesky" })], accounts: [account({ provider: "bluesky" })], mocks: bluesky(async () => { throw new Error("Bluesky post creation failed: 400 BlobNotFound"); }) });
+  const refused = await run({ posts: [processing({ provider: "bluesky" })], accounts: [account({ provider: "bluesky" })], mocks: bluesky(async (a) => { a.onPublish(); throw new Error("Bluesky post creation failed: 400 BlobNotFound"); }) });
   assert.equal(refused.row().last_error, "Bluesky post creation failed: 400 BlobNotFound");
   assert.equal(refused.row().ig_container_id, null, "Retry uploads it again");
 });
@@ -298,7 +315,7 @@ test("a processing post whose account was disconnected fails without touching an
   for (const provider of ["youtube", "tiktok", "instagram", "bluesky"]) {
     const r = await run({ posts: [processing({ provider, platform_account_id: null })], accounts: [account({ id: "other", provider })] });
     assert.equal(r.row().status, "failed", provider);
-    assert.match(r.row().last_error, /disconnected before we could confirm/);
+    assert.match(r.row().last_error, provider === "bluesky" ? /disconnected before this could be posted/ : /disconnected before we could confirm/);
     assert.equal(r.calls.instagram.length + r.calls.tiktokToken.length + r.calls.youtubeApi.length + r.calls.bluesky.length, 0, provider);
   }
 });

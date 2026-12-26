@@ -66,6 +66,7 @@ function load(relative, mocks, { network = [], env = {} } = {}) {
   }).outputText;
   const exports = {};
   const context = vm.createContext({
+    AbortSignal, setTimeout, clearTimeout,
     exports, URL, URLSearchParams, Request, Response, Headers, Promise, Buffer, Uint8Array, TextEncoder, Date, JSON, Math,
     process: { env },
     console: { error() {}, warn() {}, log() {} },
@@ -171,7 +172,7 @@ test("Bluesky: job status maps completed, failed, in-progress and outages", asyn
     const lib = loadBlueskyLib([{ inspect: (u, o) => {
       assert.equal(u.origin + u.pathname, "https://video.bsky.app/xrpc/app.bsky.video.getJobStatus");
       assert.equal(u.searchParams.get("jobId"), "job-1");
-      assert.equal(o, undefined, "status checks need no token");
+      assert.equal(o.headers, undefined, "status checks need no token");
     }, ...response }]);
     assert.deepEqual(JSON.parse(JSON.stringify(await lib.exports.checkBlueskyVideoJob("job-1"))), expected);
   }

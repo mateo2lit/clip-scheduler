@@ -14,8 +14,8 @@ import {
   publishBlueskyVideoPost,
   postTextToBluesky,
 } from "@/lib/blueskyUpload";
-import { uploadVideoToX, postTextToX } from "@/lib/xUpload";
-import { uploadToPinterest, pinterestCoverUrl } from "@/lib/pinterestUpload";
+import { startXVideo, checkXVideo, createXVideoPost, postTextToX } from "@/lib/xUpload";
+import { startPinterestVideo, checkPinterestVideo, createPinterestPin, pinterestCoverUrl } from "@/lib/pinterestUpload";
 import { uploadToSnapchat } from "@/lib/snapchatUpload";
 import { sendPostSuccessEmail, sendPostFailedEmail, sendReconnectEmail, sendGroupSummaryEmail } from "@/lib/email";
 import { getYouTubeOAuthClient, getYouTubeApi } from "@/lib/youtube";
@@ -37,36 +37,68 @@ import { freshAccountToken } from "@/lib/freshAccountToken";
 import {
   ACCOUNT_REMOVED_MESSAGE,
   accountRemovedWhileProcessing,
+  BRIEF_RETRIES,
+  briefRetriesSoFar,
+  briefRetryMessage,
   couldNotConfirmMessage,
   DAILY_LIMIT_FAILED_MESSAGE,
   DAILY_LIMIT_MOVED_MESSAGE,
+  fairOrder,
+  isBriefError,
   isReconnectError,
+  isXUsageCap,
   isYouTubeDailyLimit,
   joinCaption,
+  mayBeLive,
+  MAYBE_POSTED_MESSAGE as MAYBE_POSTED_MSG,
   nextPacificMidnight,
   outcomeUnknown,
   pickProcessingRows,
+  PLAN_ENDED_MESSAGE,
+  planEnded,
   processingTimedOut,
   publishableTitle,
   reconnectToConfirmMessage,
+  removeUploadFile,
   retryMode,
+  runLimited,
   stillProcessingMessage,
   textPostBody,
+  UPLOAD_STOPPED_MESSAGE,
 } from "@/lib/postingRules";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
-const MAX_BATCH = 5;
-/** Processing rows read per run; pickProcessingRows chooses the few that are checked. */
-const PROCESSING_READ_LIMIT = 200;
+/** Posts handled at the same time, never two on the same platform account. */
+const CONCURRENCY = 3;
+/** Posts claimed per run: up to 5 for each of the CONCURRENCY lanes, as far as CLAIM_DEADLINE_MS allows. */
+const MAX_BATCH = 15;
+/** Due posts read per run, so accounts further down the list get a turn too. */
+const DUE_READ_LIMIT = 200;
+/** Processing rows read per run; pickProcessingRows chooses the ones that are checked. */
+const PROCESSING_READ_LIMIT = 500;
+/** Recent and slow processing rows checked per run. A check is one or two short requests. */
+const PROCESSING_CHECKS = { fresh: 30, slow: 15 };
 /** Comfortably past maxDuration (5 min), so only posts from a killed run match. */
 const STUCK_POSTING_MINUTES = 15;
 /**
- * No post is claimed (and no processing row checked) after this long into a run, so a post is never
- * still uploading when maxDuration (300 s) kills the run. What is left waits for the next run.
+ * No post is claimed (and no processing row checked) after this long into a run. That leaves a post
+ * claimed last at least 190 seconds to upload before maxDuration (300 s) kills the run; one that
+ * needs longer can still be cut off. What is left waits for the next run, a minute later at most.
  */
-const CLAIM_DEADLINE_MS = 200_000;
+const CLAIM_DEADLINE_MS = 110_000;
+/**
+ * The checks on processing posts come first, but after this long no new one starts and the due posts
+ * go ahead, so a platform that is slow to answer can't hold them up.
+ */
+const CHECK_PHASE_MS = 45_000;
+/** Longest wait for YouTube's answer about an upload. The other platforms' libraries have their own. */
+const YOUTUBE_STATUS_TIMEOUT_MS = 15_000;
+/** After this many checks without an answer, a platform isn't asked again in the same run. */
+const SILENT_AFTER = 2;
+/** A run can't live past maxDuration, so a post another run claimed longer ago isn't being sent any more. */
+const OTHER_RUN_MS = 330_000;
 
 function requireWorkerAuth(req: Request) {
   const workerSecret = getWorkerSecret();
@@ -166,6 +198,18 @@ async function sendReconnectEmailThrottled(email: string, provider: string, acco
   return true;
 }
 
+/** The state each group was last summed up in. Posts of a group can finish at the same moment. */
+const summarizedGroups = new Map<string, string>();
+
+/** True for the first caller that sees a finished group in this state (a retry changes the state). */
+function firstToSummarize(groupId: string, posts: any[]): boolean {
+  const state = posts.map((p) => `${p.id}:${p.status}:${p.ig_container_created_at}`).sort().join("|");
+  if (summarizedGroups.get(groupId) === state) return false;
+  if (summarizedGroups.size > 1000) summarizedGroups.clear();
+  summarizedGroups.set(groupId, state);
+  return true;
+}
+
 async function checkAndNotifyGroup(groupId: string, userId: string, postTitle: string) {
   try {
     const { data: groupPosts, error } = await supabaseAdmin
@@ -177,6 +221,7 @@ async function checkAndNotifyGroup(groupId: string, userId: string, postTitle: s
 
     // If any post is still in a non-terminal state (or awaiting approval), wait for it
     if (!groupIsFinished(groupPosts)) return;
+    if (!firstToSummarize(groupId, groupPosts)) return;
 
     const info = await getNotificationInfo(userId);
     if (!info) return;
@@ -203,28 +248,31 @@ async function checkAndNotifyGroup(groupId: string, userId: string, postTitle: s
   }
 }
 
-/** Bluesky rotates the refresh token on every refresh, so the new pair must be saved. */
+/**
+ * Bluesky rotates the refresh token on every refresh, so the new pair must be saved, over the one in
+ * `acct`. Passed to the Bluesky library, which calls it right after a renewal. Never throws.
+ */
 async function saveBlueskyTokens(
   acct: { id: string; access_token: string | null; refresh_token: string | null },
   next: { accessJwt: string; refreshJwt: string }
-) {
+): Promise<void> {
   if (next.accessJwt === acct.access_token && next.refreshJwt === (acct.refresh_token || acct.access_token)) return;
-  await supabaseAdmin
-    .from("platform_accounts")
-    .update({ access_token: next.accessJwt, refresh_token: next.refreshJwt, updated_at: new Date().toISOString() })
-    .eq("id", acct.id);
-}
-
-/** True only when Storage accepted the delete (it reports most failures in `error`, not by throwing). */
-async function tryDeleteUploadFile(bucket: string, storagePath: string): Promise<boolean> {
-  try {
-    const { error } = await supabaseAdmin.storage.from(bucket).remove([storagePath]);
-    if (!error) return true;
-    console.error("[worker] storage refused a delete:", error.message);
-  } catch {
-    // Non-fatal — storage cleanup failure shouldn't break the worker
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { error } = await supabaseAdmin
+        .from("platform_accounts")
+        .update({ access_token: next.accessJwt, refresh_token: next.refreshJwt, updated_at: new Date().toISOString() })
+        .eq("id", acct.id);
+      if (!error) {
+        acct.access_token = next.accessJwt;
+        acct.refresh_token = next.refreshJwt;
+        return;
+      }
+      console.error("[worker] Bluesky tokens not saved:", error.message);
+    } catch (e: any) {
+      console.error("[worker] Bluesky tokens not saved:", e?.message);
+    }
   }
-  return false;
 }
 
 // The file is shared by every post of the upload, in any group. Delete it only when all of
@@ -236,27 +284,21 @@ async function checkAndMaybeDeleteFile(
   storagePath: string
 ): Promise<void> {
   if (!uploadId) return;
-  try {
+  const allPosted = async () => {
     const { data: uploadPosts, error } = await supabaseAdmin
       .from("scheduled_posts")
       .select("status")
       .eq("upload_id", uploadId);
-    if (error || !uploadPosts || uploadPosts.length === 0) return;
-    if (!uploadPosts.every((p: any) => p.status === "posted")) return;
-    // Not deleted: the row stays as it is, and the nightly cleanup tries again.
-    if (!(await tryDeleteUploadFile(bucket, storagePath))) return;
-    await supabaseAdmin
-      .from("uploads")
-      .update({ storage_deleted: true })
-      .eq("id", uploadId);
+    return !error && !!uploadPosts && uploadPosts.length > 0 && uploadPosts.every((p: any) => p.status === "posted");
+  };
+  try {
+    // When the file can't be removed the row stays as it was, and the nightly cleanup tries again.
+    if (await allPosted()) await removeUploadFile(supabaseAdmin, { id: uploadId, bucket, path: storagePath }, allPosted);
   } catch {
     // Non-fatal
   }
 }
 
-/** Shown when the platform took the post but saving "posted" failed. Also the marker the sweep looks for. */
-const MAYBE_POSTED_MSG =
-  "This post may have been published, but Clip Dash couldn't save that. Check the platform before retrying, or it may post twice.";
 const SAVE_POSTED_RETRY_DELAYS_MS = [250, 750, 1500];
 
 /**
@@ -380,13 +422,18 @@ async function clearReconnectFlag(accountId: string | null | undefined): Promise
   }
 }
 
+const isRegularYouTube = (post: any) => (post.provider || "youtube") === "youtube" && !post.youtube_settings?.is_short;
+
 /**
  * Deletes the source file of a post that finished processing, once every post using it is posted.
- * Off unless NIGHTLY_FILE_CLEANUP is "on", the same switch as the nightly cleanup: AI Clips still
- * reads the source of an uncaptioned clip after it is posted.
+ * For Instagram, TikTok, Bluesky and Shorts this is off unless NIGHTLY_FILE_CLEANUP is "on", the
+ * same switch as the nightly cleanup: AI Clips still reads the source of an uncaptioned clip after
+ * it is posted. X, Pinterest and regular YouTube videos follow the rule for posts that finish at once.
  */
-async function cleanUpAfterProcessing(uploadId: string | null | undefined, defaultBucket: string) {
-  if (!uploadId || (process.env.NIGHTLY_FILE_CLEANUP ?? "").trim() !== "on") return;
+async function cleanUpAfterProcessing(post: any, defaultBucket: string) {
+  const uploadId: string | null | undefined = post.upload_id;
+  const always = post.provider === "x" || post.provider === "pinterest" || isRegularYouTube(post);
+  if (!uploadId || (!always && (process.env.NIGHTLY_FILE_CLEANUP ?? "").trim() !== "on")) return;
   // Every column: naming one the table doesn't have fails the whole read.
   const { data: upload } = await supabaseAdmin
     .from("uploads")
@@ -399,8 +446,10 @@ async function cleanUpAfterProcessing(uploadId: string | null | undefined, defau
 }
 
 type ProcessingOutcome =
-  | { status: "processing" }
-  | { status: "posted"; platformPostId: string | null; platformMediaId?: string | null }
+  /** `refusal`: why the platform didn't take the post yet, for when it never does. */
+  | { status: "processing"; refusal?: string }
+  /** `unconfirmed`: up, but the platform hasn't said it accepted the video, so the file is kept. */
+  | { status: "posted"; platformPostId: string | null; platformMediaId?: string | null; unconfirmed?: boolean }
   /** `rejected`: the platform will never publish this upload. Otherwise Retry checks on it again. */
   | { status: "failed"; error: string; rejected?: boolean };
 
@@ -420,24 +469,42 @@ async function loadProcessingAccount(
     .select(`id, team_id, user_id, ${columns}`)
     .eq("id", post.platform_account_id)
     .maybeSingle();
-  if (error) throw new Error(`Failed to load the account: ${error.message}`);
+  // Without the database's own words: "JWT expired", say, would read as a login that ran out.
+  if (error) throw readFailed("this post's account", error.message);
   if (!acct) return removed;
   // Before any token refresh or write-back: never touch another team's tokens.
   if (!sameOwner(post, acct as any)) return { failure: { status: "failed", error: ACCOUNT_NOT_IN_TEAM_MESSAGE } };
   return { acct };
 }
 
+/** Gives up waiting after `ms`. Only for questions: the request itself goes on. */
+async function answerWithin<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer within ${ms / 1000} seconds`)), ms);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** True when a platform didn't answer in time, in the words of the libraries here or of fetch. */
+const isNoAnswer = (e: any) => /no answer within|aborted due to timeout/i.test(e?.message ?? "") || e?.name === "TimeoutError";
+
 async function checkYouTube(post: any, defaultBucket: string): Promise<ProcessingOutcome> {
   const { acct, failure } = await loadProcessingAccount(post, "refresh_token");
   if (failure) return failure;
   if (!acct.refresh_token) return { status: "failed", error: reconnectToConfirmMessage("youtube") };
 
-  const auth = await getYouTubeOAuthClient({ refreshToken: acct.refresh_token });
+  // Renewing a Google login doesn't replace the saved one, so giving up on it loses nothing.
+  const auth = await answerWithin(YOUTUBE_STATUS_TIMEOUT_MS, getYouTubeOAuthClient({ refreshToken: acct.refresh_token }));
   const youtube = getYouTubeApi(auth);
-  const resp = await youtube.videos.list({
+  const resp = await answerWithin(YOUTUBE_STATUS_TIMEOUT_MS, youtube.videos.list({
     part: ["status", "processingDetails"],
     id: [post.ig_container_id],
-  });
+  }));
   const video = resp.data.items?.[0];
   if (!video) {
     // Likely deleted or rejected by YouTube, but a brand-new video can take a moment to show up.
@@ -447,19 +514,21 @@ async function checkYouTube(post: any, defaultBucket: string): Promise<Processin
   }
   const processing = video.processingDetails;
   const uploadStatus = video.status?.uploadStatus;
-  if (processing?.processingStatus === "failed" || uploadStatus === "failed" || uploadStatus === "rejected") {
-    const reason = processing?.processingFailureReason ?? video.status?.failureReason ?? video.status?.rejectionReason ?? "unknown reason";
+  if (processing?.processingStatus === "failed" || ["failed", "rejected", "deleted"].includes(uploadStatus ?? "")) {
+    const reason = uploadStatus === "deleted" ? "deleted" : processing?.processingFailureReason ?? video.status?.failureReason ?? video.status?.rejectionReason ?? "unknown reason";
     return { status: "failed", rejected: true, error: `YouTube processing failed: ${reason}` };
   }
   // Two hours without a rejection: the video is on the channel and YouTube is only slow to finish.
   const slowButThere = processingTimedOut("youtube", post.ig_container_created_at, Date.now());
-  if (processing?.processingStatus === "succeeded" || uploadStatus === "processed" || slowButThere) {
-    // YouTube only reliably keeps a Short's custom thumbnail once processing is done.
-    if (post.thumbnail_path && post.upload_id) {
+  const accepted = processing?.processingStatus === "succeeded" || uploadStatus === "processed";
+  if (accepted || slowButThere) {
+    // YouTube only reliably keeps a Short's custom thumbnail once processing is done. A regular
+    // video got its thumbnail with the upload.
+    if (post.thumbnail_path && post.upload_id && !isRegularYouTube(post)) {
       const { data: upload } = await supabaseAdmin.from("uploads").select("bucket").eq("id", post.upload_id).maybeSingle();
       await setYouTubeThumbnail(youtube, post.ig_container_id, upload?.bucket?.trim() || defaultBucket, post.thumbnail_path);
     }
-    return { status: "posted", platformPostId: post.ig_container_id };
+    return { status: "posted", platformPostId: post.ig_container_id, ...(accepted ? {} : { unconfirmed: true }) };
   }
   return { status: "processing" };
 }
@@ -493,28 +562,112 @@ async function checkBluesky(post: any, claim: ProcessingClaim): Promise<Processi
   // Creating the post is the one step that must never run twice, so take the row first.
   if (!(await claim.take())) return { status: "processing" };
   const settings = (post.bluesky_settings ?? {}) as any;
-  let result: Awaited<ReturnType<typeof publishBlueskyVideoPost>>;
+  let sent = false;
   try {
-    result = await publishBlueskyVideoPost({
+    const result = await publishBlueskyVideoPost({
       did: acct.platform_user_id,
       accessJwt: acct.access_token,
       refreshJwt: acct.refresh_token || acct.access_token,
       blob: job.blob,
       caption: settings.description_override || joinCaption(post.title, post.description),
       ...blueskyExtras(settings),
+      onPublish: () => { sent = true; },
+      onSession: (next) => saveBlueskyTokens(acct, next),
     });
-  } catch (e: any) {
-    const message = e?.message || "Unknown error";
-    if (outcomeUnknown(message)) return { status: "failed", error: MAYBE_POSTED_MSG };
-    // Bluesky said no, and it drops unused videos after a while, so Retry uploads it afresh.
-    return { status: "failed", rejected: true, error: message };
-  }
-  try {
     await saveBlueskyTokens(acct, result);
+    return { status: "posted", platformPostId: result.uri };
   } catch (e: any) {
-    console.error("[worker] Bluesky tokens not saved:", e?.message);
+    const failed = publishFailure("bluesky", e, sent);
+    // When Bluesky said no: it drops unused videos after a while, so Retry uploads it afresh.
+    const refused = failed.status === "failed" && failed.error === (e?.message || "Unknown error");
+    return refused ? { ...failed, rejected: true } : failed;
   }
-  return { status: "posted", platformPostId: result.uri };
+}
+
+/**
+ * What an error while making the post means, once the platform holds the finished video. Until the
+ * request that publishes went out (`sent`), or when it was refused for coming too soon, the next run
+ * can safely try again. Without a clear refusal the post may be live, so it is never sent twice.
+ */
+function publishFailure(provider: string, e: any, sent: boolean): ProcessingOutcome {
+  const message = e?.message || "Unknown error";
+  if (isReconnectError(message) || (sent && /failed: 401\b/.test(message))) {
+    return { status: "failed", error: reconnectToConfirmMessage(provider) };
+  }
+  if (!sent || (/failed: 429\b/.test(message) && !isXUsageCap(message))) {
+    console.error(`[worker] ${provider} post not made yet:`, message);
+    return { status: "processing", ...(/failed: \d{3}\b/.test(message) ? { refusal: message } : {}) };
+  }
+  if (!/failed: 4\d\d\b/.test(message)) return { status: "failed", error: MAYBE_POSTED_MSG };
+  // The video itself is gone or was never good: only a new upload can help.
+  const badVideo = /failed: 400\b/.test(message) && /\bmedia[\s_.]*ids?\b/i.test(message);
+  return { status: "failed", error: message, ...(badVideo ? { rejected: true } : {}) };
+}
+
+async function checkX(post: any, claim: ProcessingClaim): Promise<ProcessingOutcome> {
+  const { acct, failure } = await loadProcessingAccount(post, "access_token, refresh_token, expiry");
+  if (failure) return failure;
+  if (!acct.refresh_token) return { status: "failed", error: reconnectToConfirmMessage("x") };
+
+  const login = { platformAccountId: acct.id, accessToken: acct.access_token, refreshToken: acct.refresh_token, expiresAt: acct.expiry };
+  const video = await checkXVideo({ ...login, mediaId: post.ig_container_id });
+  if (video.status !== "ready") return video;
+
+  // Making the post is the one step that must never run twice, so take the row first.
+  if (!(await claim.take())) return { status: "processing" };
+  let sent = false;
+  try {
+    const { tweetId } = await createXVideoPost({
+      ...login,
+      mediaId: post.ig_container_id,
+      text: post.x_settings?.description_override || joinCaption(post.title, post.description),
+      postFields: xExtras((post.x_settings ?? {}) as any),
+      onPublish: () => { sent = true; },
+    });
+    return { status: "posted", platformPostId: tweetId };
+  } catch (e: any) {
+    const failed = publishFailure("x", e, sent);
+    // X didn't know the video when asked, and refused the post too: only a new upload can help.
+    const refused = failed.status === "failed" && failed.error === (e?.message || "Unknown error");
+    return video.unknown && refused ? { ...failed, rejected: true } : failed;
+  }
+}
+
+async function checkPinterest(post: any, claim: ProcessingClaim, defaultBucket: string): Promise<ProcessingOutcome> {
+  const { acct, failure } = await loadProcessingAccount(post, "access_token");
+  if (failure) return failure;
+  if (!acct.access_token) return { status: "failed", error: reconnectToConfirmMessage("pinterest") };
+  const settings = (post.pinterest_settings ?? {}) as any;
+  if (!settings.board_id) return { status: "failed", error: "No Pinterest board selected for this post." };
+
+  const video = await checkPinterestVideo(post.ig_container_id, acct.access_token);
+  if (video.status !== "ready") return video;
+
+  // The thumbnail becomes the video's cover, unless a cover frame was picked for this post.
+  let coverImageUrl: string | undefined;
+  if (post.thumbnail_path && !hasCoverFrame(settings)) {
+    const { data: upload } = await supabaseAdmin.from("uploads").select("bucket").eq("id", post.upload_id).maybeSingle();
+    coverImageUrl = await pinterestCoverUrl(upload?.bucket?.trim() || defaultBucket, post.thumbnail_path);
+  }
+
+  // Making the Pin is the one step that must never run twice, so take the row first.
+  if (!(await claim.take())) return { status: "processing" };
+  let sent = false;
+  try {
+    const pin = await createPinterestPin({
+      accessToken: acct.access_token,
+      mediaId: post.ig_container_id,
+      title: publishableTitle(post.title),
+      description: settings.description_override ?? post.description ?? "",
+      boardId: settings.board_id,
+      extras: pinterestExtras(settings),
+      coverImageUrl,
+      onPublish: () => { sent = true; },
+    });
+    return { status: "posted", platformPostId: pin.platform_post_id };
+  } catch (e: any) {
+    return publishFailure("pinterest", e, sent);
+  }
 }
 
 async function checkInstagram(post: any, claim: ProcessingClaim): Promise<ProcessingOutcome> {
@@ -587,6 +740,45 @@ async function fillTikTokPostIds(): Promise<void> {
   }
 }
 
+/** True when the plan of the post's team ended. When that can't be read, the post goes out. */
+async function planEndedFor(post: any): Promise<boolean> {
+  if (!post.team_id) return false;
+  try {
+    const { data: team, error } = await supabaseAdmin.from("teams").select("plan_status").eq("id", post.team_id).maybeSingle();
+    if (error) console.error("[worker] plan not read:", error.message);
+    return !error && planEnded(team?.plan_status);
+  } catch (e: any) {
+    console.error("[worker] plan not read:", e?.message);
+    return false;
+  }
+}
+
+/** True when another run is sending a post on this account right now. */
+async function sendingInAnotherRun(accountId: string): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from("scheduled_posts")
+    .select("id")
+    .eq("status", "posting")
+    .eq("platform_account_id", accountId)
+    .gt("ig_container_created_at", new Date(Date.now() - OTHER_RUN_MS).toISOString())
+    .limit(1);
+  return !error && !!data && data.length > 0;
+}
+
+/** Posts that share one of these are never handled at the same time. */
+function lanesOf(post: any): string[] {
+  const keys = post.platform_account_id ? [`account:${post.platform_account_id}`] : [];
+  // A small Bluesky video is held in memory while it is sent, so only one of those at a time.
+  if (post.provider === "bluesky" && post.status !== "ig_processing" && post.post_type !== "text") keys.push("in-memory video");
+  return keys;
+}
+
+/** A failed database read: worth another try, and in words that don't blame the login. */
+const readFailed = (what: string, message: string) => {
+  console.error(`[worker] ${what} not read:`, message);
+  return Object.assign(new Error(`Couldn't load ${what}. Retry the post.`), { brief: true });
+};
+
 async function runWorker(req: Request) {
   requireWorkerAuth(req);
   const startedAt = Date.now();
@@ -601,7 +793,8 @@ async function runWorker(req: Request) {
   const postId = params.get("postId");
   const retryFailed = params.get("retryFailed") === "1";
   const debug = params.get("debug") === "1";
-  const setUploadId = params.get("setUploadId"); // optional debug override
+  // Optional debug override, for one named post only
+  const setUploadId = postId ? params.get("setUploadId") : null;
 
   const DEFAULT_BUCKET = process.env.UPLOADS_BUCKET || "uploads";
 
@@ -611,7 +804,7 @@ async function runWorker(req: Request) {
   // is stamped at claim time) belongs to a run that was killed and would never finish.
   {
     const stuckCutoff = new Date(Date.now() - STUCK_POSTING_MINUTES * 60 * 1000).toISOString();
-    const stuckMsg = "The upload stopped before it finished (it may have taken too long). Check the platform, then retry.";
+    const stuckMsg = UPLOAD_STOPPED_MESSAGE;
     // Rows savePosted() could not mark posted already carry MAYBE_POSTED_MSG; fail them with it.
     const { data: maybePosted } = await supabaseAdmin
       .from("scheduled_posts")
@@ -645,30 +838,29 @@ async function runWorker(req: Request) {
     }
   }
 
-  // ── Process ig_processing posts first (YouTube Shorts + Instagram + TikTok + Bluesky) ─
+  // ── Process ig_processing posts first (YouTube, Instagram, TikTok, Bluesky, X, Pinterest) ─
   // The platform already holds these uploads. A check that fails for a passing reason (network,
   // rate limit, outage) therefore changes nothing: the next run asks again. A post is failed only
   // when the platform rejected it, when we can no longer ask, or when it has taken far too long.
   const igProcessingResults: any[] = [];
+  // Accounts in use, shared by the checks and the due posts: the two can overlap.
+  const busyLanes = new Set<string>();
+  let checksDone: Promise<void> = Promise.resolve();
   {
     const { data: igRows, error: igErr } = await supabaseAdmin
       .from("scheduled_posts")
-      .select("id, user_id, team_id, upload_id, provider, ig_container_id, ig_container_created_at, instagram_settings, youtube_settings, bluesky_settings, group_id, title, description, thumbnail_path, platform_account_id")
+      // Every column: naming one the table doesn't have fails the whole read.
+      .select("*")
       .eq("status", "ig_processing")
-      .in("provider", ["instagram", "tiktok", "youtube", "bluesky"])
+      .in("provider", ["instagram", "tiktok", "youtube", "bluesky", "x", "pinterest"])
       // Oldest first (a row with no start time counts as oldest), so no row waits behind newer ones.
       .order("ig_container_created_at", { ascending: true, nullsFirst: true })
       .order("id", { ascending: true })
       .limit(PROCESSING_READ_LIMIT);
 
-    const igPosts = igErr || !igRows ? [] : pickProcessingRows(igRows as any[], Date.now());
-    for (let igIndex = 0; igIndex < igPosts.length; igIndex++) {
-      if (timeUp()) {
-        stoppedEarly = true;
-        left += igPosts.length - igIndex;
-        break;
-      }
-      const igPost = igPosts[igIndex];
+    const igPosts = igErr || !igRows ? [] : pickProcessingRows(igRows as any[], Date.now(), PROCESSING_CHECKS.fresh, PROCESSING_CHECKS.slow);
+    const unanswered = new Map<string, number>();
+    const checkOne = async (igPost: any): Promise<void> => {
       const provider: string = igPost.provider;
 
       // Publishing moves the row to "posting" first, so an overlapping run can't publish it too.
@@ -690,6 +882,7 @@ async function runWorker(req: Request) {
 
       let outcome: ProcessingOutcome;
       try {
+        if ((unanswered.get(provider) ?? 0) >= SILENT_AFTER) throw new Error(`${provider} isn't answering in this run`);
         if (!igPost.ig_container_id) {
           outcome = { status: "failed", rejected: true, error: "Missing publish/container ID" };
         } else if (provider === "youtube") {
@@ -698,18 +891,26 @@ async function runWorker(req: Request) {
           outcome = await checkTikTok(igPost);
         } else if (provider === "bluesky") {
           outcome = await checkBluesky(igPost, claim);
+        } else if (provider === "x") {
+          outcome = await checkX(igPost, claim);
+        } else if (provider === "pinterest") {
+          outcome = await checkPinterest(igPost, claim, DEFAULT_BUCKET);
         } else {
           outcome = await checkInstagram(igPost, claim);
         }
         if (outcome.status === "processing" && processingTimedOut(provider, igPost.ig_container_created_at, Date.now())) {
-          outcome = { status: "failed", error: stillProcessingMessage(provider) };
+          outcome = { status: "failed", error: outcome.refusal ?? stillProcessingMessage(provider) };
         }
       } catch (e: any) {
         const message = e?.message || "Unknown error";
+        if (isNoAnswer(e)) unanswered.set(provider, (unanswered.get(provider) ?? 0) + 1);
         console.error(`[worker] checking ${provider} post ${igPost.id} failed:`, message);
-        if (isReconnectError(message)) {
+        if (claim.taken() && provider !== "instagram") {
+          // Taken to publish, so it may be live. Only Instagram can be asked whether it is.
+          outcome = { status: "failed", error: MAYBE_POSTED_MSG };
+        } else if (isReconnectError(message)) {
           outcome = { status: "failed", error: reconnectToConfirmMessage(provider) };
-        } else if (processingTimedOut(provider, igPost.ig_container_created_at, Date.now())) {
+        } else if (processingTimedOut(provider, igPost.ig_container_created_at, Date.now(), message)) {
           outcome = { status: "failed", error: couldNotConfirmMessage(provider) };
         } else {
           outcome = { status: "processing" };
@@ -718,8 +919,8 @@ async function runWorker(req: Request) {
 
       try {
         if (outcome.status === "processing") {
-          // Taken but not confirmed (Instagram): back to processing, with its original start time,
-          // so the next run asks the platform whether it went out.
+          // Taken but not published, or not confirmed (Instagram): back to processing, with its
+          // original start time, so the next run asks the platform again.
           if (claim.taken()) {
             await supabaseAdmin
               .from("scheduled_posts")
@@ -727,7 +928,7 @@ async function runWorker(req: Request) {
               .eq("id", igPost.id)
               .eq("status", "posting");
           }
-          continue;
+          return;
         }
 
         // A run that didn't take the row may only touch it while it is still in processing.
@@ -736,12 +937,12 @@ async function runWorker(req: Request) {
         if (outcome.status === "failed") {
           await markFailed(igPost, outcome.error, { from: [held], forgetUpload: outcome.rejected });
           igProcessingResults.push({ id: igPost.id, ok: false, error: outcome.error });
-          continue;
+          return;
         }
 
         // YouTube and TikTok are not parked if the save fails: the next run re-checks them and
         // saves it then. The others are: left in ig_processing they could be published again
-        // (Bluesky) or lose their link (Instagram).
+        // (Bluesky, X, Pinterest) or lose their link (Instagram).
         const recheckIsHarmless = provider === "youtube" || provider === "tiktok";
         // Found already published on Instagram: another run may be about to save it with its link,
         // so leave the row alone if one has taken it.
@@ -752,16 +953,31 @@ async function runWorker(req: Request) {
           platform_post_id: outcome.platformPostId,
           ...(outcome.platformMediaId !== undefined ? { platform_media_id: outcome.platformMediaId } : {}),
           last_error: null,
+          // Taking the row to publish it moved this. Back to when the platform got the video, so a
+          // slow post isn't mistaken for a later retry in its group's summary.
+          ...(claim.taken() ? { ig_container_created_at: igPost.ig_container_created_at } : {}),
         }, recheckIsHarmless ? null : { fromStatus: held }, onlyFrom);
-        if (!saved) continue;
+        if (!saved) return;
         igProcessingResults.push({ id: igPost.id, ok: true, platformPostId: outcome.platformPostId });
         await notifyPosted(igPost);
         await clearReconnectFlag(igPost.platform_account_id);
-        await cleanUpAfterProcessing(igPost.upload_id, DEFAULT_BUCKET);
+        if (!outcome.unconfirmed) await cleanUpAfterProcessing(igPost, DEFAULT_BUCKET);
       } catch (e: any) {
         // The row already says what happened; only an email or the file cleanup went wrong.
         console.error(`[worker] after checking ${provider} post ${igPost.id}:`, e?.message);
       }
+    };
+    if (igPosts.length > 0) {
+      const mayStart = () => Date.now() - startedAt < CHECK_PHASE_MS;
+      checksDone = runLimited(igPosts, { limit: CONCURRENCY, keysOf: lanesOf, mayStart, busy: busyLanes }, checkOne).then((unchecked) => {
+        if (unchecked.length === 0) return;
+        stoppedEarly = true;
+        left += unchecked.length;
+      });
+      // Usually over in seconds. When not, the due posts go ahead and the last checks finish meanwhile.
+      let ceiling: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([checksDone, new Promise<void>((resolve) => { ceiling = setTimeout(resolve, CHECK_PHASE_MS); })]);
+      clearTimeout(ceiling);
     }
   }
 
@@ -790,7 +1006,7 @@ async function runWorker(req: Request) {
   if (renderingIds.length > 0) query = query.or(`upload_id.is.null,upload_id.not.in.(${renderingIds.join(",")})`);
   query = query
     .order("scheduled_for", { ascending: true })
-    .limit(MAX_BATCH * 4); // headroom for posts whose render finishes or fails mid-run
+    .limit(DUE_READ_LIMIT);
 
   if (postId) {
     query = supabaseAdmin
@@ -803,6 +1019,7 @@ async function runWorker(req: Request) {
   const { data: duePosts, error } = await query;
 
   if (error) {
+    await checksDone;
     return NextResponse.json(
       { ok: false, error: error.message, processed: 0, results: [] },
       { status: 500 }
@@ -817,24 +1034,37 @@ async function runWorker(req: Request) {
 
   if (!duePosts || duePosts.length === 0) {
     await lookForTikTokIds();
+    await checksDone;
     return NextResponse.json({ ok: true, processed: 0, results: [], ...budgetReport() });
   }
 
   const results: any[] = [];
 
-  let claimedCount = 0;
+  // Posts claimed, plus those being looked at that may still turn out not to be.
+  let places = 0;
+  // Accounts another run is sending on. Their posts wait for the next run.
+  const busyElsewhere = new Set<string>();
 
-  for (let dueIndex = 0; dueIndex < duePosts.length; dueIndex++) {
-    if (claimedCount >= MAX_BATCH) break;
-    // Before any claim: past the deadline, the rest stay as they are for the next run.
-    if (timeUp()) {
-      stoppedEarly = true;
-      left += duePosts.length - dueIndex;
-      break;
+  const publishDue = async (post: any): Promise<void> => {
+    let claimed = false;
+    try {
+      await publishOne(post, () => { claimed = true; });
+    } catch (e: any) {
+      // Other posts are being sent at the same time, so one that breaks may not end the run.
+      console.error(`[worker] post ${post.id}:`, e?.message);
+      results.push({ id: post.id, ok: false, error: e?.message || "Unknown error" });
+    } finally {
+      if (!claimed) places--;
     }
-    const post = duePosts[dueIndex];
+  };
+
+  const publishOne = async (post: any, onClaimed: () => void): Promise<void> => {
     const debugOut: any = debug ? { post: { ...post } } : undefined;
     const alreadyMoved = post.last_error === DAILY_LIMIT_MOVED_MESSAGE;
+    const retriesSoFar = briefRetriesSoFar(post.last_error);
+    // Set right before the request that publishes. Until then nothing can be public.
+    let sent = false;
+    const onPublish = () => { sent = true; };
 
     // AI Clips can schedule a post before its captioned video exists. Wait for the render;
     // never publish an uncaptioned or missing file.
@@ -847,7 +1077,7 @@ async function runWorker(req: Request) {
       // Can't tell whether the captions are ready: wait for the next run rather than risk it
       if (upErr || renderGate(up, Date.now()) === "wait") {
         results.push({ id: post.id, ok: true, skipped: true, reason: "waiting_for_render" });
-        continue;
+        return;
       }
     }
 
@@ -866,7 +1096,7 @@ async function runWorker(req: Request) {
       // Asked to retry failed posts: one the platform already holds is checked on, not sent again,
       // and one that may be live is left for its owner to decide.
       if (post.status === "failed") {
-        const maybePosted = post.last_error === MAYBE_POSTED_MSG;
+        const maybePosted = mayBeLive(post.last_error);
         const recheck = !maybePosted && retryMode(post) === "recheck";
         if (recheck) {
           await supabaseAdmin
@@ -877,7 +1107,17 @@ async function runWorker(req: Request) {
         }
         if (recheck || maybePosted) {
           results.push({ id: post.id, ok: true, skipped: true, reason: recheck ? "rechecking" : "may_be_posted" });
-          continue;
+          return;
+        }
+      }
+
+      // One post at a time per platform account, also across runs that overlap.
+      if (!postId && post.platform_account_id) {
+        const accountId: string = post.platform_account_id;
+        if (busyElsewhere.has(accountId) || (await sendingInAnotherRun(accountId))) {
+          busyElsewhere.add(accountId);
+          results.push({ id: post.id, ok: true, skipped: true, reason: "account_busy" });
+          return;
         }
       }
 
@@ -899,7 +1139,7 @@ async function runWorker(req: Request) {
         // Nothing was sent and the post is still scheduled, so the next run picks it up.
         console.error(`[worker] could not claim post ${post.id}:`, claimErr.message);
         results.push({ id: post.id, ok: false, error: `Failed to claim post: ${claimErr.message}` });
-        continue;
+        return;
       }
 
       // If 0 rows returned, someone else already claimed it or it is not eligible anymore
@@ -911,13 +1151,15 @@ async function runWorker(req: Request) {
           reason: "Already claimed or not eligible",
           ...(debugOut ? { debug: debugOut } : {}),
         });
-        continue;
+        return;
       }
 
       // Publish the row as it is now, including any edit made since the list was read.
       Object.assign(post, claimedRows[0]);
 
-      claimedCount++;
+      onClaimed();
+
+      if (await planEndedFor(post)) throw new Error(PLAN_ENDED_MESSAGE);
 
       // A render that failed or hung fails the post, through the normal failure path below.
       if (post.upload_id && (post as any).post_type !== "text") {
@@ -949,7 +1191,8 @@ async function runWorker(req: Request) {
           debugOut.uploadBaseError = uploadBaseErr?.message || null;
         }
 
-        if (uploadBaseErr || !uploadBase) {
+        if (uploadBaseErr) throw readFailed("this post's video", uploadBaseErr.message);
+        if (!uploadBase) {
           throw new Error(`Upload row not found for upload_id=${post.upload_id}`);
         }
         if ((uploadBase.team_id || uploadBase.user_id) && !sameOwner(post, uploadBase)) {
@@ -1004,9 +1247,7 @@ async function runWorker(req: Request) {
       }
       if (acct && !sameOwner(post, acct)) throw new Error(ACCOUNT_NOT_IN_TEAM_MESSAGE);
 
-      if (acctErr) {
-        throw new Error(`Failed to load ${provider} account: ${acctErr.message}`);
-      }
+      if (acctErr) throw readFailed("this post's account", acctErr.message);
 
       // Text posts on Threads/Bluesky use access_token; others need refresh_token
       const needsRefreshToken = !isTextPost || provider !== "bluesky";
@@ -1044,6 +1285,7 @@ async function runWorker(req: Request) {
             linkUrl: textContent.link_url,
             linkTitle: textContent.link_title,
             linkDescription: textContent.link_description,
+            onPublish,
           });
           platformPostId = li.linkedinPostId;
 
@@ -1056,6 +1298,7 @@ async function runWorker(req: Request) {
             pageAccessToken: acct.page_access_token,
             message: fullText.slice(0, 63206),
             linkUrl: textContent.link_url,
+            onPublish,
           });
           platformPostId = fb.facebookPostId;
 
@@ -1076,18 +1319,10 @@ async function runWorker(req: Request) {
                   thumbUrl: textContent.link_image || undefined,
                 }
               : undefined,
+            onPublish,
+            onSession: (next) => saveBlueskyTokens(acct, next),
           });
-          // Persist refreshed tokens
-          if (
-            bskyResult.accessJwt !== acct.access_token ||
-            bskyResult.refreshJwt !== (acct.refresh_token || acct.access_token)
-          ) {
-            await supabaseAdmin.from("platform_accounts").update({
-              access_token: bskyResult.accessJwt,
-              refresh_token: bskyResult.refreshJwt,
-              updated_at: new Date().toISOString(),
-            }).eq("id", acct.id);
-          }
+          await saveBlueskyTokens(acct, bskyResult);
           platformPostId = bskyResult.uri;
 
         } else if (provider === "x") {
@@ -1100,8 +1335,9 @@ async function runWorker(req: Request) {
             refreshToken: acct.refresh_token,
             accessToken: acct.access_token,
             expiresAt: acct.expiry || null,
-            text: fullText.slice(0, 280),
+            text: fullText,
             postFields: xExtras(xSettings),
+            onPublish,
           });
           platformPostId = xResult.tweetId;
         }
@@ -1144,11 +1380,12 @@ async function runWorker(req: Request) {
           brandOrganicToggle: ttSettings.brand_organic_toggle ?? false,
           brandContentToggle: ttSettings.brand_content_toggle ?? false,
           extraPostInfo: tiktokPostInfoExtras(ttSettings),
+          onPublish,
         });
         // TikTok processes asynchronously — store publish_id and poll on next worker ticks
         await saveProcessing(post.id, tt.publishId);
         results.push({ id: post.id, ok: true, status: "ig_processing", publishId: tt.publishId });
-        continue;
+        return;
       } else if (provider === "facebook") {
         if (!acct.page_id || !acct.page_access_token) {
           throw new Error("Facebook Page not configured. Please reconnect your Facebook account.");
@@ -1165,6 +1402,7 @@ async function runWorker(req: Request) {
           storagePath,
           title: fbSettings.title_override || publishableTitle(post.title),
           description: fbSettings.description_override ?? post.description ?? "",
+          onPublish,
         };
 
         if (post.thumbnail_path) {
@@ -1208,7 +1446,7 @@ async function runWorker(req: Request) {
         await saveProcessing(post.id, containerId);
 
         results.push({ id: post.id, ok: true, igProcessing: true, containerId });
-        continue; // Skip the "mark posted" step below
+        return; // Skip the "mark posted" step below
       } else if (provider === "bluesky") {
         if (!acct.access_token || !acct.platform_user_id) {
           throw new Error("Bluesky account not configured. Please reconnect your Bluesky account.");
@@ -1226,6 +1464,8 @@ async function runWorker(req: Request) {
             storagePath,
             caption: bskySettings.description_override || joinCaption(post.title, post.description),
             ...blueskyExtras(bskySettings),
+            onPublish,
+            onSession: (next) => saveBlueskyTokens(acct, next),
           });
           await saveBlueskyTokens(acct, bskyResult);
           platformPostId = bskyResult.uri;
@@ -1237,13 +1477,14 @@ async function runWorker(req: Request) {
             refreshJwt: acct.refresh_token || acct.access_token,
             bucket,
             storagePath,
+            onSession: (next) => saveBlueskyTokens(acct, next),
           });
           await saveBlueskyTokens(acct, bskyJob);
 
           await saveProcessing(post.id, bskyJob.jobId);
 
           results.push({ id: post.id, ok: true, status: "bsky_processing", jobId: bskyJob.jobId });
-          continue; // Skip the "mark posted" step below
+          return; // Skip the "mark posted" step below
         }
       } else if (provider === "linkedin") {
         if (!acct.access_token || !acct.platform_user_id) {
@@ -1264,6 +1505,7 @@ async function runWorker(req: Request) {
           title: liTitle || (liDescription ? "" : "New video"),
           description: liDescription,
           ...linkedinExtras(liSettings),
+          onPublish,
         };
 
         if (post.thumbnail_path) {
@@ -1278,50 +1520,35 @@ async function runWorker(req: Request) {
           throw new Error("X account not configured. Please reconnect your X account.");
         }
 
-        const xSettings = ((post as any).x_settings ?? {}) as any;
-        const rawText = xSettings.description_override
-          || joinCaption(post.title, post.description);
-        const tweetText = rawText.slice(0, 280);
-
-        const xResult = await uploadVideoToX({
+        // Upload only: X processes the video, and a later run makes the post.
+        const { mediaId } = await startXVideo({
           platformAccountId: acct.id,
           accessToken: acct.access_token,
           refreshToken: acct.refresh_token,
           expiresAt: acct.expiry,
           bucket,
           storagePath,
-          tweetText,
-          postFields: xExtras(xSettings),
         });
-
-        platformPostId = xResult.tweetId;
+        await saveProcessing(post.id, mediaId);
+        results.push({ id: post.id, ok: true, status: "x_processing", mediaId });
+        return;
       } else if (provider === "pinterest") {
         if (!acct.access_token) {
           throw new Error("Pinterest account not configured. Please reconnect your Pinterest account.");
         }
         const ptSettings = ((post as any).pinterest_settings ?? {}) as any;
-        const boardId = ptSettings.board_id;
-        if (!boardId) throw new Error("No Pinterest board selected for this post.");
-        // The thumbnail becomes the video's cover, unless a cover frame was picked for this post.
-        const ptCoverUrl = post.thumbnail_path && !hasCoverFrame(ptSettings)
-          ? await pinterestCoverUrl(bucket, post.thumbnail_path)
-          : undefined;
-        const pt = await uploadToPinterest({
-          accessToken: acct.access_token,
-          bucket,
-          storagePath,
-          title: publishableTitle(post.title),
-          description: ptSettings.description_override ?? post.description ?? "",
-          boardId,
-          extras: pinterestExtras(ptSettings),
-          coverImageUrl: ptCoverUrl,
-        });
-        platformPostId = pt.platform_post_id;
+        if (!ptSettings.board_id) throw new Error("No Pinterest board selected for this post.");
+        // Upload only: Pinterest processes the video, and a later run makes the Pin.
+        const { mediaId } = await startPinterestVideo({ accessToken: acct.access_token, bucket, storagePath });
+        await saveProcessing(post.id, mediaId);
+        results.push({ id: post.id, ok: true, status: "pinterest_processing", mediaId });
+        return;
       } else if (provider === "snapchat") {
         if (!acct.access_token || !acct.platform_user_id) {
           throw new Error("Snapchat account not configured.");
         }
         const scSettings = ((post as any).snapchat_settings ?? {}) as any;
+        onPublish();
         const sc = await uploadToSnapchat({
           accessToken: acct.access_token,
           snapchatUserId: acct.platform_user_id,
@@ -1349,6 +1576,7 @@ async function runWorker(req: Request) {
           embeddable: yts.allow_embedding ?? true,
           notifySubscribers: yts.notify_subscribers ?? true,
           publicStatsViewable: yts.public_stats_viewable ?? true,
+          onPublish,
         };
 
         const ytExtras = youtubeExtras(yts);
@@ -1365,14 +1593,10 @@ async function runWorker(req: Request) {
 
         const yt = await uploadSupabaseVideoToYouTube(ytArgs);
 
-        if (yts.is_short) {
-          // Shorts go through YouTube's async processing pipeline — poll until live
-          await saveProcessing(post.id, yt.youtubeVideoId);
-          results.push({ id: post.id, ok: true, status: "yt_processing", youtubeVideoId: yt.youtubeVideoId });
-          continue;
-        }
-
-        platformPostId = yt.youtubeVideoId;
+        // YouTube can still reject a video after taking it, so later runs check until it is accepted.
+        await saveProcessing(post.id, yt.youtubeVideoId);
+        results.push({ id: post.id, ok: true, status: "yt_processing", youtubeVideoId: yt.youtubeVideoId });
+        return;
       }
 
       // Mark posted
@@ -1384,7 +1608,7 @@ async function runWorker(req: Request) {
       }, { fromStatus: "posting" });
       if (!saved) {
         results.push({ id: post.id, ok: true, platformPostId, statusSaved: false });
-        continue;
+        return;
       }
 
       // Email notification (awaited to ensure delivery before response)
@@ -1422,10 +1646,34 @@ async function runWorker(req: Request) {
           if (!moveErr && moved && moved.length > 0) {
             console.error(`[youtube-daily-limit] post ${post.id} moved to ${waitUntil}`);
             results.push({ id: post.id, ok: false, moved_to: waitUntil, error: message });
-            continue;
+            return;
           }
         }
         message = DAILY_LIMIT_FAILED_MESSAGE;
+      }
+
+      // TikTok takes 6 posts a minute per account and says to wait and try again: a clear no.
+      const tooSoon = post.provider === "tiktok" && /^TikTok upload init failed: 429\b/.test(message);
+
+      if (sent && !tooSoon) {
+        // The request that publishes went out and its answer was lost: never send it again unasked.
+        if (outcomeUnknown(message)) {
+          console.error(`[worker] ${post.provider} post ${post.id} may be live:`, message);
+          message = MAYBE_POSTED_MSG;
+        }
+      } else if ((e?.brief === true || isBriefError(message)) && retriesSoFar < BRIEF_RETRIES) {
+        // Nothing was published and the problem is likely to pass: the next run tries again.
+        const { data: waiting, error: waitErr } = await supabaseAdmin
+          .from("scheduled_posts")
+          .update({ status: "scheduled", last_error: briefRetryMessage(retriesSoFar + 1) })
+          .eq("id", post.id)
+          .eq("status", "posting")
+          .select("id");
+        if (!waitErr && waiting && waiting.length > 0) {
+          console.error(`[worker] post ${post.id} will be tried again (${retriesSoFar + 1} of ${BRIEF_RETRIES}):`, message);
+          results.push({ id: post.id, ok: false, trying_again: retriesSoFar + 1, error: message });
+          return;
+        }
       }
 
       // Only while the post is still this run's: one already saved as posted or processing stays so.
@@ -1436,9 +1684,27 @@ async function runWorker(req: Request) {
 
       results.push(badResult);
     }
+  };
+
+  // Before any claim: past the deadline, the rest stay as they are for the next run.
+  let deadlinePassed = false;
+  const mayStart = () => {
+    if (places >= MAX_BATCH) return false;
+    if (timeUp()) {
+      deadlinePassed = true;
+      return false;
+    }
+    places++;
+    return true;
+  };
+  const notStarted = await runLimited(fairOrder(duePosts as any[]), { limit: CONCURRENCY, keysOf: lanesOf, mayStart, busy: busyLanes }, publishDue);
+  if (deadlinePassed && notStarted.length > 0) {
+    stoppedEarly = true;
+    left += notStarted.length;
   }
 
   await lookForTikTokIds();
+  await checksDone;
 
   const allResults = [...igProcessingResults, ...results];
   return NextResponse.json({ ok: true, processed: allResults.length, results: allResults, ...budgetReport() });

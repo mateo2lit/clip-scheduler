@@ -5,8 +5,9 @@ import { loadWorker, workerDb, workerReq, duePost, teamAccount, eqArg } from "./
 
 // rowsForGroup defaults to "this post's group is all posted", which the old per-group rule would delete on.
 async function publishWith(rowsForUpload, { post = {}, upload = {}, rowsForGroup = [{ status: "posted" }] } = {}) {
-  const db = workerDb({ due: [duePost(post)], account: teamAccount(), rowsForUpload, rowsForGroup, upload });
-  const w = await loadWorker(db);
+  // Facebook: a platform whose posts finish in the run that sends them.
+  const db = workerDb({ due: [duePost({ provider: "facebook", ...post })], account: teamAccount({ page_id: "pg", page_access_token: "pt" }), rowsForUpload, rowsForGroup, upload });
+  const w = await loadWorker(db, { "@/lib/facebookUpload": { uploadSupabaseVideoToFacebook: async () => ({ facebookVideoId: "fb1" }) } });
   await w.exports.GET(workerReq());
   return {
     removed: db.storageCalls.filter((c) => c.op === "remove").map((c) => ({ bucket: c.bucket, paths: [...c.args[0]] })),
@@ -56,12 +57,12 @@ test("nothing is deleted when the read of rows for the upload comes back empty",
   assert.equal(out.markedDeleted, false);
 });
 
-async function finishProcessing(rowsForUpload, env = { NIGHTLY_FILE_CLEANUP: "on" }) {
+async function finishProcessing(rowsForUpload, env = { NIGHTLY_FILE_CLEANUP: "on" }, post = {}, overrides = {}) {
   const processing = duePost({
-    provider: "bluesky", status: "ig_processing", ig_container_id: "job1", ig_container_created_at: new Date().toISOString(),
+    provider: "bluesky", status: "ig_processing", ig_container_id: "job1", ig_container_created_at: new Date().toISOString(), ...post,
   });
   const db = workerDb({ igProcessing: [processing], account: teamAccount({ platform_user_id: "did:plc:x" }), rowsForUpload });
-  const w = await loadWorker(db, {}, { env });
+  const w = await loadWorker(db, overrides, { env });
   await w.exports.GET(workerReq());
   return {
     published: w.calls.bluesky.length,
@@ -91,6 +92,40 @@ test("a post finishing processing keeps the file unless file cleanup is switched
     assert.deepEqual(out.removed, []);
     assert.equal(out.markedDeleted, false);
   }
+});
+
+test("a post added while the file is being cleaned up keeps it, and the mark is taken back", async () => {
+  // The first look finds everything posted; by the second, somebody scheduled the video again.
+  let looks = 0;
+  const db = workerDb({ due: [duePost({ provider: "facebook" })], account: teamAccount({ page_id: "pg", page_access_token: "pt" }),
+    rowsForUpload: () => ({ data: ++looks === 1 ? [{ status: "posted" }] : [{ status: "posted" }, { status: "scheduled" }] }) });
+  const w = await loadWorker(db, { "@/lib/facebookUpload": { uploadSupabaseVideoToFacebook: async () => ({ facebookVideoId: "fb1" }) } });
+  await w.exports.GET(workerReq());
+  assert.equal(looks, 2);
+  assert.deepEqual(db.storageCalls.filter((c) => c.op === "remove"), []);
+  assert.deepEqual(db.queries.filter((q) => q.table === "uploads" && q.payload).map((q) => q.payload.storage_deleted), [true, false]);
+});
+
+const youtubeSays = (item) => ({ "@/lib/youtube": {
+  getYouTubeOAuthClient: async () => ({}), getYouTubeApi: () => ({ videos: { list: async () => ({ data: { items: [item] } }) } }),
+} });
+const allPosted = [{ status: "posted" }, { status: "posted" }];
+
+test("X, Pinterest and regular YouTube videos keep their own rule: deleted once every row is posted, whatever the switch says", async () => {
+  const x = { "@/lib/xUpload": { checkXVideo: async () => ({ status: "ready" }), createXVideoPost: async () => ({ tweetId: "1" }) } };
+  const pin = { "@/lib/pinterestUpload": { checkPinterestVideo: async () => ({ status: "ready" }), createPinterestPin: async () => ({ platform_post_id: "1" }) } };
+  const accepted = youtubeSays({ status: { uploadStatus: "processed" } });
+  for (const [post, overrides] of [[{ provider: "x" }, x], [{ provider: "pinterest", pinterest_settings: { board_id: "b" } }, pin], [{ provider: "youtube" }, accepted]]) {
+    assert.deepEqual((await finishProcessing(allPosted, {}, post, overrides)).removed, [{ bucket: "clips", paths: ["t/x.mp4"] }], post.provider);
+    assert.deepEqual((await finishProcessing([{ status: "posted" }, { status: "ig_processing" }], {}, post, overrides)).removed, [], post.provider);
+  }
+  assert.deepEqual((await finishProcessing(allPosted, {}, { provider: "youtube", youtube_settings: { is_short: true } }, accepted)).removed, [], "Shorts follow the switch");
+});
+
+test("the file of a YouTube video that YouTube never confirmed is kept", async () => {
+  const slow = { provider: "youtube", ig_container_created_at: null };
+  const out = await finishProcessing(allPosted, { NIGHTLY_FILE_CLEANUP: "on" }, slow, youtubeSays({ status: { uploadStatus: "uploaded" } }));
+  assert.deepEqual(out.removed, []);
 });
 
 test("an upload with an empty bucket still uses the worker's old fallback", async () => {

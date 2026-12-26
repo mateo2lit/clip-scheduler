@@ -3,31 +3,36 @@
 // broken job doesn't answer "ok", and its answer carries no account ids (a workflow prints it).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadModule, nextServer, UPLOAD_COLUMNS } from "./harness.mjs";
+import { loadModule, loadTs, nextServer, UPLOAD_COLUMNS } from "./harness.mjs";
 import { fakeSupabase } from "./fakeSupabase.mjs";
 
 const acct = (id, over = {}) => ({ id, provider: "x", team_id: "t", user_id: "u", access_token: "a", refresh_token: `r-${id}`, expiry: null,
   platform_user_id: id, page_id: null, last_reconnect_email_at: null, ...over });
 
-async function nightly(accounts, { refresh = async () => ({ access_token: "new", refresh_token: "r2", expires_in: 7200 }), failSaves = 0, removeError = null, extra = {} } = {}) {
+async function nightly(accounts, { refresh = async () => ({ access_token: "new", refresh_token: "r2", expires_in: 7200 }), failSaves = 0, removeError = null, extra = {}, token = "s", breakRead = null } = {}) {
   const d = fakeSupabase({ platform_accounts: accounts, uploads: [], scheduled_posts: [], ai_clip_audio_chunks: [], notification_preferences: [],
-    teams: [{ id: "t", owner_id: "u" }], ...extra }, { users: { u: { id: "u", email: "owner@example.test" } }, columns: { uploads: UPLOAD_COLUMNS } });
+    teams: [{ id: "t", owner_id: "u", plan_status: "active" }], ...extra }, { users: { u: { id: "u", email: "owner@example.test" } }, columns: { uploads: UPLOAD_COLUMNS } });
   let left = failSaves;
   const client = { ...d.client, from: (table) => {
     const q = d.client.from(table);
     if (table !== "platform_accounts") return q;
+    if (breakRead === "throw") throw new Error("socket closed token=abc123");
+    if (breakRead) return new Proxy({}, { get: (_, p) => (p === "then" ? (ok) => ok({ data: null, error: { message: breakRead } }) : function () { return this; }) });
     return new Proxy(q, { get: (t, p) => p === "update" && left > 0
       ? () => { left--; return { eq: async () => ({ error: { message: "JWT expired" } }) }; } : t[p] });
   } };
   if (removeError) client.storage = { from: () => ({ remove: async () => ({ data: null, error: removeError }) }) };
   const emails = [];
+  const alerts = [];
+  const email = { sendReconnectEmail: async (...a) => { emails.push(a); return true; } };
   const route = loadModule("src/app/api/worker/refresh-tokens/route.ts", {
     "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: client },
     "@/lib/facebook": {}, "@/lib/instagram": {}, "@/lib/x": { getXAccessToken: async (a) => { const r = await refresh(a); return { accessToken: r.access_token, refreshToken: r.refresh_token, expiresAt: new Date(Date.now() + 7_200_000) }; } }, "@/lib/linkedin": {}, "@/lib/blueskyUpload": {},
-    "@/lib/pinterest": { refreshPinterestToken: refresh }, "@/lib/email": { sendReconnectEmail: async (...a) => { emails.push(a); return true; } },
+    "@/lib/pinterest": { refreshPinterestToken: refresh }, "@/lib/reconnectNotice": loadTs("src/lib/reconnectNotice.ts", { mocks: { "./supabaseAdmin": { supabaseAdmin: client }, "./email": email } }),
+    "@/lib/nightlyJobAlert": { alertNightlyJob: async (report) => (alerts.push(report), true) },
   }, { env: { WORKER_SECRET: "s", NIGHTLY_FILE_CLEANUP: "on" } });
-  const res = await route.exports.GET(new Request("https://clipdash.test/api/worker/refresh-tokens?token=s"));
-  return { d, emails, body: await res.json() };
+  const res = await route.exports.GET(new Request(`https://clipdash.test/api/worker/refresh-tokens?token=${token}`));
+  return { d, emails, alerts, body: await res.json() };
 }
 
 test("a save that fails once is tried again; the new tokens are kept", async () => {
@@ -58,10 +63,26 @@ test("a used-up X login sends the reconnect email", async () => {
 });
 
 test("the answer has no account ids or platform replies, and isn't 'ok' when most refreshes fail", async () => {
-  const { body } = await nightly([acct("acct-1"), acct("acct-2"), acct("acct-3")], { refresh: async () => { throw new Error("X token refresh failed: 503 {\"detail\":\"secret-ish\"}"); } });
+  const { body, alerts } = await nightly([acct("acct-1"), acct("acct-2"), acct("acct-3")], { refresh: async () => { throw new Error("X token refresh failed: 503 {\"detail\":\"secret-ish\"}"); } });
   assert.equal(body.ok, false);
   assert.equal(body.failed, 3);
   assert.doesNotMatch(JSON.stringify(body), /acct-|secret-ish/);
+  assert.equal(alerts.length, 1, "the support inbox is told");
+  assert.deepEqual(JSON.parse(JSON.stringify(alerts[0].platforms)), [{ provider: "x", tried: 3, failed: 3 }]);
+  assert.doesNotMatch(JSON.stringify(alerts), /acct-|secret-ish/);
+});
+
+test("the support inbox hears about a job that can't read the accounts or stops, not about one dead login or a stranger's request", async () => {
+  for (const breakRead of ["password is hunter2", "throw"]) {
+    const { alerts, body } = await nightly([acct("a1")], { breakRead });
+    assert.equal(body.ok, false);
+    assert.equal(alerts.length, 1, breakRead);
+    assert.equal(alerts[0].job, "refresh-tokens");
+    assert.doesNotMatch(JSON.stringify(alerts), /hunter2|abc123/);
+  }
+  const oneDead = await nightly([acct("a1"), acct("a2")], { refresh: async (a) => { if (a.refreshToken === "r-a1") throw new Error("X token refresh failed: 400 {}"); return { access_token: "n", refresh_token: "r2" }; } });
+  assert.deepEqual(oneDead.alerts, []);
+  assert.deepEqual((await nightly([acct("a1")], { token: "wrong", breakRead: "down" })).alerts, []);
 });
 
 test("files Storage refused to delete are kept on record for the next night", async () => {

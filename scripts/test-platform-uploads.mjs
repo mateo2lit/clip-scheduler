@@ -20,7 +20,7 @@ function load(relative, mocks, fetchImpl) {
     exports, Request, Response, Headers, URLSearchParams, ReadableStream, TextEncoder, FormData, Blob, Buffer,
     Promise, Date, JSON, String, Number, Math, Object, Array, Error, Uint8Array,
     console: { error() {}, warn() {}, log() {} },
-    setTimeout: (fn) => { fn(); return 0; }, // the Pinterest status poll waits 5 s between checks
+    encodeURIComponent, AbortSignal,
     fetch: (...args) => fetchImpl(...args),
     require(specifier) {
       if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
@@ -82,7 +82,6 @@ test("the multipart upload streams and declares the exact length", async () => {
 
 function pinterestNetwork(fileBytes) {
   return fakeNetwork([
-    ["https://api.pinterest.com/v5/media/", () => Response.json({ status: "succeeded" })],
     ["https://api.pinterest.com/v5/media", () => Response.json({
       media_id: "777", upload_url: "https://s3.test/upload", upload_parameters: { key: "k", policy: "p" },
     })],
@@ -95,12 +94,40 @@ function pinterestNetwork(fileBytes) {
   ]);
 }
 
-test("a video Pin is created with every option and the video is streamed", async () => {
+test("the video is streamed to Pinterest, and no Pin is made yet", async () => {
   const fileBytes = new Uint8Array(4096).fill(7);
   const net = pinterestNetwork(fileBytes);
   const pin = load("src/lib/pinterestUpload.ts", pinterestMocks(), net.impl);
-  const out = await pin.uploadToPinterest({
-    accessToken: "tok", bucket: "clips", storagePath: "team/v.mp4", title: "T".repeat(150),
+  assert.equal((await pin.startPinterestVideo({ accessToken: "tok", bucket: "clips", storagePath: "team/v.mp4" })).mediaId, "777");
+  const upload = net.calls.find((c) => c.url === "https://s3.test/upload");
+  assert.ok(upload.init.body instanceof ReadableStream, "the video is streamed, not buffered");
+  assert.equal(Number(upload.init.headers["Content-Length"]), upload.uploaded.byteLength);
+  assert.ok(!net.calls.some((c) => c.url.endsWith("/v5/pins") || c.url.includes("/v5/media/")), "it doesn't wait or publish");
+});
+
+test("what Pinterest says about an uploaded video", async () => {
+  const check = async (answer) => {
+    const pin = load("src/lib/pinterestUpload.ts", pinterestMocks(), async (url) => { assert.equal(url, "https://api.pinterest.com/v5/media/777"); return answer(); });
+    return pin.checkPinterestVideo("777", "tok");
+  };
+  const says = (status) => () => Response.json({ status });
+  assert.equal((await check(says("succeeded"))).status, "ready");
+  for (const busy of [says("registered"), says("processing"), () => new Response("", { status: 503 }), () => new Response("", { status: 429 })]) {
+    assert.equal((await check(busy)).status, "processing");
+  }
+  assert.equal((await check(says("failed"))).rejected, true);
+  assert.equal((await check(() => new Response("", { status: 404 }))).rejected, true);
+  assert.equal((await check(() => new Response("no", { status: 403 }))).rejected, undefined);
+  await assert.rejects(check(() => new Response("", { status: 401 })), /reconnect/);
+});
+
+test("a video Pin is created with every option", async () => {
+  const net = pinterestNetwork(new Uint8Array(0));
+  const pin = load("src/lib/pinterestUpload.ts", pinterestMocks(), net.impl);
+  const before = [];
+  const out = await pin.createPinterestPin({
+    onPublish: () => before.push(net.calls.length),
+    accessToken: "tok", mediaId: "777", title: "T".repeat(150),
     description: "d".repeat(900), boardId: "1",
     extras: {
       link: "https://clipdash.org", alt_text: "alt", board_section_id: "55",
@@ -109,10 +136,8 @@ test("a video Pin is created with every option and the video is streamed", async
     coverImageUrl: "https://storage.test/thumb.jpg",
   });
   assert.equal(out.platform_post_id, "pin42");
-
-  const upload = net.calls.find((c) => c.url === "https://s3.test/upload");
-  assert.ok(upload.init.body instanceof ReadableStream, "the video is streamed, not buffered");
-  assert.equal(Number(upload.init.headers["Content-Length"]), upload.uploaded.byteLength);
+  assert.deepEqual(before, [0], "announced before the request that publishes");
+  assert.equal(net.calls.length, 1);
 
   const body = JSON.parse(net.calls.find((c) => c.url === "https://api.pinterest.com/v5/pins").init.body);
   assert.equal(body.title.length, 100);
@@ -126,14 +151,14 @@ test("a video Pin is created with every option and the video is streamed", async
   assert.ok(!Object.hasOwn(body, "cover_image_key_frame_time"));
 });
 
-test("without a cover image the chosen frame is used; with neither, Pinterest picks", async () => {
+test("without a cover image the chosen frame is used; with neither, the first one, because Pinterest needs a cover", async () => {
   for (const [extras, expected] of [
     [{ cover_image_key_frame_time: 4 }, { source_type: "video_id", media_id: "777", cover_image_key_frame_time: 4 }],
-    [{}, { source_type: "video_id", media_id: "777" }],
+    [{}, { source_type: "video_id", media_id: "777", cover_image_key_frame_time: 0 }],
   ]) {
     const net = pinterestNetwork(new Uint8Array(10));
     const pin = load("src/lib/pinterestUpload.ts", pinterestMocks(), net.impl);
-    await pin.uploadToPinterest({ accessToken: "t", bucket: "b", storagePath: "v.mp4", title: "T", boardId: "1", extras });
+    await pin.createPinterestPin({ accessToken: "t", mediaId: "777", title: "T", boardId: "1", extras });
     const body = JSON.parse(net.calls.find((c) => c.url === "https://api.pinterest.com/v5/pins").init.body);
     assert.deepEqual(body.media_source, expected);
   }
