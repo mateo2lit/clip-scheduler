@@ -39,6 +39,9 @@ import {
 } from "@/lib/pinterestBoardChoice";
 import { sectionsKey, usePinterestBoards, usePinterestSections } from "@/lib/usePinterestBoards";
 import { uploadRefusal } from "@/lib/uploadPrecheck";
+import { YouTubeVisibility } from "@/components/uploads/YouTubeVisibility";
+import { YT_VISIBILITY_KEY, isFirstPost, readPastPosts, startSelection, startVisibility, visibilityProblem } from "@/lib/uploadDefaults";
+import { track } from "@/lib/funnel";
 import { buildTemplate, parseTemplates, templateTitle, type PostTemplate, type TemplateSettings } from "@/lib/postTemplates";
 import {
   LEGACY_STORAGE_KEYS,
@@ -186,7 +189,7 @@ type YouTubeCategory = "gaming" | "entertainment" | "education" | "music" | "spo
 type YouTubePreset = {
   name: string;
   category: YouTubeCategory;
-  visibility: Privacy;
+  visibility: Privacy | "";
   notifySubscribers: boolean;
   allowEmbedding: boolean;
   madeForKids: boolean;
@@ -472,6 +475,10 @@ export default function UploadsPage() {
   const [hashtagInput, setHashtagInput] = useState("");
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([]);
   const enabledPlatforms = useMemo(() => PLATFORMS, []);
+  /** Selected before anyone touches the page (see uploadDefaults). */
+  const startPlatforms = useRef<string[]>([]);
+  /** True only when this person certainly hasn't posted anything yet. */
+  const firstPost = useRef(false);
   const [scheduling, setScheduling] = useState(false);
 
   // AI suggestions
@@ -522,7 +529,8 @@ export default function UploadsPage() {
   const [ytIsShort, setYtIsShort] = useState(true);
   const ytFormatChosenRef = useRef(false);
   const [ytCategory, setYtCategory] = useState<YouTubeCategory>("gaming");
-  const [ytVisibility, setYtVisibility] = useState<Privacy>("private");
+  // "" until the person has chosen once: YouTube posts never go out with a visibility nobody picked.
+  const [ytVisibility, setYtVisibility] = useState<Privacy | "">("");
   const [ytNotifySubscribers, setYtNotifySubscribers] = useState(true);
   // YouTube's API has no per-video comment setting, so there is no "Allow comments" option.
   const [ytPaidPromotion, setYtPaidPromotion] = useState(false);
@@ -731,6 +739,8 @@ export default function UploadsPage() {
   const previewBoardName = (previewBoards?.ok && previewBoards.items.find((b) => b.id === pinBoardOf(pinAccountIds[0]).boardId)?.name) || null;
   const pinBoardProblem = postsToPinterest ? boardProblem(pinAccountIds, pinBoardChoices, pinBoards, pinAccountName) : null;
 
+  const ytVisibilityProblem = visibilityProblem({ isVideo: postMode === "video", platforms: selectedPlatforms, visibility: ytVisibility });
+
   const aiLabelTargets = AI_LABEL_PLATFORMS.filter((p) => selectedPlatforms.includes(p));
 
   // Scheduling
@@ -875,6 +885,7 @@ export default function UploadsPage() {
       }
       setUserId(data.session.user.id);
       setAccessToken(data.session.access_token);
+      const pastPosts = readPastPosts(supabase, data.session.user.id);
 
       // Check plan status
       try {
@@ -917,8 +928,22 @@ export default function UploadsPage() {
           setPlatformAccountsList(lists);
           setSelectedAccountIds(autoSelect);
           setPlatformAccounts(accts);
+
+          const start = startSelection(lists, await pastPosts);
+          // A draft brings its own accounts.
+          if (start && !new URLSearchParams(window.location.search).has("draft")) {
+            startPlatforms.current = start.platforms;
+            setSelectedAccountIds((prev) => ({ ...prev, ...start.accountIds }));
+            setSelectedPlatforms((prev) => (prev.length > 0 ? prev : start.platforms));
+          }
         }
       } catch {}
+
+      const past = await pastPosts;
+      firstPost.current = isFirstPost(past);
+      if (firstPost.current && !new URLSearchParams(window.location.search).has("draft")) setScheduleType("now");
+      // A default saved in Settings, read next, goes before this.
+      setYtVisibility(startVisibility(safeGet(window.localStorage, accountStorageKey(YT_VISIBILITY_KEY, data.session.user.id)), past));
 
       // Load platform defaults
       try {
@@ -1024,8 +1049,9 @@ export default function UploadsPage() {
               const d = new Date(first.scheduled_for);
               const localISO = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
               if (isPastLocalTime(localISO, Date.now())) {
-                // The next-hour default stays; an old time would publish right away.
-                setScheduleNotice("The time saved with this draft has passed, so it's set to the next hour. Check it before you schedule.");
+                // The next-hour default stays; an old time would publish right away. A first post starts as "Now".
+                if (firstPost.current) setScheduleType("now");
+                else setScheduleNotice("The time saved with this draft has passed, so it's set to the next hour. Check it before you schedule.");
               } else {
                 setScheduledForLocal(localISO);
               }
@@ -1804,7 +1830,7 @@ export default function UploadsPage() {
 
   function loadYtPreset(preset: YouTubePreset) {
     setYtCategory(preset.category);
-    setYtVisibility(preset.visibility);
+    if (preset.visibility) setYtVisibility(preset.visibility);
     setYtNotifySubscribers(preset.notifySubscribers);
     setYtAllowEmbedding(preset.allowEmbedding);
     setYtMadeForKids(preset.madeForKids);
@@ -1960,6 +1986,7 @@ export default function UploadsPage() {
     clearVideoState();
     setUploading(true);
     setUploadProgress(0);
+    track("upload_started");
 
     try {
       const pathPrefix = teamId || userId;
@@ -2028,9 +2055,11 @@ export default function UploadsPage() {
         await startConversion(out.id);
       }
 
+      track("upload_done");
       setTimeout(() => setStep("details"), 500);
     } catch (e: any) {
       if (uploadAbort.current?.signal.aborted) return;
+      track("upload_failed");
       console.error(e);
       alert(e?.message || "Upload failed");
     } finally {
@@ -2062,6 +2091,10 @@ export default function UploadsPage() {
     }
     if (!asDraft && pinBoardProblem) {
       alert(pinBoardProblem);
+      return;
+    }
+    if (!asDraft && ytVisibilityProblem) {
+      alert(ytVisibilityProblem);
       return;
     }
 
@@ -2206,7 +2239,8 @@ export default function UploadsPage() {
           // a column — append them to whichever description field the worker reads so they
           // actually show up in the published caption on every platform.
           body.description = customDescription ?? (withHashtags(description, hashtags) || null);
-          body.privacy_status = platform === "tiktok" ? ttPrivacyLevel : ytVisibility;
+          // "" says a YouTube draft's visibility is still to be chosen. The other platforms don't use it.
+          body.privacy_status = platform === "tiktok" ? ttPrivacyLevel : platform === "youtube" ? ytVisibility : ytVisibility || undefined;
           body.hashtags = hashtags;
         }
 
@@ -2392,7 +2426,15 @@ export default function UploadsPage() {
         return;
       }
 
-      window.location.href = asDraft ? "/drafts" : "/scheduled";
+      if (asDraft) {
+        window.location.href = "/drafts";
+        return;
+      }
+      if (!isTextPost && ytVisibility && platformsToSchedule.includes("youtube")) {
+        safeSet(window.localStorage, accountStorageKey(YT_VISIBILITY_KEY, userId), ytVisibility);
+      }
+      track("post_submitted", { first_post: firstPost.current, when: scheduleType, platform_count: platformsToSchedule.length });
+      window.location.href = firstPost.current ? `/uploads/done?group=${groupId}` : "/scheduled";
     } catch (e: any) {
       console.error(e);
       alert(e?.message || "Failed to schedule");
@@ -2498,7 +2540,7 @@ export default function UploadsPage() {
       youtube: {
         isShort: ytIsShort,
         category: ytCategory,
-        visibility: ytVisibility,
+        visibility: ytVisibility || undefined,
         notifySubscribers: ytNotifySubscribers,
         allowEmbedding: ytAllowEmbedding,
         madeForKids: ytMadeForKids,
@@ -2729,7 +2771,7 @@ export default function UploadsPage() {
                 scheduleAttempt.current = null;
                 setPostMode("video");
                 setStep("upload");
-                setSelectedPlatforms([]);
+                setSelectedPlatforms(startPlatforms.current);
               }}
               className={`rounded-full border px-4 py-1.5 text-sm font-medium transition-all ${postMode === "video" ? "border-blue-400/50 bg-blue-400/20 text-blue-200" : "border-white/10 bg-white/5 text-white/50 hover:border-white/20 hover:text-white/80"}`}
             >
@@ -3980,14 +4022,7 @@ export default function UploadsPage() {
                         {YOUTUBE_CATEGORIES.map((cat) => (<option key={cat.value} value={cat.value} className="bg-neutral-900">{cat.label}</option>))}
                       </select>
                     </div>
-                    <div>
-                      <label className="block text-xs text-white/40 mb-1.5">Visibility</label>
-                      <select aria-label="Visibility" value={ytVisibility} onChange={(e) => setYtVisibility(e.target.value as Privacy)} className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40">
-                        <option value="public" className="bg-neutral-900">Public</option>
-                        <option value="unlisted" className="bg-neutral-900">Unlisted</option>
-                        <option value="private" className="bg-neutral-900">Private</option>
-                      </select>
-                    </div>
+                    <YouTubeVisibility value={ytVisibility} onChange={setYtVisibility} />
                   </div>
 
                   <div className="flex flex-wrap gap-x-6 gap-y-3 pt-2">
@@ -5107,7 +5142,7 @@ export default function UploadsPage() {
               const missingAccountPlatform = selectedPlatforms.find(
                 (p) => (platformAccountsList[p]?.length ?? 0) > 1 && (selectedAccountIds[p] || []).length === 0
               );
-              const publishBlocked = scheduling || selectedPlatforms.length === 0 || !!ttValidationError || !!missingAccountPlatform || scheduleTimePassed || !!captionProblem || !!pinBoardProblem || verticalPending || burnPending;
+              const publishBlocked = scheduling || selectedPlatforms.length === 0 || !!ttValidationError || !!missingAccountPlatform || scheduleTimePassed || !!captionProblem || !!pinBoardProblem || !!ytVisibilityProblem || verticalPending || burnPending;
               const blockReason = selectedPlatforms.length === 0
                 ? "Select at least one platform"
                 : ttValidationError
@@ -5115,7 +5150,7 @@ export default function UploadsPage() {
                     ? `Choose which ${PLATFORMS.find((pl) => pl.key === missingAccountPlatform)?.name ?? missingAccountPlatform} ${isOneAccountPerPost(missingAccountPlatform) ? "account" : "accounts"} to post to`
                     : scheduleTimePassed
                     ? PAST_TIME_MESSAGE
-                    : captionProblem ?? pinBoardProblem);
+                    : captionProblem ?? pinBoardProblem ?? ytVisibilityProblem);
               return (
                 <div className="sticky bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 rounded-2xl border border-white/10 bg-neutral-950 overflow-hidden">
                   <div role="status">

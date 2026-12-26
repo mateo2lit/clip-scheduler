@@ -7,27 +7,15 @@ import { Check } from "@phosphor-icons/react/dist/ssr";
 import { comingSoonNotice } from "@/lib/platformAvailability";
 import { ONBOARDING_COOKIE, connectErrorMessage } from "@/lib/connectMessages";
 import { PlatformIcon } from "@/components/PlatformIcon";
+import { PlanChargeNote } from "@/components/PlanChargeNote";
+import { track } from "@/lib/funnel";
+import { TRIAL_DAYS, planPrice, trialAvailable, type BillingPeriod, type PlanKey } from "@/lib/plans";
 
-const TOTAL_STEPS = 3;
+/** The whole path to a first post. The last step is the upload page. */
+const STEPS = ["Connect", "Plan", "Post"];
 
 /** The platform being connected, kept while the browser is away on that platform's site. */
 const CONNECTING_KEY = "onboarding_connecting";
-
-type Role = "creator" | "business" | "agency" | "brand";
-
-const ROLES: { key: Role; emoji: string; label: string; sub: string }[] = [
-  { key: "creator", emoji: "🎬", label: "Content Creator", sub: "YouTube, TikTok, Reels & more" },
-  { key: "business", emoji: "🏢", label: "Business Owner", sub: "Promoting products & services" },
-  { key: "agency", emoji: "📊", label: "Agency", sub: "Managing client accounts" },
-  { key: "brand", emoji: "🚀", label: "Brand", sub: "Growing a company's presence" },
-];
-
-const ROLE_WELCOME: Record<Role, string> = {
-  creator: "We'll focus your dashboard on growing your personal brand.",
-  business: "We'll help you schedule content across your business profiles.",
-  agency: "Connect your clients' accounts and choose which ones each post goes to.",
-  brand: "We'll streamline your content distribution across every channel.",
-};
 
 const PLATFORMS: { key: string; label: string; icon: React.ReactNode }[] = [
   {
@@ -100,10 +88,16 @@ const PLATFORMS: { key: string; label: string; icon: React.ReactNode }[] = [
   },
 ];
 
-const CREATOR_PRICE_ID = process.env.NEXT_PUBLIC_STRIPE_CREATOR_PRICE_ID || "";
-const TEAM_PRICE_ID = process.env.NEXT_PUBLIC_STRIPE_TEAM_PRICE_ID || "";
-const CREATOR_ANNUAL_PRICE_ID = process.env.NEXT_PUBLIC_STRIPE_CREATOR_ANNUAL_PRICE_ID || "";
-const TEAM_ANNUAL_PRICE_ID = process.env.NEXT_PUBLIC_STRIPE_TEAM_ANNUAL_PRICE_ID || "";
+const PRICE_IDS: Record<PlanKey, Record<BillingPeriod, string>> = {
+  creator: {
+    monthly: process.env.NEXT_PUBLIC_STRIPE_CREATOR_PRICE_ID || "",
+    annual: process.env.NEXT_PUBLIC_STRIPE_CREATOR_ANNUAL_PRICE_ID || "",
+  },
+  team: {
+    monthly: process.env.NEXT_PUBLIC_STRIPE_TEAM_PRICE_ID || "",
+    annual: process.env.NEXT_PUBLIC_STRIPE_TEAM_ANNUAL_PRICE_ID || "",
+  },
+};
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -112,7 +106,6 @@ export default function OnboardingPage() {
   const [direction, setDirection] = useState<"forward" | "back">("forward");
   const [animating, setAnimating] = useState(false);
 
-  const [role, setRole] = useState<Role | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const [connectedAccounts, setConnectedAccounts] = useState<string[]>([]);
@@ -126,7 +119,9 @@ export default function OnboardingPage() {
   // platform is null when the browser no longer knows which one it was
   const [connectError, setConnectError] = useState<{ platform: string | null; message: string } | null>(null);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
-  const [billingPeriod, setBillingPeriod] = useState<"monthly" | "annual">("monthly");
+  const [billingPeriod, setBillingPeriod] = useState<BillingPeriod>("monthly");
+  // null until it is known, so a trial is never promised to someone who already had one
+  const [trial, setTrial] = useState<boolean | null>(null);
 
   const fetchConnectedAccounts = useCallback(async (token?: string) => {
     let accessToken = token;
@@ -161,18 +156,23 @@ export default function OnboardingPage() {
       const params = new URLSearchParams(window.location.search);
       const connectedParam = params.get("connected");
       if (connectedParam) {
-        setStep(2);
         setJustConnected(connectedParam);
+        track("connect_done", { platform: connectedParam });
         window.history.replaceState({}, "", "/onboarding");
       }
       const failed = connectErrorMessage(params.get("error"));
       if (failed) {
         let platform: string | null = null;
         try { platform = sessionStorage.getItem(CONNECTING_KEY); } catch {}
-        setStep(2);
+        track("connect_failed", { platform: platform ?? "unknown", reason: params.get("error") ?? "unknown" });
         setConnectError({ platform: PLATFORMS.some((p) => p.key === platform) ? platform : null, message: failed });
         window.history.replaceState({}, "", "/onboarding");
       }
+
+      fetch("/api/team/plan", { headers: { Authorization: `Bearer ${data.session.access_token}` } })
+        .then((r) => r.json())
+        .then((info) => setTrial(trialAvailable(info)))
+        .catch(() => {});
 
       await fetchConnectedAccounts(data.session.access_token);
       setLoading(false);
@@ -211,6 +211,7 @@ export default function OnboardingPage() {
 
     setConnecting(platform);
     setConnectError(null);
+    track("connect_started", { platform });
     document.cookie = `${ONBOARDING_COOKIE}=1; path=/; max-age=1800; SameSite=Lax`;
     try { sessionStorage.setItem(CONNECTING_KEY, platform); } catch {}
 
@@ -228,6 +229,7 @@ export default function OnboardingPage() {
         ? json.error
         : "Something went wrong on our side. Try again, or skip this one and connect it later in Settings.";
     } catch {}
+    track("connect_failed", { platform, reason: "not_started" });
     setConnectError({ platform, message });
     setConnecting(null);
   }
@@ -235,6 +237,7 @@ export default function OnboardingPage() {
   async function connectBluesky() {
     setBlueskyConnecting(true);
     setBlueskyError(null);
+    track("connect_started", { platform: "bluesky" });
     const { data } = await supabase.auth.getSession();
     if (!data.session) { setBlueskyConnecting(false); return; }
     try {
@@ -247,6 +250,7 @@ export default function OnboardingPage() {
         body: JSON.stringify({ handle: blueskyHandle, appPassword: blueskyPassword }),
       });
       const json = await res.json();
+      track(json.ok ? "connect_done" : "connect_failed", { platform: "bluesky" });
       if (!json.ok) {
         setBlueskyError(json.error || "Failed to connect Bluesky.");
       } else {
@@ -263,9 +267,11 @@ export default function OnboardingPage() {
     }
   }
 
-  async function handleCheckout(priceId: string) {
+  async function handleCheckout(plan: PlanKey) {
+    const priceId = PRICE_IDS[plan][billingPeriod];
     if (!priceId) return;
     setCheckoutLoading(true);
+    track("checkout_started", { plan, period: billingPeriod });
     const { data } = await supabase.auth.getSession();
     if (!data.session) { setCheckoutLoading(false); return; }
     try {
@@ -286,8 +292,10 @@ export default function OnboardingPage() {
     setCheckoutLoading(false);
   }
 
-  async function finish() {
+  /** Leaves for the dashboard without a plan. The checklist there leads back to what is left. */
+  async function lookAround() {
     setSubmitting(true);
+    track("onboarding_look_around");
     const { data } = await supabase.auth.getSession();
     if (data.session) {
       await fetch("/api/onboarding", {
@@ -296,7 +304,7 @@ export default function OnboardingPage() {
           Authorization: `Bearer ${data.session.access_token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ role, platforms: connectedAccounts, skipped: true }),
+        body: JSON.stringify({ platforms: connectedAccounts, skipped: true }),
       }).catch(() => {});
     }
     router.replace("/dashboard");
@@ -315,7 +323,7 @@ export default function OnboardingPage() {
       ? "opacity-0 translate-x-6"
       : "opacity-0 -translate-x-6"
     : "opacity-100 translate-x-0";
-  const contentWidthClass = step === 3 ? "max-w-5xl" : "max-w-2xl";
+  const contentWidthClass = step === 2 ? "max-w-5xl" : "max-w-2xl";
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-[#050505] text-white flex flex-col">
@@ -326,9 +334,10 @@ export default function OnboardingPage() {
         </div>
 
         {/* Step progress */}
-        <div className="flex items-center justify-center gap-1.5 sm:gap-2">
-          {Array.from({ length: TOTAL_STEPS }).map((_, i) => (
-            <div key={i} className="flex items-center gap-1.5 sm:gap-2">
+        <ol aria-label="Steps to your first post" className="flex items-start justify-center gap-1.5 sm:gap-2">
+          {STEPS.map((label, i) => (
+            <li key={label} aria-current={i + 1 === step ? "step" : undefined} className="flex items-start gap-1.5 sm:gap-2">
+              <div className="flex w-12 flex-col items-center gap-1">
               <div
                 className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold transition-all duration-300 ${
                   i + 1 < step
@@ -344,21 +353,23 @@ export default function OnboardingPage() {
                   i + 1
                 )}
               </div>
-              {i < TOTAL_STEPS - 1 && (
-                <div className="w-5 sm:w-10 h-px bg-white/10 relative overflow-hidden">
+              <span className={`text-[11px] ${i + 1 === step ? "font-medium text-white" : "text-white/60"}`}>{label}</span>
+              </div>
+              {i < STEPS.length - 1 && (
+                <div className="mt-3.5 w-3 sm:w-10 h-px bg-white/10 relative overflow-hidden">
                   <div
                     className="absolute inset-y-0 left-0 bg-gradient-to-r from-blue-400 to-purple-500 transition-all duration-500"
                     style={{ width: i + 1 < step ? "100%" : "0%" }}
                   />
                 </div>
               )}
-            </div>
+            </li>
           ))}
-        </div>
+        </ol>
 
         <div className="flex justify-end">
-          <button onClick={finish} className="text-xs text-white/60 hover:text-white/90 transition-colors">
-            Skip →
+          <button type="button" onClick={lookAround} disabled={submitting} className="min-h-[44px] text-right text-xs text-white/70 hover:text-white transition-colors disabled:opacity-60">
+            Look around
           </button>
         </div>
       </header>
@@ -367,71 +378,17 @@ export default function OnboardingPage() {
       <div className="flex-1 flex items-center justify-center px-4 py-12">
         <div className={`w-full ${contentWidthClass} transition-all duration-220 ease-out ${slideClass}`}>
 
-          {/* Step 1: Role */}
+          {/* Step 1: Connect an account */}
           {step === 1 && (
             <div>
               <p className="text-center text-xs font-medium tracking-widest uppercase text-blue-400/80 mb-3">
                 Step 1 of 3
               </p>
               <h1 className="text-3xl sm:text-4xl font-bold text-center tracking-tight mb-2">
-                Welcome! What best describes you?
+                Connect one account
               </h1>
-              <p className="text-center text-white/60 mb-10">
-                We&apos;ll personalize your experience based on how you use Clip Dash.
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {ROLES.map((r) => (
-                  <button
-                    key={r.key}
-                    type="button"
-                    onClick={() => setRole(r.key)}
-                    className={`group relative flex items-center gap-4 rounded-2xl border p-5 text-left transition-all duration-200 ${
-                      role === r.key
-                        ? "border-blue-400/50 bg-blue-500/10 shadow-[0_0_30px_rgba(96,165,250,0.1)]"
-                        : "border-white/10 bg-white/[0.03] hover:border-white/20 hover:bg-white/[0.05]"
-                    }`}
-                  >
-                    <span className="text-2xl shrink-0">{r.emoji}</span>
-                    <div>
-                      <div className="font-semibold text-white">{r.label}</div>
-                      <div className="text-sm text-white/60 mt-0.5">{r.sub}</div>
-                    </div>
-                    {role === r.key && (
-                      <div className="absolute top-3 right-3 w-5 h-5 rounded-full bg-gradient-to-br from-blue-400 to-purple-500 flex items-center justify-center">
-                        <Check className="w-3 h-3 text-black" weight="bold" />
-                      </div>
-                    )}
-                  </button>
-                ))}
-              </div>
-              {role && (
-                <p className="mt-4 text-center text-sm text-blue-400">
-                  {ROLE_WELCOME[role]}
-                </p>
-              )}
-              <div className="mt-8 flex justify-end">
-                <button
-                  onClick={() => goTo(2, "forward")}
-                  disabled={!role}
-                  className="rounded-full bg-gradient-to-r from-blue-400 to-purple-500 px-8 py-3 text-sm font-semibold text-black transition-all hover:opacity-90 disabled:opacity-30 disabled:cursor-not-allowed"
-                >
-                  Set up my accounts →
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Step 2: Connect Accounts */}
-          {step === 2 && (
-            <div>
-              <p className="text-center text-xs font-medium tracking-widest uppercase text-blue-400/80 mb-3">
-                Step 2 of 3
-              </p>
-              <h1 className="text-3xl sm:text-4xl font-bold text-center tracking-tight mb-2">
-                Connect your platforms
-              </h1>
-              <p className="text-center text-white/60 mb-10">
-                Connect at least one account to start publishing. Add more later in Settings.
+              <p className="mx-auto max-w-lg text-center text-white/70 mb-10">
+                Pick the one you post to most. Next you choose a plan, then you add a video and publish it.
               </p>
               {connectError && !connectError.platform && (
                 <p role="alert" className="mb-4 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
@@ -539,74 +496,61 @@ export default function OnboardingPage() {
                   );
                 })}
               </div>
-              {connectedAccounts.length === 0 && (
-                <p className="mt-6 text-center text-xs text-white/60">
-                  Connect at least one platform to be ready to post the moment your trial starts.
-                </p>
-              )}
-              <div className="mt-4 flex items-center justify-between">
-                <button
-                  onClick={() => goTo(1, "back")}
-                  className="rounded-full border border-white/10 px-6 py-3 text-sm text-white/60 hover:text-white/90 hover:border-white/20 transition-all"
-                >
-                  ← Back
-                </button>
-                <div className="flex items-center gap-4">
-                  {connectedAccounts.length === 0 && (
-                    <button
-                      onClick={() => goTo(3, "forward")}
-                      className="text-xs text-white/60 hover:text-white/90 transition-colors"
-                    >
-                      Skip
-                    </button>
-                  )}
+              <div className="mt-8 flex justify-end">
+                {connectedAccounts.length === 0 ? (
                   <button
-                    onClick={() => goTo(3, "forward")}
+                    type="button"
+                    onClick={() => goTo(2, "forward")}
+                    className="min-h-[44px] px-2 text-sm text-white/70 underline-offset-4 hover:text-white hover:underline transition-colors"
+                  >
+                    I&apos;ll connect one later
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => goTo(2, "forward")}
                     className="rounded-full bg-gradient-to-r from-blue-400 to-purple-500 px-8 py-3 text-sm font-semibold text-black transition-all hover:opacity-90"
                   >
                     Continue →
                   </button>
-                </div>
+                )}
               </div>
             </div>
           )}
 
-          {/* Step 3: Plan Selection */}
-          {step === 3 && (
+          {/* Step 2: Plan. The third step is the upload page. */}
+          {step === 2 && (
             <div className="mx-auto w-full max-w-4xl">
               <p className="mb-4 text-center text-xs font-semibold tracking-[0.28em] uppercase text-blue-400/80">
-                Step 3 of 3
+                Step 2 of 3
               </p>
               <h1 className="mb-3 text-center text-4xl font-bold tracking-tight sm:text-5xl">
                 Choose your plan
               </h1>
               <p className="mx-auto mb-8 max-w-2xl text-center text-base text-white/60">
-                7-day free trial. No charge until trial ends. Cancel anytime.
+                {trial === true
+                  ? `Free for ${TRIAL_DAYS} days. A card is needed to start, and it isn't charged until the trial ends. Cancel anytime in Settings.`
+                  : "A card is needed to start. Cancel anytime in Settings."}
               </p>
               {/* Billing period toggle */}
               <div className="mb-8 flex justify-center">
                 <div className="flex rounded-full border border-white/10 bg-white/[0.04] p-1 text-sm shadow-[0_18px_48px_rgba(0,0,0,0.28)]">
                   <button
                     onClick={() => setBillingPeriod("monthly")}
+                    aria-pressed={billingPeriod === "monthly"}
                     className={`rounded-full px-5 py-2 font-semibold transition-all ${billingPeriod === "monthly" ? "bg-white text-black shadow-[0_8px_24px_rgba(255,255,255,0.18)]" : "text-white/55 hover:text-white/85"}`}
                   >
                     Monthly
                   </button>
                   <button
                     onClick={() => setBillingPeriod("annual")}
+                    aria-pressed={billingPeriod === "annual"}
                     className={`rounded-full px-5 py-2 font-semibold transition-all ${billingPeriod === "annual" ? "bg-white text-black shadow-[0_8px_24px_rgba(255,255,255,0.18)]" : "text-white/55 hover:text-white/85"}`}
                   >
                     Annual <span className={`ml-2 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${billingPeriod === "annual" ? "bg-emerald-500/15 text-emerald-600" : "bg-emerald-500/10 text-emerald-300"}`}>Save 17%</span>
                   </button>
                 </div>
               </div>
-              {(role === "agency" || role === "brand") ? (
-                <p className="mb-8 text-center text-sm text-blue-300">
-                  Agencies and brands typically get the most from the Team plan — shared workspace and multi-member access.
-                </p>
-              ) : (
-                <div className="mb-8" />
-              )}
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                 {/* Creator */}
                 <div className="relative flex flex-col overflow-visible rounded-[30px] border border-violet-400/35 bg-[linear-gradient(180deg,rgba(17,20,33,0.98),rgba(8,9,15,0.96))] p-7 pt-10 shadow-[0_24px_90px_rgba(91,33,182,0.18)]">
@@ -618,19 +562,11 @@ export default function OnboardingPage() {
                     Everything you need to upload, schedule, and track content across all platforms.
                   </div>
                   <div className="mt-6 mb-5 rounded-3xl border border-white/8 bg-white/[0.03] p-5">
-                    {billingPeriod === "annual" ? (
-                      <>
-                        <span className="text-5xl font-bold tracking-tight">$8.17</span>
-                        <span className="ml-1 text-sm text-white/60">/month</span>
-                        <div className="mt-1 text-sm text-white/60">$98 billed annually</div>
-                      </>
-                    ) : (
-                      <>
-                        <span className="text-5xl font-bold tracking-tight">$9.99</span>
-                        <span className="ml-1 text-sm text-white/60">/month</span>
-                        <div className="mt-1 text-sm text-white/60">Billed monthly</div>
-                      </>
-                    )}
+                    <span className="text-5xl font-bold tracking-tight">{planPrice("creator", billingPeriod).perMonth}</span>
+                    <span className="ml-1 text-sm text-white/60">/month</span>
+                    <div className="mt-1 text-sm text-white/60">
+                      {billingPeriod === "annual" ? `${planPrice("creator", "annual").charge} billed annually` : "Billed monthly"}
+                    </div>
                   </div>
                   <ul className="mb-8 flex-1 space-y-3 border-t border-white/8 pt-6 text-sm text-white/65">
                     {[
@@ -648,13 +584,13 @@ export default function OnboardingPage() {
                     ))}
                   </ul>
                   <button
-                    onClick={() => handleCheckout(billingPeriod === "annual" ? CREATOR_ANNUAL_PRICE_ID : CREATOR_PRICE_ID)}
-                    disabled={checkoutLoading || (billingPeriod === "annual" ? !CREATOR_ANNUAL_PRICE_ID : !CREATOR_PRICE_ID)}
+                    onClick={() => handleCheckout("creator")}
+                    disabled={checkoutLoading || !PRICE_IDS.creator[billingPeriod]}
                     className="w-full rounded-2xl bg-white px-6 py-3.5 text-sm font-semibold text-black transition-colors hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {checkoutLoading ? "Loading…" : "Start free trial"}
+                    {checkoutLoading ? "Loading…" : trial === true ? "Start free trial" : "Continue to checkout"}
                   </button>
-                  <p className="text-center text-xs text-white/60 mt-2">$0.00 due today, cancel anytime</p>
+                  <PlanChargeNote plan="creator" period={billingPeriod} trial={trial} />
                 </div>
 
                 {/* Team */}
@@ -672,19 +608,11 @@ export default function OnboardingPage() {
                     Built for teams that need shared scheduling, shared assets, and role-based access.
                   </div>
                   <div className="mt-6 mb-5 rounded-3xl border border-white/8 bg-white/[0.03] p-5">
-                    {billingPeriod === "annual" ? (
-                      <>
-                        <span className="text-5xl font-bold tracking-tight">$16.58</span>
-                        <span className="ml-1 text-sm text-white/60">/month</span>
-                        <div className="mt-1 text-sm text-white/60">$199 billed annually</div>
-                      </>
-                    ) : (
-                      <>
-                        <span className="text-5xl font-bold tracking-tight">$19.99</span>
-                        <span className="ml-1 text-sm text-white/60">/month</span>
-                        <div className="mt-1 text-sm text-white/60">Billed monthly</div>
-                      </>
-                    )}
+                    <span className="text-5xl font-bold tracking-tight">{planPrice("team", billingPeriod).perMonth}</span>
+                    <span className="ml-1 text-sm text-white/60">/month</span>
+                    <div className="mt-1 text-sm text-white/60">
+                      {billingPeriod === "annual" ? `${planPrice("team", "annual").charge} billed annually` : "Billed monthly"}
+                    </div>
                   </div>
                   <ul className="mb-8 flex-1 space-y-3 border-t border-white/8 pt-6 text-sm text-white/65">
                     {[
@@ -702,18 +630,18 @@ export default function OnboardingPage() {
                     ))}
                   </ul>
                   <button
-                    onClick={() => handleCheckout(billingPeriod === "annual" ? TEAM_ANNUAL_PRICE_ID : TEAM_PRICE_ID)}
-                    disabled={checkoutLoading || (billingPeriod === "annual" ? !TEAM_ANNUAL_PRICE_ID : !TEAM_PRICE_ID)}
+                    onClick={() => handleCheckout("team")}
+                    disabled={checkoutLoading || !PRICE_IDS.team[billingPeriod]}
                     className="w-full rounded-2xl border border-white/10 bg-white/[0.05] px-6 py-3.5 text-sm font-semibold text-white/85 transition-colors hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {checkoutLoading ? "Loading…" : "Start free trial"}
+                    {checkoutLoading ? "Loading…" : trial === true ? "Start free trial" : "Continue to checkout"}
                   </button>
-                  <p className="text-center text-xs text-white/60 mt-2">$0.00 due today, cancel anytime</p>
+                  <PlanChargeNote plan="team" period={billingPeriod} trial={trial} />
                 </div>
               </div>
               <div className="mt-8">
                 <button
-                  onClick={() => goTo(2, "back")}
+                  onClick={() => goTo(1, "back")}
                   className="rounded-full border border-white/10 px-6 py-3 text-sm text-white/60 hover:text-white/90 hover:border-white/20 transition-all"
                 >
                   ← Back

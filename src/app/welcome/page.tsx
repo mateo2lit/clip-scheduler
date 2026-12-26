@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../login/supabaseClient";
 import { Check, CaretRight } from "@phosphor-icons/react/dist/ssr";
+import { track } from "@/lib/funnel";
 
 // Confetti particle config
 const COLORS = ["#60a5fa", "#a78bfa", "#34d399", "#f472b6", "#fbbf24", "#fb923c", "#e879f9"];
@@ -143,11 +144,18 @@ export default function WelcomePage() {
   const [trialEnds, setTrialEnds] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [show, setShow] = useState(false);
+  /** Only true when it is certain that nothing is connected yet. */
+  const [noAccounts, setNoAccounts] = useState(false);
 
   useEffect(() => {
     (async () => {
       const { data } = await supabase.auth.getSession();
       if (!data.session) { router.replace("/login"); return; }
+
+      fetch("/api/platform-accounts", { headers: { Authorization: `Bearer ${data.session.access_token}` } })
+        .then((r) => r.json())
+        .then((json) => setNoAccounts(json.ok === true && Array.isArray(json.data) && json.data.length === 0))
+        .catch(() => {});
 
       // Poll briefly for plan to be active (webhook may take a moment)
       let attempts = 0;
@@ -161,6 +169,7 @@ export default function WelcomePage() {
         if (planStatus === "active" || planStatus === "trialing") {
           setPlan(json.plan);
           setTrialEnds(json.trial_ends_at);
+          if (planStatus === "trialing") track("trial_started", { plan: json.plan });
           // Mark onboarding complete (Stripe flow bypasses the normal finish() call)
           await fetch("/api/onboarding", {
             method: "POST",
@@ -238,8 +247,8 @@ export default function WelcomePage() {
           <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 mb-6 text-left space-y-3">
             <p className="text-xs font-medium text-white/60 uppercase tracking-widest mb-2">Next steps</p>
             {[
-              { icon: "🔗", text: "Add more social accounts", link: "/settings?tab=connected" },
-              { icon: "📤", text: "Upload and schedule your first video", link: "/uploads" },
+              { icon: "🔗", text: noAccounts ? "Connect an account to post to" : "Add more social accounts", link: "/settings?tab=connected" },
+              { icon: "📤", text: "Add your first video and publish it", link: "/uploads" },
               { icon: "📊", text: "See your analytics after posting", link: "/analytics" },
             ].map((item, i) => (
               <button
@@ -255,10 +264,17 @@ export default function WelcomePage() {
           </div>
 
           <button
-            onClick={() => router.push("/dashboard")}
+            onClick={() => router.push(noAccounts ? "/settings?tab=connected" : "/uploads")}
             className="w-full rounded-full bg-gradient-to-r from-blue-400 to-purple-500 py-3.5 text-sm font-semibold text-black hover:opacity-90 transition-opacity"
           >
-            Go to Dashboard →
+            {noAccounts ? "Connect an account →" : "Add your first video →"}
+          </button>
+          <button
+            type="button"
+            onClick={() => router.push("/dashboard")}
+            className="mt-2 min-h-[44px] w-full text-sm text-white/70 transition-colors hover:text-white"
+          >
+            Go to the dashboard
           </button>
 
           <p className="mt-4 text-xs text-white/60">

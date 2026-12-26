@@ -3,7 +3,7 @@
  * into "done" or a message the user can read, so a refused request never looks like it worked.
  * Import-free so it can be unit-tested standalone (scripts/test-post-actions.mjs).
  */
-export type ActionResult = { ok: true; body: any } | { ok: false; message: string; code?: string };
+export type ActionResult = { ok: true; body: any } | { ok: false; message: string; code?: string; needsConfirm?: true };
 
 export const OFFLINE_MESSAGE = "Couldn't reach Clip Dash. Check your connection and try again.";
 export const SIGNED_OUT_MESSAGE = "Your sign-in has expired. Refresh the page and sign in again.";
@@ -37,6 +37,7 @@ export async function sendAction(
         ok: false,
         message: actionErrorMessage(res.status, json?.error),
         ...(typeof json?.code === "string" ? { code: json.code } : {}),
+        ...(json?.needs_confirm === true ? { needsConfirm: true as const } : {}),
       };
     }
     return { ok: true, body: json };

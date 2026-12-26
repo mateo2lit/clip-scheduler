@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "./supabaseClient";
+import { InAppBrowserNotice } from "@/components/InAppBrowserNotice";
 import { LogoLink } from "@/components/LogoLink";
+import { track } from "@/lib/funnel";
 import { authCallbackUrl, INVITES_PATH, loginModeFromParams, loginRedirectFromParams } from "@/lib/signInFlow";
 
 type Mode = "login" | "signup" | "forgot";
@@ -45,6 +47,7 @@ export default function LoginClient() {
         return;
       }
     } else if (mode === "signup") {
+      track("sign_up_started", { method: "email" });
       const { error } = await supabase.auth.signUp({
         email,
         password,
@@ -75,6 +78,7 @@ export default function LoginClient() {
     setLoading(true);
     setMsg(null);
     const origin = typeof window !== "undefined" ? window.location.origin : "";
+    if (mode === "signup") track("sign_up_started", { method: "google" });
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: { redirectTo: authCallbackUrl(origin, redirectTo) },
@@ -109,7 +113,7 @@ export default function LoginClient() {
   return (
     <div className="min-h-screen bg-[#050505] text-white relative overflow-hidden flex items-center justify-center">
 
-      <div className="relative z-10 w-full max-w-md px-6">
+      <div className="relative z-10 w-full max-w-md px-6 py-10">
         <div className="text-center mb-8">
           <LogoLink className="inline-flex items-center justify-center" />
         </div>
@@ -132,6 +136,8 @@ export default function LoginClient() {
               </div>
             ) : null}
           </div>
+
+          {mode !== "forgot" && <InAppBrowserNotice mode={mode} />}
 
           {mode !== "forgot" && (
             <div className="mt-6 space-y-3">

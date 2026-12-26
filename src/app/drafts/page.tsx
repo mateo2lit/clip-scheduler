@@ -6,6 +6,7 @@ import { supabase } from "@/app/login/supabaseClient";
 import { PencilSimple, Trash } from "@phosphor-icons/react/dist/ssr";
 import { PlatformIcon } from "@/components/PlatformIcon";
 import { AppNav, PostsTabs } from "@/components/AppNav";
+import { StoredVideos } from "@/components/uploads/StoredVideos";
 import { sendAction } from "@/lib/postActions";
 
 type DraftPost = {
@@ -338,6 +339,9 @@ export default function DraftsPage() {
             ))}
           </div>
         )}
+
+        {/* A deleted draft's video turns up here, so the list is read again when the drafts change */}
+        {!loading && <StoredVideos refreshKey={drafts.length} />}
       </div>
     </main>
   );
