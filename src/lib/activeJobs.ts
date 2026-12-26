@@ -71,3 +71,35 @@ export async function closeJobOverLimit(db: Db, table: JobTable, teamId: string,
   if (error) console.error(`[jobs] could not close a ${table} job over the limit:`, error.message);
   return true;
 }
+
+/** The answer (status 410, code "file_removed") when a job's video was deleted. */
+export const VIDEO_REMOVED_MESSAGE = "This video was removed from storage. Upload it again to use it.";
+
+/**
+ * After creating a job and before starting it: the video may have been deleted since it was checked.
+ * Deleting marks the upload and then looks for jobs (uploadDeletion.ts), so with this second look one
+ * of the two always sees the other. True when this job was closed; answer 410 and start nothing. When
+ * the upload can't be read the job goes on: most likely nothing happened to the video.
+ */
+export async function closeJobWithoutVideo(
+  db: Db,
+  table: "vertical_conversions" | "overlay_burn_jobs" | "ai_clip_burn_jobs",
+  teamId: string,
+  jobId: string,
+  uploadId: string
+): Promise<boolean> {
+  const { data: upload, error } = await db
+    .from("uploads")
+    .select("storage_deleted")
+    .eq("id", uploadId)
+    .eq("team_id", teamId)
+    .maybeSingle();
+  if (error) console.error(`[jobs] second upload lookup for ${table} failed:`, error.message);
+  if (upload?.storage_deleted !== true) return false;
+  const { error: closeError } = await db
+    .from(table)
+    .update({ status: "failed", error: VIDEO_REMOVED_MESSAGE })
+    .eq("id", jobId);
+  if (closeError) console.error(`[jobs] could not close a ${table} job without a video:`, closeError.message);
+  return true;
+}
