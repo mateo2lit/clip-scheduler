@@ -5,8 +5,11 @@
  * Import-free so it can be unit-tested standalone (scripts/test-ai-guard.mjs).
  */
 
-/** Largest request body the AI routes read. The app's own requests are far below this. */
+/** Largest request body a text-only AI route reads. The app's own requests are far below this. */
 export const MAX_AI_BODY_BYTES = 512 * 1024;
+
+/** The same for the routes that also get stills from the video (videoFrames.ts sends up to 2.5 MB). */
+export const MAX_AI_STILLS_BODY_BYTES = 3 * 1024 * 1024;
 
 export const AI_TEXT_LIMITS = {
   title: 300,
