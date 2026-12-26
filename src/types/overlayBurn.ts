@@ -6,7 +6,7 @@ export type TitleLayer = {
   position: "top" | "bottom";
   customY?: number | null;     // 0–1 fraction of video height, overrides position
   font: string;                // "Montserrat" | "Oswald" | "Anton" | "Bebas Neue" | "Poppins" | "Rubik" | "Arial"
-  fontSize: number;            // ASS play-res units (e.g. 48)
+  fontSize: number;            // CSS px on a 1080x1920 frame, scaled to the video's height
   color: string;               // hex "#RRGGBB"
   bold: boolean;
   background: { enabled: boolean; color: string; opacity: number }; // opacity 0–100

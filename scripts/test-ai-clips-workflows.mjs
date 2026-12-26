@@ -389,7 +389,7 @@ function overlayAss(config, words = []) {
 import subprocess, types
 def run(cmd, **k):
     if cmd[0] == "ffmpeg": open(${JSON.stringify(`${dir}/burned.mp4`)}, "w").write("x")
-    return types.SimpleNamespace(returncode=0, stderr="", stdout="10.0" if "format=duration" in cmd else "1920,1080")
+    return types.SimpleNamespace(returncode=0, stderr="", stdout="10.0" if "format=duration" in cmd else '{"streams": [{"width": 1080, "height": 1920}]}')
 subprocess.run = run
 `);
   assert.equal(out.status, 0, out.stderr);
@@ -402,7 +402,7 @@ subprocess.run = run
 }
 
 test("title and text backgrounds are drawn as a box in the chosen colour, with the stroke kept", needsPython, () => {
-  const { styles } = overlayAss({
+  const { styles, events } = overlayAss({
     mode: "landscape",
     layers: [
       { type: "title", text: "Title", fontSize: 60, background: { enabled: true, color: "#112233", opacity: 70 }, stroke: { width: 3, color: "#FF0000" } },
@@ -411,8 +411,9 @@ test("title and text backgrounds are drawn as a box in the chosen colour, with t
     ],
   });
   const [title, text, bare] = styles;
-  assert.deepEqual([title.BorderStyle, title.BackColour, title.OutlineColour, title.Outline], ["4", "&H4D332211", "&H000000FF", "3"]);
-  assert.ok(Number(title.Shadow) > 0, "the box needs padding");
+  assert.deepEqual([title.BorderStyle, title.OutlineColour, title.Outline], ["1", "&H000000FF", "3"]);
+  assert.match(events[0], /\\1c&H332211&\\1a&H4D&\\p1\}m 0 0 l /, "a title's box is drawn, behind its text");
+  assert.match(events[1], /\}Title$/);
   assert.deepEqual([text.BorderStyle, text.BackColour, text.Outline], ["4", "&H00665544", "0"]);
   assert.deepEqual([bare.BorderStyle, bare.BackColour, bare.Shadow], ["1", "&HFF000000", "0"]);
 });

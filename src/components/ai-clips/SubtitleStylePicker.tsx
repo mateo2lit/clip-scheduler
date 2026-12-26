@@ -2,8 +2,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { SubtitleStyle, PRESETS, PRESET_LABELS } from "@/app/ai-clips/types";
-import { SubtitlePreview } from "@/components/ai-clips/SubtitlePreview";
+import { SubtitleStyle, PRESETS, PRESET_LABELS, type PresetKey } from "@/app/ai-clips/types";
+import { MAX_OUTLINE, MAX_SIZE, MIN_SIZE, applyPreset as withPreset, changeStyle, clipTitle, sizeLabel, upgradeCaptionStyle } from "@/lib/captionStyle";
+import { SubtitlePreview, TitlePreview, captionTextStyle } from "@/components/ai-clips/SubtitlePreview";
 import { Prohibit } from "@phosphor-icons/react/dist/ssr";
 import { supabase } from "@/app/login/supabaseClient";
 import {
@@ -15,6 +16,9 @@ import {
   safeRemove,
   safeSet,
 } from "@/lib/accountStorage";
+
+/** Width in px of the 9:16 preview over the video. */
+const PREVIEW_WIDTH = 180;
 
 type Tab = "presets" | "font" | "effects" | "title";
 
@@ -30,6 +34,7 @@ function parseCustomPresets(raw: string | null): CustomPreset[] {
     const data = JSON.parse(raw);
     return Array.isArray(data)
       ? data.filter((p) => p && typeof p.id === "string" && typeof p.name === "string" && p.style && typeof p.style === "object")
+          .map((p) => ({ ...p, style: upgradeCaptionStyle(p.style) }))
       : [];
   } catch { return []; }
 }
@@ -132,15 +137,10 @@ function PresetCardText({ preset }: { preset: SubtitleStyle }) {
     );
   }
 
-  const strokeW = Math.max(0.5, Math.round(preset.strokeWidth / 2.5));
   const baseTextStyle: React.CSSProperties = {
-    fontFamily: preset.fontFamily + ", sans-serif",
-    fontSize: "15px",
-    fontWeight: preset.fontWeight === "Black" ? 900 : preset.fontWeight === "Bold" ? 700 : 400,
+    ...captionTextStyle(preset, { fontSize: 15, outline: (15 * 0.7 * preset.strokeWidth) / 100 }),
     textTransform: preset.uppercase ? "uppercase" : "none",
-    WebkitTextStroke: strokeW > 0 ? `${strokeW}px ${preset.strokeColor}` : undefined,
     lineHeight: 1.3,
-    paintOrder: "stroke fill" as any,
   };
 
   if (preset.animation === "word_highlight") {
@@ -413,11 +413,12 @@ function FontTab({
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <p className="text-xs text-white/60">Size</p>
-          <span className="text-[11px] text-white/60 tabular-nums">{style.fontSize}px</span>
+          <span className="text-[11px] text-white/60 tabular-nums">{sizeLabel(style.fontSize)} of height</span>
         </div>
         <input
-          type="range" min={8} max={120} step={1}
+          type="range" min={MIN_SIZE} max={MAX_SIZE} step={1}
           aria-label="Caption size"
+          aria-valuetext={`Capital letters ${sizeLabel(style.fontSize)} of the video height`}
           value={style.fontSize}
           onChange={(e) => onUpdate("fontSize", Number(e.target.value))}
           className="w-full accent-violet-400"
@@ -486,7 +487,7 @@ function FontTab({
           <div className="flex items-center gap-2">
             <ColorInput label="Outline color" value={style.strokeColor} onChange={(v) => onUpdate("strokeColor", v)} />
             <input
-              type="range" min={0} max={20} step={1}
+              type="range" min={0} max={MAX_OUTLINE} step={1}
               aria-label="Outline width"
               value={style.strokeWidth}
               onChange={(e) => onUpdate("strokeWidth", Number(e.target.value))}
@@ -576,7 +577,7 @@ function EffectsTab({
           }
           className="w-full bg-[#1a1a1a] border border-white/10 rounded-lg px-3 py-2 text-sm text-white"
         >
-          <option value="word_highlight" style={{ backgroundColor: "#1a1a1a", color: "white" }}>Bounce (Word Highlight)</option>
+          <option value="word_highlight" style={{ backgroundColor: "#1a1a1a", color: "white" }}>Bounce + word highlight</option>
           <option value="line" style={{ backgroundColor: "#1a1a1a", color: "white" }}>Line by Line</option>
           <option value="none" style={{ backgroundColor: "#1a1a1a", color: "white" }}>None</option>
         </select>
@@ -585,21 +586,21 @@ function EffectsTab({
       {/* Lines */}
       {style.animation !== "none" && (
         <div className="space-y-2">
-          <p className="text-xs text-white/60">Lines</p>
+          <p className="text-xs text-white/60">Words at a time</p>
           <div className="flex gap-1">
             <button
               onClick={() => onUpdate("lines", 3)}
               aria-pressed={style.lines === 3}
               className={segBtn(style.lines === 3)}
             >
-              Three lines
+              Up to 6
             </button>
             <button
               onClick={() => onUpdate("lines", 1)}
               aria-pressed={style.lines === 1}
               className={segBtn(style.lines === 1)}
             >
-              One line
+              2 to 3
             </button>
           </div>
         </div>
@@ -822,29 +823,17 @@ export function SubtitleStylePicker({
   }
 
   function update<K extends keyof SubtitleStyle>(key: K, val: SubtitleStyle[K]) {
-    onChange({ ...style, [key]: val, preset: "custom" });
+    onChange(changeStyle(style, key, val));
   }
 
   function applyPreset(key: string, customStyle?: SubtitleStyle) {
     if (customStyle) {
-      onChange({ ...customStyle, preset: "custom" });
+      // The look, size and position it was saved with, but this clip's own title
+      onChange({ ...customStyle, titleText: style.titleText, preset: "custom" });
       return;
     }
-    onChange({
-      ...PRESETS[key as keyof typeof PRESETS],
-      titleEnabled: style.titleEnabled ?? true,
-      titleText: style.titleText,
-      titlePosition: style.titlePosition,
-      titleBg: style.titleBg,
-      titleBgColor: style.titleBgColor,
-      titleBgOpacity: style.titleBgOpacity,
-      titleFontFamily: style.titleFontFamily,
-      titleFontSize: style.titleFontSize,
-      titleColor: style.titleColor,
-      titleBold: style.titleBold,
-      titleStrokeColor: style.titleStrokeColor,
-      titleStrokeWidth: style.titleStrokeWidth,
-    });
+    const next = withPreset(style, key as PresetKey);
+    if (next !== style) onChange(next);
   }
 
   function saveCustomPreset(name: string) {
@@ -863,6 +852,8 @@ export function SubtitleStylePicker({
     setCustomPresets(updated);
     saveOwnPresets(updated);
   }
+
+  const title = clipTitle(style, "Title Preview");
 
   const tabCls = (t: Tab) =>
     `px-3 py-2.5 text-sm font-medium transition-colors ${
@@ -918,7 +909,7 @@ export function SubtitleStylePicker({
             standalone presets). */}
       {videoUrl ? (
         <div className="mx-4 mb-4 flex justify-center">
-          <div className="relative aspect-[9/16] w-[180px] rounded-lg overflow-hidden bg-black border border-white/10">
+          <div className="relative aspect-[9/16] rounded-lg overflow-hidden bg-black" style={{ width: PREVIEW_WIDTH }}>
             <video
               src={videoUrl}
               muted
@@ -927,32 +918,10 @@ export function SubtitleStylePicker({
               playsInline
               className="absolute inset-0 w-full h-full object-cover"
             />
-            {/* Title overlay (top) */}
-            {(style.titleEnabled ?? true) && (
-              <div className="absolute top-2 left-0 right-0 flex justify-center pointer-events-none px-2">
-                <p
-                  className="text-center leading-tight"
-                  style={{
-                    fontSize: "10px",
-                    color: style.titleColor ?? "#000000",
-                    fontWeight: (style.titleBold ?? true) ? 900 : 400,
-                    fontFamily: (style.titleFontFamily ?? "Montserrat") + ", sans-serif",
-                    WebkitTextStroke: (style.titleStrokeWidth ?? 0) > 0 ? `${style.titleStrokeWidth}px ${style.titleStrokeColor ?? "#000000"}` : undefined,
-                    background: (style.titleBg ?? true) && (style.titleBgOpacity ?? 100) > 0
-                      ? `rgba(${parseInt((style.titleBgColor ?? "#ffffff").slice(1,3),16)},${parseInt((style.titleBgColor ?? "#ffffff").slice(3,5),16)},${parseInt((style.titleBgColor ?? "#ffffff").slice(5,7),16)},${(style.titleBgOpacity ?? 100)/100})`
-                      : undefined,
-                    borderRadius: "4px",
-                    padding: "2px 6px",
-                    paintOrder: "stroke fill" as any,
-                  }}
-                >
-                  {style.titleText?.trim() || "Title Preview"}
-                </p>
-              </div>
-            )}
-            {/* Caption overlay (positioned per style.position) */}
+            {title && <TitlePreview title={title} width={PREVIEW_WIDTH} height={(PREVIEW_WIDTH * 16) / 9} />}
+            {/* Caption overlay */}
             {style.animation !== "none" && (
-              <SubtitlePreview style={style} preview />
+              <SubtitlePreview style={style} width={PREVIEW_WIDTH} height={(PREVIEW_WIDTH * 16) / 9} />
             )}
           </div>
         </div>
@@ -963,30 +932,14 @@ export function SubtitleStylePicker({
               Live video preview disabled for files over 2 GB to avoid memory issues. Caption styling will still be applied.
             </p>
           )}
-          {(style.titleEnabled ?? true) && (
-            <div className="relative rounded-lg bg-black/30 border border-white/10 overflow-hidden flex items-center justify-center px-3 py-1.5">
-              <p
-                className="text-center text-[10px] leading-tight"
-                style={{
-                  color: style.titleColor ?? "#000000",
-                  fontWeight: (style.titleBold ?? true) ? 900 : 400,
-                  fontFamily: (style.titleFontFamily ?? "Montserrat") + ", sans-serif",
-                  WebkitTextStroke: (style.titleStrokeWidth ?? 0) > 0 ? `${style.titleStrokeWidth}px ${style.titleStrokeColor ?? "#000000"}` : undefined,
-                  background: (style.titleBg ?? true) && (style.titleBgOpacity ?? 100) > 0
-                    ? `rgba(${parseInt((style.titleBgColor ?? "#ffffff").slice(1,3),16)},${parseInt((style.titleBgColor ?? "#ffffff").slice(3,5),16)},${parseInt((style.titleBgColor ?? "#ffffff").slice(5,7),16)},${(style.titleBgOpacity ?? 100)/100})`
-                    : undefined,
-                  borderRadius: "4px",
-                  padding: "1px 6px",
-                  paintOrder: "stroke fill" as any,
-                }}
-              >
-                {style.titleText?.trim() || "Title Preview"}
-              </p>
+          {title && (
+            <div className="relative h-14 rounded-lg bg-black/30 border border-white/10 overflow-hidden">
+              <TitlePreview title={title} width={320} height={(320 * 16) / 9} centered />
             </div>
           )}
           {style.animation !== "none" && (
             <div className="relative h-20 rounded-lg bg-black/40 border border-white/10 overflow-hidden flex items-center justify-center">
-              <SubtitlePreview style={style} preview positionY={0.5} />
+              <SubtitlePreview style={style} width={320} height={(320 * 16) / 9} centered />
             </div>
           )}
         </div>
