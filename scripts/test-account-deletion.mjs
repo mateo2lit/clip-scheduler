@@ -92,7 +92,7 @@ const SURVIVORS = FILES.slice(9);
 
 const stripeMissing = () => Object.assign(new Error("No such subscription"), { code: "resource_missing" });
 
-function setup({ seed = world(), stripe = {}, failOn, missingTables = [], maxRows = null, files = FILES } = {}) {
+function setup({ seed = world(), stripe = {}, failOn, missingTables = [], maxRows = null, files = FILES, revoke } = {}) {
   const db = fakeSupabase(seed, {
     maxRows,
     objects: Object.fromEntries(files.map((f) => [`clips/${f}`, { size: 1 }])),
@@ -213,7 +213,7 @@ function setup({ seed = world(), stripe = {}, failOn, missingTables = [], maxRow
       "next/server": nextServer,
       "@/lib/supabaseAdmin": { supabaseAdmin: client },
       "@/lib/stripe": { getStripe: () => stripeClient },
-      "@/lib/googleRevoke": { revokeYouTubeAccounts: async (list) => { revoked.push(...list.map((a) => a.id)); } },
+      "@/lib/googleRevoke": { revokeYouTubeAccounts: async (list) => { revoked.push(...list.map((a) => a.id)); await revoke?.(list, client); } },
     },
   });
   return {
@@ -250,6 +250,25 @@ test("teammates keep their own workspace, and other teams keep their content", a
   assert.deepEqual(idsOf(s, "scheduled_posts"), ["p4", "p6", "p5"]);
   // u5 and u8 are Olga's uploads that Zoe's posts use: they stay, as Zoe's
   assert.deepEqual(s.db.tables.uploads.map((u) => `${u.id}:${u.user_id}`), ["u5:zoe", "u8:zoe", "u6:zoe", "u7:mike"]);
+});
+
+test("leaving a team by deleting the account doesn't end a Google login the team still uses", async () => {
+  const channel = (id, user_id, team_id) => ({ id, user_id, team_id, provider: "youtube", platform_user_id: `UC-${id}`, refresh_token: `token-${id}`, access_token: "x" });
+  const seed = world();
+  // Olga connected one channel in Zoe's team, where Zoe has another. One Google login can hold both.
+  seed.platform_accounts.push(channel("olgas", "olga", "t-zoe"), channel("zoes", "zoe", "t-zoe"));
+  const ended = [];
+  const s = setup({
+    seed,
+    revoke: (list, client) => loadTs("src/lib/googleRevoke.ts", {
+      mocks: { "./supabaseAdmin": { supabaseAdmin: client } },
+      fetch: async (_url, { body }) => { ended.push(new URLSearchParams(body).get("token")); return new Response(""); },
+    }).revokeYouTubeAccounts(list),
+  });
+  const res = await s.del();
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.deepEqual(ended, ["r1"], "only the channel of her own team, which is deleted with her");
+  assert.deepEqual(idsOf(s, "platform_accounts"), ["a3", "zoes"]);
 });
 
 test("only files inside the user's or their team's folders are removed", async () => {

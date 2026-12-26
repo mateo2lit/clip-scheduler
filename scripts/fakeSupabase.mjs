@@ -121,14 +121,16 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns
   }
 
   function from(table) {
-    const q = { table, op: "select", args: [], filters: [], filterCols: [], orders: [], limit: null, range: null, values: null, count: false, head: false, returning: false, single: null };
+    const q = { table, op: "select", args: [], filters: [], filterCols: [], orders: [], limit: null, range: null, values: null, count: false, head: false, returning: false, single: null, picked: null };
     calls.push(q);
     const cols = known(table);
     const fail = (error) => ({ data: null, error, count: null });
     const finish = (list, total = list.length) => {
       const count = q.count ? total : null;
       if (q.head) return { data: null, error: null, count };
-      const data = list.map((r) => structuredClone(r));
+      // As PostgREST: only the columns asked for. Lists with joins, aliases or * return the whole row.
+      const pick = (r) => (q.picked ? Object.fromEntries(q.picked.filter((c) => c in r).map((c) => [c, r[c]])) : r);
+      const data = list.map((r) => structuredClone(pick(r)));
       if (q.single === "single") return data.length === 1 ? { data: data[0], error: null, count } : fail(singleError(data.length));
       if (q.single === "maybe") {
         if (data.length > 1) return fail(q.op === "select" ? maybeSingleError(data.length) : singleError(data.length));
@@ -199,6 +201,10 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns
           switch (prop) {
             case "select":
               if (q.op === "select") { q.count = !!a[1]?.count; q.head = !!a[1]?.head; } else q.returning = true;
+              if (typeof a[0] === "string") {
+                const names = a[0].split(",").map((c) => c.trim());
+                q.picked = names.every((c) => /^[a-z_][a-z0-9_]*$/.test(c)) ? names : null;
+              }
               // Plain column lists are checked on tables with a column list (as PostgREST answers 42703).
               if (typeof a[0] === "string") q.filterCols.push(...a[0].split(",").map((c) => c.trim()).filter((c) => /^[a-z_][a-z0-9_]*$/.test(c)));
               break;

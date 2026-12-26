@@ -298,7 +298,7 @@ async function deleteData(userId: string, email: string | null, ownedIds: string
   await deleteAll("scheduled_posts");
 
   // Connected accounts next, revoking YouTube's Google tokens first (YouTube policy).
-  const accounts = await readAll("platform_accounts", "id, provider, platform_user_id, refresh_token, access_token");
+  const accounts = await readAll("platform_accounts", "id, team_id, provider, platform_user_id, refresh_token, access_token");
   // Teammates' posts still waiting on one of these accounts are stopped with the reason, as when an
   // account is disconnected. Afterwards nothing on the post says which account it was for.
   for (const ids of chunks(accounts.map((a) => a.id), IDS_PER_REQUEST)) {
