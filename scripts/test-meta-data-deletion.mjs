@@ -9,12 +9,13 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { loadTs } from "./harness.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FB_SECRET = "fb-app-secret";
 const IG_SECRET = "ig-app-secret";
 
-function fakeDb(error = null) {
+function fakeDb(error = null, deletedRows = [{ id: "a1" }]) {
   const queries = [];
   return {
     queries,
@@ -23,7 +24,7 @@ function fakeDb(error = null) {
       queries.push(q);
       const chain = new Proxy({}, {
         get(_, prop) {
-          if (prop === "then") return (resolve) => resolve({ data: null, error });
+          if (prop === "then") return (resolve) => resolve({ data: error ? null : deletedRows, error });
           return (...args) => { q.ops.push(prop); q.args.push([prop, ...args]); return chain; };
         },
       });
@@ -40,6 +41,7 @@ function loadRoute(db) {
   const exports = {};
   const mocks = {
     crypto,
+    "@/lib/deletionReceipt": receipts,
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "@/lib/supabaseAdmin": { supabaseAdmin: db },
     "@/lib/teamAuth": { getSessionUser: async () => ({ ok: false }) },
@@ -56,6 +58,8 @@ function loadRoute(db) {
   return exports;
 }
 
+const appSecrets = { FACEBOOK_APP_SECRET: FB_SECRET, INSTAGRAM_APP_SECRET: IG_SECRET };
+const receipts = loadTs("src/lib/deletionReceipt.ts", { env: appSecrets });
 const b64url = (buf) => Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 function signedRequest(payload, secret) {
   const encoded = b64url(JSON.stringify(payload));
@@ -77,8 +81,12 @@ test("Meta deletion: a form-encoded Facebook request deletes that person's Faceb
   const res = await loadRoute(db).POST(formPost(signedRequest(payload, FB_SECRET)));
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.match(body.confirmation_code, /^del_1234567890_\d+$/);
-  assert.equal(body.url, `https://clipdash.test/privacy?deletion=${body.confirmation_code}`);
+  assert.match(body.confirmation_code, /^[0-9a-z]+$/, "Meta asks for letters and digits");
+  assert.ok(!JSON.stringify(body).includes("1234567890"), "the link doesn't say whose request it was");
+  assert.equal(body.url, `https://clipdash.test/data-deletion/${body.confirmation_code}`);
+  const receipt = receipts.readDeletionReceipt(body.confirmation_code);
+  assert.deepEqual([receipt.app, receipt.deleted], ["facebook", true]);
+  assert.ok(Math.abs(receipt.at - Date.now()) < 60_000);
   assert.deepEqual(deletes(db), ["provider=facebook meta_user_id=1234567890"]);
 });
 
@@ -87,6 +95,24 @@ test("Meta deletion: an Instagram request deletes Instagram connections, includi
   const res = await loadRoute(db).POST(formPost(signedRequest(payload, IG_SECRET)));
   assert.equal(res.status, 200);
   assert.deepEqual(deletes(db), ["provider=instagram meta_user_id=1234567890", "provider=instagram ig_user_id=1234567890"]);
+});
+
+test("Meta deletion: a request that matches no connection gets a code that says nothing was deleted", async () => {
+  for (const [secret, app] of [[FB_SECRET, "facebook"], [IG_SECRET, "instagram"]]) {
+    const res = await loadRoute(fakeDb(null, [])).POST(formPost(signedRequest(payload, secret)));
+    assert.equal(res.status, 200);
+    const receipt = receipts.readDeletionReceipt((await res.json()).confirmation_code);
+    assert.deepEqual([receipt.app, receipt.deleted], [app, false]);
+  }
+});
+
+test("Meta deletion: a changed or made-up code is not recognised", () => {
+  const code = receipts.createDeletionReceipt({ app: "facebook", deleted: false, at: new Date() });
+  assert.ok(receipts.readDeletionReceipt(code));
+  for (const bad of [`1${code.slice(1)}`, `${code[0]}i${code.slice(2)}`, code.slice(0, -1), "", "del_1_2"]) {
+    assert.equal(receipts.readDeletionReceipt(bad), null, bad);
+  }
+  assert.equal(loadTs("src/lib/deletionReceipt.ts", { env: {} }).readDeletionReceipt(code), null);
 });
 
 test("Meta deletion: a delete that fails gets an error, not a confirmation code", async () => {

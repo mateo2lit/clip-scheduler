@@ -63,13 +63,19 @@ export async function POST(req: Request) {
     // Verify upload belongs to this team
     const { data: upload } = await supabaseAdmin
       .from("uploads")
-      .select("id, file_path, file_size")
+      .select("id, file_path, file_size, storage_deleted")
       .eq("id", sourceUploadId)
       .eq("team_id", teamId)
       .single();
 
     if (!upload) {
       return NextResponse.json({ ok: false, error: "Upload not found." }, { status: 404 });
+    }
+    if (upload.storage_deleted === true) {
+      return NextResponse.json(
+        { ok: false, error: "This video was removed from storage. Upload it again to edit it.", code: "file_removed" },
+        { status: 410 }
+      );
     }
 
     // Close jobs that died without saying so, or one would block the team for good

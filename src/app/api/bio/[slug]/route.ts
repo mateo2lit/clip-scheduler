@@ -140,6 +140,17 @@ export async function POST(req: Request, { params }: { params: { slug: string } 
       return NextResponse.json({ ok: false, error: "Missing linkId" }, { status: 400 });
     }
 
+    // Only a link that is on this page counts
+    const { data: page } = await supabaseAdmin.from("bio_pages").select("id").eq("slug", params.slug).maybeSingle();
+    if (!page) return NextResponse.json({ ok: true });
+    const { data: link } = await supabaseAdmin
+      .from("bio_links")
+      .select("id")
+      .eq("id", linkId)
+      .eq("bio_page_id", page.id)
+      .maybeSingle();
+    if (!link) return NextResponse.json({ ok: true });
+
     // Record click
     await supabaseAdmin.from("bio_link_clicks").insert({
       bio_link_id: linkId,

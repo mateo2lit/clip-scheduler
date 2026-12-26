@@ -20,6 +20,25 @@ test("an owner who was told to reconnect sees it until the token is replaced", (
   assert.equal(needsReconnect({ provider: "bluesky", expiry: null }, now), false);
 });
 
+test("the accounts list goes from the oldest connection to the newest, with only the public fields", async () => {
+  const row = (id, created_at) => ({ id, provider: "pinterest", created_at, access_token: "SECRET", refresh_token: "SECRET" });
+  const ids = async (rows) => {
+    const db = fakeDb({ platform_accounts: () => ({ data: rows, error: null }) });
+    const route = loadTs("src/app/api/platform-accounts/route.ts", { mocks: {
+      "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db }, "@/lib/googleRevoke": {},
+      "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "u", role: "owner" }) } });
+    const { data } = await (await route.GET(new Request("https://clipdash.test/api/platform-accounts"))).json();
+    const shown = ["id", "provider", "created_at", "updated_at", "expiry", "profile_name", "avatar_url", "label", "needs_reconnect"];
+    for (const a of data) assert.deepEqual(Object.keys(a).filter((k) => !shown.includes(k)), []);
+    return data.map((a) => a.id);
+  };
+  assert.deepEqual(await ids([row("b", "2026-03-01"), row("c", "2026-01-01"), row("a", "2026-03-01")]), ["c", "a", "b"]);
+  // Rows without a date still come in one fixed order
+  assert.deepEqual(await ids([row("b", null), row("c", "2026-01-01"), row("a", undefined)]), ["a", "b", "c"]);
+  assert.deepEqual(await ids([]), []);
+  assert.deepEqual(await ids(null), []);
+});
+
 test("the accounts list says needs_reconnect and never returns tokens or page ids", async () => {
   const db = fakeDb({ platform_accounts: () => ({ data: [{ id: "a", provider: "facebook", expiry: "2020-01-01T00:00:00Z",
     page_id: "p", ig_user_id: "i", access_token: "SECRET", refresh_token: "SECRET", page_access_token: "SECRET", profile_name: "n" }], error: null }) });
