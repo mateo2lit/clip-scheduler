@@ -62,6 +62,29 @@ test("overlays go on the converted video, and a burn of another video is never p
   );
 });
 
+test("the AI tools look at the version of the video that gets posted", () => {
+  const source = (v, hasFile) => plain(rules.stillsSource({ uploadId: v.uploadId, postedId: rules.uploadIdToPost(v), hasFile }));
+  const base = { uploadId: "u", verticalEnabled: false, verticalUploadId: null, burnStatus: "idle", burnUploadId: null, burnSourceId: null };
+  const vertical = { ...base, verticalEnabled: true, verticalUploadId: "v" };
+  const burned = { ...vertical, burnStatus: "done", burnUploadId: "b", burnSourceId: "v" };
+
+  // Unedited: the chosen file, before and after its upload finishes, with the same stills.
+  assert.deepEqual(source({ ...base, uploadId: null }, true), { key: "file", from: ["file"] });
+  assert.deepEqual(source(base, true), { key: "file", from: ["file"] });
+  // A draft or an imported video has no file.
+  assert.deepEqual(source(base, false), { key: "upload:u", from: ["upload", "preview"] });
+  assert.deepEqual(source({ ...base, uploadId: null }, false), { key: "upload:", from: ["preview"] });
+
+  for (const hasFile of [true, false]) {
+    // Edited: only the edited upload, never the original file or a preview of another version.
+    assert.deepEqual(source(vertical, hasFile), { key: "upload:v", from: ["upload"] });
+    assert.deepEqual(source(burned, hasFile), { key: "upload:b", from: ["upload"] });
+    // Redoing the overlay, or turning 9:16 off, goes back a version.
+    assert.deepEqual(source({ ...burned, burnStatus: "pending", burnUploadId: null }, hasFile), source(vertical, hasFile));
+    assert.deepEqual(source({ ...vertical, verticalEnabled: false }, hasFile), source(base, hasFile));
+  }
+});
+
 test("a failed conversion doesn't hold up the post, and the original goes out", () => {
   assert.equal(rules.conversionRunning(true, "pending"), true);
   assert.equal(rules.conversionRunning(true, "processing"), true);
@@ -87,7 +110,9 @@ test("the page uses these rules", () => {
   assert.match(page, /setSelectedPlatforms\(uniqueValues\(draftPosts\.map/);
   assert.match(page, /const targets = postTargets\(platformsToSchedule, accountsFor\)/);
   assert.match(page, /createMissingPosts\(targets, attempt\.done, createPost\)/);
-  assert.match(page, /body\.upload_id = uploadIdToPost\(\{/);
+  assert.match(page, /const postedUploadId = uploadIdToPost\(\{/);
+  assert.match(page, /body\.upload_id = postedUploadId;/);
+  assert.match(page, /stillsSource\(\{ uploadId: lastUploadId, postedId: postedUploadId, hasFile: file !== null \}\)/);
   assert.match(page, /uploadId=\{workingUploadId\(/);
   assert.match(page, /if \(!isTextPost && conversionRunning\(verticalEnabled, conversionStatus\)\)/);
   assert.match(page, /isPastLocalTime\(scheduledForLocal, Date\.now\(\)\)/);
