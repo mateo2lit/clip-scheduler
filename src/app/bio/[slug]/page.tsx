@@ -123,8 +123,8 @@ export default function PublicBioPage() {
     if (!slug) return;
 
     fetch(`/api/bio/${encodeURIComponent(slug)}`)
-      .then((r) => r.json())
-      .then((json) => {
+      .then(async (r) => {
+        const json = await r.json();
         if (json.movedTo) {
           window.location.replace(`/bio/${encodeURIComponent(json.movedTo)}`);
           return; // keep the spinner until the current page opens
@@ -133,15 +133,12 @@ export default function PublicBioPage() {
           setPage(json.page);
           setLinks(json.links || []);
           setPosts(json.recentPosts || []);
-        } else {
+        } else if (r.status === 404) {
           setNotFound(true);
         }
         setLoading(false);
       })
-      .catch(() => {
-        setNotFound(true);
-        setLoading(false);
-      });
+      .catch(() => setLoading(false));
   }, [slug]);
 
   function trackClick(linkId: string) {
@@ -160,12 +157,23 @@ export default function PublicBioPage() {
     );
   }
 
-  if (notFound || !page) {
+  if (!page) {
     return (
-      <div className="min-h-screen bg-[#050505] flex flex-col items-center justify-center text-white">
-        <h1 className="text-4xl font-bold mb-2">404</h1>
-        <p className="text-white/40">This bio page doesn't exist</p>
-      </div>
+      <main className="min-h-screen bg-[#050505] flex flex-col items-center justify-center px-6 text-center text-white">
+        <h1 className="text-2xl font-bold mb-2">{notFound ? "This bio page doesn't exist" : "This page didn't load"}</h1>
+        <p className="text-white/60">
+          {notFound ? "Check the link for typos, or ask the creator for their new one." : "Check your connection and try again."}
+        </p>
+        {notFound ? (
+          <a href="/" className="mt-6 rounded-full border border-white/10 bg-white/5 px-5 py-2.5 text-sm font-medium text-white/80 hover:bg-white/10 transition-colors">
+            Go to Clip Dash
+          </a>
+        ) : (
+          <button onClick={() => window.location.reload()} className="mt-6 rounded-full border border-white/10 bg-white/5 px-5 py-2.5 text-sm font-medium text-white/80 hover:bg-white/10 transition-colors">
+            Try again
+          </button>
+        )}
+      </main>
     );
   }
 
@@ -195,7 +203,7 @@ export default function PublicBioPage() {
           )}
           <h1 className="text-xl font-bold">{page.display_name}</h1>
           {page.bio && (
-            <p className={`mt-2 text-sm ${isDark ? "text-white/50" : "text-gray-500"}`}>
+            <p className={`mt-2 text-sm ${isDark ? "text-white/60" : "text-gray-500"}`}>
               {page.bio}
             </p>
           )}
@@ -231,7 +239,7 @@ export default function PublicBioPage() {
           <div>
             <h2
               className={`text-xs uppercase tracking-wider font-semibold mb-4 ${
-                isDark ? "text-white/40" : "text-gray-400"
+                isDark ? "text-white/60" : "text-gray-600"
               }`}
             >
               Recent Content
@@ -248,7 +256,7 @@ export default function PublicBioPage() {
         <div className="mt-12 text-center">
           <a
             href="/"
-            className={`text-[10px] ${isDark ? "text-white/20 hover:text-white/30" : "text-gray-300 hover:text-gray-400"} transition-colors`}
+            className={`text-[10px] ${isDark ? "text-white/60 hover:text-white/90" : "text-gray-600 hover:text-gray-900"} transition-colors`}
           >
             Powered by ClipDash
           </a>
