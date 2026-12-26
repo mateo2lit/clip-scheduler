@@ -10,6 +10,8 @@ import {
   type ConvertMode, CONVERT_MODE_OPTIONS,
 } from "@/app/ai-clips/types";
 import { SubtitleStylePicker } from "@/components/ai-clips/SubtitleStylePicker";
+import { AppNav } from "@/components/AppNav";
+import { Modal } from "@/components/Modal";
 import { ClipCard, viralityTier, type DownloadInfo } from "@/components/ai-clips/ClipCard";
 import { CaretLeft, CaretRight, X as XIcon } from "@phosphor-icons/react/dist/ssr";
 import type { FinishProgress } from "@/lib/aiClips/finishLargeJob";
@@ -86,7 +88,7 @@ function SubtitleQuickBar({
     <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-3">
       {/* Row 1: Caption presets + size slider */}
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-[10px] text-white/30 uppercase tracking-wider flex-shrink-0 w-16">Caption</span>
+        <span className="text-[10px] text-white/60 uppercase tracking-wider flex-shrink-0 w-16">Caption</span>
         <div className="flex gap-1 flex-wrap">
           {presets.map((key) => {
             const isActive = style.preset === key || (key === "none" && style.animation === "none");
@@ -97,7 +99,7 @@ function SubtitleQuickBar({
                 className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-all border ${
                   isActive
                     ? "bg-white text-black border-white"
-                    : "bg-white/5 text-white/50 border-white/10 hover:border-white/25 hover:text-white/70"
+                    : "bg-white/5 text-white/60 border-white/10 hover:border-white/25 hover:text-white/90"
                 }`}
               >
                 {PRESET_LABELS[key]}
@@ -108,18 +110,19 @@ function SubtitleQuickBar({
         {style.animation !== "none" && (
           <div className="flex items-center gap-1.5 ml-auto flex-shrink-0">
             <input
+              aria-label="Caption size"
               type="range" min={8} max={120} step={2} value={style.fontSize}
               onChange={(e) => onChange({ ...style, fontSize: Number(e.target.value), preset: "custom" })}
               className="w-32 accent-violet-400"
             />
-            <span className="text-[11px] text-white/40 w-6 tabular-nums text-right">{style.fontSize}</span>
+            <span className="text-[11px] text-white/60 w-6 tabular-nums text-right">{style.fontSize}</span>
           </div>
         )}
       </div>
 
       {/* Row 2: Mode selector + Title toggle + More */}
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-[10px] text-white/30 uppercase tracking-wider flex-shrink-0 w-16">Format</span>
+        <span className="text-[10px] text-white/60 uppercase tracking-wider flex-shrink-0 w-16">Format</span>
 
         {/* Output format pills */}
         <div className="flex rounded-lg overflow-hidden border border-white/10">
@@ -131,7 +134,7 @@ function SubtitleQuickBar({
               className={`px-2.5 py-1 text-[11px] font-medium transition-colors ${
                 convertMode === opt.value
                   ? "bg-violet-500 text-white"
-                  : "bg-white/[0.04] text-white/40 hover:text-white/70"
+                  : "bg-white/[0.04] text-white/60 hover:text-white/90"
               }`}
             >
               {opt.label}
@@ -145,7 +148,7 @@ function SubtitleQuickBar({
           className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all border flex-shrink-0 ${
             (style.titleEnabled ?? true)
               ? "bg-violet-500/20 text-violet-300 border-violet-500/30"
-              : "bg-white/5 text-white/40 border-white/10 hover:text-white/60"
+              : "bg-white/5 text-white/60 border-white/10 hover:text-white/90"
           }`}
         >
           Title
@@ -154,7 +157,7 @@ function SubtitleQuickBar({
         {/* More button */}
         <button
           onClick={onToggleExpand}
-          className="ml-auto flex-shrink-0 text-[11px] text-white/30 hover:text-white/60 transition-colors"
+          className="ml-auto flex-shrink-0 text-[11px] text-white/60 hover:text-white/90 transition-colors"
         >
           {expanded ? "Less ▲" : "More ▼"}
         </button>
@@ -183,7 +186,6 @@ export default function AiClipProjectPage() {
   const jobId = params.id as string;
 
   const [authToken, setAuthToken] = useState<string | null>(null);
-  const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [job, setJob] = useState<AiClipJob | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -220,7 +222,6 @@ export default function AiClipProjectPage() {
       if (!auth.session) { window.location.href = "/login"; return; }
       if (cancelled) return;
 
-      setSessionEmail(auth.session.user.email ?? null);
       const token = auth.session.access_token;
       setAuthToken(token);
 
@@ -342,35 +343,13 @@ export default function AiClipProjectPage() {
 
   return (
     <main className="min-h-screen bg-[#050505] text-white relative">
-      {/* Nav */}
-      <nav className="relative z-10 border-b border-white/5">
-        <div className="mx-auto max-w-6xl px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/ai-clips"
-              className="flex items-center gap-1.5 text-sm text-white/40 hover:text-white/70 transition-colors"
-            >
-              <CaretLeft className="w-4 h-4" weight="bold" />
-              Projects
-            </Link>
-            <span className="text-white/15">/</span>
-            <span className="text-sm text-white/60">
-              {job.clips_generated
-                ? `${job.clips_generated} clips`
-                : isProcessing ? "Processing…" : "Project"}
-            </span>
-          </div>
-          <div className="flex items-center gap-3">
-            <Link href="/dashboard" className="text-sm text-white/40 hover:text-white/70 transition-colors">Dashboard</Link>
-            <Link href="/uploads" className="text-sm text-white/40 hover:text-white/70 transition-colors">Upload</Link>
-            <div className="h-7 w-7 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-[11px] font-semibold">
-              {sessionEmail ? sessionEmail[0].toUpperCase() : "?"}
-            </div>
-          </div>
-        </div>
-      </nav>
+      <AppNav confirmLeave={() => !finishing || confirm("Your clips are still being made. Leave this page and lose the ones cut so far?")} />
 
       <div className="relative z-10 mx-auto max-w-6xl px-6 pt-8 pb-16 space-y-6">
+        <Link href="/ai-clips" className="inline-flex min-h-[40px] items-center gap-1.5 text-sm text-white/60 hover:text-white/90 transition-colors">
+          <CaretLeft className="w-4 h-4" weight="bold" />
+          All projects
+        </Link>
 
         {/* Header */}
         <div className="flex items-start justify-between gap-4">
@@ -397,7 +376,7 @@ export default function AiClipProjectPage() {
                 : isProcessing ? "Generating clips…" : "Project"}
             </h1>
             {job.source_duration_minutes > 0 && (
-              <p className="text-sm text-white/30 mt-1">
+              <p className="text-sm text-white/60 mt-1">
                 {formatMinutes(job.source_duration_minutes)} source ·{" "}
                 {new Date(job.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
               </p>
@@ -423,7 +402,7 @@ export default function AiClipProjectPage() {
                   <span key={s} className={`rounded-full px-3 py-1 text-[11px] font-medium border ${
                     done ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
                     : active ? "border-violet-400/40 bg-violet-400/10 text-violet-300"
-                    : "border-white/10 text-white/20"
+                    : "border-white/10 text-white/60"
                   }`}>
                     {done ? "✓ " : ""}{STATUS_CONFIG[s]?.label}
                   </span>
@@ -481,20 +460,20 @@ export default function AiClipProjectPage() {
                           ? `Cutting clip ${finishing.clip} of ${finishing.total}…`
                           : `Uploading clip ${finishing.clip} of ${finishing.total}${finishing.fraction ? ` (${Math.round(finishing.fraction * 100)}%)` : ""}…`}
                     </p>
-                    <span className="text-xs text-white/40 tabular-nums">{pct}%</span>
+                    <span className="text-xs text-white/60 tabular-nums">{pct}%</span>
                   </div>
                   <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden">
                     <div className="h-full bg-gradient-to-r from-violet-500 to-purple-500 transition-all duration-300" style={{ width: `${pct}%` }} />
                   </div>
-                  <p className="text-xs text-white/40 text-center">
+                  <p className="text-xs text-white/60 text-center">
                     Your video stays on your computer, so each clip is cut right here in your browser and then uploaded. Keep this tab open.
                   </p>
                 </>
               ) : (
-                <div className="flex items-center justify-between gap-4">
+                <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <p className="text-sm font-semibold text-white">Finish your {moments.length} clips</p>
-                    <p className="text-xs text-white/40 mt-1">
+                    <p className="text-xs text-white/60 mt-1">
                       The moments are ready. Clips are cut from your video right here in your browser, so pick the same video file
                       and we&apos;ll cut them all. The video itself isn&apos;t uploaded, only the clips.
                     </p>
@@ -507,13 +486,13 @@ export default function AiClipProjectPage() {
                   </button>
                 </div>
               )}
-              {finishError && <p className="text-xs text-red-400">{finishError}</p>}
+              {finishError && <p role="alert" className="text-xs text-red-400">{finishError}</p>}
               <ol className="space-y-1.5">
                 {moments.map((m) => (
-                  <li key={m.index} className="flex items-center gap-3 text-xs text-white/50">
-                    <span className="w-5 text-white/25 tabular-nums">{m.index + 1}.</span>
+                  <li key={m.index} className="flex items-center gap-3 text-xs text-white/60">
+                    <span className="w-5 text-white/60 tabular-nums">{m.index + 1}.</span>
                     <span className="flex-1 truncate">{m.title ?? `Clip ${m.index + 1}`}</span>
-                    <span className="text-white/25 tabular-nums">
+                    <span className="text-white/60 tabular-nums">
                       {new Date(m.start_sec * 1000).toISOString().slice(11, 19).replace(/^00:/, "")} · {Math.round(m.end_sec - m.start_sec)}s
                     </span>
                   </li>
@@ -537,7 +516,7 @@ export default function AiClipProjectPage() {
             />
 
             {/* Clips grid */}
-            <div className="grid gap-5" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(185px, 1fr))" }}>
+            <div className="grid justify-items-center gap-5 sm:justify-items-start" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(185px, 1fr))" }}>
               {job.result_upload_ids.map((uploadId, i) => (
                 <ClipCard
                   key={uploadId}
@@ -558,7 +537,7 @@ export default function AiClipProjectPage() {
               ))}
             </div>
 
-            <p className="text-xs text-white/20 text-center">
+            <p className="text-xs text-white/60 text-center">
               Click a clip to play · "Post" schedules to your connected accounts
             </p>
           </>
@@ -570,24 +549,23 @@ export default function AiClipProjectPage() {
         // Use previewClipIndex when open, fall back to modalIndex when closed so ClipCard stays mounted
         const mi = previewClipIndex ?? modalIndex;
         return (
-          <div
-            className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 items-center justify-center p-6"
-            style={{ display: previewClipIndex !== null ? "flex" : "none" }}
-            onClick={() => setPreviewClipIndex(null)}
+          <Modal
+            labelledBy="clip-preview-title"
+            open={previewClipIndex !== null}
+            onClose={() => setPreviewClipIndex(null)}
+            className="max-w-[320px] md:max-w-[660px]"
           >
-            <div
-              className="relative flex gap-5 items-start"
-              style={{ maxHeight: "calc(100vh - 3rem)" }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* Close button */}
+            <div className="mb-2 flex items-center justify-between">
+              <h2 id="clip-preview-title" className="text-sm font-medium text-white/80">Clip {mi + 1}</h2>
               <button
                 onClick={() => setPreviewClipIndex(null)}
-                className="absolute -top-9 right-0 text-white/60 hover:text-white transition-colors text-sm flex items-center gap-1"
+                className="-mr-2 flex min-h-[40px] items-center gap-1 px-2 text-sm text-white/70 hover:text-white transition-colors"
               >
                 <XIcon className="w-4 h-4" weight="bold" />
                 Close
               </button>
+            </div>
+            <div className="flex flex-col gap-5 md:flex-row md:items-start">
 
               {/* Left: clip card + nav */}
               <div className="flex flex-col items-center gap-3 flex-shrink-0">
@@ -619,9 +597,9 @@ export default function AiClipProjectPage() {
                       {moment.reason && (
                         <div>
                           <div className="flex items-center gap-1.5 mb-1">
-                            <span className="text-[9px] uppercase tracking-wider text-white/30">Why this clip</span>
+                            <span className="text-[9px] uppercase tracking-wider text-white/60">Why this clip</span>
                             {tier && (
-                              <span className="text-[9px] font-semibold text-white/45">
+                              <span className="text-[9px] font-semibold text-white/60">
                                 {tier.label} · {moment.score}/100
                               </span>
                             )}
@@ -632,7 +610,7 @@ export default function AiClipProjectPage() {
                       {moment.hook_title && (
                         <div className="flex items-start gap-2 border-t border-white/[0.06] pt-2.5">
                           <div className="min-w-0 flex-1">
-                            <div className="text-[9px] uppercase tracking-wider text-white/30 mb-0.5">Suggested hook</div>
+                            <div className="text-[9px] uppercase tracking-wider text-white/60 mb-0.5">Suggested hook</div>
                             <p className="text-[11px] font-medium text-white/75 break-words">{moment.hook_title}</p>
                           </div>
                           <button
@@ -658,16 +636,18 @@ export default function AiClipProjectPage() {
                   <div className="flex items-center gap-3">
                     <button
                       onClick={() => setPreviewClipIndex((i: number | null) => i === null || i === 0 ? (job.result_upload_ids!.length - 1) : i - 1)}
-                      className="w-8 h-8 rounded-full bg-white/10 border border-white/20 flex items-center justify-center text-white/60 hover:text-white hover:bg-white/20 transition-colors"
+                      aria-label="Previous clip"
+                      className="w-10 h-10 md:w-8 md:h-8 rounded-full bg-white/10 border border-white/20 flex items-center justify-center text-white/60 hover:text-white hover:bg-white/20 transition-colors"
                     >
                       <CaretLeft className="w-4 h-4" weight="bold" />
                     </button>
-                    <span className="text-xs text-white/30 tabular-nums">
+                    <span className="text-xs text-white/60 tabular-nums">
                       {mi + 1} / {job.result_upload_ids.length}
                     </span>
                     <button
                       onClick={() => setPreviewClipIndex((i: number | null) => i === null ? 0 : (i + 1) % job.result_upload_ids!.length)}
-                      className="w-8 h-8 rounded-full bg-white/10 border border-white/20 flex items-center justify-center text-white/60 hover:text-white hover:bg-white/20 transition-colors"
+                      aria-label="Next clip"
+                      className="w-10 h-10 md:w-8 md:h-8 rounded-full bg-white/10 border border-white/20 flex items-center justify-center text-white/60 hover:text-white hover:bg-white/20 transition-colors"
                     >
                       <CaretRight className="w-4 h-4" weight="bold" />
                     </button>
@@ -676,14 +656,11 @@ export default function AiClipProjectPage() {
               </div>
 
               {/* Right: settings panel */}
-              <div
-                className="w-80 flex-shrink-0 overflow-y-auto"
-                style={{ maxHeight: "calc(100vh - 3rem)" }}
-              >
+              <div className="w-full md:w-80 md:max-h-[calc(100dvh-6rem)] flex-shrink-0 md:overflow-y-auto">
                 <SubtitleStylePicker style={subtitleStyle} onChange={setSubtitleStyle} />
               </div>
             </div>
-          </div>
+          </Modal>
         );
       })()}
 
@@ -720,7 +697,7 @@ export default function AiClipProjectPage() {
 
             {/* Stage text */}
             <p className="text-[11px] text-white/70">{downloadInfo.stage}</p>
-            <p className="text-[10px] text-white/40 leading-snug">{RENDER_WHY}</p>
+            <p className="text-[10px] text-white/60 leading-snug">{RENDER_WHY}</p>
 
             {/* Step dots */}
             <div className="flex gap-1">

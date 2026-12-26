@@ -96,6 +96,60 @@ test("YouTube: the shared daily limit and a channel's own limit are told apart, 
   assert.equal(await upload(new Error("invalid <b>title</b>")), "invalid title");
 });
 
+// ── Platforms that don't answer ──────────────────────────────────────────────
+
+test("YouTube: the thumbnail request itself has a time limit", async () => {
+  const lib = loadTs("src/lib/youtubeUpload.ts", {
+    mocks: { "node:stream": { Readable: { fromWeb: () => ({}) } }, "./youtube": {},
+      "./supabaseAdmin": { supabaseAdmin: { storage: { from: () => ({ createSignedUrl: async () => ({ data: { signedUrl: "https://s.test/t" } }) }) } } } },
+    fetch: async () => new Response("picture"),
+  });
+  const options = [];
+  await lib.setYouTubeThumbnail({ thumbnails: { set: async (_, o) => { options.push(o.timeout); } } }, "v", "b", "t.jpg");
+  assert.deepEqual(options, [15_000]);
+});
+
+test("a question about an upload gives up after a while; a request that publishes never does", async () => {
+  const realSignal = globalThis.AbortSignal;
+  const limits = [];
+  globalThis.AbortSignal = { timeout: (ms) => { limits.push(ms); return realSignal.timeout(20); } };
+  const requests = [];
+  // Never answers by itself: only an abort ends the wait.
+  const silent = (url, init = {}) => new Promise((_, reject) => {
+    requests.push([String(url), init.signal]);
+    init.signal?.addEventListener("abort", () => reject(init.signal.reason));
+  });
+  try {
+    const db = { mocks: { "./supabaseAdmin": { supabaseAdmin: {} }, "./freshAccountToken": { freshAccountToken: async () => "tok" }, "./videoRemux": {} }, fetch: silent };
+    const lib = (name) => loadTs(`src/lib/${name}Upload.ts`, db);
+    const questions = [
+      () => lib("tiktok").checkTikTokPublishStatus("p", "t"),
+      () => lib("instagram").checkAndPublishInstagramContainer({ containerId: "c", igUserId: "i", accessToken: "t" }),
+      () => lib("x").checkXVideo({ platformAccountId: "a", refreshToken: "r", mediaId: "m" }),
+      () => lib("pinterest").checkPinterestVideo("m", "t"),
+      () => lib("bluesky").checkBlueskyVideoJob("j"),
+    ];
+    for (const ask of questions) await assert.rejects(ask(), { name: "TimeoutError" });
+    assert.deepEqual(limits, [15_000, 15_000, 15_000, 15_000, 15_000]);
+
+    // After publishing: extras that may fail, so they may not hold anything up either.
+    assert.equal(await lib("instagram").postInstagramFirstComment({ mediaId: "m", accessToken: "t", text: "x" }), false);
+    const yt = loadTs("src/lib/youtubeUpload.ts", { ...db, mocks: { ...db.mocks, "./youtube": {}, "node:stream": { Readable: { fromWeb: () => ({}) } },
+      "./supabaseAdmin": { supabaseAdmin: { storage: { from: () => ({ createSignedUrl: async () => ({ data: { signedUrl: "https://s.test/t" } }) }) } } } } });
+    await yt.setYouTubeThumbnail({ thumbnails: { set: async () => assert.fail("no picture to send") } }, "v", "b", "t.jpg");
+    assert.deepEqual(limits.slice(5), [15_000, 15_000]);
+
+    requests.length = 0;
+    lib("x").createXVideoPost({ platformAccountId: "a", refreshToken: "r", mediaId: "m", text: "t" });
+    lib("pinterest").createPinterestPin({ accessToken: "t", mediaId: "m", title: "t", boardId: "b" });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(requests.map(([url]) => url).sort(), ["https://api.pinterest.com/v5/pins", "https://api.x.com/2/tweets"]);
+    assert.ok(requests.every(([, signal]) => signal === undefined), "no limit on either");
+  } finally {
+    globalThis.AbortSignal = realSignal;
+  }
+});
+
 // ── Renewed logins ───────────────────────────────────────────────────────────
 
 const accountRow = { id: "a1", provider: "x", team_id: "t", user_id: "owner", access_token: "old", refresh_token: "r1", expiry: "2020-01-01T00:00:00Z" };

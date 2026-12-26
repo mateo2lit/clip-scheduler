@@ -21,7 +21,8 @@ const PROTECTED_PATHS = [
   // landing page and kept them out of search results.
   "/welcome",
   "/onboarding",
-  "/support",
+  // NOTE: /support is public too: the FAQ, the guides and the support email must reach someone who
+  // cannot sign in. The page itself asks for a sign-in before it shows or sends tickets.
   "/invites",
 ];
 

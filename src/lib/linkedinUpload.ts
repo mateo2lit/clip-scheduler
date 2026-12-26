@@ -21,6 +21,8 @@ type UploadToLinkedInArgs = {
   /** From linkedinExtras: stop others from resharing, and the video's alt text. */
   isReshareDisabledByAuthor?: boolean;
   altText?: string;
+  /** Called right before the request that publishes; until then nothing can be public. */
+  onPublish?: () => void;
 };
 
 const LINKEDIN_COMMENTARY_MAX = 3000;
@@ -129,6 +131,7 @@ export async function uploadSupabaseVideoToLinkedIn(args: UploadToLinkedInArgs):
     visibility = "PUBLIC",
     isReshareDisabledByAuthor = false,
     altText,
+    onPublish,
   } = args;
 
   assertOk(accessToken, "Missing accessToken");
@@ -284,6 +287,7 @@ export async function uploadSupabaseVideoToLinkedIn(args: UploadToLinkedInArgs):
   // 6) Create a post with the video
   const postText = [title, description].filter(Boolean).join("\n\n");
 
+  onPublish?.();
   const postRes = await fetch("https://api.linkedin.com/rest/posts", {
     method: "POST",
     headers: apiHeaders,
@@ -333,6 +337,8 @@ type PostTextToLinkedInArgs = {
   linkUrl?: string;
   linkTitle?: string;
   linkDescription?: string;
+  /** Called right before the request that publishes; until then nothing can be public. */
+  onPublish?: () => void;
 };
 
 /**
@@ -378,6 +384,7 @@ export async function postTextToLinkedIn(args: PostTextToLinkedInArgs): Promise<
     };
   }
 
+  args.onPublish?.();
   const postRes = await fetch("https://api.linkedin.com/rest/posts", {
     method: "POST",
     headers: apiHeaders,

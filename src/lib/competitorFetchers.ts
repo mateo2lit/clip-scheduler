@@ -6,6 +6,13 @@ export type PublicProfile = {
   post_count: number;
 };
 
+const youtubeKey = () => process.env.GOOGLE_API_KEY || process.env.YOUTUBE_API_KEY;
+
+/** Whether accounts on this platform can be looked up at all with the current setup. */
+export function canLookUp(platform: string): boolean {
+  return platform === "bluesky" || (platform === "youtube" && !!youtubeKey());
+}
+
 /**
  * Fetches public profile data for a competitor on a given platform.
  * Returns null if we can't fetch it (missing API key, unsupported platform, user not found).
@@ -22,7 +29,7 @@ export async function fetchPublicProfile(
 ): Promise<PublicProfile | null> {
   try {
     if (platform === "youtube") {
-      const apiKey = process.env.GOOGLE_API_KEY || process.env.YOUTUBE_API_KEY;
+      const apiKey = youtubeKey();
       if (!apiKey) return null;
 
       // Try handle lookup first (modern channels have @handles)

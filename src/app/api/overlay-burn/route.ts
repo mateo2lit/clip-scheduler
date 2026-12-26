@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { isOwnStoragePath, FOREIGN_PATH_MESSAGE } from "@/lib/ownership";
+import { VIDEO_REMOVED_MESSAGE, closeJobWithoutVideo } from "@/lib/activeJobs";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -63,13 +64,19 @@ export async function POST(req: Request) {
     // Verify upload belongs to this team
     const { data: upload } = await supabaseAdmin
       .from("uploads")
-      .select("id, file_path, file_size")
+      .select("id, file_path, file_size, storage_deleted")
       .eq("id", sourceUploadId)
       .eq("team_id", teamId)
       .single();
 
     if (!upload) {
       return NextResponse.json({ ok: false, error: "Upload not found." }, { status: 404 });
+    }
+    if (upload.storage_deleted === true) {
+      return NextResponse.json(
+        { ok: false, error: "This video was removed from storage. Upload it again to edit it.", code: "file_removed" },
+        { status: 410 }
+      );
     }
 
     // Close jobs that died without saying so, or one would block the team for good
@@ -110,6 +117,10 @@ export async function POST(req: Request) {
 
     if (jobErr || !job) {
       return NextResponse.json({ ok: false, error: "Failed to create burn job." }, { status: 500 });
+    }
+
+    if (await closeJobWithoutVideo(supabaseAdmin, "overlay_burn_jobs", teamId, job.id, sourceUploadId)) {
+      return NextResponse.json({ ok: false, error: VIDEO_REMOVED_MESSAGE, code: "file_removed" }, { status: 410 });
     }
 
     // Dispatch GitHub Actions workflow

@@ -75,8 +75,8 @@ export function PostCard({ group, variant, supabaseUrl, onClick, dimmed }: Props
         aria-label={label}
         className={`w-full overflow-hidden text-left flex items-center gap-1.5 rounded-md px-1.5 py-1 cursor-pointer select-none bg-white/[0.06] hover:bg-white/[0.10] transition-colors text-white/80 ${dimmed ? "opacity-40" : ""}`}
       >
-        {/* On tablets the cell only has room for the platforms, title and status */}
-        <div className="hidden lg:block shrink-0">
+        {/* Narrower cells only have room for the platforms, title, time and status; tablets drop the time too */}
+        <div className="hidden xl:block shrink-0">
           <ThumbnailBox thumb={thumb} provider={primaryProvider} size="sm" />
         </div>
         <div className="flex items-center gap-px shrink-0">
@@ -84,11 +84,11 @@ export function PostCard({ group, variant, supabaseUrl, onClick, dimmed }: Props
             <ProviderIcon key={p} provider={p} className="w-2.5 h-2.5" />
           ))}
           {providers.length > 3 && (
-            <span className="text-[9px] text-white/30 ml-0.5">+{providers.length - 3}</span>
+            <span className="text-[9px] text-white/60 ml-0.5">+{providers.length - 3}</span>
           )}
         </div>
-        <span className="flex-1 truncate text-[10px] leading-tight">{group.title || "Untitled"}</span>
-        <span className="hidden lg:inline text-[9px] text-white/50 shrink-0 tabular-nums">{time}</span>
+        <span className="min-w-0 flex-1 truncate text-[10px] leading-tight">{group.title || "Untitled"}</span>
+        <span className="hidden lg:inline text-[9px] text-white/60 shrink-0 tabular-nums">{time}</span>
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status.dotClass}`} />
       </button>
     );
@@ -110,11 +110,11 @@ export function PostCard({ group, variant, supabaseUrl, onClick, dimmed }: Props
             {providers.slice(1, 3).map(p => (
               <ProviderIcon key={p} provider={p} className="w-2 h-2 opacity-70" />
             ))}
-            {providers.length > 3 && <span className="text-[7px] text-white/30">+{providers.length - 3}</span>}
+            {providers.length > 3 && <span className="text-[7px] text-white/60">+{providers.length - 3}</span>}
           </div>
         )}
         <span className="flex-1 truncate text-[9px] font-medium text-white/80 leading-tight">{group.title || "Untitled"}</span>
-        <span className="text-[8px] text-white/40 tabular-nums shrink-0 ml-0.5">{time}</span>
+        <span className="text-[8px] text-white/60 tabular-nums shrink-0 ml-0.5">{time}</span>
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ml-0.5 ${status.dotClass}`} />
       </button>
     );

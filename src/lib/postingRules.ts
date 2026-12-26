@@ -35,6 +35,10 @@ export const ACCOUNT_REMOVED_MESSAGE =
 
 /** The account went away after the platform had already taken the video. */
 export function accountRemovedWhileProcessing(provider: string): string {
+  // These only hold the video until Clip Dash makes the post, so there is nothing to look for.
+  if (["x", "pinterest", "bluesky"].includes(provider)) {
+    return "The account was disconnected before this could be posted. Schedule the post again.";
+  }
   return `The account was disconnected before we could confirm this post. Check ${platformName(provider)} first.`;
 }
 
@@ -66,17 +70,34 @@ const PROCESSING_LIMIT_MINUTES: Record<string, number> = {
   tiktok: 120,
   instagram: 30,
   bluesky: 30,
+  // Both only hold the video: the post itself is made once they are done with it.
+  x: 60,
+  pinterest: 60,
 };
+
+/** While YouTube's daily allowance is used up nothing can be asked until it resets, so wait for that. */
+const YOUTUBE_LIMIT_WAIT_MINUTES = 26 * 60;
 
 export function canRecheck(provider: string | null | undefined): boolean {
   return Object.prototype.hasOwnProperty.call(PROCESSING_LIMIT_MINUTES, String(provider ?? "").toLowerCase());
 }
 
-/** True once a platform has had long enough. An unknown start time counts as long ago. */
-export function processingTimedOut(provider: string, startedAt: string | null | undefined, nowMs: number = Date.now()): boolean {
+/**
+ * True once a platform has had long enough. An unknown start time counts as long ago. `checkError`
+ * is the error the latest check ended with, if it did.
+ */
+export function processingTimedOut(
+  provider: string,
+  startedAt: string | null | undefined,
+  nowMs: number = Date.now(),
+  checkError?: string
+): boolean {
   const started = startedAt ? Date.parse(startedAt) : NaN;
   if (Number.isNaN(started)) return true;
-  return nowMs - started > (PROCESSING_LIMIT_MINUTES[provider] ?? 15) * 60_000;
+  const limit = provider === "youtube" && /quotaexceeded|exceeded your\b.*\bquota/i.test(checkError ?? "")
+    ? YOUTUBE_LIMIT_WAIT_MINUTES
+    : PROCESSING_LIMIT_MINUTES[provider] ?? 15;
+  return nowMs - started > limit * 60_000;
 }
 
 export const stillProcessingMessage = (provider: string) =>
@@ -88,8 +109,19 @@ export const couldNotConfirmMessage = (provider: string) =>
 export const reconnectToConfirmMessage = (provider: string) =>
   `Reconnect ${platformName(provider)}, then Retry to check this post. It won't post twice.`;
 
+/** Shown when the platform may have published a post but Clip Dash can't tell. */
+export const MAYBE_POSTED_MESSAGE =
+  "This post may have been published, but Clip Dash couldn't save that. Check the platform before retrying, or it may post twice.";
+/** A run died while it was sending the post. */
+export const UPLOAD_STOPPED_MESSAGE =
+  "The upload stopped before it finished (it may have taken too long). Check the platform, then retry.";
+
+/** True for a failed post that may be live all the same. */
+export const mayBeLive = (lastError: string | null | undefined) =>
+  /^(This post may have been published|The upload stopped before it finished)/.test(lastError ?? "");
+
 /** Failures where the platform itself said this upload will never go out, so sending it again is right. */
-const REJECTED = /^(YouTube processing failed|YouTube video not found|TikTok publish failed|Instagram media processing failed|Instagram dropped the video|Bluesky couldn't process)/;
+const REJECTED = /^(YouTube processing failed|YouTube video not found|TikTok publish failed|Instagram media processing failed|Instagram dropped the video|Bluesky couldn't process|X couldn't process|X dropped the video|Pinterest couldn't process|Pinterest dropped the video)/;
 
 /**
  * What Retry should do with a failed post. When the platform already holds the upload, check on
@@ -104,6 +136,16 @@ export function retryMode(post: {
   return REJECTED.test(post.last_error ?? "") ? "resend" : "recheck";
 }
 
+/**
+ * True when Retry could publish a post that is already live, so its owner has to say yes first.
+ * Asking YouTube, TikTok or Instagram about an upload they hold can't do that: they answer whether
+ * it went out. X, Pinterest and Bluesky can't, so there Retry makes the post again.
+ */
+export function retryNeedsConfirm(post: Parameters<typeof retryMode>[0]): boolean {
+  if (!mayBeLive(post.last_error)) return false;
+  return retryMode(post) === "resend" || !["youtube", "tiktok", "instagram"].includes(String(post.provider ?? ""));
+}
+
 /** Rows older than this are past the usual processing time and share a few checks per run. */
 export const SLOW_PROCESSING_MS = 15 * 60 * 1000;
 
@@ -112,8 +154,9 @@ const SLOW_CHECK_EVERY_MINUTES = 5;
 
 /**
  * Which processing rows one run checks: the first `freshMax` recent ones in the order given
- * (oldest first), plus, every fifth minute, `slowMax` slow ones in turns. Slow rows can't hold up
- * recent ones, and every slow row gets its turn.
+ * (oldest first), and every fifth minute, before those, `slowMax` slow ones in turns. Slow rows
+ * can't hold up recent ones for more than one run in five, and because they come first then, a busy
+ * queue can't use up the time for them either: each gets its turn, and its end at the time limit.
  */
 export function pickProcessingRows<T extends { ig_container_created_at?: string | null }>(
   rows: T[],
@@ -126,15 +169,154 @@ export function pickProcessingRows<T extends { ig_container_created_at?: string 
   const slow = rows.filter(isSlow);
   const minute = Math.floor(nowMs / 60_000);
   if (minute % SLOW_CHECK_EVERY_MINUTES !== 0) return fresh;
-  if (slow.length <= slowMax) return [...fresh, ...slow];
+  if (slow.length <= slowMax) return [...slow, ...fresh];
   const start = ((minute / SLOW_CHECK_EVERY_MINUTES) * slowMax) % slow.length;
-  return [...fresh, ...Array.from({ length: slowMax }, (_, i) => slow[(start + i) % slow.length])];
+  return [...Array.from({ length: slowMax }, (_, i) => slow[(start + i) % slow.length]), ...fresh];
 }
 
 /** The request may have reached the platform but no usable answer came back. */
 export function outcomeUnknown(message: string | null | undefined): boolean {
   const m = String(message ?? "").toLowerCase();
-  return /fetch failed|network|socket|terminated|econnreset|etimedout|timed out|aborted/.test(m) || /post creation failed: 5\d\d\b/.test(m);
+  return /fetch failed|network|socket|terminated|econnreset|etimedout|epipe|premature close|other side closed|timed out|aborted/.test(m) ||
+    // An outage, by number or in Google's words.
+    /\bfailed: 5\d\d\b|backend error|internal error|service is currently unavailable/.test(m) ||
+    // Accepted, but the answer couldn't be read or had no id in it.
+    /did not return|no (?:video|post) id was returned|no post id returned|unexpected (?:token|end)/.test(m);
+}
+
+// ── Trying again by itself ───────────────────────────────────────────────────
+
+/** Our own X allowance is used up. X says so with a 429, but waiting a minute doesn't help. */
+export const isXUsageCap = (message: string | null | undefined) => /usage[\s_-]?cap/i.test(message ?? "");
+
+/** How many times a post is put back for the next run after a passing error. */
+export const BRIEF_RETRIES = 3;
+
+/**
+ * A lost connection, an outage or a rate limit: likely gone a minute later. Only a reason to try
+ * again while the platform can't have published anything yet; see outcomeUnknown for after that.
+ */
+export function isBriefError(message: string | null | undefined): boolean {
+  if (isReconnectError(message) || isXUsageCap(message)) return false;
+  const m = String(message ?? "").toLowerCase();
+  return (
+    /fetch failed|socket hang up|network error|terminated|econnreset|econnrefused|etimedout|eai_again|no answer within/.test(m) ||
+    /\b(?:failed|error|storage|url\. status)[:=\s]{1,2}(?:429|50[0234])\b/.test(m)
+  );
+}
+
+/** Saved on a post that is waiting to be tried again; also how the tries are counted. */
+export const briefRetryMessage = (attempt: number) =>
+  `A brief connection problem stopped this post. Trying again (${attempt} of ${BRIEF_RETRIES}).`;
+
+/** How many times this post has already been put back. */
+export function briefRetriesSoFar(lastError: string | null | undefined): number {
+  return Number(/^A brief connection problem stopped this post\. Trying again \((\d+) of/.exec(lastError ?? "")?.[1] ?? 0);
+}
+
+// ── Plans ────────────────────────────────────────────────────────────────────
+
+export const PLAN_ENDED_MESSAGE =
+  "Your plan ended, so this post wasn't published. Resubscribe in Settings, then retry it or schedule it again.";
+
+/**
+ * True when a team's plan no longer covers publishing. New posts need a trial or an active plan;
+ * posts already scheduled also go out while a failed payment can still be fixed (past_due). With
+ * no status saved there is nothing to say that a plan ended.
+ */
+export function planEnded(planStatus: string | null | undefined): boolean {
+  return !!planStatus && !["trialing", "active", "past_due"].includes(planStatus);
+}
+
+// ── Sharing out one run ──────────────────────────────────────────────────────
+
+/** Due posts with every account's oldest first, then every account's second, and so on. */
+export function fairOrder<T extends { id?: string; platform_account_id?: string | null }>(posts: T[]): T[] {
+  const seen = new Map<string, number>();
+  return posts
+    .map((post, index) => {
+      const key = post.platform_account_id ?? post.id ?? String(index);
+      const turn = seen.get(key) ?? 0;
+      seen.set(key, turn + 1);
+      return { post, index, turn };
+    })
+    .sort((a, b) => a.turn - b.turn || a.index - b.index)
+    .map(({ post }) => post);
+}
+
+/**
+ * Runs `work` on the items, at most `limit` at a time and never two that share a key, starting them
+ * in order where that allows. `mayStart` is asked before each start; once it says no and nothing is
+ * running, the rest are returned untouched. An item whose work throws never stops the others.
+ * With the same `busy` set, two calls running at once don't share a key either; an item that has to
+ * wait for the other call is returned.
+ */
+export async function runLimited<T>(
+  items: T[],
+  options: { limit: number; keysOf: (item: T) => string[]; mayStart: () => boolean; busy?: Set<string> },
+  work: (item: T) => Promise<void>
+): Promise<T[]> {
+  const waiting = [...items];
+  const busy = options.busy ?? new Set<string>();
+  const running = new Set<Promise<void>>();
+  for (;;) {
+    const next = running.size < options.limit ? waiting.findIndex((item) => !options.keysOf(item).some((k) => busy.has(k))) : -1;
+    if (next >= 0 && options.mayStart()) {
+      const [item] = waiting.splice(next, 1);
+      const keys = options.keysOf(item);
+      keys.forEach((k) => busy.add(k));
+      const job: Promise<void> = work(item).catch(() => {}).finally(() => {
+        keys.forEach((k) => busy.delete(k));
+        running.delete(job);
+      });
+      running.add(job);
+      continue;
+    }
+    if (running.size === 0) return waiting;
+    await Promise.race(running);
+  }
+}
+
+// ── Files ────────────────────────────────────────────────────────────────────
+
+/**
+ * Removes the file of a video nobody needs any more, in the order src/lib/uploadDeletion.ts uses:
+ * the upload is marked first, because from then on no new post can use it; then `stillUnneeded` is
+ * asked once more for a post made in between; only then the file goes. When it stays, the mark is
+ * taken back. Returns whether the file was removed. Never throws.
+ */
+export async function removeUploadFile(
+  db: { from(table: string): any; storage: { from(bucket: string): any } },
+  upload: { id: string; bucket: string; path: string },
+  stillUnneeded: () => Promise<boolean>
+): Promise<boolean> {
+  try {
+    const { data: marked, error } = await db.from("uploads").update({ storage_deleted: true })
+      .eq("id", upload.id).eq("storage_deleted", false).select("id");
+    // No row changed: somebody else is deleting it, or already has.
+    if (error || (Array.isArray(marked) && marked.length === 0)) return false;
+  } catch {
+    return false;
+  }
+  try {
+    if (await stillUnneeded()) {
+      const { error } = await db.storage.from(upload.bucket).remove([upload.path]);
+      if (!error) return true;
+      console.error(`[file-cleanup] storage refused to delete the file of upload ${upload.id}:`, error.message);
+    }
+  } catch (e: any) {
+    console.error(`[file-cleanup] upload ${upload.id}:`, e?.message);
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { error } = await db.from("uploads").update({ storage_deleted: false }).eq("id", upload.id);
+      if (!error) return false;
+    } catch {
+      // Tried once more, then logged
+    }
+  }
+  console.error(`[file-cleanup] upload ${upload.id} is marked deleted, but its file is still there`);
+  return false;
 }
 
 // ── Text ─────────────────────────────────────────────────────────────────────

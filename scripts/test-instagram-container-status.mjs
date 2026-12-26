@@ -24,6 +24,7 @@ function load(fetchImpl) {
   }).outputText;
   const exports = {};
   const context = vm.createContext({
+    AbortSignal, clearTimeout,
     exports, Response, URLSearchParams, Promise, JSON, Error, Object, String, encodeURIComponent, setTimeout,
     console: { error() {}, warn() {}, log() {} },
     fetch: (...args) => fetchImpl(...args),

@@ -31,7 +31,7 @@ export function DayOverflowPanel({ groups, anchorRect, supabaseUrl, asSheet, onC
     <Panel label={`${groups.length} posts`} style={style} asSheet={asSheet} onClose={onClose}>
       <div className="px-3 py-1 border-b border-white/[0.06] flex items-center justify-between">
         <span className="text-xs text-white/60 font-medium">{groups.length} posts</span>
-        <button onClick={onClose} aria-label="Close" className="-mr-2 flex h-10 w-10 items-center justify-center md:h-7 md:w-7 text-white/40 hover:text-white/70 transition-colors">
+        <button onClick={onClose} aria-label="Close" className="-mr-2 flex h-10 w-10 items-center justify-center md:h-7 md:w-7 text-white/60 hover:text-white/90 transition-colors">
           <XIcon className="w-3.5 h-3.5" weight="bold" />
         </button>
       </div>
@@ -49,7 +49,7 @@ export function DayOverflowPanel({ groups, anchorRect, supabaseUrl, asSheet, onC
                 <p className="text-sm md:text-[11px] text-white/80 truncate">{group.title || "Untitled"}</p>
                 <div className="flex items-center gap-1 mt-0.5">
                   {providers.slice(0, 3).map(p => <ProviderIcon key={p} provider={p} className="w-3 h-3" />)}
-                  <span className="text-xs md:text-[9px] text-white/50 ml-0.5">{formatTime(group.scheduled_for)}</span>
+                  <span className="text-xs md:text-[9px] text-white/60 ml-0.5">{formatTime(group.scheduled_for)}</span>
                 </div>
               </div>
               <span title={status.label} className={`w-1.5 h-1.5 rounded-full shrink-0 ${status.dotClass}`} />

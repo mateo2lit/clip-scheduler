@@ -75,7 +75,7 @@ const STATUS_CONFIG: Record<AiClipJobStatus, { label: string; min: number; max: 
 
 import { detectCodecCapabilities } from "@/lib/aiClips/codecDetect";
 import { probeMp4 } from "@/lib/aiClips/audioExtractor";
-import { LogoLink } from "@/components/LogoLink";
+import { AppNav } from "@/components/AppNav";
 
 const LARGE_ENABLED = process.env.NEXT_PUBLIC_AI_CLIPS_LARGE_ENABLED === "true";
 const FILE_SIZE_THRESHOLD_BYTES = 1024 * 1024 * 1024;       // 1 GB
@@ -250,7 +250,7 @@ function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
                 <div className="text-3xl font-bold text-white/80 mb-1">
                   {job.clips_generated ?? job.clip_count}
                 </div>
-                <div className="text-xs text-white/40">{needsLargeFinish(job) ? "moments" : "clips"}</div>
+                <div className="text-xs text-white/60">{needsLargeFinish(job) ? "moments" : "clips"}</div>
               </div>
               {needsLargeFinish(job) ? (
                 <div className="absolute top-2 right-2 z-10 rounded-full bg-amber-500/20 border border-amber-500/30 px-2 py-0.5 text-[10px] text-amber-300 font-medium">
@@ -274,7 +274,7 @@ function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
             <>
               <div className="relative z-10 text-center">
                 <div className="text-2xl mb-1">❌</div>
-                <div className="text-xs text-white/30">Failed</div>
+                <div className="text-xs text-white/60">Failed</div>
               </div>
             </>
           )}
@@ -289,7 +289,7 @@ function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
               ? "Generation failed"
               : "Completed"}
           </p>
-          <p className="text-xs text-white/30 mt-0.5">
+          <p className="text-xs text-white/60 mt-0.5">
             {job.source_duration_minutes > 0 ? formatMinutes(job.source_duration_minutes) + " source · " : ""}
             {new Date(job.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
           </p>
@@ -303,7 +303,6 @@ function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
 
 export default function AiClipsPage() {
   const router = useRouter();
-  const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [planOk, setPlanOk] = useState<boolean | null>(null);
   const [creditsUsed, setCreditsUsed] = useState(0);
@@ -408,7 +407,6 @@ export default function AiClipsPage() {
       if (!auth.session) { window.location.href = "/login"; return; }
       if (cancelled) return;
 
-      setSessionEmail(auth.session.user.email ?? null);
       const token = auth.session.access_token;
       setAuthToken(token);
 
@@ -779,20 +777,7 @@ export default function AiClipsPage() {
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleDrop}
     >
-      {/* Nav */}
-      <nav className="relative z-10 border-b border-white/5">
-        <div className="mx-auto max-w-5xl px-6 py-4 flex items-center justify-between">
-          <LogoLink className="flex items-center" />
-          <div className="flex items-center gap-3">
-            <Link href="/dashboard" className="text-sm text-white/40 hover:text-white/70 transition-colors">Dashboard</Link>
-            <Link href="/uploads" className="text-sm text-white/40 hover:text-white/70 transition-colors">Upload</Link>
-            <Link href="/settings" className="text-sm text-white/40 hover:text-white/70 transition-colors">Settings</Link>
-            <div className="h-7 w-7 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-[11px] font-semibold">
-              {sessionEmail ? sessionEmail[0].toUpperCase() : "?"}
-            </div>
-          </div>
-        </div>
-      </nav>
+      <AppNav confirmLeave={() => !browserIsWorking || confirm("This tab is still working on your video. Leave this page and stop it?")} />
 
       <div className="relative z-10 mx-auto max-w-5xl px-6 pt-8 pb-16 space-y-6">
 
@@ -801,28 +786,28 @@ export default function AiClipsPage() {
           <div>
             <div className="flex items-center gap-2 mb-2">
               <span className="rounded-full border border-violet-400/30 bg-violet-400/10 px-3 py-1 text-xs font-medium text-violet-300">✨ AI Clips</span>
-              <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-medium text-white/50">Team Plan</span>
+              <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-medium text-white/60">Team Plan</span>
             </div>
             <h1 className="text-3xl font-semibold tracking-tight text-white">AI Clips</h1>
-            <p className="mt-1.5 text-sm text-white/50 max-w-lg">
+            <p className="mt-1.5 text-sm text-white/60 max-w-lg">
               Paste a Twitch VOD link or upload a video. AI finds the best moments, cuts clips and adds subtitles.
             </p>
           </div>
 
           {/* Credits badge */}
           {planOk === true && (
-            <div className="flex flex-col items-end gap-2 flex-shrink-0">
+            <div className="flex flex-col items-start gap-2 flex-shrink-0 sm:items-end">
               <div className="flex items-center gap-2">
                 <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
                   <span className="text-amber-400 text-sm">⚡</span>
                   <span className="text-sm font-semibold text-white tabular-nums">{Math.round(creditsRemaining)}</span>
-                  <span className="text-xs text-white/40">min left</span>
+                  <span className="text-xs text-white/60">min left</span>
                 </div>
                 <Link
-                  href="/settings"
+                  href="/settings?tab=subscription"
                   className="rounded-full border border-violet-400/30 bg-violet-400/10 px-3 py-1.5 text-xs font-medium text-violet-300 hover:bg-violet-400/20 transition-colors whitespace-nowrap"
                 >
-                  Add more credits
+                  Manage plan
                 </Link>
               </div>
               <div className="w-48 h-1.5 rounded-full bg-white/10 overflow-hidden">
@@ -835,7 +820,7 @@ export default function AiClipsPage() {
                   style={{ width: `${Math.min((creditsUsed / MONTHLY_CREDIT_LIMIT) * 100, 100)}%` }}
                 />
               </div>
-              <p className="text-[10px] text-white/30 tabular-nums">{formatMinutes(creditsUsed)} / {MONTHLY_CREDIT_LIMIT} min used</p>
+              <p className="text-[10px] text-white/60 tabular-nums">{formatMinutes(creditsUsed)} / {MONTHLY_CREDIT_LIMIT} min used</p>
             </div>
           )}
         </div>
@@ -845,7 +830,7 @@ export default function AiClipsPage() {
           <div className="rounded-2xl border border-amber-400/30 bg-amber-400/10 px-5 py-4">
             <p className="text-sm text-amber-300">
               AI Clips is available on the <strong>Team plan</strong> only.{" "}
-              <Link href="/settings" className="underline">Upgrade →</Link>
+              <Link href="/settings?tab=subscription" className="underline">Upgrade →</Link>
             </p>
           </div>
         )}
@@ -853,7 +838,7 @@ export default function AiClipsPage() {
         {/* A job that just failed */}
         {activeJob?.status === "failed" && (
           <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-5 py-4">
-            <p className="text-sm text-red-400">{activeJob.error || "Generation failed. Please try again."}</p>
+            <p role="alert" className="text-sm text-red-400">{activeJob.error || "Generation failed. Please try again."}</p>
             <div className="mt-3 flex items-center gap-4 flex-wrap">
               {isDownloadFailure(activeJob.error) && authToken && (
                 <button
@@ -878,7 +863,7 @@ export default function AiClipsPage() {
               <div className="rounded-2xl border border-violet-400/30 bg-violet-400/10 px-4 py-3 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm text-violet-200">{UPLOAD_INSTEAD.banner}</p>
-                  <p className="text-xs text-white/40 mt-0.5 truncate">{uploadInsteadFor}</p>
+                  <p className="text-xs text-white/60 mt-0.5 truncate">{uploadInsteadFor}</p>
                 </div>
                 <div className="flex items-center gap-3 flex-shrink-0">
                   {!file && (
@@ -889,7 +874,7 @@ export default function AiClipsPage() {
                       Choose video file
                     </button>
                   )}
-                  <button onClick={() => setUploadInsteadFor(null)} className="text-xs text-white/40 hover:text-white/70" aria-label="Dismiss">
+                  <button onClick={() => setUploadInsteadFor(null)} className="text-xs text-white/60 hover:text-white/90" aria-label="Dismiss">
                     ✕
                   </button>
                 </div>
@@ -898,19 +883,20 @@ export default function AiClipsPage() {
 
             {/* URL input — primary */}
             <div>
-              <label className="block text-xs text-white/40 uppercase tracking-wider mb-2">Paste a Twitch VOD link</label>
-              <div className="flex gap-2">
+              <label htmlFor="vod-url" className="block text-xs text-white/60 uppercase tracking-wider mb-2">Paste a Twitch VOD link</label>
+              <div className="flex flex-col gap-2 sm:flex-row">
                 <div className="relative flex-1">
-                  <div className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30 pointer-events-none">
+                  <div className="absolute left-3 top-1/2 -translate-y-1/2 text-white/60 pointer-events-none">
                     <LinkSimple className="w-4 h-4" weight="bold" />
                   </div>
                   <input
+                    id="vod-url"
                     type="url"
                     placeholder="https://www.twitch.tv/videos/..."
                     value={urlInput}
                     onChange={(e) => handleUrlChange(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") handleGenerateFromUrl(); }}
-                    className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-3 py-3 text-sm text-white placeholder-white/20 focus:outline-none focus:border-violet-400/50 transition-colors"
+                    className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-3 py-3 text-sm text-white placeholder-white/50 focus:outline-none focus:border-violet-400/50 transition-colors"
                   />
                 </div>
                 <button
@@ -928,14 +914,14 @@ export default function AiClipsPage() {
                   )}
                 </button>
               </div>
-              {urlError && <p className="mt-1.5 text-xs text-red-400">{urlError}</p>}
-              <p className="mt-1.5 text-xs text-white/25">For YouTube videos, upload the file below.</p>
+              {urlError && <p role="alert" className="mt-1.5 text-xs text-red-400">{urlError}</p>}
+              <p className="mt-1.5 text-xs text-white/60">For YouTube videos, upload the file below.</p>
             </div>
 
             {/* Divider */}
             <div className="flex items-center gap-3">
               <div className="flex-1 h-px bg-white/10" />
-              <span className="text-xs text-white/20">or</span>
+              <span className="text-xs text-white/60">or</span>
               <div className="flex-1 h-px bg-white/10" />
             </div>
 
@@ -943,7 +929,7 @@ export default function AiClipsPage() {
             <div>
               <button
                 onClick={() => setShowFileOptions((v) => !v)}
-                className="flex items-center gap-2 text-sm text-white/50 hover:text-white/70 transition-colors"
+                className="flex items-center gap-2 text-sm text-white/60 hover:text-white/90 transition-colors"
               >
                 <CaretRight className={`w-4 h-4 transition-transform ${showFileOptions ? "rotate-90" : ""}`} weight="bold" />
                 Upload a video file
@@ -973,7 +959,7 @@ export default function AiClipsPage() {
                         </div>
                         <div>
                           <p className="text-sm font-medium text-white">{file.name}</p>
-                          <p className="text-xs text-white/40 mt-0.5">
+                          <p className="text-xs text-white/60 mt-0.5">
                             {fileDurationMinutes > 0 ? formatMinutes(fileDurationMinutes) : "Reading duration…"}
                             {" · "}
                             {(file.size / 1024 / 1024).toFixed(0)} MB
@@ -981,7 +967,7 @@ export default function AiClipsPage() {
                         </div>
                         <button
                           onClick={(e) => { e.preventDefault(); e.stopPropagation(); setFile(null); setFileDurationMinutes(0); setSubmitError(null); setLargePathRefusal(null); }}
-                          className="text-xs text-white/30 hover:text-white/60 transition-colors"
+                          className="text-xs text-white/60 hover:text-white/90 transition-colors"
                         >
                           Change file
                         </button>
@@ -993,8 +979,8 @@ export default function AiClipsPage() {
                         </div>
                         <div>
                           <p className="text-sm font-medium text-white/70">Drop a video file here</p>
-                          <p className="text-xs text-white/30 mt-0.5">or click to browse · MP4, MOV, MKV</p>
-                          <p className="text-xs text-white/30 mt-0.5">Over 30 minutes or 1 GB: MP4 or MOV with H.264 video</p>
+                          <p className="text-xs text-white/60 mt-0.5">or click to browse · MP4, MOV, MKV</p>
+                          <p className="text-xs text-white/60 mt-0.5">Over 30 minutes or 1 GB: MP4 or MOV with H.264 video</p>
                         </div>
                       </>
                     )}
@@ -1004,7 +990,7 @@ export default function AiClipsPage() {
                     <div className={`rounded-xl px-4 py-2.5 text-xs flex items-center gap-2 ${
                       wouldExceedLimit
                         ? "border border-amber-400/30 bg-amber-400/10 text-amber-300"
-                        : "border border-white/10 bg-white/5 text-white/50"
+                        : "border border-white/10 bg-white/5 text-white/60"
                     }`}>
                       {wouldExceedLimit ? "⚠️" : "ℹ️"}
                       {wouldExceedLimit
@@ -1014,7 +1000,7 @@ export default function AiClipsPage() {
                   )}
 
                   {largePathRefusal && (
-                    <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-2.5 text-xs text-amber-300">
+                    <div role="alert" className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-2.5 text-xs text-amber-300">
                       ⚠️ {largePathRefusal}
                     </div>
                   )}
@@ -1061,7 +1047,7 @@ export default function AiClipsPage() {
                   className={`px-3 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
                     settingsTab === "ai"
                       ? "text-white border-white"
-                      : "text-white/40 border-transparent hover:text-white/60"
+                      : "text-white/60 border-transparent hover:text-white/90"
                   }`}
                 >
                   AI clipping
@@ -1071,7 +1057,7 @@ export default function AiClipsPage() {
                   className={`px-3 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
                     settingsTab === "none"
                       ? "text-white border-white"
-                      : "text-white/40 border-transparent hover:text-white/60"
+                      : "text-white/60 border-transparent hover:text-white/90"
                   }`}
                 >
                   Don't clip
@@ -1083,8 +1069,9 @@ export default function AiClipsPage() {
                   {/* Settings row */}
                   <div className="flex items-center gap-x-5 gap-y-3 flex-wrap text-sm">
                     <div className="flex items-center gap-2">
-                      <span className="text-white/40 text-xs">Genre</span>
+                      <span className="text-white/60 text-xs">Genre</span>
                       <select
+                        aria-label="Genre"
                         value={genre}
                         onChange={(e) => setGenre(e.target.value)}
                         className="bg-[#1a1a1a] border border-white/10 rounded-lg px-2 py-1 text-xs text-white"
@@ -1100,8 +1087,9 @@ export default function AiClipsPage() {
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <span className="text-white/40 text-xs">Clip Length</span>
+                      <span className="text-white/60 text-xs">Clip Length</span>
                       <select
+                        aria-label="Clip length"
                         value={clipLength}
                         onChange={(e) => setClipLength(e.target.value)}
                         className="bg-[#1a1a1a] border border-white/10 rounded-lg px-2 py-1 text-xs text-white"
@@ -1114,8 +1102,9 @@ export default function AiClipsPage() {
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <span className="text-white/40 text-xs">Clips</span>
+                      <span className="text-white/60 text-xs">Clips</span>
                       <select
+                        aria-label="Number of clips"
                         value={String(clipCount)}
                         onChange={(e) => setClipCount(Number(e.target.value))}
                         className="bg-[#1a1a1a] border border-white/10 rounded-lg px-2 py-1 text-xs text-white"
@@ -1127,8 +1116,12 @@ export default function AiClipsPage() {
                     </div>
 
                     <div className="flex items-center gap-2 ml-auto">
-                      <span className="text-white/40 text-xs">Auto hook</span>
+                      <span className="text-white/60 text-xs">Auto hook</span>
                       <button
+                        type="button"
+                        role="switch"
+                        aria-checked={autoHook}
+                        aria-label="Auto hook"
                         onClick={() => setAutoHook((v) => !v)}
                         className={`relative inline-flex h-5 w-9 flex-shrink-0 items-center rounded-full transition-colors ${
                           autoHook ? "bg-green-500" : "bg-white/20"
@@ -1143,13 +1136,14 @@ export default function AiClipsPage() {
 
                   {/* Moment prompt */}
                   <div>
-                    <p className="text-xs text-white/40 mb-1.5">Include specific moments</p>
+                    <p className="text-xs text-white/60 mb-1.5">Include specific moments</p>
                     <input
                       type="text"
                       placeholder="Example: find moments when we talked about the best plays"
+                      aria-label="Include specific moments"
                       value={momentPrompt}
                       onChange={(e) => setMomentPrompt(e.target.value)}
-                      className="w-full bg-white/[0.03] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white placeholder-white/20 focus:outline-none focus:border-violet-400/40 transition-colors"
+                      className="w-full bg-white/[0.03] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white placeholder-white/50 focus:outline-none focus:border-violet-400/40 transition-colors"
                     />
                   </div>
 
@@ -1157,13 +1151,13 @@ export default function AiClipsPage() {
                   <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
                     <button
                       onClick={() => setShowSubtitleConfig((v) => !v)}
-                      className="flex items-center gap-2 text-sm text-white/50 hover:text-white/70 transition-colors w-full"
+                      className="flex items-center gap-2 text-sm text-white/60 hover:text-white/90 transition-colors w-full"
                     >
                       <span>Caption style</span>
-                      <span className="ml-1 text-xs text-white/25">
+                      <span className="ml-1 text-xs text-white/60">
                         ({subtitleStyle.animation === "none" ? "Off" : subtitleStyle.animation === "word_highlight" ? "Word Highlight" : "Line by Line"})
                       </span>
-                      <span className="ml-auto text-white/25">{showSubtitleConfig ? "▲" : "▼"}</span>
+                      <span className="ml-auto text-white/60">{showSubtitleConfig ? "▲" : "▼"}</span>
                     </button>
                     {showSubtitleConfig && (
                       <div className="mt-4">
@@ -1176,8 +1170,8 @@ export default function AiClipsPage() {
 
               {settingsTab === "none" && (
                 <div className="text-center py-6">
-                  <p className="text-sm text-white/40">AI clipping disabled.</p>
-                  <p className="text-xs text-white/25 mt-1">
+                  <p className="text-sm text-white/60">AI clipping disabled.</p>
+                  <p className="text-xs text-white/60 mt-1">
                     Upload a file and go to the{" "}
                     <Link href="/uploads" className="text-violet-400 hover:text-violet-300 underline">
                       Uploads page
@@ -1188,7 +1182,7 @@ export default function AiClipsPage() {
               )}
             </div>
 
-            {submitError && <p className="text-sm text-red-400">{submitError}</p>}
+            {submitError && <p role="alert" className="text-sm text-red-400">{submitError}</p>}
           </div>
         )}
 
@@ -1196,10 +1190,17 @@ export default function AiClipsPage() {
         {hasActiveJob && (
           <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
             <div className="flex items-center justify-between mb-3">
-              <p className="text-sm font-semibold text-white">{stageLabel}</p>
-              <span className="text-xs text-white/40 tabular-nums">{Math.round(progress)}%</span>
+              <p role="status" className="text-sm font-semibold text-white">{stageLabel}</p>
+              <span className="text-xs text-white/60 tabular-nums">{Math.round(progress)}%</span>
             </div>
-            <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden">
+            <div
+              role="progressbar"
+              aria-label="Clip progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(progress)}
+              className="w-full h-2 bg-white/10 rounded-full overflow-hidden"
+            >
               <div
                 className={`h-full bg-gradient-to-r ${statusCfg?.color || "from-blue-500 to-purple-500"} transition-all duration-300`}
                 style={{ width: `${progress}%` }}
@@ -1219,7 +1220,7 @@ export default function AiClipsPage() {
                   <span key={s} className={`rounded-full px-3 py-1 text-[11px] font-medium border ${
                     done ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
                     : active ? "border-violet-400/40 bg-violet-400/10 text-violet-300"
-                    : "border-white/10 bg-transparent text-white/20"
+                    : "border-white/10 bg-transparent text-white/60"
                   }`}>
                     {done ? "✓ " : ""}{isLargeJob && s === "uploading" ? "Reading audio…" : STATUS_CONFIG[s].label}
                   </span>
@@ -1229,7 +1230,7 @@ export default function AiClipsPage() {
             {finishing && (
               <div className="mt-3 space-y-1 text-center">
                 <p className="text-xs text-white/60">Your video stays on your computer, so each clip is cut right here in your browser and then uploaded.</p>
-                <p className="text-xs text-white/40">Keep this tab open until your clips are ready.</p>
+                <p className="text-xs text-white/60">Keep this tab open until your clips are ready.</p>
               </div>
             )}
             {!finishing && activeJob && activeJob.status in GENERATION_COPY && (() => {
@@ -1242,7 +1243,7 @@ export default function AiClipsPage() {
                   <p className="text-xs text-white/60">
                     {isLargeJob && (stage === "pending" || stage === "uploading") ? LARGE_READING_COPY.why : GENERATION_COPY[stage].why}
                   </p>
-                  <p className="text-xs text-white/40">
+                  <p className="text-xs text-white/60">
                     {isLargeJob
                       ? LARGE_KEEP_OPEN
                       : isSlow(elapsed, est)
@@ -1257,7 +1258,7 @@ export default function AiClipsPage() {
 
         {/* Large job whose clips couldn't be cut in this tab — the moments are saved */}
         {finishError && !finishing && (
-          <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-5 py-4 flex items-center justify-between gap-4">
+          <div role="alert" className="rounded-2xl border border-red-500/30 bg-red-500/10 px-5 py-4 flex items-center justify-between gap-4">
             <p className="text-sm text-red-400">
               {finishError.message} Your moments are saved: open the project and pick the video again to finish your clips.
             </p>
@@ -1272,7 +1273,7 @@ export default function AiClipsPage() {
 
         {/* Done job — navigate to project page */}
         {activeJob?.status === "done" && !finishing && !(finishError?.jobId === activeJob.id) && (
-          <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-5 py-4 flex items-center justify-between">
+          <div role="status" className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-5 py-4 flex items-center justify-between">
             <p className="text-sm text-emerald-400 font-medium">
               ✓ {activeJob.clips_generated} clip{activeJob.clips_generated !== 1 ? "s" : ""} ready
             </p>
@@ -1299,7 +1300,7 @@ export default function AiClipsPage() {
 
         {/* Empty state */}
         {pastJobs.length === 0 && !hasActiveJob && planOk === true && (
-          <div className="text-center py-12 text-white/20 text-sm">
+          <div className="text-center py-12 text-white/60 text-sm">
             Your projects will appear here once you generate your first clips.
           </div>
         )}

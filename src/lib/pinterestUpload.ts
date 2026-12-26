@@ -1,10 +1,16 @@
 import { supabaseAdmin } from "./supabaseAdmin";
 import { PINTEREST_DESCRIPTION_MAX, type pinterestExtras } from "./postOptions";
 
-type PinterestUploadArgs = {
+type StartPinterestVideoArgs = {
   accessToken: string;
   bucket: string;
   storagePath: string;
+};
+
+type CreatePinArgs = {
+  accessToken: string;
+  /** From startPinterestVideo, once checkPinterestVideo says it is ready. */
+  mediaId: string;
   title: string;
   description?: string;
   boardId: string;
@@ -12,6 +18,8 @@ type PinterestUploadArgs = {
   extras?: ReturnType<typeof pinterestExtras>;
   /** The post's custom thumbnail, used as the video's cover image. Wins over a cover frame. */
   coverImageUrl?: string;
+  /** Called right before the request that publishes; until then nothing can be public. */
+  onPublish?: () => void;
 };
 
 async function getSignedUrl(bucket: string, path: string, expiresInSeconds = 15 * 60): Promise<string> {
@@ -20,10 +28,6 @@ async function getSignedUrl(bucket: string, path: string, expiresInSeconds = 15 
     .createSignedUrl(path, expiresInSeconds);
   if (error || !data?.signedUrl) throw new Error(`Failed to create signed URL: ${error?.message}`);
   return data.signedUrl;
-}
-
-async function sleep(ms: number) {
-  return new Promise((r) => setTimeout(r, ms));
 }
 
 /** A request body that sends `head`, then every chunk of `middle`, then `tail`, without buffering. */
@@ -83,13 +87,19 @@ export function streamingMultipart(
   };
 }
 
-export async function uploadToPinterest(args: PinterestUploadArgs): Promise<{ platform_post_id: string }> {
-  const { accessToken, bucket, storagePath, title, description, boardId, extras = {}, coverImageUrl } = args;
+const pinterestHeaders = (accessToken: string) => ({
+  Authorization: `Bearer ${accessToken}`,
+  "Content-Type": "application/json",
+});
 
-  const headers = {
-    Authorization: `Bearer ${accessToken}`,
-    "Content-Type": "application/json",
-  };
+/**
+ * Phase 1: uploads the video and returns Pinterest's media id. Pinterest then processes it, which
+ * can take minutes, so the Pin is made on a later run (checkPinterestVideo, then createPinterestPin).
+ * Nothing is public yet.
+ */
+export async function startPinterestVideo(args: StartPinterestVideoArgs): Promise<{ mediaId: string }> {
+  const { accessToken, bucket, storagePath } = args;
+  const headers = pinterestHeaders(accessToken);
 
   // 1. Register media upload
   const registerRes = await fetch("https://api.pinterest.com/v5/media", {
@@ -104,6 +114,7 @@ export async function uploadToPinterest(args: PinterestUploadArgs): Promise<{ pl
   }
 
   const { media_id, upload_url, upload_parameters } = await registerRes.json();
+  if (!media_id || !upload_url) throw new Error("Pinterest media register did not return an upload address");
 
   // 2. Stream the video from storage to Pinterest's upload URL. Pinterest takes videos up to
   // 2 GB; reading one into memory first got worker runs killed (see CLAUDE.md), so it is
@@ -140,18 +151,42 @@ export async function uploadToPinterest(args: PinterestUploadArgs): Promise<{ pl
     throw new Error(`Pinterest video upload failed: ${uploadRes.status} ${text}`);
   }
 
-  // 3. Poll until media processing is complete
-  for (let i = 0; i < 60; i++) {
-    await sleep(5000);
-    const statusRes = await fetch(`https://api.pinterest.com/v5/media/${media_id}`, { headers });
-    if (!statusRes.ok) continue;
-    const statusData = await statusRes.json();
-    if (statusData.status === "succeeded") break;
-    if (statusData.status === "failed") throw new Error("Pinterest video processing failed");
-  }
+  return { mediaId: String(media_id) };
+}
 
-  // 4. Create pin
+/** Longest wait for an answer that only tells how an upload is doing. No answer: the next run asks again. */
+const STATUS_TIMEOUT_MS = 15_000;
+
+/** Phase 2a: asks Pinterest whether an uploaded video is ready. `rejected`: it never will be. */
+export async function checkPinterestVideo(mediaId: string, accessToken: string): Promise<
+  { status: "processing" } | { status: "ready" } | { status: "failed"; error: string; rejected?: true }
+> {
+  const res = await fetch(`https://api.pinterest.com/v5/media/${encodeURIComponent(mediaId)}`, {
+    headers: pinterestHeaders(accessToken),
+    signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    if (res.status === 401) throw new Error("Pinterest refused this login. Please reconnect your Pinterest account.");
+    if (res.status === 404) {
+      return { status: "failed", rejected: true, error: "Pinterest dropped the video before it was posted. Retry the post." };
+    }
+    if (res.status === 403) return { status: "failed", error: `Pinterest media check failed: 403 ${await res.text()}` };
+    // An outage or a rate limit says nothing about the video; the next run asks again.
+    return { status: "processing" };
+  }
+  const { status } = await res.json();
+  if (status === "succeeded") return { status: "ready" };
+  if (status === "failed") return { status: "failed", rejected: true, error: "Pinterest couldn't process the video." };
+  return { status: "processing" };
+}
+
+/** Phase 2b: makes the Pin, which is the request that publishes. Never repeated here. */
+export async function createPinterestPin(args: CreatePinArgs): Promise<{ platform_post_id: string }> {
+  const { accessToken, mediaId, title, description, boardId, extras = {}, coverImageUrl, onPublish } = args;
+  const headers = pinterestHeaders(accessToken);
+
   const { cover_image_key_frame_time, ...pinFields } = extras;
+  onPublish?.();
   const pinRes = await fetch("https://api.pinterest.com/v5/pins", {
     method: "POST",
     headers,
@@ -162,13 +197,12 @@ export async function uploadToPinterest(args: PinterestUploadArgs): Promise<{ pl
       ...pinFields,
       media_source: {
         source_type: "video_id",
-        media_id,
-        // A custom thumbnail wins; otherwise a chosen frame; otherwise Pinterest picks one.
+        media_id: mediaId,
+        // Pinterest refuses a video without a cover. A custom thumbnail wins; otherwise the chosen
+        // frame; otherwise the first one.
         ...(coverImageUrl
           ? { cover_image_url: coverImageUrl }
-          : cover_image_key_frame_time !== undefined
-          ? { cover_image_key_frame_time }
-          : {}),
+          : { cover_image_key_frame_time: cover_image_key_frame_time ?? 0 }),
       },
     }),
   });
@@ -187,6 +221,6 @@ export async function pinterestCoverUrl(bucket: string, thumbnailPath: string): 
   try {
     return await getSignedUrl(bucket, thumbnailPath, 60 * 60);
   } catch {
-    return undefined; // a missing cover just lets Pinterest pick a frame
+    return undefined; // without a cover image, a frame of the video is used
   }
 }

@@ -151,3 +151,18 @@ test("X reads one page, only from the period, because each post read is charged"
   assert.equal(requests.length, 1);
   assert.match(requests[0].url.searchParams.get("start_time"), /T\d\d:\d\d:\d\dZ$/);
 });
+
+test("Instagram likes the owner hides are left out of the counts, not listed as 0", async () => {
+  const media = [{ id: "1", timestamp: ago(1), comments_count: 4 }, { id: "2", timestamp: ago(1), like_count: 0, comments_count: 0 }];
+  const { exports } = load({ network: [{ body: { data: media } }] });
+  const { posts } = plain(await exports.fetchRecentInstagramPosts({ igUserId: "i", accessToken: "t", maxResults: 5 }));
+  assert.deepEqual(posts.map((p) => p.lifetime_metrics), [{ comments_count: 4 }, { like_count: 0, comments_count: 0 }]);
+});
+
+test("hashtags come from the whole caption, not the shortened title", async () => {
+  const caption = `${"word ".repeat(60)}#Fun #fun #日本語 #a_1`;
+  const { exports } = load({ network: [{ body: { data: [{ id: "1", caption, timestamp: ago(1) }] } }] });
+  const [post] = plain(await exports.fetchRecentInstagramPosts({ igUserId: "i", accessToken: "t", maxResults: 5 })).posts;
+  assert.equal(post.title.length, 120);
+  assert.deepEqual(post.hashtags, ["#fun", "#日本語", "#a_1"]);
+});

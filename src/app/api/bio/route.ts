@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
-import { loadBioPage, saveBioPage, SlugTakenError } from "@/lib/bioPages";
+import { loadBioPage, saveBioPage, SlugTakenError, TooManyLinksError } from "@/lib/bioPages";
 
 export const runtime = "nodejs";
 
@@ -53,6 +53,9 @@ export async function POST(req: Request) {
   } catch (e: any) {
     if (e instanceof SlugTakenError) {
       return NextResponse.json({ ok: false, error: e.message }, { status: 409 });
+    }
+    if (e instanceof TooManyLinksError) {
+      return NextResponse.json({ ok: false, error: e.message }, { status: 400 });
     }
     return NextResponse.json({ ok: false, error: e?.message }, { status: 500 });
   }

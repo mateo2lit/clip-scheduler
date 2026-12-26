@@ -37,3 +37,26 @@ export function followerSeries(
   }
   return { chartData, latestTotals };
 }
+
+const FOLLOWER_PLATFORMS: Record<string, string> = {
+  youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram", facebook: "Facebook", bluesky: "Bluesky", x: "X", pinterest: "Pinterest",
+};
+
+/** Says which connected accounts have no follower count, so a total that leaves them out doesn't look complete. */
+export function followerNotes(accounts: { id: string; provider: string }[], snapshots: FollowerSnapshot[]): string[] {
+  const counted = new Set(snapshots.map((s) => s.platform_account_id));
+  const notes: string[] = [];
+  for (const [platform, name] of Object.entries(FOLLOWER_PLATFORMS)) {
+    const own = accounts.filter((a) => a.provider === platform);
+    const missing = own.filter((a) => !counted.has(a.id)).length;
+    if (missing === 0) continue;
+    if (platform === "tiktok") {
+      notes.push("TikTok followers aren't included. TikTok only shares that number after an extra approval that ClipDash doesn't have yet.");
+    } else if (own.length === 1) {
+      notes.push(`${name} followers aren't included, because no count was collected in this period.`);
+    } else {
+      notes.push(`${name}: ${missing} of ${own.length} accounts aren't included, because no count was collected in this period.`);
+    }
+  }
+  return notes;
+}

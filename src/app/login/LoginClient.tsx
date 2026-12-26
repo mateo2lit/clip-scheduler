@@ -116,7 +116,7 @@ export default function LoginClient() {
 
         <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-8">
           <h1 className="text-2xl font-bold tracking-tight text-center">{heading}</h1>
-          <p className="mt-2 text-sm text-white/40 text-center">{subtitle}</p>
+          <p className="mt-2 text-sm text-white/60 text-center">{subtitle}</p>
 
           {redirectTo === INVITES_PATH && mode !== "forgot" && !msg ? (
             <div className="mt-6 rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white/70">
@@ -124,11 +124,14 @@ export default function LoginClient() {
             </div>
           ) : null}
 
-          {msg ? (
-            <div className="mt-6 rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white/70 whitespace-pre-wrap">
-              {msg}
-            </div>
-          ) : null}
+          {/* Always in the page, so a new message is read out */}
+          <div role="alert">
+            {msg ? (
+              <div className="mt-6 rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white/80 whitespace-pre-wrap">
+                {msg}
+              </div>
+            ) : null}
+          </div>
 
           {mode !== "forgot" && (
             <div className="mt-6 space-y-3">
@@ -148,13 +151,13 @@ export default function LoginClient() {
               </button>
               <div className="flex items-center gap-3">
                 <div className="h-px flex-1 bg-white/10" />
-                <span className="text-xs text-white/30">or</span>
+                <span className="text-xs text-white/60">or</span>
                 <div className="h-px flex-1 bg-white/10" />
               </div>
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className={mode !== "forgot" ? "space-y-4" : "mt-6 space-y-4"}>
+          <form onSubmit={handleSubmit} className={mode !== "forgot" ? "mt-3 space-y-4" : "mt-6 space-y-4"}>
             <input
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -163,7 +166,7 @@ export default function LoginClient() {
               placeholder="you@email.com"
               aria-label="Email"
               autoComplete="email"
-              className="w-full rounded-full border border-white/10 bg-white/5 px-5 py-3 text-sm text-white placeholder:text-white/30 outline-none focus:border-white/20 transition-colors"
+              className="w-full rounded-full border border-white/10 bg-white/5 px-5 py-3 text-sm text-white placeholder:text-white/50 outline-none focus:border-white/20 transition-colors"
             />
 
             {mode !== "forgot" && (
@@ -176,7 +179,7 @@ export default function LoginClient() {
                 placeholder="Password"
                 aria-label="Password"
                 autoComplete={mode === "signup" ? "new-password" : "current-password"}
-                className="w-full rounded-full border border-white/10 bg-white/5 px-5 py-3 text-sm text-white placeholder:text-white/30 outline-none focus:border-white/20 transition-colors"
+                className="w-full rounded-full border border-white/10 bg-white/5 px-5 py-3 text-sm text-white placeholder:text-white/50 outline-none focus:border-white/20 transition-colors"
               />
             )}
 
@@ -196,35 +199,35 @@ export default function LoginClient() {
             </p>
           )}
 
-          <div className="mt-5 space-y-2 text-center text-sm text-white/40">
+          <div className="mt-5 space-y-2 text-center text-sm text-white/60">
             {mode === "login" && (
               <>
                 <button
                   onClick={() => { setMode("forgot"); setMsg(null); }}
-                  className="block w-full hover:text-white/60 transition-colors"
+                  className="block w-full hover:text-white/90 transition-colors"
                 >
                   Forgot password?
                 </button>
                 <button
                   onClick={() => { setMode("signup"); setMsg(null); }}
-                  className="block w-full hover:text-white/60 transition-colors"
+                  className="block w-full hover:text-white/90 transition-colors"
                 >
-                  Don&apos;t have an account? <span className="text-white/60">Sign up</span>
+                  Don&apos;t have an account? <span className="text-white/90">Sign up</span>
                 </button>
               </>
             )}
             {mode === "signup" && (
               <button
                 onClick={() => { setMode("login"); setMsg(null); }}
-                className="block w-full hover:text-white/60 transition-colors"
+                className="block w-full hover:text-white/90 transition-colors"
               >
-                Already have an account? <span className="text-white/60">Sign in</span>
+                Already have an account? <span className="text-white/90">Sign in</span>
               </button>
             )}
             {mode === "forgot" && (
               <button
                 onClick={() => { setMode("login"); setMsg(null); }}
-                className="block w-full hover:text-white/60 transition-colors"
+                className="block w-full hover:text-white/90 transition-colors"
               >
                 &larr; Back to sign in
               </button>
@@ -232,8 +235,8 @@ export default function LoginClient() {
           </div>
         </div>
 
-        <div className="mt-6 text-center text-sm text-white/30">
-          <Link href="/" className="hover:text-white/60 transition-colors">
+        <div className="mt-6 text-center text-sm text-white/60">
+          <Link href="/" className="hover:text-white/90 transition-colors">
             &larr; Back to home
           </Link>
         </div>

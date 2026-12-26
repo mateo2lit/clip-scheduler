@@ -69,9 +69,9 @@ export function WeekView({ viewDate, groups, supabaseUrl, onCardClick, onOverflo
             const isToday = isSameDay(day, today);
             const isPast = day < today && !isToday;
             return (
-              <div key={i} className={`py-3 text-center border-r border-white/[0.04] last:border-r-0 ${isPast ? "opacity-50" : ""}`}>
-                <p className="text-[10px] text-white/40 uppercase tracking-wider">{DAY_NAMES[day.getDay()]}</p>
-                <p className={`text-lg font-semibold mt-0.5 ${isToday ? "text-blue-400" : "text-white/80"}`}>{day.getDate()}</p>
+              <div key={i} className={`py-3 text-center border-r border-white/[0.04] last:border-r-0`}>
+                <p className="text-[10px] text-white/60 uppercase tracking-wider">{DAY_NAMES[day.getDay()]}</p>
+                <p className={`text-lg font-semibold mt-0.5 ${isToday ? "text-blue-400" : isPast ? "text-white/60" : "text-white/80"}`}>{day.getDate()}</p>
               </div>
             );
           })}
@@ -83,7 +83,7 @@ export function WeekView({ viewDate, groups, supabaseUrl, onCardClick, onOverflo
             <div key={hour} style={{ gridTemplateColumns: "56px repeat(7, 1fr)" }} className="grid relative">
               {/* Hour label */}
               <div className="border-r border-white/[0.04] flex items-center justify-end pr-2">
-                <span className="text-[8px] text-white/20 tabular-nums">{formatHour(hour)}</span>
+                <span className="text-[10px] text-white/60 tabular-nums">{formatHour(hour)}</span>
               </div>
 
               {/* Day columns */}
@@ -93,7 +93,7 @@ export function WeekView({ viewDate, groups, supabaseUrl, onCardClick, onOverflo
                 const isPastHour = isToday && hour < currentHour;
 
                 return (
-                  <div key={i} className={`relative border-r border-white/[0.04] last:border-r-0 min-w-0 overflow-hidden ${isPastCol ? "opacity-40" : ""} ${isToday ? "bg-blue-500/[0.03]" : ""}`}>
+                  <div key={i} className={`relative border-r border-white/[0.04] last:border-r-0 min-w-0 overflow-hidden ${isPastCol ? "bg-black/50" : ""} ${isToday ? "bg-blue-500/[0.03]" : ""}`}>
                     <TimeSlot
                       date={day}
                       hour={hour}

@@ -16,7 +16,7 @@ export default function TermsOfServicePage() {
       <div className="mx-auto max-w-4xl px-6 py-10">
         <Link
           href="/"
-          className="mb-8 inline-flex items-center gap-1 text-sm text-white/40 transition-colors hover:text-white/70"
+          className="mb-8 inline-flex items-center gap-1 text-sm text-white/60 transition-colors hover:text-white/90"
         >
           <CaretLeft className="w-4 h-4" weight="bold" />
           Back to Home
@@ -24,7 +24,7 @@ export default function TermsOfServicePage() {
 
         <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-8">
           <h1 className="text-3xl font-semibold tracking-tight">Terms of Service</h1>
-          <p className="mt-2 text-sm text-white/50">Last updated: December 2026</p>
+          <p className="mt-2 text-sm text-white/60">Last updated: December 2026</p>
           <p className="mt-5 text-sm text-white/70 max-w-3xl">
             These Terms of Service govern your access to and use of Clip Dash. By using the Service, you agree to be bound by these terms. If you do not agree, do not use the Service.
           </p>
@@ -303,7 +303,7 @@ export default function TermsOfServicePage() {
         </div>
 
         <div className="mt-16 pt-8 border-t border-white/5 text-center">
-          <p className="text-xs text-white/30">Clip Dash · <a href="mailto:support@clipdash.org" className="hover:text-white/50 transition-colors">support@clipdash.org</a></p>
+          <p className="text-xs text-white/60">Clip Dash · <a href="mailto:support@clipdash.org" className="hover:text-white/90 transition-colors">support@clipdash.org</a></p>
         </div>
       </div>
     </div>

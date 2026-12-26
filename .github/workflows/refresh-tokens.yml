@@ -5,6 +5,8 @@ name: Refresh Platform Tokens
 on:
   workflow_dispatch: {}
 
+permissions: {}
+
 jobs:
   refresh-tokens:
     runs-on: ubuntu-latest

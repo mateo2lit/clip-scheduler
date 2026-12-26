@@ -11,8 +11,8 @@ const { exports: bioPages } = loadModule("src/lib/bioPages.ts", { "./bioHelpers"
 const page = (id, slug, updated_at, team_id = "t1") => ({ id, team_id, slug, display_name: id, bio: "", avatar_url: null, theme: "dark", accent_color: "#fff", show_recent_posts: true, updated_at });
 const link = (id, bio_page_id, url, clicks, sort_order = 0) => ({ id, bio_page_id, title: id, url, icon: null, sort_order, clicks });
 
-function setup(pages, links = []) {
-  const fake = fakeSupabase({ bio_pages: pages, bio_links: links }, { unique: { bio_pages: [["slug"]] } });
+function setup(pages, links = [], plan = "active") {
+  const fake = fakeSupabase({ bio_pages: pages, bio_links: links, bio_link_clicks: [], teams: [{ id: "t1", plan_status: plan }] }, { unique: { bio_pages: [["slug"]] } });
   const { exports } = loadModule("src/app/api/bio/route.ts", {
     "next/server": nextServer,
     "@/lib/supabaseAdmin": { supabaseAdmin: fake.client },
@@ -32,6 +32,7 @@ function setup(pages, links = []) {
       const res = await open.GET(new Request("https://clipdash.test"), { params: { slug } });
       return { status: res.status, ...(await res.json()) };
     },
+    click: (slug, linkId) => open.POST(new Request("https://clipdash.test", { method: "POST", body: JSON.stringify({ linkId }) }), { params: { slug } }),
     get: async () => (await exports.GET(new Request("https://clipdash.test/api/bio"))).json(),
     save: async (body) => {
       const res = await exports.POST(new Request("https://clipdash.test/api/bio", { method: "POST", body: JSON.stringify({ display_name: "Me", ...body }) }));
@@ -48,6 +49,52 @@ test("changing the handle renames the page", async () => {
   assert.deepEqual(slugs(t), ["new"]);
   assert.equal((await t.get()).page.slug, "new");
   assert.equal(t.tables.bio_links[0].clicks, 7);
+});
+
+test("a page can be saved without a plan, or with a payment overdue", async () => {
+  for (const plan of ["none", "canceled", "past_due", null]) {
+    const first = setup([], [], plan);
+    assert.equal((await first.save({ slug: "me1", links: [{ title: "A", url: "a.com" }] })).ok, true, String(plan));
+    assert.equal((await first.visit("me1")).links.length, 1);
+    const t = setup([page("p1", "mine", "2026-01-01")], [link("l1", "p1", "https://a.com", 1)], plan);
+    assert.equal((await t.save({ slug: "mine", display_name: "changed", links: [] })).ok, true, String(plan));
+    assert.equal(t.tables.bio_pages[0].display_name, "changed");
+    assert.equal(t.tables.bio_links.length, 0);
+  }
+});
+
+const listOf = (n, from = []) => [...from, ...Array.from({ length: n - from.length }, (_, i) => ({ title: `n${i}`, url: `https://n${i}.com` }))];
+
+test("a page takes up to 50 links, and a refused save changes nothing", async () => {
+  const t = setup([]);
+  assert.equal((await t.save({ slug: "me1", links: listOf(51) })).status, 400);
+  assert.equal(t.tables.bio_pages.length, 0);
+  assert.equal((await t.save({ slug: "me1", links: listOf(50) })).ok, true);
+  assert.equal(t.tables.bio_links.length, 50);
+});
+
+test("a page that already has more than 50 links loads and saves, as long as it doesn't grow", async () => {
+  const old = Array.from({ length: 60 }, (_, i) => link(`l${i}`, "p1", `https://l${i}.com`, i, i));
+  const t = setup([page("p1", "mine", "2026-01-01")], old);
+  const { links } = await t.get();
+  assert.equal(links.length, 60);
+  const grown = await t.save({ slug: "mine", links: listOf(61, links) });
+  assert.equal(grown.status, 400);
+  assert.match(grown.error, /up to 60 links/);
+  assert.equal(t.tables.bio_links.length, 60);
+  assert.equal((await t.save({ slug: "mine", links })).ok, true);
+  assert.equal((await t.save({ slug: "mine", links: links.slice(0, 55) })).ok, true);
+  assert.equal(t.tables.bio_links.length, 55);
+});
+
+test("a click counts only for a link on the page it was made on", async () => {
+  const t = setup([page("p1", "mine", "2026-01-01"), page("px", "theirs", "2026-03-01", "t2")],
+    [link("l1", "p1", "https://a.com", 3), link("lx", "px", "https://x.com", 8)]);
+  await t.click("mine", "l1");
+  await t.click("mine", "lx");
+  await t.click("nowhere", "l1");
+  assert.deepEqual(t.tables.bio_links.map((l) => l.clicks), [4, 8]);
+  assert.deepEqual(t.tables.bio_link_clicks.map((c) => c.bio_link_id), ["l1"]);
 });
 
 test("the first save creates the page", async () => {

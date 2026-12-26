@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { engagementRate, formatRate, knownViews } from "@/lib/engagement";
+import { UNKNOWN, compareKnown, engagementRate, formatRate, knownTotal, knownViews } from "@/lib/engagement";
 import {
   BarChart,
   Bar,
@@ -17,8 +17,8 @@ type Metric = {
   platform: string;
   title: string;
   views: number | null;
-  likes: number;
-  comments: number;
+  likes: number | null;
+  comments: number | null;
   shares?: number;
   postedAt: string;
 };
@@ -51,19 +51,19 @@ function CustomTooltip({ active, payload }: any) {
       <p className="text-xs font-semibold text-white mb-2">{d.label}</p>
       <div className="space-y-1 text-xs">
         <div className="flex justify-between gap-6">
-          <span className="text-white/50">Posts</span>
+          <span className="text-white/60">Posts</span>
           <span className="text-white font-medium tabular-nums">{d.posts}</span>
         </div>
         <div className="flex justify-between gap-6">
-          <span className="text-white/50">Views</span>
-          <span className="text-white font-medium tabular-nums">{d.views === null ? "--" : d.views.toLocaleString()}</span>
+          <span className="text-white/60">Views</span>
+          <span className="text-white font-medium tabular-nums">{d.views === null ? UNKNOWN : d.views.toLocaleString()}</span>
         </div>
         <div className="flex justify-between gap-6">
-          <span className="text-white/50">Likes</span>
-          <span className="text-white font-medium tabular-nums">{d.likes.toLocaleString()}</span>
+          <span className="text-white/60">Likes</span>
+          <span className="text-white font-medium tabular-nums">{d.likes === null ? UNKNOWN : d.likes.toLocaleString()}</span>
         </div>
         <div className="flex justify-between gap-6">
-          <span className="text-white/50">Engagement</span>
+          <span className="text-white/60">Engagement</span>
           <span className="text-white font-medium tabular-nums">{d.engagementRate}</span>
         </div>
       </div>
@@ -80,8 +80,8 @@ export default function PlatformBreakdown({ metrics }: { metrics: Metric[] }) {
 
     return Array.from(byPlatform.entries())
       .map(([platform, posts]) => {
-        const likes = posts.reduce((s, m) => s + m.likes, 0);
-        const comments = posts.reduce((s, m) => s + m.comments, 0);
+        const likes = knownTotal(posts.map((m) => m.likes));
+        const comments = knownTotal(posts.map((m) => m.comments));
         return {
           platform,
           label: PLATFORM_LABELS[platform] || platform,
@@ -89,17 +89,18 @@ export default function PlatformBreakdown({ metrics }: { metrics: Metric[] }) {
           posts: posts.length,
           views: knownViews(posts),
           likes,
-          engagement: likes + comments,
+          engagement: knownTotal([likes, comments]),
           engagementRate: formatRate(engagementRate(posts)),
         };
       })
-      .sort((a, b) => b.engagement - a.engagement);
+      .sort((a, b) => compareKnown(a.engagement, b.engagement));
   }, [metrics]);
 
   if (data.length === 0) {
     return (
-      <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 text-center">
-        <p className="text-white/30 text-sm">No platform data</p>
+      <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
+        <h3 className="mb-3 text-sm font-semibold uppercase tracking-wider text-white/70">Platform Breakdown</h3>
+        <p className="text-white/60 text-sm">No platform data for this period</p>
       </div>
     );
   }
@@ -115,16 +116,16 @@ export default function PlatformBreakdown({ metrics }: { metrics: Metric[] }) {
           <BarChart data={data} margin={{ top: 0, right: 0, left: 0, bottom: 0 }} barSize={32}>
             <XAxis
               dataKey="label"
-              tick={{ fill: "rgba(255,255,255,0.4)", fontSize: 11 }}
+              tick={{ fill: "rgba(255,255,255,0.6)", fontSize: 11 }}
               axisLine={false}
               tickLine={false}
             />
             <YAxis
-              tick={{ fill: "rgba(255,255,255,0.25)", fontSize: 11 }}
+              tick={{ fill: "rgba(255,255,255,0.6)", fontSize: 11 }}
               axisLine={false}
               tickLine={false}
               tickFormatter={(v) =>
-                v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)
+                v >= 1000 ? `${(v / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(v)
               }
             />
             <Tooltip content={<CustomTooltip />} cursor={{ fill: "rgba(255,255,255,0.03)" }} />
@@ -138,7 +139,7 @@ export default function PlatformBreakdown({ metrics }: { metrics: Metric[] }) {
       </div>
 
       {/* Platform stats grid */}
-      <div className="mt-4 grid grid-cols-2 gap-2">
+      <div className="mt-4 grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
         {data.map((d) => (
           <div
             key={d.platform}

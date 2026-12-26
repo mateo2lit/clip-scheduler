@@ -28,7 +28,7 @@ export function MoreOptions({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-2 text-xs text-white/40 transition-colors hover:text-white/70"
+        className="flex items-center gap-2 text-xs text-white/60 transition-colors hover:text-white/90"
       >
         <CaretRight className={`h-3 w-3 transition-transform ${open ? "rotate-90" : ""}`} weight="bold" />
         More {platformName} options

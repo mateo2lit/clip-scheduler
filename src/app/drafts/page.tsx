@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
-import { CaretLeft, PencilSimple, Trash } from "@phosphor-icons/react/dist/ssr";
+import { PencilSimple, Trash } from "@phosphor-icons/react/dist/ssr";
 import { PlatformIcon } from "@/components/PlatformIcon";
-import { LogoLink } from "@/components/LogoLink";
+import { AppNav, PostsTabs } from "@/components/AppNav";
 import { sendAction } from "@/lib/postActions";
 
 type DraftPost = {
@@ -69,7 +69,7 @@ function ProviderIcon({ provider, className = "w-3 h-3" }: { provider: string | 
   if (p === "bluesky") return <svg className={`${className} text-sky-400`} viewBox="0 0 360 320" fill="currentColor"><path d="M180 142c-16.3-31.7-60.7-90.8-102-120C38 2 27.5-2 20 2 10 7.5 10 25.5 10 35V90c0 50 38 65 76 73-38 8-76 23-76 73v55c0 9.5 0 27.5 10 33 7.5 4 18 0 58-20 41.3-29.2 85.7-88.3 102-120zm0 0c16.3-31.7 60.7-90.8 102-120 40-20 50.5-24 58-20 10 5.5 10 23.5 10 33v55c0 50-38 65-76 73 38 8 76 23 76 73v55c0 9.5 0 27.5-10 33-7.5 4-18 0-58-20C240.7 230.8 196.3 171.7 180 142z"/></svg>;
   if (p === "x") return <PlatformIcon provider="x" className={`${className} text-white/80`} />;
   if (p === "pinterest") return <PlatformIcon provider="pinterest" className={`${className} text-red-500`} />;
-  return <span className="text-[10px] text-white/40">{providerLabel(provider)}</span>;
+  return <span className="text-[10px] text-white/60">{providerLabel(provider)}</span>;
 }
 
 function groupDrafts(drafts: DraftPost[]): DraftGroup[] {
@@ -93,7 +93,6 @@ function groupDrafts(drafts: DraftPost[]): DraftGroup[] {
 export default function DraftsPage() {
   const [drafts, setDrafts] = useState<DraftPost[]>([]);
   const [loading, setLoading] = useState(true);
-  const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [deleteError, setDeleteError] = useState<{ groupId: string; message: string } | null>(null);
@@ -108,7 +107,6 @@ export default function DraftsPage() {
         return;
       }
 
-      setSessionEmail(auth.session.user.email ?? null);
 
       const accessToken = auth.session.access_token;
       let teamId: string | null = null;
@@ -171,29 +169,13 @@ export default function DraftsPage() {
 
   return (
     <main className="relative min-h-screen overflow-hidden bg-[#050505] text-white">
-      <nav className="relative z-10 border-b border-white/5">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-6">
-          <LogoLink className="flex items-center" />
-          <div className="flex items-center gap-3">
-            <Link href="/settings" className="text-sm text-white/40 transition-colors hover:text-white/70">Settings</Link>
-            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-purple-500 text-[11px] font-semibold">
-              {sessionEmail ? sessionEmail[0].toUpperCase() : "?"}
-            </div>
-          </div>
-        </div>
-      </nav>
+      <AppNav />
 
       <div className="relative z-10 mx-auto max-w-5xl px-4 pb-20 pt-6 sm:px-6 sm:pt-10">
         <section className="mb-8 rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-8">
-          <div className="mb-5 flex flex-wrap items-center gap-2 text-xs">
-            <span className="rounded-full border border-amber-400/30 bg-amber-400/10 px-3 py-1 font-medium text-amber-300">Drafts</span>
-            <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 font-medium text-white/60">Workspace</span>
-          </div>
+          <PostsTabs />
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="flex items-start gap-3">
-              <Link href="/dashboard" aria-label="Back to dashboard" className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/40 transition-all hover:bg-white/10 hover:text-white/70">
-                <CaretLeft className="h-4 w-4" weight="bold" />
-              </Link>
               <div>
                 <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">Saved Drafts</h1>
                 <p className="mt-2 text-sm text-white/70 sm:text-base">
@@ -207,15 +189,15 @@ export default function DraftsPage() {
           </div>
           <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-              <p className="text-xs uppercase tracking-wider text-white/40">Drafts</p>
+              <p className="text-xs uppercase tracking-wider text-white/60">Drafts</p>
               <p className="mt-1 text-2xl font-semibold text-white">{loading ? "..." : groups.length}</p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-              <p className="text-xs uppercase tracking-wider text-white/40">Platforms</p>
+              <p className="text-xs uppercase tracking-wider text-white/60">Platforms</p>
               <p className="mt-1 text-2xl font-semibold text-blue-300">{loading ? "..." : platformCount}</p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-              <p className="text-xs uppercase tracking-wider text-white/40">With Description</p>
+              <p className="text-xs uppercase tracking-wider text-white/60">With Description</p>
               <p className="mt-1 text-2xl font-semibold text-amber-300">{loading ? "..." : withDescription}</p>
             </div>
           </div>
@@ -255,7 +237,7 @@ export default function DraftsPage() {
               <PencilSimple className="h-5 w-5 text-amber-400" weight="duotone" />
             </div>
             <p className="font-semibold text-white">No drafts</p>
-            <p className="mt-1.5 max-w-xs text-sm text-white/40">Save a draft during scheduling to come back and finish later.</p>
+            <p className="mt-1.5 max-w-xs text-sm text-white/60">Save a draft during scheduling to come back and finish later.</p>
             <Link href="/upload" className="mt-6 rounded-full border border-white/10 bg-white/[0.04] px-5 py-2.5 text-sm font-medium text-white/60 transition-colors hover:bg-white/[0.08] hover:text-white/80">
               Upload a video
             </Link>
@@ -265,9 +247,9 @@ export default function DraftsPage() {
             {byMonth.map(({ label, groups: monthGroups }) => (
               <div key={label}>
                 <div className="mb-3 flex items-center gap-3">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.15em] text-white/30">{label}</span>
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.15em] text-white/60">{label}</span>
                   <div className="h-px flex-1 bg-white/[0.06]" />
-                  <span className="text-[11px] text-white/20">{monthGroups.length}</span>
+                  <span className="text-[11px] text-white/60">{monthGroups.length}</span>
                 </div>
                 <div className="space-y-2">
                   {monthGroups.map((group) => (
@@ -285,11 +267,11 @@ export default function DraftsPage() {
                           <div className="min-w-0 max-w-full">
                             <p className="truncate font-medium text-white/90">{group.title || "Untitled draft"}</p>
                             {group.description && (
-                              <p className="mt-0.5 line-clamp-1 text-xs text-white/35">{group.description}</p>
+                              <p className="mt-0.5 line-clamp-1 text-xs text-white/60">{group.description}</p>
                             )}
                           </div>
                           <div className="sm:shrink-0 sm:text-right">
-                            <p className="text-xs text-white/50">{formatDate(group.created_at)}</p>
+                            <p className="text-xs text-white/60">{formatDate(group.created_at)}</p>
                           </div>
                         </div>
 
@@ -335,7 +317,7 @@ export default function DraftsPage() {
                                 <button
                                   onClick={() => setConfirmDelete(group.groupId)}
                                   disabled={deletingIds.has(group.groupId)}
-                                  className="inline-flex items-center justify-center rounded-full border border-white/10 bg-white/5 h-10 w-10 sm:h-auto sm:w-auto sm:p-1.5 text-white/50 transition-all hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-400 disabled:opacity-50"
+                                  className="inline-flex items-center justify-center rounded-full border border-white/10 bg-white/5 h-10 w-10 sm:h-auto sm:w-auto sm:p-1.5 text-white/60 transition-all hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-400 disabled:opacity-50"
                                   title="Delete draft"
                                   aria-label={`Delete draft: ${group.title || "Untitled draft"}`}
                                 >

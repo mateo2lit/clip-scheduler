@@ -125,8 +125,8 @@ export default function ReplyForm({
 
   return (
     <div className="space-y-2" onClick={(e) => e.stopPropagation()}>
-      <p className="text-[11px] text-white/25">
-        Replying as <span className="text-white/45 font-medium">{comment.accountLabel}</span>
+      <p className="text-[11px] text-white/60">
+        Replying as <span className="text-white/60 font-medium">{comment.accountLabel}</span>
       </p>
 
       <div className="relative">
@@ -144,12 +144,12 @@ export default function ReplyForm({
           aria-label={`Reply to ${comment.authorName}`}
           disabled={sending}
           rows={2}
-          className="w-full rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-white placeholder:text-white/25 focus:outline-none focus:border-white/20 focus:bg-white/[0.04] disabled:opacity-50 resize-none transition-colors"
+          className="w-full rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-white placeholder:text-white/50 focus:outline-none focus:border-white/20 focus:bg-white/[0.04] disabled:opacity-50 resize-none transition-colors"
         />
 
         {/* Character count */}
         <div className="absolute bottom-2 right-3 flex items-center gap-2">
-          <span className={`text-[10px] tabular-nums ${charCount > charLimit ? "text-red-400" : "text-white/20"}`}>
+          <span className={`text-[10px] tabular-nums ${charCount > charLimit ? "text-red-400" : "text-white/60"}`}>
             {charCount}/{charLimit}
           </span>
         </div>
@@ -160,7 +160,7 @@ export default function ReplyForm({
         <div className="relative" ref={dropdownRef}>
           <button
             onClick={() => setShowSaved(!showSaved)}
-            className="h-8 w-8 rounded-lg border border-white/[0.06] bg-white/[0.02] flex items-center justify-center text-white/30 hover:text-white/60 hover:bg-white/[0.05] transition-all"
+            className="h-8 w-8 rounded-lg border border-white/[0.06] bg-white/[0.02] flex items-center justify-center text-white/60 hover:text-white/90 hover:bg-white/[0.05] transition-all"
             title="Saved replies"
             aria-label="Saved replies"
           >
@@ -170,7 +170,7 @@ export default function ReplyForm({
           {showSaved && (
             <div className="absolute bottom-full left-0 mb-2 w-72 rounded-xl border border-white/10 bg-[#0c0c0c] shadow-2xl z-50 overflow-hidden">
               <div className="px-3 py-2 border-b border-white/[0.06] flex items-center justify-between">
-                <p className="text-[10px] font-semibold uppercase tracking-widest text-white/30">Saved Replies</p>
+                <p className="text-[10px] font-semibold uppercase tracking-widest text-white/60">Saved Replies</p>
                 {text.trim() && (
                   <button
                     onClick={() => setShowSaveForm(!showSaveForm)}
@@ -189,12 +189,13 @@ export default function ReplyForm({
                     value={saveLabel}
                     onChange={(e) => setSaveLabel(e.target.value)}
                     placeholder="Reply name (e.g. 'Thank you')"
-                    className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-white placeholder:text-white/25 focus:outline-none focus:border-white/20"
+                    aria-label="Reply name"
+                    className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-white placeholder:text-white/50 focus:outline-none focus:border-white/20"
                     onKeyDown={(e) => { if (e.key === "Enter") handleSaveReply(); }}
                     autoFocus
                   />
-                  <p className="text-[10px] text-white/20 line-clamp-1">Text: {text.slice(0, 60)}{text.length > 60 ? "..." : ""}</p>
-                  <p className="text-[10px] text-white/15">Tip: Use {"{{author}}"} for the commenter's name</p>
+                  <p className="text-[10px] text-white/60 line-clamp-1">Text: {text.slice(0, 60)}{text.length > 60 ? "..." : ""}</p>
+                  <p className="text-[10px] text-white/60">Tip: Use {"{{author}}"} for the commenter's name</p>
                   <button
                     onClick={handleSaveReply}
                     disabled={!saveLabel.trim()}
@@ -207,8 +208,8 @@ export default function ReplyForm({
 
               {savedReplies.length === 0 && !showSaveForm ? (
                 <div className="px-3 py-4 text-center">
-                  <p className="text-xs text-white/30">No saved replies yet</p>
-                  <p className="text-[10px] text-white/20 mt-1">Type a reply and click &ldquo;+ Save current&rdquo;</p>
+                  <p className="text-xs text-white/60">No saved replies yet</p>
+                  <p className="text-[10px] text-white/60 mt-1">Type a reply and click &ldquo;+ Save current&rdquo;</p>
                 </div>
               ) : (
                 <div className="max-h-48 overflow-y-auto">
@@ -222,11 +223,11 @@ export default function ReplyForm({
                         className="flex-1 text-left px-3 py-2.5"
                       >
                         <p className="text-xs font-medium text-white/70">{r.label}</p>
-                        <p className="text-[11px] text-white/30 line-clamp-1 mt-0.5">{r.text}</p>
+                        <p className="text-[11px] text-white/60 line-clamp-1 mt-0.5">{r.text}</p>
                       </button>
                       <button
                         onClick={() => onDeleteSavedReply(r.id)}
-                        className="shrink-0 px-2 py-1 text-white/15 hover:text-red-400 transition-colors"
+                        className="shrink-0 px-2 py-1 text-white/60 hover:text-red-400 transition-colors"
                         title="Delete saved reply"
                       >
                         <XIcon className="w-3 h-3" weight="bold" />
@@ -243,7 +244,7 @@ export default function ReplyForm({
 
         <button
           onClick={onCancel}
-          className="rounded-lg px-3 py-1.5 text-xs font-medium text-white/40 hover:text-white/70 transition-colors"
+          className="rounded-lg px-3 py-1.5 text-xs font-medium text-white/60 hover:text-white/90 transition-colors"
         >
           Cancel
         </button>

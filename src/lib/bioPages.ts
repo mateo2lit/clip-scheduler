@@ -22,6 +22,15 @@ export class SlugTakenError extends Error {
   }
 }
 
+/** Links one page can have. A page that already has more keeps them, but can't add any. */
+export const MAX_BIO_LINKS = 50;
+
+export class TooManyLinksError extends Error {
+  constructor(limit: number) {
+    super(`Your page can have up to ${limit} links. Remove some, then save again.`);
+  }
+}
+
 function check<T extends { error: any }>(result: T): T {
   if (result.error) throw new Error(result.error.message);
   return result;
@@ -76,6 +85,15 @@ export async function saveBioPage(
   if (slugOwner && slugOwner.team_id !== teamId) throw new SlugTakenError();
 
   const pages = await teamPages(db, teamId);
+  // Checked before anything is written, so a refused save changes nothing.
+  if (links && links.length > MAX_BIO_LINKS) {
+    const { data: current } = check(
+      pages[0] ? await db.from("bio_links").select("id").eq("bio_page_id", pages[0].id) : { data: [], error: null }
+    ) as { data: { id: string }[] | null; error: any };
+    const limit = Math.max(MAX_BIO_LINKS, (current ?? []).length);
+    if (links.length > limit) throw new TooManyLinksError(limit);
+  }
+
   // Prefer the team's own row that already has this handle: handles are unique in the database.
   const target = pages.find((p) => p.slug === fields.slug) ?? pages[0] ?? null;
   const row = { team_id: teamId, ...fields, updated_at: new Date().toISOString() };

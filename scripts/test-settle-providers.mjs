@@ -7,6 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as deadline from "../src/lib/withDeadline.ts";
 import * as commentCoverageModule from "../src/lib/commentCoverage.ts";
+import * as xReadCacheModule from "../src/lib/xReadCache.ts";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
@@ -79,6 +80,7 @@ function loadRoute(relative, mocks) {
     "@/lib/freshAccountToken": { freshAccountToken: async (_db, account) => account.access_token },
     "@/lib/withDeadline": deadline,
     "@/lib/commentCoverage": commentCoverageModule,
+    "@/lib/xReadCache": xReadCacheModule,
     ...mocks,
   };
   const exports = {};

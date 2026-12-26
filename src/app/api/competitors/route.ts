@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
-import { fetchPublicProfile } from "@/lib/competitorFetchers";
+import { canLookUp, fetchPublicProfile } from "@/lib/competitorFetchers";
 import { cleanHandle, daysAgo, growthOver, type CompetitorSnapshot } from "@/lib/competitorGrowth";
 
 export const runtime = "nodejs";
@@ -120,6 +120,13 @@ export async function POST(req: Request) {
 
     if ((count || 0) >= 10) {
       return NextResponse.json({ ok: false, error: "Maximum 10 competitors allowed" }, { status: 400 });
+    }
+
+    if (platform === "youtube" && !canLookUp(platform)) {
+      return NextResponse.json(
+        { ok: false, error: "YouTube channels can't be added right now. Please try again later." },
+        { status: 503 }
+      );
     }
 
     // Fetch public profile data

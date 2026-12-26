@@ -1,9 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
-import { CaretLeft, Question, Warning, Users, X as XIcon } from "@phosphor-icons/react/dist/ssr";
+import { Question, Warning, Users, X as XIcon } from "@phosphor-icons/react/dist/ssr";
 import {
   LineChart,
   Line,
@@ -12,7 +11,8 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import { LogoLink } from "@/components/LogoLink";
+import { AppNav } from "@/components/AppNav";
+import { trendRange } from "@/lib/trendRange";
 
 type Competitor = {
   id: string;
@@ -143,34 +143,24 @@ export default function CompetitorsPage() {
 
   return (
     <main className="min-h-screen bg-[#050505] text-white relative overflow-hidden">
-      <nav className="relative z-10 border-b border-white/5">
-        <div className="mx-auto max-w-6xl px-6 py-4 flex items-center justify-between">
-          <LogoLink className="flex items-center" />
-          <Link href="/dashboard" className="text-sm text-white/40 hover:text-white/70 transition-colors">
-            Dashboard
-          </Link>
-        </div>
-      </nav>
+      <AppNav />
 
       <div className="relative z-10 mx-auto max-w-6xl px-6 pt-10 pb-16">
         <div className="flex items-start justify-between mb-6">
           <div className="flex items-center gap-3">
-            <Link href="/dashboard" aria-label="Back to dashboard" className="text-white/30 hover:text-white/60 transition-colors">
-              <CaretLeft className="w-5 h-5" weight="bold" />
-            </Link>
             <div>
               <h1 className="text-2xl font-bold">Competitors</h1>
-              <p className="text-sm text-white/40 mt-0.5">
+              <p className="text-sm text-white/60 mt-0.5">
                 Track who&apos;s growing faster than you and learn why
               </p>
             </div>
           </div>
           <button
             onClick={() => setShowHelp(!showHelp)}
-            className="text-xs text-white/40 hover:text-white/70 flex items-center gap-1.5 mt-2"
+            className="text-xs text-white/60 hover:text-white/90 flex items-center gap-1.5 mt-2"
           >
             <Question className="w-4 h-4" weight="bold" />
-            {showHelp ? "Hide help" : "How this works"}
+            <span className="whitespace-nowrap">{showHelp ? "Hide help" : "How this works"}</span>
           </button>
         </div>
 
@@ -194,7 +184,7 @@ export default function CompetitorsPage() {
                 Facebook, X — these platforms don&apos;t expose public data without OAuth
               </li>
             </ul>
-            <p className="text-xs text-white/40 mt-4">
+            <p className="text-xs text-white/60 mt-4">
               Data refreshes once per day via background cron. New competitors show data within 24
               hours.
             </p>
@@ -225,7 +215,7 @@ export default function CompetitorsPage() {
               onKeyDown={(e) => e.key === "Enter" && handleAdd()}
               placeholder={addPlatform === "youtube" ? "@MrBeast or MrBeast" : addPlatform === "bluesky" ? "handle.bsky.social" : "username"}
               aria-label="Handle"
-              className="min-w-0 flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/30 outline-none focus:border-blue-300/40"
+              className="min-w-0 flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/50 outline-none focus:border-blue-300/40"
             />
             <button
               onClick={handleAdd}
@@ -236,7 +226,7 @@ export default function CompetitorsPage() {
             </button>
           </div>
           {!isAutoSupported && (
-            <p className="text-xs text-yellow-400/70 mt-2 flex items-center gap-1.5">
+            <p className="text-xs text-yellow-400/90 mt-2 flex items-center gap-1.5">
               <Warning className="w-3.5 h-3.5" weight="duotone" />
               {PLATFORM_LABELS[addPlatform]} doesn&apos;t allow public data lookup. You can still track them but numbers won&apos;t auto-update.
             </p>
@@ -253,8 +243,8 @@ export default function CompetitorsPage() {
         ) : competitors.length === 0 ? (
           <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-10 text-center">
             <Users className="w-12 h-12 mx-auto mb-4 text-white/15" weight="duotone" />
-            <p className="text-white/40">No competitors tracked yet</p>
-            <p className="text-sm text-white/25 mt-1 max-w-md mx-auto">
+            <p className="text-white/60">No competitors tracked yet</p>
+            <p className="text-sm text-white/60 mt-1 max-w-md mx-auto">
               Add 2-3 creators in your niche to see how your growth compares. We recommend picking
               one creator slightly bigger than you and one much bigger.
             </p>
@@ -262,7 +252,7 @@ export default function CompetitorsPage() {
         ) : (
           <>
             {/* Column headers */}
-            <div className="hidden md:grid grid-cols-[1fr_100px_100px_120px_160px_40px] gap-4 px-5 pb-2 text-[10px] uppercase tracking-wider font-semibold text-white/25">
+            <div className="hidden lg:grid grid-cols-[1fr_100px_100px_120px_160px_40px] gap-4 px-5 pb-2 text-[10px] uppercase tracking-wider font-semibold text-white/60">
               <span>Creator</span>
               <span className="text-right">Followers</span>
               <span className="text-right">7-day growth</span>
@@ -278,6 +268,7 @@ export default function CompetitorsPage() {
                   followers: h.follower_count,
                 }));
 
+                const trend = trendRange(chartData.map((d) => d.followers));
                 const delta7d = formatDelta(comp.growth7d);
                 const color = PLATFORM_COLORS[comp.platform] || "#6b7280";
 
@@ -291,10 +282,10 @@ export default function CompetitorsPage() {
                 return (
                   <div
                     key={comp.id}
-                    className="rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-4 md:grid md:grid-cols-[1fr_100px_100px_120px_160px_40px] md:gap-4 md:items-center flex flex-col gap-3"
+                    className="rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-4 lg:grid lg:grid-cols-[1fr_100px_100px_120px_160px_40px] lg:gap-4 lg:items-center relative flex flex-wrap gap-x-6 gap-y-3"
                   >
                     {/* Creator info */}
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex w-full min-w-0 items-center gap-3 pr-10 lg:w-auto lg:pr-0">
                       {comp.avatar_url ? (
                         <img
                           src={comp.avatar_url}
@@ -321,28 +312,28 @@ export default function CompetitorsPage() {
                           >
                             {PLATFORM_LABELS[comp.platform]}
                           </span>
-                          <span className="text-xs text-white/30 truncate">@{comp.handle.replace(/^@+/, "")}</span>
+                          <span className="text-xs text-white/60 truncate">@{comp.handle.replace(/^@+/, "")}</span>
                           {!isAuto && (
-                            <span className="text-[9px] text-yellow-400/50">(manual)</span>
+                            <span className="text-[9px] text-yellow-400/90">(manual)</span>
                           )}
                         </div>
                       </div>
                     </div>
 
                     {/* Followers */}
-                    <div className="md:text-right">
+                    <div className="lg:text-right">
                       <p className="text-base font-bold text-white tabular-nums">
                         {formatNum(comp.follower_count)}
                       </p>
-                      <p className="md:hidden text-[10px] text-white/30">followers</p>
+                      <p className="lg:hidden text-[10px] text-white/60">followers</p>
                     </div>
 
                     {/* 7-day growth */}
-                    <div className="md:text-right">
+                    <div className="lg:text-right">
                       <p
                         className={`text-sm font-semibold tabular-nums ${
                           delta7d.neutral
-                            ? "text-white/30"
+                            ? "text-white/60"
                             : delta7d.positive
                               ? "text-emerald-400"
                               : "text-red-400"
@@ -350,40 +341,43 @@ export default function CompetitorsPage() {
                       >
                         {delta7d.label}
                       </p>
-                      <p className="md:hidden text-[10px] text-white/30">7d change</p>
+                      <p className="lg:hidden text-[10px] text-white/60">7d change</p>
                     </div>
 
                     {/* vs Your stats */}
-                    <div className="md:text-right">
+                    <div className="lg:text-right">
                       {ratio !== null ? (
                         <>
-                          <p className="text-xs text-white/50 tabular-nums">
+                          <p className="text-xs text-white/60 tabular-nums">
                             {ratio >= 1
                               ? `${ratio.toFixed(1)}x your size`
                               : `${Math.round(ratio * 100)}% of yours`}
                           </p>
                           {diff !== null && (
-                            <p className="text-[10px] text-white/25 tabular-nums">
+                            <p className="text-[10px] text-white/60 tabular-nums">
                               {diff > 0 ? `+${formatNum(diff)} ahead` : `${formatNum(Math.abs(diff))} behind`}
                             </p>
                           )}
                         </>
                       ) : (
-                        <p className="text-[10px] text-white/25">No data yet</p>
+                        <p className="text-[10px] text-white/60">No data yet</p>
                       )}
                     </div>
 
                     {/* Sparkline */}
-                    <div className="h-[50px] w-full md:w-[160px]">
+                    <div className="w-full lg:w-[160px]">
                       {chartData.length > 1 ? (
+                        <>
+                        <div className="h-[44px]">
                         <ResponsiveContainer width="100%" height="100%">
                           <LineChart data={chartData}>
+                            <YAxis hide domain={trend.domain} />
                             <Tooltip
                               content={({ active, payload }: any) => {
                                 if (!active || !payload?.length) return null;
                                 return (
                                   <div className="rounded-lg border border-white/10 bg-[#0a0a0a]/95 backdrop-blur-sm px-2.5 py-1.5 shadow-xl">
-                                    <p className="text-[10px] text-white/50">{payload[0].payload.date}</p>
+                                    <p className="text-[10px] text-white/60">{payload[0].payload.date}</p>
                                     <p className="text-xs font-semibold text-white tabular-nums">
                                       {formatNum(payload[0].value)}
                                     </p>
@@ -401,9 +395,12 @@ export default function CompetitorsPage() {
                             />
                           </LineChart>
                         </ResponsiveContainer>
+                        </div>
+                        <p className="mt-0.5 text-[10px] tabular-nums text-white/60 lg:text-right">{trend.label}</p>
+                        </>
                       ) : (
-                        <div className="h-full flex items-center justify-center">
-                          <p className="text-[10px] text-white/25">Collecting data...</p>
+                        <div className="flex h-[50px] items-center justify-center">
+                          <p className="text-[10px] text-white/60">Collecting data...</p>
                         </div>
                       )}
                     </div>
@@ -411,7 +408,7 @@ export default function CompetitorsPage() {
                     {/* Remove */}
                     <button
                       onClick={() => handleRemove(comp.id)}
-                      className="p-1.5 rounded-lg text-white/20 hover:text-red-400 hover:bg-red-500/10 transition-colors md:justify-self-end self-start"
+                      className="p-1.5 rounded-lg text-white/60 hover:text-red-400 hover:bg-red-500/10 transition-colors absolute right-3 top-3 lg:static lg:justify-self-end"
                       title="Remove competitor"
                       aria-label={`Remove ${comp.display_name || comp.handle}`}
                     >
@@ -423,7 +420,7 @@ export default function CompetitorsPage() {
             </div>
 
             {/* Info footer */}
-            <div className="mt-6 px-1 text-xs text-white/25">
+            <div className="mt-6 px-1 text-xs text-white/60">
               Data refreshes daily at 6 AM UTC. Growth metrics need 7+ days of snapshots to appear.
             </div>
           </>

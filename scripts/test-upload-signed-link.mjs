@@ -11,7 +11,7 @@ async function getUpload(file_path) {
   const route = loadModule("src/app/api/uploads/[id]/route.ts", {
     "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db },
     "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "teammate", role: "member" }),
-    "@/lib/ownership": loadModule("src/lib/ownership.ts", {}).exports,
+    "@/lib/ownership": loadModule("src/lib/ownership.ts", {}).exports, "@/lib/uploadDeletion": {},
   });
   const res = await route.exports.GET(new Request("https://x"), { params: { id: "up" } });
   return { body: await res.json(), signed: db.storageCalls.length };

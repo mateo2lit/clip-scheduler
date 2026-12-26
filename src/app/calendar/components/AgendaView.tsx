@@ -38,7 +38,7 @@ export function AgendaView({ view, viewDate, groups, supabaseUrl, pending, faile
   }, [viewDate, view, hasDays]);
 
   if (!hasDays && pending) {
-    return <p className="flex h-64 items-center justify-center text-sm text-white/50">{failed ? "" : "Loading…"}</p>;
+    return <p className="flex h-64 items-center justify-center text-sm text-white/60">{failed ? "" : "Loading…"}</p>;
   }
   if (!hasDays) {
     return (

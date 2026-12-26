@@ -53,6 +53,8 @@ function loadRoute(relative, mocks, { network = [], env = {} } = {}) {
     require(specifier) {
       if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
       if (specifier === "@/lib/platformVersions" || specifier === "./platformVersions") return platformVersions;
+      // The nightly job's emails are tested in test-nightly-alerts.mjs.
+      if (specifier === "@/lib/reconnectNotice" || specifier === "@/lib/nightlyJobAlert") return {};
       if (specifier === "@/lib/workerSecret") return { getWorkerSecret: () => (env.WORKER_SECRET ?? "").trim(), getCronSecret: () => (env.CRON_SECRET ?? "").trim() };
       throw new Error(`Unmocked import blocked: ${specifier}`);
     },

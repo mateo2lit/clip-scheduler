@@ -32,6 +32,8 @@ type UploadToYouTubeArgs = {
    */
   extraParts?: Record<string, unknown>;
   playlistId?: string;
+  /** Called right before the request that publishes; until then nothing can be public. */
+  onPublish?: () => void;
 };
 
 export const CATEGORY_IDS: Record<string, string> = {
@@ -98,8 +100,14 @@ function youtubeUploadError(e: any): Error {
   if (reason === "uploadLimitExceeded") {
     return new Error("YouTube uploadLimitExceeded: this channel has reached its own daily upload limit");
   }
+  // An outage: YouTube may have taken the video all the same, and its own words don't say which it is.
+  const status = Number(e?.response?.status ?? e?.status ?? e?.code);
+  if (status >= 500 && status <= 599) return new Error(`YouTube upload failed: ${status} ${message}`);
   return new Error(message);
 }
+
+/** Longest wait for each step of setting a thumbnail. */
+const THUMBNAIL_TIMEOUT_MS = 15_000;
 
 /**
  * Sets a custom thumbnail. Never throws: it can fail when the channel isn't verified, and the
@@ -112,9 +120,9 @@ export async function setYouTubeThumbnail(
   path: string
 ): Promise<void> {
   try {
-    const thumbRes = await fetch(await getSignedDownloadUrl({ bucket, path }));
+    const thumbRes = await fetch(await getSignedDownloadUrl({ bucket, path }), { signal: AbortSignal.timeout(THUMBNAIL_TIMEOUT_MS) });
     if (!thumbRes.ok || !thumbRes.body) return;
-    await youtube.thumbnails.set({ videoId, media: { body: toNodeReadable(thumbRes.body) } });
+    await youtube.thumbnails.set({ videoId, media: { body: toNodeReadable(thumbRes.body) } }, { timeout: THUMBNAIL_TIMEOUT_MS });
   } catch (e: any) {
     console.error(`[YouTube] Failed to set thumbnail for ${videoId}:`, e?.message);
   }
@@ -140,6 +148,7 @@ export async function uploadSupabaseVideoToYouTube(args: UploadToYouTubeArgs): P
     extraStatus = {},
     extraParts = {},
     playlistId,
+    onPublish,
   } = args;
 
   assertOk(refreshToken, "Missing refreshToken");
@@ -186,6 +195,7 @@ export async function uploadSupabaseVideoToYouTube(args: UploadToYouTubeArgs): P
   // Upload method supports media upload. :contentReference[oaicite:3]{index=3}
   const youtube = getYouTubeApi(auth);
 
+  onPublish?.();
   const uploadResp = await youtube.videos.insert({
     // Extra parts are only requested when used, so other uploads send exactly what they always did.
     part: ["snippet", "status", ...Object.keys(extraParts)],

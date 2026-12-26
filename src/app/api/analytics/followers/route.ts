@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
-import { followerSeries, type FollowerSnapshot } from "@/lib/followerSeries";
+import { followerNotes, followerSeries, type FollowerSnapshot } from "@/lib/followerSeries";
 
 export const runtime = "nodejs";
 
@@ -48,6 +48,12 @@ export async function GET(req: Request) {
       if ((data ?? []).length < PAGE) break;
     }
 
+    // Only for the notes, so a failed lookup doesn't hold back the numbers.
+    const { data: accounts } = await supabaseAdmin
+      .from("platform_accounts")
+      .select("id, provider")
+      .eq("team_id", teamId);
+
     const { chartData, latestTotals } = followerSeries(snapshots, sinceDate);
 
     return NextResponse.json({
@@ -55,6 +61,7 @@ export async function GET(req: Request) {
       chartData,
       latestTotals,
       totalFollowers: Object.values(latestTotals).reduce((s, v) => s + v, 0),
+      notes: followerNotes(accounts ?? [], snapshots),
     });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || "Unknown error" }, { status: 500 });

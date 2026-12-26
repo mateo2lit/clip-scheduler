@@ -112,7 +112,7 @@ test("a refused login is reported when there is no newer one", async () => {
 test("analytics and the follower job renew TikTok and X through the helper", () => {
   for (const file of ["src/app/api/analytics/metrics/route.ts", "src/app/api/worker/follower-snapshots/route.ts"]) {
     const code = fs.readFileSync(path.join(root, file), "utf8");
-    assert.match(code, /freshToken\(a(cct)?, getTikTokAccessToken\)/, file);
+    assert.match(code, /freshToken\(a(cct)?, getTikTokAccessToken(, login)?\)/, file);
     assert.match(code, /freshToken\(a(cct)?, getXAccessToken\)/, file);
   }
 });

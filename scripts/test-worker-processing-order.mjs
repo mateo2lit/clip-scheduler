@@ -11,6 +11,8 @@ const processing = (id, createdAt) => ({ id, user_id: "u", team_id: "t", upload_
   platform_account_id: "a1", title: "T", description: "", group_id: null, scheduled_for: ago(60), last_error: null,
   ig_container_id: `job-${id}`, ig_container_created_at: createdAt, source: "web", pending_since: null });
 
+const MAX_CHECKS = 30;
+
 async function checkedJobs(rows) {
   const d = fakeSupabase({
     scheduled_posts: rows,
@@ -29,9 +31,10 @@ async function checkedJobs(rows) {
 }
 
 test("the oldest processing rows are checked first", async () => {
-  // Inserted newest first: an unordered read would return the five newest every minute.
-  const rows = [1, 2, 3, 4, 5, 6].map((n) => processing(`r${n}`, ago(n)));
-  assert.deepEqual(await checkedJobs(rows), ["job-r6", "job-r5", "job-r4", "job-r3", "job-r2"]);
+  // Inserted newest first: an unordered read would return the newest every minute.
+  const rows = Array.from({ length: MAX_CHECKS + 2 }, (_, i) => processing(`r${i + 1}`, ago((i + 1) / 10)));
+  const oldestFirst = rows.map((r) => r.ig_container_id).reverse();
+  assert.deepEqual(await checkedJobs(rows), oldestFirst.slice(0, MAX_CHECKS));
 });
 
 test("a row with no recorded start comes first (its age is unknown, so it is treated as oldest)", async () => {
@@ -39,5 +42,5 @@ test("a row with no recorded start comes first (its age is unknown, so it is tre
   rows.push(processing("legacy", null));
   const checked = await checkedJobs(rows);
   assert.equal(checked[0], "job-legacy");
-  assert.equal(checked.length, 5);
+  assert.equal(checked.length, 6);
 });

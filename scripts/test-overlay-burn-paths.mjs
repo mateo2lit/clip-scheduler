@@ -1,6 +1,7 @@
 // Run: node --test scripts/test-overlay-burn-paths.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as activeJobs from "../src/lib/activeJobs.ts";
 import { loadModule, fakeDb, nextServer, teamAuthAs } from "./harness.mjs";
 
 async function burn(layers) {
@@ -12,7 +13,7 @@ async function burn(layers) {
   const route = loadModule("src/app/api/overlay-burn/route.ts", {
     "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db },
     "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "u", role: "member" }),
-    "@/lib/ownership": loadModule("src/lib/ownership.ts", {}).exports,
+    "@/lib/ownership": loadModule("src/lib/ownership.ts", {}).exports, "@/lib/activeJobs": activeJobs,
   }, { env: { GITHUB_PAT: "pat", GITHUB_REPO: "owner/repo" }, network: [{ status: 204 }] });
   const res = await route.exports.POST(new Request("https://x", { method: "POST",
     body: JSON.stringify({ sourceUploadId: "up1", overlayConfig: { mode: "x", layers } }) }));

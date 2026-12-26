@@ -45,7 +45,7 @@ const PLATFORMS = [
     bg: "bg-pink-500/10",
     border: "border-pink-500/20",
     tagline: "Reels & Stories",
-    description: "Post Reels and Stories to your Instagram Business or Creator account. Includes async publishing with first-comment support.",
+    description: "Post Reels and Stories to your Instagram Business or Creator account. Clip Dash can add a first comment under your Reels.",
     icon: (
       <svg className="w-8 h-8" viewBox="0 0 24 24" fill="currentColor">
         <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069ZM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98C8.333 23.986 8.741 24 12 24c3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0Zm0 5.838a6.162 6.162 0 1 0 0 12.324 6.162 6.162 0 0 0 0-12.324ZM12 16a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm6.406-11.845a1.44 1.44 0 1 0 0 2.881 1.44 1.44 0 0 0 0-2.881Z" />
@@ -87,7 +87,7 @@ const PLATFORMS = [
     bg: "bg-sky-500/10",
     border: "border-sky-500/20",
     tagline: "Open & Decentralized",
-    description: "Publish to Bluesky via the AT Protocol. Reach a highly engaged, creator-friendly community with no algorithm suppression and full post ownership.",
+    description: "Post videos to Bluesky with their own text. You connect with an app password, never your main one.",
     icon: (
       <svg className="w-8 h-8" viewBox="0 0 360 320" fill="currentColor">
         <path d="M180 142c-16.3-31.7-60.7-90.8-102-120C38 2 27.5-2 20 2 10 7.5 10 25.5 10 35V90c0 50 38 65 76 73-38 8-76 23-76 73v55c0 9.5 0 27.5 10 33 7.5 4 18 0 58-20 41.3-29.2 85.7-88.3 102-120zm0 0c16.3-31.7 60.7-90.8 102-120 40-20 50.5-24 58-20 10 5.5 10 23.5 10 33v55c0 50-38 65-76 73 38 8 76 23 76 73v55c0 9.5 0 27.5-10 33-7.5 4-18 0-58-20C240.7 230.8 196.3 171.7 180 142z" />
@@ -100,8 +100,8 @@ const PLATFORMS = [
     color: "text-white",
     bg: "bg-white/10",
     border: "border-white/20",
-    tagline: "Tweets & Video",
-    description: "Post videos directly to X as tweets with reply controls and per-tweet text customization. Pay-as-you-go API means no fixed monthly platform fee.",
+    tagline: "Video Posts",
+    description: "Post videos to X with their own text, and choose who can reply.",
     icon: (
       <svg className="w-8 h-8" viewBox="0 0 24 24" fill="currentColor">
         <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.746l7.73-8.835L1.254 2.25H8.08l4.259 5.631 5.905-5.631Zm-1.161 17.52h1.833L7.084 4.126H5.117L17.083 19.77Z"/>
@@ -115,7 +115,7 @@ const PLATFORMS = [
     bg: "bg-red-500/10",
     border: "border-red-500/20",
     tagline: "Video Pins",
-    description: "Publish video Pins to your Pinterest boards. Pins keep surfacing in search for months after you post, which makes Pinterest the longest-tail platform Clip Dash supports.",
+    description: "Publish video Pins to the Pinterest board you choose, with a title, description and link.",
     icon: (
       <svg className="w-8 h-8" viewBox="0 0 24 24" fill="currentColor">
         <path d="M12 0C5.373 0 0 5.372 0 12c0 5.084 3.163 9.426 7.627 11.174-.105-.949-.2-2.405.042-3.441.218-.937 1.407-5.965 1.407-5.965s-.359-.719-.359-1.782c0-1.668.967-2.914 2.171-2.914 1.023 0 1.518.769 1.518 1.69 0 1.029-.655 2.568-.994 3.995-.283 1.194.599 2.169 1.777 2.169 2.133 0 3.772-2.249 3.772-5.495 0-2.873-2.064-4.882-5.012-4.882-3.414 0-5.418 2.561-5.418 5.207 0 1.031.397 2.138.893 2.738a.36.36 0 0 1 .083.345l-.333 1.36c-.053.22-.174.267-.402.161-1.499-.698-2.436-2.889-2.436-4.649 0-3.785 2.75-7.262 7.929-7.262 4.163 0 7.398 2.967 7.398 6.931 0 4.136-2.607 7.464-6.227 7.464-1.216 0-2.359-.632-2.75-1.378l-.748 2.853c-.271 1.043-1.002 2.35-1.492 3.146C9.57 23.812 10.763 24 12 24c6.627 0 12-5.373 12-12S18.627 0 12 0Z"/>
@@ -130,21 +130,33 @@ export default function PlatformsPage() {
       <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
       </div>
 
-      <nav className="border-b border-white/5">
-        <div className="mx-auto max-w-6xl px-6 py-4 flex items-center justify-between">
+      <nav aria-label="Main" className="border-b border-white/5">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-4 flex items-center justify-between gap-3">
           <LogoLink className="flex items-center" />
-          <Link href="/login?mode=signup" className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors">
-            Get Started
-          </Link>
+          <div className="flex items-center gap-2 sm:gap-3">
+            <Link href="/login" className="whitespace-nowrap rounded-full px-3 py-2 text-sm text-white/70 hover:text-white transition-colors sm:px-4">
+              Sign In
+            </Link>
+            <Link href="/login?mode=signup" className="whitespace-nowrap rounded-full bg-white px-4 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors sm:px-5">
+              Get Started
+            </Link>
+          </div>
         </div>
       </nav>
 
       <div className="mx-auto max-w-6xl px-6 py-20">
         <div className="text-center mb-16">
-          <h1 className="text-4xl sm:text-5xl font-bold tracking-tight">Supported Platforms</h1>
-          <p className="mt-5 text-lg text-white/50 max-w-2xl mx-auto">
-            Upload once and publish to all eight platforms simultaneously. Every platform gets its own native settings so your content looks exactly right, everywhere.
+          <h1 className="text-4xl sm:text-5xl font-bold tracking-tight">Schedule to eight platforms from one upload</h1>
+          <p className="mt-5 text-lg text-white/60 max-w-2xl mx-auto">
+            Clip Dash posts your video to the accounts you already have. Upload once, set the options for each platform, and pick a time.
           </p>
+          <Link
+            href="/login?mode=signup"
+            className="mt-8 inline-block rounded-full bg-white px-7 py-3 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
+          >
+            Start your 7-day free trial
+          </Link>
+          <p className="mt-3 text-xs text-white/60">Card required at checkout. No charge until the trial ends.</p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -163,12 +175,12 @@ export default function PlatformsPage() {
                     <h2 className="text-lg font-semibold">{p.name}</h2>
                     <ComingSoonBadge provider={p.key} />
                   </div>
-                  <p className="text-xs text-white/40 mt-0.5">{p.tagline}</p>
+                  <p className="text-xs text-white/60 mt-0.5">{p.tagline}</p>
                 </div>
                 <CaretRight className="w-4 h-4 text-white/30 mt-1 group-hover:text-white/60 transition-colors shrink-0" weight="bold" />
               </div>
-              <p className="mt-3 text-sm text-white/50 leading-relaxed">{p.description}</p>
-              <span className="mt-4 inline-flex items-center gap-1 text-sm text-white/40 group-hover:text-white/70 transition-colors">
+              <p className="mt-3 text-sm text-white/60 leading-relaxed">{p.description}</p>
+              <span className="mt-4 inline-flex items-center gap-1 text-sm text-white/60 group-hover:text-white/90 transition-colors">
                 Learn more
                 <CaretRight className="w-4 h-4" weight="bold" />
               </span>
@@ -178,12 +190,12 @@ export default function PlatformsPage() {
       </div>
 
       <footer className="border-t border-white/5 mt-10">
-        <div className="mx-auto max-w-6xl px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-white/30">
+        <div className="mx-auto max-w-6xl px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-white/60">
           <span>&copy; {new Date().getFullYear()} Clip Dash</span>
           <div className="flex gap-6">
-            <Link href="/" className="hover:text-white/60 transition-colors">Home</Link>
-            <Link href="/terms" className="hover:text-white/60 transition-colors">Terms</Link>
-            <Link href="/privacy" className="hover:text-white/60 transition-colors">Privacy</Link>
+            <Link href="/" className="hover:text-white/90 transition-colors">Home</Link>
+            <Link href="/terms" className="hover:text-white/90 transition-colors">Terms</Link>
+            <Link href="/privacy" className="hover:text-white/90 transition-colors">Privacy</Link>
           </div>
         </div>
       </footer>

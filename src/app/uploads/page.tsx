@@ -11,6 +11,7 @@ function proxiedAvatar(url: string | null | undefined): string | null {
   return `/api/avatar-proxy?url=${encodeURIComponent(url)}`;
 }
 import Link from "next/link";
+import { AppNav } from "@/components/AppNav";
 import PostPreviewPanel from "./PostPreviewPanel";
 import ImportModal from "./ImportModal";
 import CloudImportButtons, { CLOUD_IMPORT_SOURCE_COUNT, type CloudImportStarted } from "./CloudImportButtons";
@@ -21,9 +22,23 @@ import RenderProgressBanner from "@/components/uploads/RenderProgressBanner";
 import { FormatPicker } from "@/components/uploads/FormatPicker";
 import { Toggle } from "@/components/uploads/Toggle";
 import { MoreOptions } from "@/components/uploads/MoreOptions";
+import { PinterestBoardPicker } from "@/components/uploads/PinterestBoardPicker";
 import { isComingSoon, comingSoonNotice } from "@/lib/platformAvailability";
 import { ONE_ACCOUNT_PER_POST, isOneAccountPerPost } from "@/lib/accountLimits";
 import { YOUTUBE_LANGUAGES } from "@/lib/youtubeLanguages";
+import {
+  applyTemplateBoard,
+  boardProblem,
+  boardToSave,
+  choicesFromDraft,
+  pinterestAccountIds,
+  resolveBoard,
+  sectionToSave,
+  withoutSections,
+  type BoardChoices,
+} from "@/lib/pinterestBoardChoice";
+import { sectionsKey, usePinterestBoards, usePinterestSections } from "@/lib/usePinterestBoards";
+import { uploadRefusal } from "@/lib/uploadPrecheck";
 import { buildTemplate, parseTemplates, templateTitle, type PostTemplate, type TemplateSettings } from "@/lib/postTemplates";
 import {
   LEGACY_STORAGE_KEYS,
@@ -62,6 +77,7 @@ import {
 import {
   X_CAPTION_LIMIT,
   YOUTUBE_TITLE_MAX,
+  xWeightedLength,
   textPostProblem,
   videoCaption,
   videoCaptionProblem,
@@ -520,8 +536,7 @@ export default function UploadsPage() {
   const [newPresetName, setNewPresetName] = useState("");
 
   // Pinterest specific
-  const [pinterestBoards, setPinterestBoards] = useState<Array<{ id: string; name: string }>>([]);
-  const [pinterestBoardId, setPinterestBoardId] = useState("");
+  const [pinBoardChoices, setPinBoardChoices] = useState<BoardChoices>({});
 
   // TikTok specific
   const [ttPrivacyLevel, setTtPrivacyLevel] = useState("");
@@ -541,10 +556,13 @@ export default function UploadsPage() {
     stitch_disabled: boolean;
     max_video_post_duration_sec: number;
     can_post: boolean;
+    /** Why TikTok doesn't let this account post now, when can_post is false. */
+    reason?: string;
   };
   const [ttCreatorInfoMap, setTtCreatorInfoMap] = useState<Record<string, TtCreatorInfo>>({});
   const [ttCreatorLoading, setTtCreatorLoading] = useState(false);
   const [ttCreatorErrorsMap, setTtCreatorErrorsMap] = useState<Record<string, string>>({});
+  const [ttRechecking, setTtRechecking] = useState(false);
   const [ttCommercialToggle, setTtCommercialToggle] = useState(false);
   const [ttBrandOrganic, setTtBrandOrganic] = useState(false);
   const [ttBrandContent, setTtBrandContent] = useState(false);
@@ -646,9 +664,6 @@ export default function UploadsPage() {
   const [bskyReplyGate, setBskyReplyGate] = useState<"everyone" | "following" | "mentioned" | "followers" | "nobody">("everyone");
   const [pinLink, setPinLink] = useState("");
   const [pinAltText, setPinAltText] = useState("");
-  const [pinSections, setPinSections] = useState<Array<{ id: string; name: string }>>([]);
-  const [pinSectionsFor, setPinSectionsFor] = useState<string | null>(null);
-  const [pinBoardSectionId, setPinBoardSectionId] = useState("");
   const [pinCoverSeconds, setPinCoverSeconds] = useState("");
   // YouTube: per-video recording date and translated titles/descriptions
   const [ytRecordingDate, setYtRecordingDate] = useState("");
@@ -700,30 +715,21 @@ export default function UploadsPage() {
     return () => { cancelled = true; };
   }, [ytSingleAccountId, postMode, selectedPlatforms, ytPlaylistsFor]);
 
-  // Sections of the chosen Pinterest board, for the optional "Board section" picker.
-  useEffect(() => {
-    if (!pinterestBoardId || postMode !== "video" || !selectedPlatforms.includes("pinterest")) return;
-    if (pinSectionsFor === pinterestBoardId) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const { data: sess } = await supabase.auth.getSession();
-        const token = sess.session?.access_token;
-        if (!token) return;
-        const res = await fetch(`/api/pinterest/board-sections?boardId=${encodeURIComponent(pinterestBoardId)}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const json = await res.json().catch(() => null);
-        if (cancelled) return;
-        setPinSections(json?.ok && Array.isArray(json.sections) ? json.sections : []);
-      } catch {
-        if (cancelled) return;
-        setPinSections([]);
-      }
-      setPinSectionsFor(pinterestBoardId);
-    })();
-    return () => { cancelled = true; };
-  }, [pinterestBoardId, postMode, selectedPlatforms, pinSectionsFor]);
+  // Each Pinterest account has its own boards, so each posts to its own board and section.
+  const pinAccountIds = pinterestAccountIds(selectedAccountIds.pinterest, platformAccountsList.pinterest);
+  const { lists: pinBoards, retry: retryPinBoards } = usePinterestBoards(pinAccountIds);
+  const pinBoardOf = (accountId: string) => resolveBoard(pinBoardChoices, accountId, pinBoards[accountId]);
+  const postsToPinterest = postMode === "video" && selectedPlatforms.includes("pinterest");
+  const { lists: pinSections, retry: retryPinSections } = usePinterestSections(
+    postsToPinterest ? pinAccountIds.map((accountId) => ({ accountId, boardId: pinBoardOf(accountId).boardId })) : []
+  );
+  const pinAccountName = (accountId: string) => {
+    const connected = platformAccountsList.pinterest ?? [];
+    return connected.length > 1 ? connected.find((a) => a.id === accountId)?.profileName || "Account" : null;
+  };
+  const previewBoards = pinBoards[pinAccountIds[0] ?? ""];
+  const previewBoardName = (previewBoards?.ok && previewBoards.items.find((b) => b.id === pinBoardOf(pinAccountIds[0]).boardId)?.name) || null;
+  const pinBoardProblem = postsToPinterest ? boardProblem(pinAccountIds, pinBoardChoices, pinBoards, pinAccountName) : null;
 
   const aiLabelTargets = AI_LABEL_PLATFORMS.filter((p) => selectedPlatforms.includes(p));
 
@@ -911,20 +917,6 @@ export default function UploadsPage() {
           setPlatformAccountsList(lists);
           setSelectedAccountIds(autoSelect);
           setPlatformAccounts(accts);
-
-          // Fetch Pinterest boards if connected
-          if (lists.pinterest?.length > 0) {
-            try {
-              const boardsRes = await fetch("/api/pinterest/boards", {
-                headers: { Authorization: `Bearer ${data.session.access_token}` },
-              });
-              const boardsJson = await boardsRes.json();
-              if (boardsJson.ok && boardsJson.boards?.length > 0) {
-                setPinterestBoards(boardsJson.boards);
-                setPinterestBoardId(boardsJson.boards[0].id);
-              }
-            } catch {}
-          }
         }
       } catch {}
 
@@ -1123,12 +1115,11 @@ export default function UploadsPage() {
             }
 
             const pinPost = draftPosts.find((p: any) => p.provider === "pinterest");
+            setPinBoardChoices(choicesFromDraft(draftPosts.filter((p: any) => p.provider === "pinterest")));
             if (pinPost?.pinterest_settings) {
               const s = pinPost.pinterest_settings;
               if (typeof s.link === "string") setPinLink(s.link);
               if (typeof s.alt_text === "string") setPinAltText(s.alt_text);
-              if (typeof s.board_id === "string") setPinterestBoardId(s.board_id);
-              if (typeof s.board_section_id === "string") setPinBoardSectionId(s.board_section_id);
               if (s.ai_generated === true) setAiGenerated(true);
               if (typeof s.cover_offset_ms === "number") setPinCoverSeconds(String(s.cover_offset_ms / 1000));
             }
@@ -1208,6 +1199,42 @@ export default function UploadsPage() {
     loadSession();
   }, []);
 
+  /** Asks TikTok about one account and stores the answer, unless `cancelled` says it's no longer wanted. */
+  async function loadTtCreatorInfo(accountId: string, token: string, cancelled: () => boolean = () => false) {
+    let info: TtCreatorInfo | null = null;
+    let problem = "Failed to load TikTok creator info";
+    try {
+      const res = await fetch(`/api/tiktok/creator-info?accountId=${encodeURIComponent(accountId)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = await res.json();
+      if (json.ok) info = json.creator_info;
+      else problem = json.error || problem;
+    } catch (e: any) {
+      problem = e?.message || problem;
+    }
+    if (cancelled()) return;
+    if (info) {
+      const loaded = info;
+      setTtCreatorInfoMap((prev) => ({ ...prev, [accountId]: loaded }));
+    }
+    setTtCreatorErrorsMap(({ [accountId]: _old, ...others }) => (info ? others : { ...others, [accountId]: problem }));
+  }
+
+  // Asks again about the accounts that can't post or couldn't be read. The old answer stays until the
+  // new one is in, so posting is blocked meanwhile.
+  async function recheckTikTok() {
+    const ids = (selectedAccountIds.tiktok || []).filter((id) => ttCreatorErrorsMap[id] || ttCreatorInfoMap[id]?.can_post === false);
+    setTtRechecking(true);
+    try {
+      const { data: sess } = await supabase.auth.getSession();
+      const token = sess.session?.access_token;
+      if (token) await Promise.all(ids.map((id) => loadTtCreatorInfo(id, token)));
+    } finally {
+      setTtRechecking(false);
+    }
+  }
+
   // Fetch TikTok creator info for each selected TikTok account.
   // Multiple accounts are fetched in parallel; results are cached per-account id so toggling
   // a checkbox doesn't refetch what we already have. Each account's failure is tracked
@@ -1229,26 +1256,7 @@ export default function UploadsPage() {
         const token = sess.session?.access_token;
         if (!token) return;
 
-        await Promise.all(
-          missing.map(async (accountId) => {
-            try {
-              const res = await fetch(`/api/tiktok/creator-info?accountId=${encodeURIComponent(accountId)}`, {
-                headers: { Authorization: `Bearer ${token}` },
-              });
-              const json = await res.json();
-              if (cancelled) return;
-              if (!json.ok) {
-                setTtCreatorErrorsMap((prev) => ({ ...prev, [accountId]: json.error || "Failed to load TikTok creator info" }));
-                return;
-              }
-              setTtCreatorInfoMap((prev) => ({ ...prev, [accountId]: json.creator_info }));
-            } catch (e: any) {
-              if (!cancelled) {
-                setTtCreatorErrorsMap((prev) => ({ ...prev, [accountId]: e?.message || "Failed to load TikTok creator info" }));
-              }
-            }
-          })
-        );
+        await Promise.all(missing.map((accountId) => loadTtCreatorInfo(accountId, token, () => cancelled)));
       } finally {
         if (!cancelled) setTtCreatorLoading(false);
       }
@@ -1313,7 +1321,13 @@ export default function UploadsPage() {
       commentDisabledAccounts: namesWith((i) => i.comment_disabled),
       duetDisabledAccounts: namesWith((i) => i.duet_disabled),
       stitchDisabledAccounts: namesWith((i) => i.stitch_disabled),
-      cannotPostAccounts: namesWith((i) => !i.can_post),
+      // "Name: reason" where there is more than one account to tell apart.
+      cannotPostReasons: ids
+        .filter((id) => !ttCreatorInfoMap[id].can_post)
+        .map((id) => {
+          const reason = ttCreatorInfoMap[id].reason || "TikTok doesn't let this account post right now";
+          return ids.length > 1 ? `${nicknameFor(id)}: ${reason}` : reason;
+        }),
     };
   }, [selectedAccountIds.tiktok, ttCreatorInfoMap, platformAccountsList.tiktok]);
 
@@ -1537,9 +1551,7 @@ export default function UploadsPage() {
     if (!selectedPlatforms.includes("tiktok")) return null;
     if (ttCreatorError) return ttCreatorError;
     if (ttAggregate && !ttAggregate.canPost) {
-      const names = ttAggregate.cannotPostAccounts;
-      if (names.length === ttAggregate.ids.length) return "Your TikTok account is not currently eligible to post. Please try again later.";
-      return `These TikTok accounts can't currently post: ${names.join(", ")}. Uncheck them or try again later.`;
+      return ttAggregate.cannotPostReasons.join(" • ");
     }
     if (ttAggregate && ttAggregate.privacyOptions.length === 0) {
       return `Your selected TikTok accounts have no overlapping privacy options (${ttAggregate.nicknames.join(", ")}). Uncheck one and post separately.`;
@@ -1951,11 +1963,15 @@ export default function UploadsPage() {
 
     try {
       const pathPrefix = teamId || userId;
-      const objectKey = `${pathPrefix}/${Date.now()}-${storageFileName(file.name)}`;
       const { data: uploadSess } = await supabase.auth.getSession();
       if (!uploadSess.session) throw new Error("Not logged in");
       const abort = new AbortController();
       uploadAbort.current = abort;
+      // Asked before the upload, so a video that can't be kept isn't sent first.
+      const refusal = await uploadRefusal(file.size, uploadSess.session.access_token);
+      if (abort.signal.aborted) return;
+      if (refusal) throw new Error(refusal);
+      const objectKey = `${pathPrefix}/${Date.now()}-${storageFileName(file.name)}`;
       await uploadWithProgress({
         signal: abort.signal,
         supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -2042,6 +2058,10 @@ export default function UploadsPage() {
     }
     if (!asDraft && captionProblem) {
       alert(captionProblem);
+      return;
+    }
+    if (!asDraft && pinBoardProblem) {
+      alert(pinBoardProblem);
       return;
     }
 
@@ -2305,11 +2325,11 @@ export default function UploadsPage() {
         }
 
         if (platform === "pinterest") {
+          const pinAccountId = accountId ?? pinAccountIds[0] ?? "";
+          const board = boardToSave(pinBoardChoices, pinAccountId, pinBoards[pinAccountId], asDraft);
           body.pinterest_settings = {
-            board_id: pinterestBoardId,
-            board_section_id: pinBoardSectionId && pinSectionsFor === pinterestBoardId && pinSections.some((sec) => sec.id === pinBoardSectionId)
-              ? pinBoardSectionId
-              : undefined,
+            board_id: board.boardId,
+            board_section_id: sectionToSave(board, pinSections[sectionsKey(pinAccountId, board.boardId)], asDraft),
             link: pinLink.trim() || undefined,
             alt_text: pinAltText.trim() || undefined,
             ai_generated: aiGenerated || undefined,
@@ -2463,17 +2483,17 @@ export default function UploadsPage() {
     if (s.bluesky?.language !== undefined) setBskyLanguage(s.bluesky.language);
     if (s.bluesky?.replyGate !== undefined) setBskyReplyGate(s.bluesky.replyGate);
     if (s.bluesky?.allowQuotes !== undefined) setBskyAllowQuotes(s.bluesky.allowQuotes);
-    const boardId = s.pinterest?.boardId;
-    if (boardId !== undefined && pinterestBoards.some((b) => b.id === boardId)) {
-      setPinterestBoardId(boardId);
-      // Only checked against the board's sections once they load (rendering and scheduling).
-      if (s.pinterest?.boardSectionId !== undefined) setPinBoardSectionId(s.pinterest.boardSectionId);
+    const pin = s.pinterest;
+    if (pin?.boardId !== undefined) {
+      const allPinIds = (platformAccountsList.pinterest ?? []).map((a) => a.id);
+      setPinBoardChoices((prev) => applyTemplateBoard(prev, allPinIds, pinBoards, pin.boardId ?? "", pin.boardSectionId ?? ""));
     }
     if (s.pinterest?.link !== undefined) setPinLink(s.pinterest.link);
     setShowTemplatesMenu(false);
   }
 
   function saveCurrentTemplate(name: string) {
+    const templateBoard = pinBoardOf(pinAccountIds[0] ?? "");
     const settings: TemplateSettings = {
       youtube: {
         isShort: ytIsShort,
@@ -2494,7 +2514,8 @@ export default function UploadsPage() {
       linkedin: { visibility: linkedinVisibility, disableReshare: liDisableReshare },
       x: { replySettings: xReplySettings },
       bluesky: { language: bskyLanguage, replyGate: bskyReplyGate, allowQuotes: bskyAllowQuotes },
-      pinterest: { boardId: pinterestBoardId, boardSectionId: pinBoardSectionId, link: pinLink },
+      // A template holds one board: the first account's.
+      pinterest: { boardId: templateBoard.boardId, boardSectionId: templateBoard.sectionId, link: pinLink },
     };
     const newTemplate = buildTemplate({
       id: crypto.randomUUID(),
@@ -2611,7 +2632,7 @@ export default function UploadsPage() {
     setBskyReplyGate("everyone");
     setPinLink("");
     setPinAltText("");
-    setPinBoardSectionId("");
+    setPinBoardChoices(withoutSections);
     setPinCoverSeconds("");
     setYtRecordingDate("");
     setYtLocalizations([]);
@@ -2694,16 +2715,8 @@ export default function UploadsPage() {
         <div className="absolute -top-20 left-[-6rem] h-64 w-64 rounded-full bg-pink-500/[0.05] blur-3xl" />
       </div>
 
+      <AppNav confirmLeave={() => !uploading || confirm("Your video is still uploading. Leave this page and cancel it?")} />
       <div className="relative z-10 mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
-        {/* Header */}
-        <Link
-          href="/dashboard"
-          onClick={(e) => { if (uploading && !confirm("Your video is still uploading. Leave this page and cancel it?")) e.preventDefault(); }}
-          className="mb-8 inline-flex items-center gap-1 text-sm text-white/40 transition-colors hover:text-white/70">
-          <CaretLeft className="w-4 h-4" weight="bold" />
-          Back to Dashboard
-        </Link>
-
         <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-8">
           {/* Post mode toggle */}
           <div className="mb-5 flex items-center gap-1.5">
@@ -2751,7 +2764,7 @@ export default function UploadsPage() {
             )}
           </div>
 
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-col items-start gap-4 sm:flex-row sm:justify-between">
           <div>
             <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">
               {postMode === "text"
@@ -2769,7 +2782,7 @@ export default function UploadsPage() {
             </p>
           </div>
           {step === "details" && (
-            <button onClick={resetUpload} className="rounded-full border border-white/10 bg-white/5 px-4 py-2 text-sm text-white/70 transition-colors hover:bg-white/10 hover:text-white">
+            <button onClick={resetUpload} className="shrink-0 whitespace-nowrap rounded-full border border-white/10 bg-white/5 px-4 py-2 text-sm text-white/70 transition-colors hover:bg-white/10 hover:text-white">
               {postMode === "text" ? "Switch to video" : "Upload different video"}
             </button>
           )}
@@ -2940,7 +2953,7 @@ export default function UploadsPage() {
                 .filter(([, { maxBytes }]) => maxBytes <= 5 * 1024 * 1024 * 1024)
                 .map(([platform, { label }]) => (
                   <span key={platform} className="text-[11px] text-white/25">
-                    <span className="capitalize">{platform}</span>
+                    <span className="capitalize">{platform === "tiktok" ? "TikTok" : platform === "linkedin" ? "LinkedIn" : platform}</span>
                     <span className="ml-1 text-white/40">{label}</span>
                   </span>
                 ))}
@@ -3343,7 +3356,7 @@ export default function UploadsPage() {
                       return <span className={count > BLUESKY_MAX_GRAPHEMES ? "text-red-400" : ""}>Bluesky {count} / {BLUESKY_MAX_GRAPHEMES}</span>;
                     })()}
                     {selectedPlatforms.includes("x") && (() => {
-                      const count = videoCaption("x", captionInput).length;
+                      const count = xWeightedLength(videoCaption("x", captionInput));
                       return <span className={count > X_CAPTION_LIMIT ? "text-amber-400" : ""}>X {count} / {X_CAPTION_LIMIT}</span>;
                     })()}
                     {(selectedPlatforms.length === 0 || selectedPlatforms.some((p) => p !== "bluesky" && p !== "x")) && (
@@ -3354,7 +3367,7 @@ export default function UploadsPage() {
                 {(selectedPlatforms.includes("bluesky") || selectedPlatforms.includes("x")) && (
                   <p className="mt-2 text-xs text-white/40">
                     Bluesky and X counts include the title and hashtags.
-                    {selectedPlatforms.includes("x") && videoCaption("x", captionInput).length > X_CAPTION_LIMIT && (
+                    {selectedPlatforms.includes("x") && xWeightedLength(videoCaption("x", captionInput)) > X_CAPTION_LIMIT && (
                       <span className="text-amber-400/80"> The X post will be cut off at {X_CAPTION_LIMIT} characters.</span>
                     )}
                   </p>
@@ -4194,7 +4207,10 @@ export default function UploadsPage() {
 
                 {ttCreatorError && (
                   <div role="alert" className="mx-5 mt-4 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
-                    {ttCreatorError}
+                    <p>{ttCreatorError}</p>
+                    <button type="button" onClick={recheckTikTok} disabled={ttRechecking} className="mt-2 rounded-full border border-white/15 px-3 py-1 text-xs text-white/70 transition-colors hover:bg-white/10 disabled:opacity-50">
+                      {ttRechecking ? "Checking..." : "Check again"}
+                    </button>
                   </div>
                 )}
 
@@ -4236,7 +4252,7 @@ export default function UploadsPage() {
                         </>
                       )}
                     </select>
-                    {ttAggregate && ttAggregate.privacyOptions.length === 0 && (
+                    {ttAggregate && ttAggregate.canPost && ttAggregate.privacyOptions.length === 0 && (
                       <p className="text-xs text-red-400/80">Your selected TikTok accounts ({ttAggregate.nicknames.join(", ")}) don&apos;t share any privacy options. Uncheck one and post separately.</p>
                     )}
                     {!ttPrivacyLevel && (!ttAggregate || ttAggregate.privacyOptions.length > 0) && <p className="text-xs text-amber-400/70">Required: select who can watch this video</p>}
@@ -4406,10 +4422,12 @@ export default function UploadsPage() {
                   {ttAggregate && !ttAggregate.canPost && (
                     <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
                       <p className="text-sm text-amber-300">
-                        {ttAggregate.cannotPostAccounts.length === ttAggregate.ids.length
-                          ? "Your TikTok account is not currently eligible to post. Please try again later."
-                          : `These TikTok accounts can't currently post: ${ttAggregate.cannotPostAccounts.join(", ")}. Uncheck them to continue.`}
+                        {ttAggregate.cannotPostReasons.join(" • ")}
+                        {ttAggregate.cannotPostReasons.length < ttAggregate.ids.length && ". Uncheck those accounts to post to the others."}
                       </p>
+                      <button type="button" onClick={recheckTikTok} disabled={ttRechecking} className="mt-2 rounded-full border border-white/15 px-3 py-1 text-xs text-white/70 transition-colors hover:bg-white/10 disabled:opacity-50">
+                        {ttRechecking ? "Checking..." : "Check again"}
+                      </button>
                     </div>
                   )}
 
@@ -4896,8 +4914,8 @@ export default function UploadsPage() {
                   {postMode === "text" && (
                     <>
                     <p className="text-xs text-white/40">Optionally customize the tweet text. Leave blank to use the base text.</p>
-                    <textarea aria-label="X caption" value={platformDescOverrides.x || ""} maxLength={280} onChange={(e) => setPlatformDescOverrides((p) => ({ ...p, x: e.target.value }))} placeholder="Custom tweet text (optional)" rows={3} className="w-full resize-none rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/30 outline-none focus:border-blue-300/40" />
-                    <p className="mt-1.5 text-xs text-white/30 text-right">{(platformDescOverrides.x || "").length}/280</p>
+                    <textarea aria-label="X caption" value={platformDescOverrides.x || ""} onChange={(e) => setPlatformDescOverrides((p) => ({ ...p, x: e.target.value }))} placeholder="Custom tweet text (optional)" rows={3} className="w-full resize-none rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/30 outline-none focus:border-blue-300/40" />
+                    <p className="mt-1.5 text-xs text-white/30 text-right">{xWeightedLength(platformDescOverrides.x || "")}/280</p>
                     </>
                   )}
                   {postMode === "video" && (
@@ -4914,13 +4932,12 @@ export default function UploadsPage() {
                     <div className="mt-3 space-y-2">
                       <textarea aria-label="X caption"
                         value={platformDescOverrides.x || ""}
-                        maxLength={280}
                         onChange={(e) => setPlatformDescOverrides((p) => ({ ...p, x: e.target.value }))}
                         placeholder="Tweet text (max 280 characters)"
                         rows={3}
                         className="w-full resize-none rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/30 outline-none focus:border-blue-300/40"
                       />
-                      <p className="text-xs text-white/30 text-right">{(platformDescOverrides.x || "").length}/280</p>
+                      <p className="text-xs text-white/30 text-right">{xWeightedLength(platformDescOverrides.x || "")}/280</p>
                     </div>
                   )}
                   </>
@@ -4945,39 +4962,28 @@ export default function UploadsPage() {
                 </div>
                 <div className="p-5 space-y-4">
                   <ComingSoonNote provider="pinterest" />
-                  {pinterestBoards.length > 0 ? (
-                    <div>
-                      <label className="text-xs text-white/50 mb-1.5 block">Board</label>
-                      <select
-                        aria-label="Board"
-                        value={pinterestBoardId}
-                        onChange={(e) => { setPinterestBoardId(e.target.value); setPinBoardSectionId(""); }}
-                        className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40"
-                      >
-                        {pinterestBoards.map((b) => (
-                          <option key={b.id} value={b.id} className="bg-neutral-900">{b.name}</option>
-                        ))}
-                      </select>
-                      {pinSectionsFor === pinterestBoardId && pinSections.length > 0 && (
-                        <div className="mt-3">
-                          <label className="block text-xs text-white/40 mb-1.5">Board section</label>
-                          <select
-                            aria-label="Board section"
-                            value={pinSections.some((sec) => sec.id === pinBoardSectionId) ? pinBoardSectionId : ""}
-                            onChange={(e) => setPinBoardSectionId(e.target.value)}
-                            className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40"
-                          >
-                            <option value="" className="bg-neutral-900">No section</option>
-                            {pinSections.map((sec) => (
-                              <option key={sec.id} value={sec.id} className="bg-neutral-900">{sec.name}</option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="text-xs text-white/40">No boards found. Make sure your Pinterest account has at least one board.</p>
+                  {pinAccountIds.length === 0 && (
+                    <p className="text-xs text-white/50">
+                      {(platformAccountsList.pinterest?.length ?? 0) > 0 ? "Choose a Pinterest account to pick its board." : "Connect Pinterest in Settings to choose a board."}
+                    </p>
                   )}
+                  {pinAccountIds.map((id) => {
+                    const board = pinBoardOf(id);
+                    const sectionKey = sectionsKey(id, board.boardId);
+                    return (
+                      <PinterestBoardPicker
+                        key={id}
+                        accountName={pinAccountName(id)}
+                        boards={pinBoards[id]}
+                        sections={pinSections[sectionKey]}
+                        board={board}
+                        onBoard={(boardId) => setPinBoardChoices((prev) => ({ ...prev, [id]: { boardId, sectionId: "" } }))}
+                        onSection={(sectionId) => setPinBoardChoices((prev) => ({ ...prev, [id]: { boardId: board.boardId, sectionId } }))}
+                        onRetryBoards={() => retryPinBoards(id)}
+                        onRetrySections={() => retryPinSections(sectionKey)}
+                      />
+                    );
+                  })}
                   <div>
                     <label className="block text-xs text-white/40 mb-1.5">Destination link</label>
                     <input aria-label="Destination link" type="url" value={pinLink} onChange={(e) => setPinLink(e.target.value)} placeholder="https://your-site.com (optional)" className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/30 outline-none focus:border-blue-300/40" />
@@ -5101,7 +5107,7 @@ export default function UploadsPage() {
               const missingAccountPlatform = selectedPlatforms.find(
                 (p) => (platformAccountsList[p]?.length ?? 0) > 1 && (selectedAccountIds[p] || []).length === 0
               );
-              const publishBlocked = scheduling || selectedPlatforms.length === 0 || !!ttValidationError || !!missingAccountPlatform || scheduleTimePassed || !!captionProblem || verticalPending || burnPending;
+              const publishBlocked = scheduling || selectedPlatforms.length === 0 || !!ttValidationError || !!missingAccountPlatform || scheduleTimePassed || !!captionProblem || !!pinBoardProblem || verticalPending || burnPending;
               const blockReason = selectedPlatforms.length === 0
                 ? "Select at least one platform"
                 : ttValidationError
@@ -5109,7 +5115,7 @@ export default function UploadsPage() {
                     ? `Choose which ${PLATFORMS.find((pl) => pl.key === missingAccountPlatform)?.name ?? missingAccountPlatform} ${isOneAccountPerPost(missingAccountPlatform) ? "account" : "accounts"} to post to`
                     : scheduleTimePassed
                     ? PAST_TIME_MESSAGE
-                    : captionProblem);
+                    : captionProblem ?? pinBoardProblem);
               return (
                 <div className="sticky bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 rounded-2xl border border-white/10 bg-neutral-950 overflow-hidden">
                   <div role="status">
@@ -5215,7 +5221,7 @@ export default function UploadsPage() {
               ytIsShort={ytIsShort}
               postMode={postMode}
               linkPreview={linkPreview}
-              pinterestBoardName={pinterestBoards.find((b) => b.id === pinterestBoardId)?.name ?? null}
+              pinterestBoardName={previewBoardName}
             />
           </div>
           </div>

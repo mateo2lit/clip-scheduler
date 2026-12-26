@@ -6,17 +6,20 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as periods from "../src/lib/analyticsPeriods.ts";
 import * as csv from "../src/lib/csv.ts";
-import { engagementRate, formatRate, knownViews } from "../src/lib/engagement.ts";
+import * as engagement from "../src/lib/engagement.ts";
 import { followerSeries } from "../src/lib/followerSeries.ts";
 import { cleanHandle, daysAgo, growthOver } from "../src/lib/competitorGrowth.ts";
 import { withDeadline } from "../src/lib/withDeadline.ts";
+import * as aiInput from "../src/lib/aiInput.ts";
 import { bestTimes, MIN_POSTS } from "../src/lib/bestTimes.ts";
 import { loadModule } from "./harness.mjs";
 
 const NOW = Date.parse("2026-12-25T12:00:00Z");
 const DAY = 86_400_000;
 const { exports: coverage } = loadModule("src/lib/analyticsCoverage.ts", { "./analyticsPeriods": periods });
-const { exports: report } = loadModule("src/lib/analyticsReport.ts", { "./csv": csv });
+const { exports: report } = loadModule("src/lib/analyticsReport.ts", { "./csv": csv, "./engagement": engagement });
+const { exports: insights } = loadModule("src/lib/aiInsightsPrompt.ts", { "@/lib/aiInput": aiInput, "@/lib/engagement": engagement });
+const { averageInteractions, compareKnown, engagementRate, formatRate, knownTotal, knownViews } = engagement;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 const youtube = { views: 1000, likes: 20, comments: 0 };
@@ -36,10 +39,46 @@ test("totals skip unknown views", () => {
   assert.equal(periods.sumTotals([youtube, facebook]).views, 1000);
 });
 
-test("CSV leaves unknown numbers empty and starts with the UTF-8 mark", () => {
+// Instagram leaves out the likes of posts whose owner hides them.
+const hidden = { views: 9000, likes: null, comments: 4 };
+
+test("hidden likes are left out of rates, averages and totals, not counted as 0", () => {
+  assert.equal(engagementRate([youtube, hidden]), 2);
+  assert.equal(engagementRate([hidden]), null);
+  assert.equal(averageInteractions([youtube, hidden]), 1020);
+  assert.equal(averageInteractions([hidden]), null);
+  assert.equal(periods.sumTotals([youtube, hidden]).likes, 20);
+  assert.equal(knownTotal([null, undefined]), null);
+  assert.equal(knownTotal([null, 3]), 3);
+  assert.equal(report.analyticsCsv([{ title: "t", platform: "instagram", ...hidden, postedAt: "d" }]).split("\n")[1], '"t",instagram,9000,--,4,--,--,--,d');
+  assert.match(report.analyticsCsv([{ title: "t", platform: "instagram", views: 1, likes: 2, comments: null, postedAt: "d" }]), /"t",instagram,1,2,--,/);
+});
+
+test("rankings put unknown numbers last in both directions", () => {
+  const order = (asc) => [5, null, 0, 9].sort((a, b) => compareKnown(a, b, asc));
+  assert.deepEqual(order(false), [9, 5, 0, null]);
+  assert.deepEqual(order(true), [0, 5, 9, null]);
+});
+
+test("the AI prompt says a number wasn't reported, never null or 0", () => {
+  const rows = [1, 2, 3].map((i) => ({ title: `clip ${i}`, platform: "instagram", ...hidden, postedAt: new Date(NOW - i * 7 * DAY).toISOString() }));
+  const prompt = insights.buildInsightsPrompt({ metrics: rows, totals: { views: 27000, likes: 0, comments: 12 }, prevTotals: {}, range: "1m", timeZone: "UTC" });
+  assert.match(prompt, /"clip 1" on instagram: 9000 views, likes not reported, 4 comments/);
+  assert.match(prompt, /instagram: 3 posts, 27000 views, likes not reported, 12 comments/);
+  assert.match(prompt, /Total likes: not reported/);
+  assert.match(prompt, /Engagement rate: not available/);
+  assert.match(prompt, /"Not reported" means the platform didn't share the number, not that it is zero/);
+  assert.doesNotMatch(prompt, /\bnull\b|\b0 likes|on average/);
+
+  const mixed = [{ ...rows[0], title: "small", views: 10, likes: 5, comments: null }, { ...rows[0], title: "big" }];
+  const ranked = insights.buildInsightsPrompt({ metrics: mixed, totals: { views: 9010, likes: 5, comments: 4 }, prevTotals: {}, range: "1m" });
+  assert.match(ranked, /"big" on instagram: 9000 views, likes not reported, 4 comments\n"small" on instagram: 10 views, 5 likes, comments not reported/);
+});
+
+test("CSV writes unknown numbers as -- and starts with the UTF-8 mark", () => {
   const out = report.analyticsCsv([{ title: 'Say "hi"', platform: "facebook", views: null, likes: 5, comments: 1, postedAt: "d" }]);
   assert.ok(out.startsWith("\uFEFFTitle,"));
-  assert.equal(out.split("\n")[1], '"Say ""hi""",facebook,,5,1,,,,d');
+  assert.equal(out.split("\n")[1], '"Say ""hi""",facebook,--,5,1,--,--,--,d');
 });
 
 test("text that a spreadsheet would run as a formula is written as text", () => {
@@ -125,6 +164,15 @@ test("times are judged against the usual result on each platform", () => {
   assert.deepEqual(slots[1][2], { posts: 20, score: 1 });
   assert.deepEqual(slots[2][3], { posts: 3, score: 3 });
   assert.deepEqual(slots[5][2], { posts: 3, score: 4 });
+});
+
+test("best times ignore posts whose likes are unknown where likes are what is compared", () => {
+  const known = Array.from({ length: 20 }, (_, i) => timed(1, 9, i + 1, { platform: "facebook", views: null, likes: 10 }));
+  const unknown = Array.from({ length: 3 }, (_, i) => timed(2, 13, i + 1, { platform: "facebook", views: null, likes: null }));
+  const { slots } = bestTimes([...known, ...unknown], NOW);
+  assert.deepEqual(slots[1][2], { posts: 20, score: 1 });
+  assert.deepEqual(slots[2][3], { posts: 0, score: null });
+  assert.equal(bestTimes(unknown, NOW).enough, false);
 });
 
 test("posts from the last two days are left out", () => {
