@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
-import { ACTIVE_JOB_LIMIT_MESSAGE, atActiveJobLimit, closeJobOverLimit } from "@/lib/activeJobs";
+import {
+  ACTIVE_JOB_LIMIT_MESSAGE, VIDEO_REMOVED_MESSAGE, atActiveJobLimit, closeJobOverLimit, closeJobWithoutVideo,
+} from "@/lib/activeJobs";
 import { storageLimitBytes } from "@/lib/storageLimits";
 
 export const runtime = "nodejs";
@@ -94,6 +96,10 @@ export async function POST(req: Request) {
 
     if (await closeJobOverLimit(supabaseAdmin, "vertical_conversions", teamId, job.id)) {
       return NextResponse.json({ ok: false, error: ACTIVE_JOB_LIMIT_MESSAGE.vertical_conversions }, { status: 429 });
+    }
+
+    if (await closeJobWithoutVideo(supabaseAdmin, "vertical_conversions", teamId, job.id, upload_id)) {
+      return NextResponse.json({ ok: false, error: VIDEO_REMOVED_MESSAGE, code: "file_removed" }, { status: 410 });
     }
 
     // Dispatch GitHub Actions workflow

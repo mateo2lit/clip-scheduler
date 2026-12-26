@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { isOwnStoragePath, FOREIGN_PATH_MESSAGE } from "@/lib/ownership";
+import { VIDEO_REMOVED_MESSAGE, closeJobWithoutVideo } from "@/lib/activeJobs";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -116,6 +117,10 @@ export async function POST(req: Request) {
 
     if (jobErr || !job) {
       return NextResponse.json({ ok: false, error: "Failed to create burn job." }, { status: 500 });
+    }
+
+    if (await closeJobWithoutVideo(supabaseAdmin, "overlay_burn_jobs", teamId, job.id, sourceUploadId)) {
+      return NextResponse.json({ ok: false, error: VIDEO_REMOVED_MESSAGE, code: "file_removed" }, { status: 410 });
     }
 
     // Dispatch GitHub Actions workflow
