@@ -3,8 +3,11 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
-import { CaretLeft, CaretDown, CheckCircle, ChatCircleDots } from "@phosphor-icons/react/dist/ssr";
+import { CaretDown, CheckCircle, ChatCircleDots } from "@phosphor-icons/react/dist/ssr";
+import { AppNav } from "@/components/AppNav";
 import { LogoLink } from "@/components/LogoLink";
+
+const SUPPORT_EMAIL = "support@clipdash.org";
 
 type SupportTab = "faq" | "submit" | "tickets" | "articles";
 type TicketType = "bug" | "question" | "billing" | "feature";
@@ -301,8 +304,8 @@ const TYPE_LABELS: Record<TicketType, string> = {
 
 export default function SupportPage() {
   const [tab, setTab] = useState<SupportTab>("faq");
-  const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [signedIn, setSignedIn] = useState<boolean | null>(null); // null until the session is read
 
   // FAQ accordion
   const [openItem, setOpenItem] = useState<string | null>(null);
@@ -326,9 +329,8 @@ export default function SupportPage() {
   useEffect(() => {
     async function init() {
       const { data: auth } = await supabase.auth.getSession();
-      if (!auth.session) { window.location.href = "/login"; return; }
-      setSessionEmail(auth.session.user.email ?? null);
-      setToken(auth.session.access_token);
+      setSignedIn(Boolean(auth.session));
+      setToken(auth.session?.access_token ?? null);
 
       const params = new URLSearchParams(window.location.search);
       const tabParam = params.get("tab") as SupportTab | null;
@@ -391,31 +393,42 @@ export default function SupportPage() {
     setSubmitting(false);
   }
 
-  const tabs: { id: SupportTab; label: string }[] = [
-    { id: "faq", label: "FAQ" },
-    { id: "submit", label: "Submit Ticket" },
-    { id: "tickets", label: "My Tickets" },
-    { id: "articles", label: "Articles" },
-  ];
+  const signedOut = signedIn === false;
+  const tabs: { id: SupportTab; label: string }[] = signedOut
+    ? [
+        { id: "faq", label: "FAQ" },
+        { id: "submit", label: "Contact us" },
+        { id: "articles", label: "Articles" },
+      ]
+    : [
+        { id: "faq", label: "FAQ" },
+        { id: "submit", label: "Submit Ticket" },
+        { id: "tickets", label: "My Tickets" },
+        { id: "articles", label: "Articles" },
+      ];
+  const emailLink = (
+    <a href={`mailto:${SUPPORT_EMAIL}`} className="font-medium text-blue-300 underline underline-offset-2 hover:text-blue-200">
+      {SUPPORT_EMAIL}
+    </a>
+  );
 
   return (
     <main className="relative min-h-screen overflow-hidden bg-[#050505] text-white">
-      {/* Ambient glows */}
-
-      {/* Nav */}
-      <nav className="relative z-10 border-b border-white/[0.06]">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
-          <LogoLink className="flex items-center" />
-          <div className="flex items-center gap-3">
-            <Link href="/settings" className="text-sm text-white/35 transition-colors hover:text-white/65">
-              Settings
+      {signedIn ? (
+        <AppNav />
+      ) : (
+        <nav aria-label="Main" className="relative z-10 border-b border-white/[0.06]">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+            <LogoLink className="flex items-center" />
+            <Link
+              href="/login"
+              className={`flex h-11 items-center rounded-full border border-white/10 bg-white/5 px-5 text-sm font-medium text-white/80 transition-colors hover:bg-white/10 ${signedOut ? "" : "invisible"}`}
+            >
+              Sign in
             </Link>
-            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-purple-500 text-[11px] font-semibold">
-              {sessionEmail ? sessionEmail[0].toUpperCase() : "?"}
-            </div>
           </div>
-        </div>
-      </nav>
+        </nav>
+      )}
 
       <div className="relative z-10 mx-auto max-w-5xl px-6 pb-20 pt-10">
 
@@ -426,18 +439,18 @@ export default function SupportPage() {
             <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 font-medium text-white/60">Help Center</span>
           </div>
           <div className="flex items-start gap-3">
-            <Link
-              href="/dashboard"
-              aria-label="Back to dashboard"
-              className="mt-0.5 flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/40 transition-all hover:bg-white/10 hover:text-white/70"
-            >
-              <CaretLeft className="h-4 w-4" weight="bold" />
-            </Link>
             <div>
               <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">Support</h1>
               <p className="mt-2 text-sm text-white/60 sm:text-base">
-                Browse FAQs, submit a ticket, or read creator guides.
+                {signedOut
+                  ? "Browse the FAQ, read creator guides, or send us an email."
+                  : "Browse FAQs, submit a ticket, or read creator guides."}
               </p>
+              {signedOut && (
+                <p className="mt-3 text-sm text-white/80">
+                  Can&apos;t sign in, or have a question before you sign up? Email {emailLink} and we&apos;ll reply there.
+                </p>
+              )}
             </div>
           </div>
         </section>
@@ -452,7 +465,7 @@ export default function SupportPage() {
               className={`rounded-xl px-4 py-2 text-sm font-medium transition-all ${
                 tab === t.id
                   ? "bg-white text-black shadow-sm"
-                  : "text-white/50 hover:text-white/75"
+                  : "text-white/60 hover:text-white/90"
               }`}
             >
               {t.label}
@@ -466,7 +479,7 @@ export default function SupportPage() {
             {FAQ_CATEGORIES.map((cat) => (
               <div key={cat.category} className="rounded-2xl border border-white/[0.07] bg-white/[0.02] overflow-hidden">
                 <div className="px-5 py-3 border-b border-white/[0.05]">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/35">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/60">
                     {cat.category}
                   </span>
                 </div>
@@ -500,8 +513,35 @@ export default function SupportPage() {
           </div>
         )}
 
+        {/* ── SIGNED OUT: tickets belong to an account, email works for everyone ── */}
+        {signedOut && (tab === "submit" || tab === "tickets") && (
+          <div className="mx-auto max-w-2xl rounded-2xl border border-white/[0.07] bg-white/[0.02] p-6">
+            <h2 className="text-base font-semibold text-white">
+              {tab === "tickets" ? "Sign in to see your tickets" : "Email us"}
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-white/70">
+              {tab === "tickets" ? "No access to your account? Write" : "Write"} to {emailLink}. If it is about an account
+              you already have, use the email address you signed up with, or tell us which one it is.
+            </p>
+            <div className="mt-5 flex flex-wrap gap-3">
+              <a
+                href={`mailto:${SUPPORT_EMAIL}`}
+                className="rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-black transition-colors hover:bg-white/90"
+              >
+                Write an email
+              </a>
+              <Link
+                href={`/login?redirect=${encodeURIComponent(`/support?tab=${tab}`)}`}
+                className="rounded-full border border-white/10 bg-white/5 px-5 py-2.5 text-sm font-medium text-white/80 transition-colors hover:bg-white/10"
+              >
+                {tab === "tickets" ? "Sign in" : "Sign in to submit a ticket"}
+              </Link>
+            </div>
+          </div>
+        )}
+
         {/* ── SUBMIT TICKET TAB ── */}
-        {tab === "submit" && (
+        {tab === "submit" && signedIn && (
           <div className="mx-auto max-w-2xl">
             {submitSuccess ? (
               <div role="status" className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.06] p-6 text-center">
@@ -511,7 +551,7 @@ export default function SupportPage() {
                   </div>
                 </div>
                 <p className="font-semibold text-white">Ticket submitted</p>
-                <p className="mt-1.5 text-sm text-white/50">
+                <p className="mt-1.5 text-sm text-white/60">
                   We'll get back to you soon. Check your email for a confirmation.
                 </p>
                 <div className="mt-5 flex justify-center gap-3">
@@ -540,7 +580,7 @@ export default function SupportPage() {
                 )}
 
                 <div className="space-y-1.5">
-                  <p id="ticket-type" className="block text-xs font-medium text-white/50">Type</p>
+                  <p id="ticket-type" className="block text-xs font-medium text-white/60">Type</p>
                   <div role="group" aria-labelledby="ticket-type" className="flex flex-wrap gap-2">
                     {(["question", "bug", "billing", "feature"] as TicketType[]).map((t) => (
                       <button
@@ -551,7 +591,7 @@ export default function SupportPage() {
                         className={`rounded-full border px-4 py-2 text-sm transition-all ${
                           ticketType === t
                             ? "border-white/20 bg-white/10 text-white"
-                            : "border-white/10 bg-white/[0.03] text-white/50 hover:border-white/15 hover:text-white/70"
+                            : "border-white/10 bg-white/[0.03] text-white/60 hover:border-white/15 hover:text-white/90"
                         }`}
                       >
                         {TYPE_LABELS[t]}
@@ -561,29 +601,29 @@ export default function SupportPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label htmlFor="ticket-subject" className="block text-xs font-medium text-white/50">Subject</label>
+                  <label htmlFor="ticket-subject" className="block text-xs font-medium text-white/60">Subject</label>
                   <input
                     id="ticket-subject"
                     type="text"
                     value={ticketSubject}
                     onChange={(e) => setTicketSubject(e.target.value.slice(0, 200))}
                     placeholder="Brief summary of your issue"
-                    className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-sm text-white placeholder-white/20 focus:border-white/20 focus:outline-none"
+                    className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-sm text-white placeholder-white/50 focus:border-white/20 focus:outline-none"
                   />
-                  <p className="text-right text-[11px] text-white/20">{ticketSubject.length}/200</p>
+                  <p className="text-right text-[11px] text-white/60">{ticketSubject.length}/200</p>
                 </div>
 
                 <div className="space-y-1.5">
-                  <label htmlFor="ticket-description" className="block text-xs font-medium text-white/50">Description</label>
+                  <label htmlFor="ticket-description" className="block text-xs font-medium text-white/60">Description</label>
                   <textarea
                     id="ticket-description"
                     value={ticketDescription}
                     onChange={(e) => setTicketDescription(e.target.value.slice(0, 5000))}
                     placeholder="Describe your issue in detail. Include steps to reproduce if it's a bug."
                     rows={7}
-                    className="w-full resize-none rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-white placeholder-white/20 focus:border-white/20 focus:outline-none"
+                    className="w-full resize-none rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-white placeholder-white/50 focus:border-white/20 focus:outline-none"
                   />
-                  <p className="text-right text-[11px] text-white/20">{ticketDescription.length}/5000</p>
+                  <p className="text-right text-[11px] text-white/60">{ticketDescription.length}/5000</p>
                 </div>
 
                 <button
@@ -593,13 +633,14 @@ export default function SupportPage() {
                 >
                   {submitting ? "Submitting…" : "Submit ticket"}
                 </button>
+                <p className="text-center text-xs text-white/60">Prefer email? Write to {emailLink}.</p>
               </form>
             )}
           </div>
         )}
 
         {/* ── MY TICKETS TAB ── */}
-        {tab === "tickets" && (
+        {tab === "tickets" && signedIn && (
           <div>
             {ticketsLoading ? (
               <div className="space-y-3">
@@ -620,7 +661,7 @@ export default function SupportPage() {
                   <ChatCircleDots className="h-5 w-5 text-white/30" weight="duotone" />
                 </div>
                 <p className="font-semibold text-white">No tickets yet</p>
-                <p className="mt-1.5 max-w-xs text-sm text-white/40">
+                <p className="mt-1.5 max-w-xs text-sm text-white/60">
                   Submit a ticket if you have a question, found a bug, or need billing help.
                 </p>
                 <button
@@ -644,30 +685,30 @@ export default function SupportPage() {
                           <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${STATUS_STYLES[ticket.status]}`}>
                             {STATUS_LABELS[ticket.status]}
                           </span>
-                          <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-white/40">
+                          <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-white/60">
                             {TYPE_LABELS[ticket.type]}
                           </span>
                         </div>
-                        <span className="shrink-0 text-xs text-white/25">{formatDate(ticket.created_at)}</span>
+                        <span className="shrink-0 text-xs text-white/60">{formatDate(ticket.created_at)}</span>
                       </div>
 
                       <p className="mt-2 text-sm font-medium text-white/90">{ticket.subject}</p>
 
                       <button
                         onClick={() => setExpandedTicket(isExpanded ? null : ticket.id)}
-                        className="mt-2 text-xs text-white/35 hover:text-white/55 transition-colors"
+                        className="mt-2 text-xs text-white/60 hover:text-white/90 transition-colors"
                       >
                         {isExpanded ? "Hide details" : "Show details"}
                       </button>
 
                       {isExpanded && (
                         <div className="mt-3 space-y-3">
-                          <p className="text-sm text-white/50 leading-relaxed whitespace-pre-wrap">
+                          <p className="text-sm text-white/60 leading-relaxed whitespace-pre-wrap">
                             {ticket.description}
                           </p>
                           {ticket.reply_message && (
                             <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.06] px-4 py-3">
-                              <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400/70 mb-1.5">Reply from support</p>
+                              <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400 mb-1.5">Reply from support</p>
                               <p className="text-sm text-emerald-200/80 leading-relaxed whitespace-pre-wrap">
                                 {ticket.reply_message}
                               </p>
@@ -700,12 +741,12 @@ export default function SupportPage() {
                     className="flex w-full items-start justify-between gap-3 text-left"
                   >
                     <div className="min-w-0">
-                      <div className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold text-white/40 mb-2">
+                      <div className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold text-white/60 mb-2">
                         {String(idx + 1).padStart(2, "0")}
                       </div>
                       <p className="text-sm font-semibold text-white/90 leading-snug">{article.title}</p>
-                      <p className="mt-1 text-xs text-white/45 leading-relaxed">{article.excerpt}</p>
-                      <p className="mt-2 text-[11px] text-white/25">{article.readTime}</p>
+                      <p className="mt-1 text-xs text-white/60 leading-relaxed">{article.excerpt}</p>
+                      <p className="mt-2 text-[11px] text-white/60">{article.readTime}</p>
                     </div>
                     <CaretDown
                       className={`mt-1 h-4 w-4 shrink-0 text-white/25 transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`}

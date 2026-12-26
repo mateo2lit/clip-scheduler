@@ -32,6 +32,23 @@
   display: none;
 }
 
+/* Fields drop the browser's focus outline (outline-none); this puts a visible one back.
+   Outside any @layer so it wins over that class. */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid rgba(147, 197, 253, 0.75);
+  outline-offset: 1px;
+}
+
+/* Decorative loops stop for people who ask their device for less motion. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-float,
+  .animate-shimmer {
+    animation: none;
+  }
+}
+
 /* iPhones zoom the page in when a focused field has text under 16px, and stay zoomed.
    Outside any @layer so it wins over the text-size classes; larger fields keep their size. */
 @media (max-width: 639px) and (pointer: coarse) {
