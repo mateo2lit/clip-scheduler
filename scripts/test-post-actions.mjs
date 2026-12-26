@@ -91,6 +91,6 @@ test("every page that retries posts asks about the ones that may be live", () =>
   assert.match(answers(() => null).mayBeLiveQuestion("X"), /already there.*posted twice/s);
   const pages = fs.readdirSync(path.join(root, "src/app"), { recursive: true }).map((f) => path.join(root, "src/app", String(f)))
     .filter((f) => f.endsWith(".tsx") && /\bretryPosts\(/.test(fs.readFileSync(f, "utf8")));
-  assert.equal(pages.length, 2);
+  assert.equal(pages.length, 3);
   for (const f of pages) assert.match(fs.readFileSync(f, "utf8"), /retryPosts\(getToken, \w+, .*confirm\(mayBeLiveQuestion\(nameOf\(id\)\)\)\)/, f);
 });

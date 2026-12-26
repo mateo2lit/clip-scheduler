@@ -20,11 +20,15 @@ import {
   Warning,
 } from "@phosphor-icons/react/dist/ssr";
 import { AppNav } from "@/components/AppNav";
+import { GettingStarted } from "@/components/GettingStarted";
 import { PastDueBanner } from "@/components/PastDueBanner";
 import { PLATFORM_LABELS, PlatformIcon } from "@/components/PlatformIcon";
 import { thumbnailUrl } from "@/app/calendar/types";
 import { countPostGroups, FAILED_NOTICE_DAYS } from "@/lib/failedPosts";
 import { WAITING_STATUSES, countWaitingPosts, readAllRows } from "@/lib/postCounts";
+import { accountStorageKey, safeGet, safeSet } from "@/lib/accountStorage";
+import { CHECKLIST_DISMISSED_KEY, gettingStarted } from "@/lib/gettingStarted";
+import { trialAvailable } from "@/lib/plans";
 import { accountsToReconnect, nextPosts, whenLabel, type UpcomingPost } from "@/lib/dashboardSummary";
 
 const UPCOMING_SHOWN = 4;
@@ -58,6 +62,12 @@ export default function DashboardPage() {
   const [canManageAccounts, setCanManageAccounts] = useState(false);
   const [toReconnect, setToReconnect] = useState<string[]>([]);
   const [upcoming, setUpcoming] = useState<UpcomingPost[]>([]);
+  // For the first-steps checklist. null = not known, and then the checklist stays hidden.
+  const [accountCount, setAccountCount] = useState<number | null>(null);
+  const [hasUpload, setHasUpload] = useState<boolean | null>(null);
+  const [planNeeded, setPlanNeeded] = useState<"trial" | "subscribe" | null>(null);
+  const [checklistKey, setChecklistKey] = useState<string | null>(null);
+  const [checklistDismissed, setChecklistDismissed] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
@@ -74,6 +84,9 @@ export default function DashboardPage() {
       if (cancelled) return;
 
       const token = auth.session.access_token;
+      const dismissedKey = accountStorageKey(CHECKLIST_DISMISSED_KEY, auth.session.user.id);
+      setChecklistKey(dismissedKey);
+      setChecklistDismissed(safeGet(window.localStorage, dismissedKey) !== null);
 
       // Redirect to onboarding if not yet completed (enforces paywall)
       try {
@@ -109,7 +122,9 @@ export default function DashboardPage() {
       fetch("/api/team/plan", { headers: { Authorization: `Bearer ${token}` } })
         .then((res) => res.json())
         .then((json) => {
-          if (!cancelled) setPastDue(json.plan_status === "past_due");
+          if (cancelled) return;
+          setPastDue(json.plan_status === "past_due");
+          if (json.ok && !["trialing", "active", "past_due"].includes(json.plan_status)) setPlanNeeded(trialAvailable(json) ? "trial" : "subscribe");
         })
         .catch(() => {});
 
@@ -117,7 +132,9 @@ export default function DashboardPage() {
       fetch("/api/platform-accounts", { headers: { Authorization: `Bearer ${token}` } })
         .then((res) => res.json())
         .then((json) => {
-          if (!cancelled && json.ok) setToReconnect(accountsToReconnect(json.data, (p) => PLATFORM_LABELS[p] ?? p));
+          if (cancelled || !json.ok) return;
+          setToReconnect(accountsToReconnect(json.data, (p) => PLATFORM_LABELS[p] ?? p));
+          if (Array.isArray(json.data)) setAccountCount(json.data.length);
         })
         .catch(() => {});
 
@@ -163,6 +180,14 @@ export default function DashboardPage() {
       setFailedCount(countPostGroups(failedRes.data));
       setUpcoming(nextPosts(upcomingRes.data, UPCOMING_SHOWN));
       setLoading(false);
+
+      // Only the checklist asks this, and it goes away with the first published post
+      if (postedRows?.length === 0) {
+        fetch("/api/uploads", { headers: { Authorization: `Bearer ${token}` } })
+          .then((res) => res.json())
+          .then((json) => { if (!cancelled && json.ok) setHasUpload(json.has_any === true); })
+          .catch(() => {});
+      }
 
       // Analytics totals — slow (external API calls), loads separately
       // Use localStorage as a stale-while-revalidate cache keyed by teamId
@@ -214,6 +239,16 @@ export default function DashboardPage() {
     };
   }, []);
 
+  const checklist = gettingStarted({
+    loading,
+    dismissed: checklistDismissed,
+    posted: counts.posted,
+    waiting: counts.scheduled,
+    accounts: accountCount,
+    hasUpload,
+    canConnect: canManageAccounts,
+  });
+
   return (
     <main className="min-h-screen bg-[#050505] text-white relative overflow-hidden">
       <AppNav />
@@ -255,6 +290,17 @@ export default function DashboardPage() {
               </Link>
             )}
           </div>
+        )}
+
+        {checklist && (
+          <GettingStarted
+            steps={checklist}
+            plan={planNeeded}
+            onDismiss={() => {
+              if (checklistKey) safeSet(window.localStorage, checklistKey, "1");
+              setChecklistDismissed(true);
+            }}
+          />
         )}
 
         {/* Stats row */}

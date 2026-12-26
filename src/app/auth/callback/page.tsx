@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { supabase } from "../../login/supabaseClient";
 import { safeRedirectPath, sessionIsFresh } from "@/lib/authLinks";
 import { afterSignInDestination } from "@/lib/signInFlow";
+import { track } from "@/lib/funnel";
 
 export default function AuthCallbackPage() {
   const router = useRouter();
@@ -32,6 +33,7 @@ export default function AuthCallbackPage() {
       } catch {
         // Non-fatal: the next page sets the team up.
       }
+      if (isNew) track("sign_up");
       const next = safeRedirectPath(new URLSearchParams(window.location.search).get("next"));
       router.replace(afterSignInDestination({ next, isNew, pendingInvites }));
     }

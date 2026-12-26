@@ -1,5 +1,6 @@
 import { Resend } from "resend";
 import { humanizePostError } from "./postErrorMessages";
+import type { TrialEmailDetails } from "./trialEmails";
 
 const resend = process.env.RESEND_API_KEY
   ? new Resend(process.env.RESEND_API_KEY)
@@ -175,9 +176,10 @@ function canSend(): boolean {
 
 /**
  * True only when Resend accepted the email. Resend reports a refusal in `error` instead of
- * throwing, so it is checked and logged here, without the recipient.
+ * throwing, so it is checked and logged here, without the recipient. Resend sends an email with the
+ * same `idempotencyKey` only once in 24 hours.
  */
-async function sendEmail(to: string, subject: string, rendered: { html: string; text: string }): Promise<boolean> {
+async function sendEmail(to: string, subject: string, rendered: { html: string; text: string }, idempotencyKey?: string): Promise<boolean> {
   if (!resend) return false;
   const send = () =>
     resend.emails.send({
@@ -186,7 +188,7 @@ async function sendEmail(to: string, subject: string, rendered: { html: string; 
       subject,
       html: rendered.html,
       text: rendered.text,
-    });
+    }, idempotencyKey ? { idempotencyKey } : undefined);
 
   let { error } = await send();
   if (error?.name === "rate_limit_exceeded") {
@@ -198,6 +200,53 @@ async function sendEmail(to: string, subject: string, rendered: { html: string; 
     return false;
   }
   return true;
+}
+
+/** "$9.99 (less your discount) on January 2, 2027 at 2:30 PM UTC, then every month" */
+function chargeLine(d: TrialEmailDetails): string {
+  const amount = d.amount ? `${d.amount}${d.hasDiscount ? " (less your discount)" : ""}` : "your plan's price";
+  return `${amount} on ${d.chargeDate} at ${d.chargeTime}, then every ${d.every}`;
+}
+
+export async function sendTrialStartedEmail(to: string, details: TrialEmailDetails): Promise<boolean> {
+  if (!canSend()) return false;
+  const line = chargeLine(details);
+  const rendered = renderEmail({
+    preview: `You haven't been charged. We'll charge ${line}, unless you cancel before then in Settings.`,
+    theme: "success",
+    heading: "Your free trial has started",
+    bodyHtml: `
+      <p style="margin:0 0 12px 0;">You're on the <strong>${escapeHtml(details.planName)}</strong> plan. You haven't been charged.</p>
+      <p style="margin:0 0 12px 0;">We'll charge <strong>${escapeHtml(line)}</strong>.</p>
+      <p style="margin:0;">Not for you? Cancel in Settings before then and you pay nothing.</p>
+    `,
+    primaryCtaLabel: "Post your first video",
+    primaryCtaUrl: appUrl("/uploads"),
+    secondaryCtaLabel: "See or cancel your plan",
+    secondaryCtaUrl: appUrl("/settings?tab=subscription"),
+    footerNote: "You're receiving this because you started a free trial.",
+  });
+  return sendEmail(to, "Your free trial has started", rendered, details.idempotencyKey);
+}
+
+export async function sendTrialEndingEmail(to: string, details: TrialEmailDetails): Promise<boolean> {
+  if (!canSend()) return false;
+  const line = chargeLine(details);
+  const rendered = renderEmail({
+    preview: `Your free trial ends on ${details.chargeDate}. We'll charge ${line}, unless you cancel before then in Settings.`,
+    theme: "warning",
+    heading: `Your free trial ends on ${details.chargeDate}`,
+    bodyHtml: `
+      <p style="margin:0 0 12px 0;">We'll charge <strong>${escapeHtml(line)}</strong> for the <strong>${escapeHtml(details.planName)}</strong> plan.</p>
+      <p style="margin:0;">To keep posting, you don't need to do anything. To stop, cancel in Settings before then and you pay nothing.</p>
+    `,
+    primaryCtaLabel: "See or cancel your plan",
+    primaryCtaUrl: appUrl("/settings?tab=subscription"),
+    secondaryCtaLabel: "Post a video",
+    secondaryCtaUrl: appUrl("/uploads"),
+    footerNote: "You're receiving this because you started a free trial.",
+  });
+  return sendEmail(to, `Your free trial ends on ${details.chargeDate}`, rendered, details.idempotencyKey);
 }
 
 export async function sendPostSuccessEmail(

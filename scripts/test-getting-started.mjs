@@ -1,0 +1,148 @@
+// Run: node --test scripts/test-getting-started.mjs
+// The dashboard checklist, the plan wording and the steps that are recorded.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { callRoute, loadTs, nextServer, root, teamAuthAs } from "./harness.mjs";
+import { fakeSupabase } from "./fakeSupabase.mjs";
+
+const require = createRequire(import.meta.url);
+const React = require("react");
+const read = (f) => fs.readFileSync(path.join(root, f), "utf8").replace(/\r\n/g, "\n");
+const { gettingStarted } = loadTs("src/lib/gettingStarted.ts");
+const facts = (over = {}) => ({ loading: false, dismissed: false, posted: 0, waiting: 0, accounts: 0, hasUpload: false, canConnect: true, ...over });
+const done = (over) => [...gettingStarted(facts(over)).filter((s) => s.done).map((s) => s.key)];
+
+test("the steps follow what is really there", () => {
+  assert.deepEqual([...gettingStarted(facts()).map((s) => s.key)], ["connect", "upload", "publish"]);
+  assert.deepEqual(done({}), []);
+  assert.deepEqual(done({ accounts: 1 }), ["connect"]);
+  assert.deepEqual(done({ accounts: 2, hasUpload: true }), ["connect", "upload"]);
+  assert.deepEqual(done({ accounts: 1, waiting: 1 }), ["connect", "upload"], "a waiting post has its video");
+  const publish = (over) => gettingStarted(facts(over)).find((s) => s.key === "publish");
+  assert.match(publish({ waiting: 1 }).hint, /on its way/);
+  assert.equal(publish({ hasUpload: true }).href, "/drafts");
+});
+
+test("it is hidden while loading, after a failed load, once closed, and once something is published", () => {
+  assert.equal(gettingStarted(facts({ loading: true })), null);
+  for (const missing of ["posted", "waiting", "accounts", "hasUpload"]) assert.equal(gettingStarted(facts({ [missing]: null })), null, missing);
+  assert.equal(gettingStarted(facts({ dismissed: true })), null);
+  assert.equal(gettingStarted(facts({ posted: 1 })), null);
+});
+
+test("someone who may not connect accounts is told who can", () => {
+  const [connect] = gettingStarted(facts({ canConnect: false }));
+  assert.equal(connect.href, null);
+  assert.match(connect.hint, /owner or an admin/);
+});
+
+test("the dashboard starts with nothing known, so the checklist can't flash", () => {
+  const page = read("src/app/dashboard/page.tsx");
+  assert.match(page, /useState<number \| null>\(null\);\n\s*const \[hasUpload, setHasUpload\] = useState<boolean \| null>\(null\)/);
+  assert.match(page, /setChecklistDismissed\] = useState\(true\)/);
+  assert.match(page, /if \(postedRows\?\.length === 0\) \{\n\s*fetch\("\/api\/uploads"/);
+});
+
+test("the checklist shows what is done, links to the rest, and says a plan is needed", () => {
+  const link = ({ href, children }) => React.createElement("a", { href }, children);
+  const { GettingStarted } = loadTs("src/components/GettingStarted.tsx", { mocks: {
+    react: React, "react/jsx-runtime": require("react/jsx-runtime"), "next/link": { __esModule: true, default: link },
+    "@phosphor-icons/react/dist/ssr": new Proxy({}, { get: () => () => null }),
+  } });
+  const render = (over, plan = null) => require("react-dom/server").renderToStaticMarkup(React.createElement(GettingStarted, { steps: gettingStarted(facts(over)), plan, onDismiss() {} }));
+  const html = render({ accounts: 1 }, "trial");
+  assert.match(html, /1 of 3 done/);
+  assert.match(html, /Connect an account<span[^>]*> \(done\)/);
+  assert.doesNotMatch(html, /href="\/settings\?tab=connected"/);
+  assert.match(html, /href="\/uploads"/);
+  assert.match(html, /aria-label="Hide this checklist"/);
+  assert.match(html, /need the 7-day free trial/);
+  assert.match(render({}, "subscribe"), /need a plan/);
+  assert.doesNotMatch(render({}), /free trial|need a plan/);
+});
+
+// ── The plan step ────────────────────────────────────────────────────────────
+
+const plans = loadTs("src/lib/plans.ts");
+const NOW = new Date(2026, 11, 26, 15, 0);
+
+test("the plan step says a card is needed, how much, and when, for monthly and yearly", () => {
+  const note = (plan, period, trial = true) => plans.chargeNote({ plan, period, trial, now: NOW });
+  assert.equal(note("creator", "monthly"), "Card needed. You pay nothing today. We charge $9.99 on January 2, 2027, then every month, unless you cancel before then.");
+  assert.match(note("creator", "annual"), /\$98 on January 2, 2027, then every year/);
+  assert.match(note("team", "monthly"), /\$19\.99 on January 2/);
+  assert.match(note("team", "annual"), /\$199 on January 2.*every year/);
+  assert.equal(note("team", "monthly", false), "Card needed. We charge $19.99 today, then every month until you cancel.");
+  const unsure = note("creator", "monthly", null);
+  assert.match(unsure, /New customers get 7 days free/);
+  assert.doesNotMatch(unsure, /You pay nothing today/);
+});
+
+test("a trial is only promised to a team that never had a subscription", () => {
+  const info = (over) => ({ ok: true, plan_status: "inactive", trial_ends_at: null, billing_interval: null, ...over });
+  assert.equal(plans.trialAvailable(info()), true);
+  for (const over of [{ plan_status: "canceled" }, { trial_ends_at: "2026-01-01" }, { billing_interval: "month" }, { plan_status: "past_due" }]) {
+    assert.equal(plans.trialAvailable(info(over)), false, JSON.stringify(over));
+  }
+  for (const unknown of [null, undefined, { error: "Server error" }]) assert.equal(plans.trialAvailable(unknown), null);
+});
+
+test("prices and trial length match the home page and what the checkout asks Stripe for", () => {
+  const home = read("src/app/page.tsx");
+  for (const plan of ["creator", "team"]) {
+    for (const price of [plans.planPrice(plan, "monthly").charge, plans.planPrice(plan, "annual").perMonth, plans.planPrice(plan, "annual").charge]) {
+      assert.ok(home.includes(price), `${plan} ${price}`);
+    }
+  }
+  assert.match(home, new RegExp(`${plans.TRIAL_DAYS}-day free trial`));
+  assert.match(read("src/app/api/stripe/checkout/route.ts"), /trial_period_days: TRIAL_DAYS/);
+  for (const page of ["src/app/onboarding/page.tsx", "src/app/settings/page.tsx"]) {
+    assert.equal(read(page).match(/<PlanChargeNote plan="(creator|team)" period=\{billingPeriod\} trial=\{trial\} \/>/g).length, 2, page);
+  }
+});
+
+// ── Onboarding ───────────────────────────────────────────────────────────────
+
+test("onboarding no longer asks for a role, and saving works with and without one", async () => {
+  assert.doesNotMatch(read("src/app/onboarding/page.tsx"), /best describes you|setRole|\brole[,:]/);
+  assert.match(read("src/app/onboarding/page.tsx"), /Look around/);
+  for (const body of [{ platforms: ["youtube"], skipped: true }, {}, { role: "creator", platforms: [] }]) {
+    const db = fakeSupabase({ teams: [{ id: "t", onboarding_completed_at: null, onboarding_data: null }] });
+    const route = loadTs("src/app/api/onboarding/route.ts", { mocks: {
+      "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db.client }, "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "u", role: "owner" }),
+    } });
+    const res = await callRoute(route.POST, { method: "POST", body });
+    assert.equal(res.status, 200);
+    assert.ok(db.tables.teams[0].onboarding_completed_at);
+    assert.equal(db.tables.teams[0].onboarding_data.role, body.role);
+  }
+});
+
+// ── What is recorded ─────────────────────────────────────────────────────────
+
+test("recorded steps carry only listed details that are short plain words or numbers", () => {
+  const { safeDetails } = loadTs("src/lib/funnel.ts");
+  assert.deepEqual({ ...safeDetails({ platform: "youtube", platform_count: 2, first_post: true }) }, { platform: "youtube", platform_count: 2, first_post: "yes" });
+  assert.deepEqual({ ...safeDetails({
+    email: "a@b.test", title: "Secret", user_id: "u1", platform: "a@b.test", reason: "Could not find the account of Jane Doe", plan: "11111111-1111-4111-8111-111111111111", app: "x".repeat(40),
+  }) }, {});
+});
+
+test("recording a step never breaks the page, with or without the tag", () => {
+  const { track } = loadTs("src/lib/funnel.ts");
+  track("sign_up"); // no window at all
+  const calls = [];
+  const funnel = (window) => {
+    const compiled = require("typescript").transpileModule(read("src/lib/funnel.ts"), { compilerOptions: { module: 1, target: 9 } }).outputText;
+    const exports = {};
+    new Function("exports", "window", compiled)(exports, window);
+    return exports;
+  };
+  funnel({}).track("sign_up");
+  funnel({ gtag() { throw new Error("blocked"); } }).track("sign_up");
+  funnel({ gtag: (...a) => calls.push(a) }).track("connect_failed", { platform: "x", reason: "auth_denied" });
+  assert.deepEqual(calls, [["event", "connect_failed", { platform: "x", reason: "auth_denied" }]]);
+});

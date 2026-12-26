@@ -21,6 +21,9 @@ import {
 import { AppNav } from "@/components/AppNav";
 import { Modal } from "@/components/Modal";
 import { PastDueBanner } from "@/components/PastDueBanner";
+import { PlanChargeNote } from "@/components/PlanChargeNote";
+import { track } from "@/lib/funnel";
+import { TRIAL_DAYS, planPrice, trialAvailable, type PlanKey } from "@/lib/plans";
 import { ONBOARDING_COOKIE, connectErrorMessage, onboardingReturnPath } from "@/lib/connectMessages";
 import { signOut } from "@/lib/signOut";
 import { settingsTabFor, type SettingsTab } from "@/lib/settingsTabs";
@@ -199,7 +202,8 @@ export default function SettingsPage() {
   const [planPriceAmount, setPlanPriceAmount] = useState<number | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
   const [billingPeriod, setBillingPeriod] = useState<"monthly" | "annual">("monthly");
-  const [isResubscribe, setIsResubscribe] = useState(false);
+  // Whether the next checkout starts with a free trial; null until it is known
+  const [trial, setTrial] = useState<boolean | null>(null);
 
   type AccountInfo = { id: string; profileName?: string; avatarUrl?: string; label?: string; needsReconnect?: boolean };
   const [accounts, setAccounts] = useState<Record<ProviderKey, AccountInfo[]>>({
@@ -270,9 +274,15 @@ export default function SettingsPage() {
   // A connect started during onboarding that failed belongs back there. Otherwise a leftover
   // marker is dropped, so connects started here come back here.
   useEffect(() => {
-    const back = onboardingReturnPath(new URLSearchParams(window.location.search).get("error"), document.cookie);
+    const params = new URLSearchParams(window.location.search);
+    const back = onboardingReturnPath(params.get("error"), document.cookie);
     document.cookie = `${ONBOARDING_COOKIE}=; path=/; max-age=0; SameSite=Lax`;
-    if (back) window.location.replace(back);
+    if (back) {
+      window.location.replace(back); // that page records it
+      return;
+    }
+    if (params.get("connected")) track("connect_done", { platform: params.get("connected")! });
+    else if (connectErrorMessage(params.get("error"))) track("connect_failed", { platform: "unknown", reason: params.get("error")! });
   }, []);
 
   useEffect(() => {
@@ -373,6 +383,7 @@ export default function SettingsPage() {
       if (json.ok) {
         setPlan(json.plan);
         setPlanStatus(json.plan_status);
+        setTrial(trialAvailable(json));
         setTrialEndsAt(json.trial_ends_at);
         setRenewalDate(json.current_period_end ?? null);
         setCancelsAt(json.cancels_at ?? null);
@@ -385,7 +396,8 @@ export default function SettingsPage() {
     }
   }, []);
 
-  async function handleCheckout(priceId: string) {
+  async function handleCheckout(plan: PlanKey, priceId: string) {
+    track("checkout_started", { plan, period: billingPeriod });
     setPlanLoading(true);
     try {
       const { data: sess } = await supabase.auth.getSession();
@@ -728,6 +740,7 @@ export default function SettingsPage() {
         body: JSON.stringify({ handle, appPassword: blueskyPassword.trim() }),
       });
       const json = await res.json().catch(() => null);
+      track(res.ok && json?.ok ? "connect_done" : "connect_failed", { platform: "bluesky" });
       if (!res.ok || !json?.ok) { setBlueskyError(json?.error || "Connection failed"); return; }
       setBlueskyHandle(""); setBlueskyPassword(""); setBlueskyFormOpen(false);
       loadConnectedAccounts();
@@ -1175,18 +1188,9 @@ export default function SettingsPage() {
                   </div>
                   <h3 className="text-lg font-semibold">Creator</h3>
                   <div className="mt-2 mb-4">
-                    {billingPeriod === "annual" ? (
-                      <>
-                        <span className="text-3xl font-bold">$8.17</span>
-                        <span className="text-white/60 text-sm ml-1">/month</span>
-                        <div className="text-xs text-white/60 mt-0.5">$98 billed annually</div>
-                      </>
-                    ) : (
-                      <>
-                        <span className="text-3xl font-bold">$9.99</span>
-                        <span className="text-white/60 text-sm ml-1">/month</span>
-                      </>
-                    )}
+                    <span className="text-3xl font-bold">{planPrice("creator", billingPeriod).perMonth}</span>
+                    <span className="text-white/60 text-sm ml-1">/month</span>
+                    {billingPeriod === "annual" && <div className="text-xs text-white/60 mt-0.5">{planPrice("creator", "annual").charge} billed annually</div>}
                   </div>
                   <ul className="space-y-2 text-sm text-white/60 mb-6 flex-1">
                     <li className="flex items-center gap-2"><Check className="w-4 h-4 text-blue-400 shrink-0" weight="bold" />Unlimited uploads</li>
@@ -1195,28 +1199,20 @@ export default function SettingsPage() {
                     <li className="flex items-center gap-2"><Check className="w-4 h-4 text-blue-400 shrink-0" weight="bold" />1 team member (solo)</li>
                   </ul>
                   <button
-                    onClick={() => handleCheckout(billingPeriod === "annual" ? (process.env.NEXT_PUBLIC_STRIPE_CREATOR_ANNUAL_PRICE_ID || "") : (process.env.NEXT_PUBLIC_STRIPE_CREATOR_PRICE_ID || ""))}
+                    onClick={() => handleCheckout("creator", billingPeriod === "annual" ? (process.env.NEXT_PUBLIC_STRIPE_CREATOR_ANNUAL_PRICE_ID || "") : (process.env.NEXT_PUBLIC_STRIPE_CREATOR_PRICE_ID || ""))}
                     disabled={planLoading}
                     className="rounded-full bg-white px-6 py-3 text-sm font-semibold text-black hover:bg-white/90 transition-colors disabled:opacity-50"
                   >
-                    {planLoading ? "Loading..." : isResubscribe ? "Subscribe — Creator" : "Start 7-day free trial"}
+                    {planLoading ? "Loading..." : trial === true ? `Start ${TRIAL_DAYS}-day free trial` : "Subscribe to Creator"}
                   </button>
+                  <PlanChargeNote plan="creator" period={billingPeriod} trial={trial} />
                 </div>
                 <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 flex flex-col">
                   <h3 className="text-lg font-semibold">Team</h3>
                   <div className="mt-2 mb-4">
-                    {billingPeriod === "annual" ? (
-                      <>
-                        <span className="text-3xl font-bold">$16.58</span>
-                        <span className="text-white/60 text-sm ml-1">/month</span>
-                        <div className="text-xs text-white/60 mt-0.5">$199 billed annually</div>
-                      </>
-                    ) : (
-                      <>
-                        <span className="text-3xl font-bold">$19.99</span>
-                        <span className="text-white/60 text-sm ml-1">/month</span>
-                      </>
-                    )}
+                    <span className="text-3xl font-bold">{planPrice("team", billingPeriod).perMonth}</span>
+                    <span className="text-white/60 text-sm ml-1">/month</span>
+                    {billingPeriod === "annual" && <div className="text-xs text-white/60 mt-0.5">{planPrice("team", "annual").charge} billed annually</div>}
                   </div>
                   <ul className="space-y-2 text-sm text-white/60 mb-6 flex-1">
                     <li className="flex items-center gap-2"><Check className="w-4 h-4 text-white/30 shrink-0" weight="bold" />Unlimited uploads</li>
@@ -1225,12 +1221,13 @@ export default function SettingsPage() {
                     <li className="flex items-center gap-2"><Check className="w-4 h-4 text-white/30 shrink-0" weight="bold" />Up to 5 team members</li>
                   </ul>
                   <button
-                    onClick={() => handleCheckout(billingPeriod === "annual" ? (process.env.NEXT_PUBLIC_STRIPE_TEAM_ANNUAL_PRICE_ID || "") : (process.env.NEXT_PUBLIC_STRIPE_TEAM_PRICE_ID || ""))}
+                    onClick={() => handleCheckout("team", billingPeriod === "annual" ? (process.env.NEXT_PUBLIC_STRIPE_TEAM_ANNUAL_PRICE_ID || "") : (process.env.NEXT_PUBLIC_STRIPE_TEAM_PRICE_ID || ""))}
                     disabled={planLoading}
                     className="rounded-full border border-white/10 bg-white/5 px-6 py-3 text-sm font-semibold text-white/70 hover:bg-white/10 transition-colors disabled:opacity-50"
                   >
-                    {planLoading ? "Loading..." : isResubscribe ? "Subscribe — Team" : "Start 7-day free trial"}
+                    {planLoading ? "Loading..." : trial === true ? `Start ${TRIAL_DAYS}-day free trial` : "Subscribe to Team"}
                   </button>
+                  <PlanChargeNote plan="team" period={billingPeriod} trial={trial} />
                 </div>
               </div>
             </div>
@@ -1371,7 +1368,7 @@ export default function SettingsPage() {
                   </div>
                 </div>
                 <button
-                  onClick={() => { setPlan("none"); setPlanStatus("inactive"); setIsResubscribe(true); }}
+                  onClick={() => { setPlan("none"); setPlanStatus("inactive"); }}
                   className="rounded-full bg-white px-4 py-2 text-sm font-medium text-black hover:bg-white/90 transition-colors"
                 >
                   Re-subscribe
@@ -1438,7 +1435,7 @@ export default function SettingsPage() {
                     </div>
                     {canManage && platform.key !== "bluesky" && connectFn && (
                       <button
-                        onClick={connectFn}
+                        onClick={() => { track("connect_started", { platform: platform.key }); connectFn(); }}
                         className="shrink-0 whitespace-nowrap rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-white/55 hover:bg-white/[0.08] hover:text-white/80 transition-colors"
                       >
                         {isConnected ? "+ Add account" : "Connect"}
@@ -1836,10 +1833,11 @@ export default function SettingsPage() {
                   <label htmlFor="default-yt-visibility" className="block text-sm text-white/60 mb-1.5">Visibility</label>
                   <select
                     id="default-yt-visibility"
-                    value={getDefault("youtube", "visibility", "private")}
+                    value={getDefault("youtube", "visibility", "")}
                     onChange={(e) => setDefaultField("youtube", "visibility", e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-white/20"
                   >
+                    <option value="" className="bg-neutral-900">Use my last choice</option>
                     <option value="private" className="bg-neutral-900">Private</option>
                     <option value="unlisted" className="bg-neutral-900">Unlisted</option>
                     <option value="public" className="bg-neutral-900">Public</option>
