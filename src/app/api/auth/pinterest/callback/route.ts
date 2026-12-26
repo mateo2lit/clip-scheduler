@@ -76,7 +76,7 @@ async function handler(req: Request): Promise<NextResponse> {
     if (upsertErr) return redirectError(req, "save_failed");
 
     const siteUrl = getSiteUrl(req);
-    const cookieStore = cookies();
+    const cookieStore = await cookies();
     const inOnboarding = cookieStore.get("clip-onboarding")?.value === "1";
     const redirectPath = inOnboarding ? "/onboarding" : "/settings";
     const response = NextResponse.redirect(`${siteUrl}${redirectPath}?connected=pinterest`);

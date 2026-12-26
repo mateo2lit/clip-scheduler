@@ -11,7 +11,8 @@ import { isPublicPost, movedToSlug } from "@/lib/bioPages";
 export const runtime = "nodejs";
 
 // Public endpoint - no auth required
-export async function GET(req: Request, { params }: { params: { slug: string } }) {
+export async function GET(req: Request, props: { params: Promise<{ slug: string }> }) {
+  const params = await props.params;
   try {
     const { slug } = params;
 
@@ -131,7 +132,8 @@ export async function GET(req: Request, { params }: { params: { slug: string } }
 }
 
 // Track link clicks
-export async function POST(req: Request, { params }: { params: { slug: string } }) {
+export async function POST(req: Request, props: { params: Promise<{ slug: string }> }) {
+  const params = await props.params;
   try {
     const body = await req.json();
     const { linkId } = body;

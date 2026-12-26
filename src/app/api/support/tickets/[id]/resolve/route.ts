@@ -47,7 +47,8 @@ async function openTicket(req: Request, id: string) {
 
 // Older ticket emails link here. Mail scanners and link previews open links by themselves, so
 // opening one only shows a button; the ticket changes when the button is pressed.
-export async function GET(req: Request, { params }: { params: { id: string } }) {
+export async function GET(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const { ticket, page } = await openTicket(req, params.id);
   if (!ticket) return page;
 
@@ -59,7 +60,8 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
   );
 }
 
-export async function POST(req: Request, { params }: { params: { id: string } }) {
+export async function POST(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const { ticket, page } = await openTicket(req, params.id);
   if (!ticket) return page;
 

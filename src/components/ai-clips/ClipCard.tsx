@@ -41,7 +41,7 @@ function TitleOverlay({
 }: {
   style: SubtitleStyle;
   fallbackText: string;
-  cardRef: React.RefObject<HTMLDivElement>;
+  cardRef: React.RefObject<HTMLDivElement | null>;
   onDragEnd?: (y: number) => void;
   cardScale: number;
 }) {

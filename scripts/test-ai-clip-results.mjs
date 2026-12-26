@@ -89,7 +89,7 @@ function loadRoute(db) {
 
 const post = (db, clips) => loadRoute(db).POST(
   new Request("https://clipdash.test/api/ai-clips/j1/clips", { method: "POST", body: JSON.stringify({ clips }) }),
-  { params: { id: "j1" } },
+  { params: Promise.resolve({ id: "j1" }) },
 );
 const largeJob = (over) => ({ id: "j1", team_id: "t", status: "done", processing_path: "large", result_moments_json: [moment], ...over });
 

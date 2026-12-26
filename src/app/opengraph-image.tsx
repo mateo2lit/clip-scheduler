@@ -111,6 +111,7 @@ export default function OGImage() {
         </div>
       </div>
     ),
-    { ...size },
+    // Next 16 stopped caching these by default; without this each share would draw the image again.
+    { ...size, headers: { 'Cache-Control': 'public, immutable, no-transform, max-age=31536000' } },
   )
 }

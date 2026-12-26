@@ -1,8 +1,8 @@
 // The only Next.js config file. Next reads next.config.js before next.config.mjs, so never add a
 // second one: it would be ignored without a warning.
 //
-// ffmpeg-static (used by the posting worker) deliberately has no entry here. It is loaded at
-// run time in src/lib/videoRemux.ts and shipped by scripts/patch-ffmpeg-trace.mjs.
+// The posting worker loads ffmpeg-static at run time (src/lib/videoRemux.ts), so its files are listed
+// in outputFileTracingIncludes below. scripts/patch-ffmpeg-trace.mjs checks them again after a build.
 
 // Sent with every page and API answer. No Content-Security-Policy yet: the app loads scripts and
 // media from several other sites, so one has to be tried in report-only mode first.
@@ -24,8 +24,17 @@ const nextConfig = {
   // and those cannot be used with static export.
   reactStrictMode: true,
   poweredByHeader: false,
+  // Otherwise `next dev` writes an AGENTS.md into the repo on every run.
+  agentRules: false,
+  outputFileTracingIncludes: {
+    "/api/worker/run-scheduled": ["./node_modules/ffmpeg-static/{ffmpeg,ffmpeg.exe,index.js,package.json}"],
+  },
   async headers() {
-    return [{ source: "/(.*)", headers: securityHeaders }];
+    return [
+      { source: "/(.*)", headers: securityHeaders },
+      // From Next 16 these replace a header the route sets itself, so its stricter value is repeated here.
+      { source: "/api/support/tickets/:id/resolve", headers: [{ key: "Referrer-Policy", value: "no-referrer" }] },
+    ];
   },
 };
 

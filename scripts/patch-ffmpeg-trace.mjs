@@ -3,14 +3,13 @@
  * Post-build patch: add ffmpeg-static's binary and metadata to the worker
  * route's NFT (Next File Trace) so Vercel ships them inside the lambda.
  *
- * Why we need this: Next 14.2's outputFileTracingIncludes config in
- * next.config.mjs does not reliably take effect for App Router route
- * handlers in this codebase. ffmpeg-static's package.json also doesn't
- * list its binary in `files`, so even when the package itself is
- * traced, the post-install-downloaded binary is skipped.
+ * next.config.js already lists these files in outputFileTracingIncludes, so this normally finds
+ * nothing to add. It stays as a second check: without the binary the worker cannot remux
+ * QuickTime videos for Bluesky, and the build would not say so. (ffmpeg-static's package.json
+ * doesn't list its binary in `files`, so tracing alone skips it.)
  *
- * Editing the .nft.json directly is what Vercel's deploy step actually
- * reads, so this guarantees the binary lands in the function bundle.
+ * Hosts that use a Next.js build adapter read the trace inside `next build`, before this runs;
+ * there only the setting in next.config.js counts.
  */
 
 import { promises as fs } from "node:fs";

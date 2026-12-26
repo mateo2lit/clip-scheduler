@@ -81,7 +81,7 @@ async function callback(platform, { state, cookie = "", role = "owner", offsetMs
   const token = { access_token: "a", refresh_token: "r", expires_in: 60, open_id: "tt" };
   const inspect = (_url, options) => calls.push(options?.body ? new URLSearchParams(options.body).get("code_verifier") ?? "exchange" : "exchange");
   const route = loadModule(`src/app/api/auth/${platform}/callback/route.ts`, {
-    "next/server": realNextServer, "next/headers": { cookies: () => ({ get: () => undefined }) },
+    "next/server": realNextServer, "next/headers": { cookies: async () => ({ get: () => undefined }) },
     "@/lib/supabaseAdmin": { supabaseAdmin: db }, "@/lib/teamAuth": teamAuthAs({}),
     "@/lib/oauthState": stateLib(offsetMs), ...platformMocks(calls),
   }, { env: ENV, network: [{ body: token, inspect }, { body: { data: { id: "x1", user: { display_name: "T" }, me: {} } } }] });

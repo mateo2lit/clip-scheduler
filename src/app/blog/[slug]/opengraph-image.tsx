@@ -11,7 +11,8 @@ export function generateStaticParams() {
   return getAllPosts().map((post) => ({ slug: post.slug }))
 }
 
-export default function BlogOGImage({ params }: { params: { slug: string } }) {
+export default async function BlogOGImage(props: { params: Promise<{ slug: string }> }) {
+  const params = await props.params
   const posts = getAllPosts()
   const post = posts.find((p) => p.slug === params.slug)
 
@@ -165,6 +166,7 @@ export default function BlogOGImage({ params }: { params: { slug: string } }) {
         </div>
       </div>
     ),
-    { ...size },
+    // Next 16 stopped caching these by default; without this each share would draw the image again.
+    { ...size, headers: { 'Cache-Control': 'public, immutable, no-transform, max-age=31536000' } },
   )
 }

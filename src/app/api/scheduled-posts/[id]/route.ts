@@ -10,7 +10,8 @@ export const runtime = "nodejs";
  * Edits one platform's post. Body: any of { title, description, scheduled_for }; only the fields
  * sent are changed ("" or null clears a text field). Answers { ok: true, post } with the saved row.
  */
-export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+export async function PATCH(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;
@@ -56,7 +57,8 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
 }
 
 /** DELETE /api/scheduled-posts/[id]: cancels a scheduled post, or removes a failed one. */
-export async function DELETE(req: Request, { params }: { params: { id: string } }) {
+export async function DELETE(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;

@@ -134,7 +134,7 @@ test("start dispatches IDs only for a link job", async () => {
   });
   const route = load("src/app/api/ai-clips/[id]/start/route.ts", db);
   const res = await route.exports.POST(new Request("https://clipdash.test/api/ai-clips/job-1/start", { method: "POST" }),
-    { params: { id: "job-1" } });
+    { params: Promise.resolve({ id: "job-1" }) });
   assert.equal((await res.json()).ok, true);
   assert.equal(assertIdsOnly(route.dispatches[0]).job_id, "job-1");
 });
@@ -149,7 +149,7 @@ test("start dispatches IDs only for an uploaded file", async () => {
   });
   const route = load("src/app/api/ai-clips/[id]/start/route.ts", db);
   const res = await route.exports.POST(new Request("https://clipdash.test/api/ai-clips/job-2/start", { method: "POST" }),
-    { params: { id: "job-2" } });
+    { params: Promise.resolve({ id: "job-2" }) });
   assert.equal((await res.json()).ok, true);
   assert.equal(assertIdsOnly(route.dispatches[0]).job_id, "job-2");
 });
@@ -213,7 +213,7 @@ test("reading one job first closes the team's dead jobs, so an open page doesn't
   const db = fakeDb({ ai_clip_jobs: () => ({ data: { id: "job-1", status: "failed" }, error: null }) });
   const calls = [];
   const route = load("src/app/api/ai-clips/[id]/route.ts", db, 204, async (team) => { calls.push([team, db.queries.length]); });
-  const res = await route.exports.GET(new Request("https://clipdash.test/api/ai-clips/job-1"), { params: { id: "job-1" } });
+  const res = await route.exports.GET(new Request("https://clipdash.test/api/ai-clips/job-1"), { params: Promise.resolve({ id: "job-1" }) });
   assert.equal((await res.json()).job.status, "failed");
   assert.deepEqual(calls, [["team-1", 0]], "closed before the job is read");
 });

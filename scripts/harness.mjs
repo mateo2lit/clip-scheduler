@@ -336,7 +336,7 @@ export function loadTs(rel, { mocks = {}, env = {}, now, fetch, console: console
 export async function callRoute(handler, { method = "GET", url = "https://clipdash.test/", headers = {}, body, params = {} } = {}) {
   const init = { method, headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers } };
   if (body !== undefined) init.body = typeof body === "string" ? body : JSON.stringify(body);
-  const res = await handler(new Request(url, init), { params });
+  const res = await handler(new Request(url, init), { params: Promise.resolve(params) });
   const text = await res.text();
   let json = null;
   try { json = text ? JSON.parse(text) : null; } catch { json = text; }

@@ -12,7 +12,8 @@ export const dynamic = "force-dynamic";
 const APP_NAMES = { facebook: "Facebook", instagram: "Instagram" } as const;
 
 /** Where Meta sends someone who asks about their data deletion request (see /api/account/delete). */
-export default function DataDeletionStatusPage({ params }: { params: { code: string } }) {
+export default async function DataDeletionStatusPage(props: { params: Promise<{ code: string }> }) {
+  const params = await props.params;
   const receipt = readDeletionReceipt(params.code);
   const app = receipt ? APP_NAMES[receipt.app] : "";
 

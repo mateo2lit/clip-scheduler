@@ -16,7 +16,8 @@ const conflict = (error: string, code: string) => NextResponse.json({ ok: false,
  * A post that may already be live could go out twice, so it is only retried when the body says
  * `{ "confirm": true }`; without that the answer is 409 with code "needs_confirm".
  */
-export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+export async function PATCH(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;

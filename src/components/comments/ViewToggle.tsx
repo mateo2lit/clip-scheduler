@@ -8,7 +8,7 @@ export default function ViewToggle({
   viewMode: ViewMode;
   setViewMode: (m: ViewMode) => void;
 }) {
-  const views: { mode: ViewMode; label: string; icon: JSX.Element }[] = [
+  const views: { mode: ViewMode; label: string; icon: React.JSX.Element }[] = [
     {
       mode: "list",
       label: "List",

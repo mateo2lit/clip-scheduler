@@ -87,7 +87,7 @@ function facebookCallback(pages, saved = []) {
   });
   const route = loadRoute("src/app/api/auth/facebook/callback/route.ts", {
     "next/server": redirects,
-    "next/headers": { cookies: () => ({ get: () => undefined }) },
+    "next/headers": { cookies: async () => ({ get: () => undefined }) },
     "@/lib/supabaseAdmin": { supabaseAdmin: db },
     "@/lib/teamAuth": { requireOwnerOrAdmin: () => null },
     "@/lib/oauthState": { readOAuthFlow: () => ({ userId: "user-1", teamId: "team-1" }), endOAuthFlow: (_req, res) => res, oauthStateErrorCode: () => null },

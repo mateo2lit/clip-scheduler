@@ -115,7 +115,8 @@ export function generateStaticParams() {
   return Object.keys(PLATFORM_CONTENT).map((key) => ({ platform: key }));
 }
 
-export function generateMetadata({ params }: { params: { platform: string } }): Metadata {
+export async function generateMetadata(props: { params: Promise<{ platform: string }> }): Promise<Metadata> {
+  const params = await props.params;
   const content = PLATFORM_CONTENT[params.platform];
   if (!content) return {};
   return {
@@ -124,7 +125,8 @@ export function generateMetadata({ params }: { params: { platform: string } }): 
   };
 }
 
-export default function PlatformDetailPage({ params }: { params: { platform: string } }) {
+export default async function PlatformDetailPage(props: { params: Promise<{ platform: string }> }) {
+  const params = await props.params;
   const content = PLATFORM_CONTENT[params.platform];
   if (!content) notFound();
 

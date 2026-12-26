@@ -26,7 +26,7 @@ const PROTECTED_PATHS = [
   "/invites",
 ];
 
-export async function middleware(req: NextRequest) {
+export async function proxy(req: NextRequest) {
   // An auth link whose redirect Supabase didn't allow lands on the Site URL root with
   // ?code=...; hand it to /auth/callback so it is used (or its failure is shown).
   const stray = strayAuthCodeRedirect(req.nextUrl.pathname, req.nextUrl.search);

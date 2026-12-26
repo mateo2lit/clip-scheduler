@@ -14,7 +14,7 @@ import { useMDXComponents } from '@/mdx-components'
 import { ArrowLeft } from "@phosphor-icons/react/dist/ssr";
 
 interface Props {
-  params: { slug: string }
+  params: Promise<{ slug: string }>
 }
 
 export async function generateStaticParams() {
@@ -22,7 +22,8 @@ export async function generateStaticParams() {
   return posts.map((p) => ({ slug: p.slug }))
 }
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
+export async function generateMetadata(props: Props): Promise<Metadata> {
+  const params = await props.params
   const post = getPost(params.slug)
   if (!post) return {}
   return {
@@ -55,7 +56,8 @@ async function getMDXContent(slug: string) {
   return Component
 }
 
-export default async function BlogPostPage({ params }: Props) {
+export default async function BlogPostPage(props: Props) {
+  const params = await props.params
   const post = getPost(params.slug)
   if (!post) notFound()
 

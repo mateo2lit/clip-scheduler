@@ -13,7 +13,8 @@ export const maxDuration = 30;
  * Re-render a failed caption burn into the SAME reserved upload, so posts already
  * scheduled against it still go out instead of failing.
  */
-export async function POST(req: Request, { params }: { params: { id: string } }) {
+export async function POST(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;

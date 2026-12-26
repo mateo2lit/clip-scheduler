@@ -16,7 +16,8 @@ const DEFAULT_ERROR = "Processing stopped before your video was sent. Please sta
  * the tab). Once a workflow has been dispatched the job belongs to it, so the
  * status filter is part of the UPDATE itself and a job that moved on is left alone.
  */
-export async function POST(req: Request, { params }: { params: { id: string } }) {
+export async function POST(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;
