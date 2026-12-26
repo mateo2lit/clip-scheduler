@@ -72,6 +72,8 @@ import { PLATFORM_SIZE_LIMITS, mediaWarnings } from "@/lib/mediaLimits";
 import { BLUESKY_MAX_GRAPHEMES } from "@/lib/blueskyCaption";
 import { countBlueskyGraphemes } from "@/lib/blueskyUtils";
 import { storageFileName, toJpegThumbnail, uploadWithProgress } from "@/lib/browserUpload";
+import { defaultQuestion, maxHashtagsFor, tagsToAdd, type CaptionAnswer, type HashtagAnswer, type VideoStill } from "@/lib/aiCaptionPrompt";
+import { sampleVideoStills } from "@/lib/videoFrames";
 import {
   CaretLeft,
   CaretRight,
@@ -460,15 +462,28 @@ export default function UploadsPage() {
 
   // AI suggestions
   const [aiLoading, setAiLoading] = useState(false);
-  const [aiSuggestions, setAiSuggestions] = useState<Array<{ tag: string; reason: string }>>([]);
-  const [showAiPrompt, setShowAiPrompt] = useState(false);
+  const [aiSuggestions, setAiSuggestions] = useState<HashtagAnswer["hashtags"]>([]);
+  // Set when the AI couldn't tell what the post is about: opens the box that asks.
+  const [aiQuestion, setAiQuestion] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  // The creator's own line about the clip, shared by the caption and hashtag tools.
   const [aiContext, setAiContext] = useState("");
 
   // AI caption generator
   const [captionLoading, setCaptionLoading] = useState(false);
   const [captionTone, setCaptionTone] = useState<string>("casual");
   const [showCaptionPanel, setShowCaptionPanel] = useState(false);
-  const [captionResult, setCaptionResult] = useState<{ caption: string; hook: string; hashtags: string[]; callToAction: string } | null>(null);
+  const [captionResult, setCaptionResult] = useState<CaptionAnswer | null>(null);
+  const [captionNotice, setCaptionNotice] = useState<{ text: string; isQuestion: boolean } | null>(null);
+  const captionNoteRef = useRef<HTMLInputElement>(null);
+  // Goes up when the video or post type changes, so answers about the previous one are dropped.
+  const aiEpoch = useRef(0);
+  // Stills of the current video, so asking again doesn't sample it again.
+  const aiStills = useRef<Promise<VideoStill[]> | null>(null);
+  // The title filled in from the file name; while it is unchanged it says nothing about the video.
+  const autoTitle = useRef<string | null>(null);
+  // The last caption taken from the AI. It isn't the creator's word about the video either.
+  const appliedCaption = useRef<string | null>(null);
 
   // AI virality score
   const [scoreLoading, setScoreLoading] = useState(false);
@@ -1808,43 +1823,97 @@ export default function UploadsPage() {
     saveOwn(LEGACY_STORAGE_KEYS.ytPresets, updated);
   }
 
-  function startAiSuggest() {
-    setShowAiPrompt(true);
+  /** Forgets what the AI caption and hashtag tools know, for another video or post type. */
+  function clearAiTools() {
+    aiEpoch.current += 1;
+    aiStills.current = null;
+    appliedCaption.current = null;
+    setAiContext("");
+    setAiLoading(false);
+    setAiSuggestions([]);
+    setAiQuestion(null);
+    setAiError(null);
+    setCaptionLoading(false);
+    setCaptionResult(null);
+    setCaptionNotice(null);
   }
 
-  async function handleAiSuggest() {
-    setAiLoading(true);
-    setShowAiPrompt(false);
-    setAiSuggestions([]);
+  /** Stills of the current video. Sampled once per video; tried again if none came out. */
+  function videoStills(token: string) {
+    if (aiStills.current) return aiStills.current;
+    const sampling = (async () => {
+      const source = file ?? videoPreviewUrl;
+      let stills = source ? await sampleVideoStills(source) : [];
+      // The link behind the preview of a draft or an imported video stops working after an hour.
+      if (stills.length === 0 && !file && lastUploadId) {
+        try {
+          const res = await fetch(`/api/uploads/${lastUploadId}`, { headers: { Authorization: `Bearer ${token}` } });
+          const json = await res.json();
+          if (json.signedUrl) stills = await sampleVideoStills(json.signedUrl);
+        } catch {}
+      }
+      return stills;
+    })();
+    aiStills.current = sampling;
+    sampling.then((stills) => {
+      if (stills.length === 0 && aiStills.current === sampling) aiStills.current = null;
+    });
+    return sampling;
+  }
+
+  /** Sends what is known about the post to an AI tool. Always resolves to an answer that can be shown. */
+  async function askAi(tool: "caption" | "suggest"): Promise<any> {
     try {
       const { data: sess } = await supabase.auth.getSession();
       const token = sess.session?.access_token;
-      if (!token) throw new Error("Not logged in");
+      if (!token) return { ok: false, error: "Your session has ended. Log in again to use this." };
 
-      const isText = postMode === "text";
-      const res = await fetch("/api/ai/suggest", {
+      const isTextPost = postMode === "text";
+      const stills = isTextPost ? null : await videoStills(token);
+      const res = await fetch(`/api/ai/${tool}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
-          title: isText ? "" : title,
-          description: isText ? textPostBody : description,
+          isTextPost,
+          note: aiContext,
           platforms: selectedPlatforms,
-          filename: isText ? "" : (file?.name || ""),
           existingHashtags: hashtags,
-          context: aiContext,
+          tone: captionTone,
+          ...(stills
+            ? {
+                frames: stills,
+                uploadId: lastUploadId,
+                title,
+                titleIsFilename: title === autoTitle.current,
+                filename: file?.name ?? "",
+                description: description === appliedCaption.current ? "" : description,
+              }
+            : { textBody: textPostBody }),
         }),
       });
-
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error || "Failed to get suggestions");
-
-      setAiSuggestions(data.hashtags || []);
-    } catch (e: any) {
-      alert(e?.message || "AI suggestion failed");
-    } finally {
-      setAiLoading(false);
+      const data = await res.json().catch(() => null);
+      return data ?? { ok: false, error: "The AI didn't answer. Please try again." };
+    } catch {
+      return { ok: false, error: "Couldn't reach the server. Check your connection and try again." };
     }
   }
+
+  async function handleAiSuggest() {
+    if (aiLoading) return;
+    const epoch = aiEpoch.current;
+    setAiLoading(true);
+    setAiQuestion(null);
+    setAiError(null);
+    setAiSuggestions([]);
+    const data = await askAi("suggest");
+    if (epoch !== aiEpoch.current) return;
+    setAiLoading(false);
+    if (data.ok) setAiSuggestions(data.hashtags);
+    else if (data.needsContext) setAiQuestion(data.question);
+    else setAiError(data.error || "Couldn't suggest hashtags right now. Please try again.");
+  }
+
+  const postShape = { platforms: selectedPlatforms, title, isTextPost: postMode === "text" };
 
   function addSuggestedTag(tag: string) {
     if (!hashtags.includes(tag)) {
@@ -1854,57 +1923,44 @@ export default function UploadsPage() {
   }
 
   function addAllSuggestedTags() {
-    const newTags = aiSuggestions.map((s) => s.tag).filter((t) => !hashtags.includes(t));
-    setHashtags((prev) => [...prev, ...newTags]);
-    setAiSuggestions([]);
+    const added = tagsToAdd(hashtags, aiSuggestions.map((s) => s.tag), postShape);
+    setHashtags((prev) => [...prev, ...added]);
+    setAiSuggestions((prev) => prev.filter((s) => !added.includes(s.tag)));
   }
+
+  const canGenerateCaption = postMode === "text"
+    ? Boolean(textPostBody.trim() || aiContext.trim())
+    : Boolean(lastUploadId || title.trim() || description.trim() || aiContext.trim());
 
   async function handleGenerateCaption() {
+    if (captionLoading || !canGenerateCaption) return;
+    const epoch = aiEpoch.current;
     setCaptionLoading(true);
     setCaptionResult(null);
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) throw new Error("Not logged in");
-
-      const isText = postMode === "text";
-      const mainPlatform = selectedPlatforms[0] || "youtube";
-
-      const res = await fetch("/api/ai/caption", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          title: isText ? "" : title,
-          context: isText ? textPostBody : (title || file?.name || ""),
-          platform: mainPlatform,
-          tone: captionTone,
-          existingDescription: isText ? textPostBody : description,
-        }),
-      });
-
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error || "Caption generation failed");
-
+    setCaptionNotice(null);
+    const data = await askAi("caption");
+    if (epoch !== aiEpoch.current) return;
+    setCaptionLoading(false);
+    if (data.ok) {
       setCaptionResult(data);
-    } catch (e: any) {
-      alert(e?.message || "AI caption generation failed");
-    } finally {
-      setCaptionLoading(false);
+    } else if (data.needsContext) {
+      setCaptionNotice({ text: data.question, isQuestion: true });
+      captionNoteRef.current?.focus();
+    } else {
+      setCaptionNotice({ text: data.error || "Couldn't write a caption right now. Please try again.", isQuestion: false });
     }
   }
 
-  function applyCaptionResult() {
+  function applyCaption(text: string) {
     if (!captionResult) return;
     if (postMode === "text") {
-      setTextPostBody(captionResult.caption);
+      setTextPostBody(text);
     } else {
-      setDescription(captionResult.caption);
+      setDescription(text);
+      appliedCaption.current = text;
     }
-    // Add suggested hashtags
-    if (captionResult.hashtags?.length) {
-      const newTags = captionResult.hashtags.filter((t: string) => !hashtags.includes(t));
-      setHashtags((prev) => [...prev, ...newTags]);
-    }
+    const added = tagsToAdd(hashtags, captionResult.hashtags, postShape, text);
+    setHashtags((prev) => [...prev, ...added]);
     setCaptionResult(null);
     setShowCaptionPanel(false);
   }
@@ -2004,7 +2060,8 @@ export default function UploadsPage() {
       setUploadProgress(100);
       setLastUploadId(out.id);
       setUploadFileSize(file.size);
-      setTitle(file.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " "));
+      autoTitle.current = file.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ");
+      setTitle(autoTitle.current);
 
       if (convertAfter) {
         setVerticalEnabled(true);
@@ -2530,6 +2587,8 @@ export default function UploadsPage() {
    */
   function clearVideoState() {
     videoEpoch.current += 1;
+    clearAiTools();
+    autoTitle.current = null;
     scheduleAttempt.current = null;
     setLastUploadId(null);
     setUploadFileSize(null);
@@ -2713,6 +2772,7 @@ export default function UploadsPage() {
               aria-pressed={postMode === "video"}
               onClick={() => {
                 if (postMode === "video") return;
+                clearAiTools();
                 scheduleAttempt.current = null;
                 setPostMode("video");
                 setStep("upload");
@@ -2728,6 +2788,7 @@ export default function UploadsPage() {
               aria-pressed={postMode === "text"}
               onClick={() => {
                 if (postMode === "text") return;
+                clearAiTools();
                 scheduleAttempt.current = null;
                 setPostMode("text");
                 setStep("details");
@@ -3418,39 +3479,57 @@ export default function UploadsPage() {
                         </button>
                       ))}
                     </div>
-                    <button
-                      onClick={handleGenerateCaption}
-                      disabled={captionLoading || (!title && !description && !textPostBody)}
-                      className="w-full rounded-lg bg-purple-500/20 py-2 text-sm font-medium text-purple-300 transition-colors hover:bg-purple-500/30 disabled:opacity-50"
-                    >
-                      {captionLoading ? "Generating..." : "Generate Caption"}
-                    </button>
+                    <input aria-label={postMode === "text" ? "What the post is about" : "What's happening in this clip"}
+                      ref={captionNoteRef}
+                      type="text"
+                      value={aiContext}
+                      onChange={(e) => setAiContext(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && handleGenerateCaption()}
+                      maxLength={500}
+                      placeholder={postMode === "text" ? "What's this post about? (optional)" : "What's happening in this clip? (optional)"}
+                      className="mb-3 w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/30 outline-none focus:border-purple-300/40 focus:bg-white/10"
+                    />
+                    {captionNotice && (
+                      <p role="status" className={`mb-3 text-xs ${captionNotice.isQuestion ? "text-purple-300" : "text-red-400"}`}>
+                        {captionNotice.isQuestion ? `The AI needs a hint: ${captionNotice.text}` : captionNotice.text}
+                      </p>
+                    )}
+                    {!captionResult && (
+                      <button
+                        onClick={handleGenerateCaption}
+                        disabled={captionLoading || !canGenerateCaption}
+                        className="w-full rounded-lg bg-purple-500/20 py-2 text-sm font-medium text-purple-300 transition-colors hover:bg-purple-500/30 disabled:opacity-50"
+                      >
+                        {!captionLoading ? "Generate Caption" : postMode === "text" ? "Reading your post..." : "Looking at your video..."}
+                      </button>
+                    )}
 
-                    {/* Caption result */}
+                    {/* Caption options */}
                     {captionResult && (
-                      <div className="mt-3 space-y-2">
-                        <div className="rounded-lg bg-white/[0.03] border border-white/[0.06] p-3">
-                          <p className="text-xs text-white/40 mb-1">Generated caption:</p>
-                          <p className="text-sm text-white/80 whitespace-pre-wrap">{captionResult.caption}</p>
-                        </div>
-                        {captionResult.callToAction && (
-                          <p className="text-xs text-white/40">Suggested CTA: <span className="text-white/60">{captionResult.callToAction}</span></p>
+                      <div className="space-y-2">
+                        {postMode === "video" && captionResult.whatISee && (
+                          <p className="text-xs text-white/40">What the AI saw: <span className="text-white/60">{captionResult.whatISee}</span></p>
                         )}
-                        <div className="flex gap-2">
-                          <button
-                            onClick={applyCaptionResult}
-                            className="flex-1 rounded-lg bg-purple-500/30 py-1.5 text-xs font-medium text-white transition-colors hover:bg-purple-500/40"
-                          >
-                            Apply Caption
-                          </button>
-                          <button
-                            onClick={handleGenerateCaption}
-                            disabled={captionLoading}
-                            className="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-white/50 transition-colors hover:text-white/70 hover:bg-white/[0.04]"
-                          >
-                            Regenerate
-                          </button>
-                        </div>
+                        {captionResult.captions.map((option) => (
+                          <div key={option.text} className="flex items-start gap-3 rounded-lg border border-white/[0.06] bg-white/[0.03] p-3">
+                            <div className="min-w-0 flex-1">
+                              {option.angle && <p className="mb-1 text-xs text-white/40">{option.angle}</p>}
+                              <p className="whitespace-pre-wrap break-words text-sm text-white/80">{option.text}</p>
+                            </div>
+                            <button
+                              onClick={() => applyCaption(option.text)}
+                              className="shrink-0 rounded-lg bg-purple-500/30 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-purple-500/40"
+                            >
+                              Use
+                            </button>
+                          </div>
+                        ))}
+                        <button
+                          onClick={handleGenerateCaption}
+                          className="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-white/50 transition-colors hover:text-white/70 hover:bg-white/[0.04]"
+                        >
+                          Regenerate
+                        </button>
                       </div>
                     )}
                   </div>
@@ -3509,22 +3588,24 @@ export default function UploadsPage() {
                 </div>
                 <div className="flex items-center justify-between mt-2">
                   <p className="text-xs text-white/40">Press Enter or comma to add a tag</p>
-                  {!showAiPrompt && (
+                  {aiQuestion === null && (
                     <button
-                      onClick={startAiSuggest}
+                      onClick={handleAiSuggest}
                       disabled={aiLoading}
                       className="flex items-center gap-1.5 rounded-full border border-blue-400/30 bg-gradient-to-r from-blue-400/20 to-purple-400/20 px-3 py-1.5 text-xs text-blue-300 transition-all hover:from-blue-400/30 hover:to-purple-400/30 disabled:opacity-50"
                     >
                       <Sparkle className={`w-3.5 h-3.5 ${aiLoading ? "animate-spin" : ""}`} weight="fill" />
-                      {aiLoading ? "Suggesting..." : "Suggest Tags"}
+                      {!aiLoading ? "Suggest Tags" : postMode === "text" ? "Reading your post..." : "Looking at your video..."}
                     </button>
                   )}
                 </div>
 
-                {/* AI Context Prompt */}
-                {showAiPrompt && (
+                {aiError && <p role="status" className="mt-2 text-xs text-red-400">{aiError}</p>}
+
+                {/* Asked only when the AI can't tell what the post is about */}
+                {aiQuestion !== null && (
                   <div className="mt-3 rounded-xl border border-blue-400/30 bg-blue-400/[0.08] p-4">
-                    <label className="mb-2 block text-xs font-medium text-blue-300">{postMode === "text" ? "What's this post about?" : "What's this video about?"}</label>
+                    <label className="mb-2 block text-xs font-medium text-blue-300">{aiQuestion || defaultQuestion(postMode === "text")}</label>
                     <input aria-label="What the video is about"
                       type="text"
                       value={aiContext}
@@ -3536,7 +3617,7 @@ export default function UploadsPage() {
                     />
                     <div className="flex items-center justify-end gap-2 mt-3">
                       <button
-                        onClick={() => { setShowAiPrompt(false); setAiContext(""); }}
+                        onClick={() => setAiQuestion(null)}
                         className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-white/70 transition-colors hover:bg-white/10"
                       >
                         Cancel
@@ -3560,7 +3641,8 @@ export default function UploadsPage() {
                       <div className="flex items-center gap-2">
                         <button
                           onClick={addAllSuggestedTags}
-                          className="text-xs text-blue-300 transition-colors hover:text-blue-200"
+                          disabled={hashtags.length >= maxHashtagsFor(selectedPlatforms)}
+                          className="text-xs text-blue-300 transition-colors hover:text-blue-200 disabled:opacity-40"
                         >
                           Add all
                         </button>
@@ -3586,7 +3668,7 @@ export default function UploadsPage() {
                         </button>
                       ))}
                     </div>
-                    <p className="mt-3 text-[11px] text-white/40">Click a tag to add it. Hover for why it was suggested.</p>
+                    <p className="mt-3 text-[11px] text-white/40">Click a tag to add it. Hover for why it was suggested. Add all stops at {maxHashtagsFor(selectedPlatforms)} tags in total for the platforms you picked.</p>
                   </div>
                 )}
               </div>
@@ -5235,6 +5317,8 @@ export default function UploadsPage() {
           clearFileAndPreview();
           setLastUploadId(uploadId);
           setTitle(importedTitle);
+          // Files from Drive and Dropbox are titled after the file; links bring the video's own title.
+          if (cloudImport) autoTitle.current = importedTitle;
           setStep("details");
           // Fetch signed URL and bootstrap thumbnail + dimensions + duration so
           // the post-upload "Convert to 9:16" card and Enhance Video preview both
