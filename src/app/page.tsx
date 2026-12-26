@@ -304,7 +304,7 @@ export default function Home() {
                 <Sparkle className="w-6 h-6" weight="duotone" />
               ),
               title: "AI Tag Suggestions",
-              desc: "Generate platform-aware hashtags in seconds based on your title, description, and target audience.",
+              desc: "Get hashtags that match what is actually in your clip, based on stills from the video and your own words.",
               color: "purple",
               category: "AI assistance",
             },

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
-import { MAX_AI_BODY_BYTES } from "@/lib/aiInput";
+import { MAX_AI_BODY_BYTES, MAX_AI_STILLS_BODY_BYTES } from "@/lib/aiInput";
 
 /**
  * The one gate in front of every /api/ai/* route: signed in, on a running plan or trial, a request
@@ -24,6 +24,13 @@ const NOUN: Record<AiAction, string> = {
   suggest: "AI hashtag suggestions",
   score: "AI scores",
   insights: "AI insights",
+};
+
+const BODY_LIMITS: Record<AiAction, number> = {
+  caption: MAX_AI_STILLS_BODY_BYTES,
+  suggest: MAX_AI_STILLS_BODY_BYTES,
+  score: MAX_AI_BODY_BYTES,
+  insights: MAX_AI_BODY_BYTES,
 };
 
 type AiGuardResult =
@@ -51,10 +58,11 @@ export async function guardAiRequest(req: Request, action: AiAction): Promise<Ai
     return { ok: false, error: refuse(`${NOUN[action]} need an active plan or trial. You can choose a plan in Settings.`, 402) };
   }
 
-  const tooLarge = refuse("That's too much text for one request. Shorten it and try again.", 413);
-  if (Number(req.headers.get("content-length")) > MAX_AI_BODY_BYTES) return { ok: false, error: tooLarge };
+  const tooLarge = refuse("That's too much to send at once. Shorten your text, or reload the page and try again.", 413);
+  const maxBytes = BODY_LIMITS[action];
+  if (Number(req.headers.get("content-length")) > maxBytes) return { ok: false, error: tooLarge };
   const raw = await req.text();
-  if (Buffer.byteLength(raw) > MAX_AI_BODY_BYTES) return { ok: false, error: tooLarge };
+  if (Buffer.byteLength(raw) > maxBytes) return { ok: false, error: tooLarge };
 
   let body: unknown;
   try {
