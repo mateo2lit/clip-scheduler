@@ -34,7 +34,7 @@ function run(platform, secrets, inputs = {}) {
   fs.writeFileSync(`${dir}/event.json`, JSON.stringify({ inputs: { job_id: ID, ...inputs } }));
   const curl = `curl() { local out= want=jobrow; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; *import_job_secrets*) want=secretrow;; esac; shift; done
     [ -f "${dir}/$want" ] || return 22; cat "${dir}/$want" > "$out"; }
-    python3() { ${python} "$@"; }\n`;
+    python3() { command ${python} "$@"; }\n`;
   fs.writeFileSync(`${dir}/step.sh`, curl + loadJobScript().replaceAll("/tmp/", `${dir}/`));
   const res = spawnSync("bash", [`${dir}/step.sh`], { encoding: "utf8",
     env: { ...process.env, JOB_ID: ID, SUPABASE_URL: "https://db.test", SUPABASE_SERVICE_ROLE_KEY: "k", GITHUB_OUTPUT: `${dir}/output`, GITHUB_EVENT_PATH: `${dir}/event.json` } });
