@@ -12,11 +12,11 @@ import { LogoLink } from "@/components/LogoLink";
 const FAQ_ITEMS = [
   {
     q: "Why switch from Buffer or Hootsuite?",
-    a: "Clip Dash is built specifically for video creators. It handles large file uploads (up to 2 GB), platform-specific settings like TikTok privacy levels, Instagram Reels vs. Stories, and YouTube Shorts, plus AI hashtag suggestions and multiple connected accounts per platform — things Buffer and Hootsuite don't handle well for video.",
+    a: "Clip Dash is built specifically for video creators. You upload a video once, set platform-specific options like TikTok privacy levels, Instagram Reels vs. Stories, and YouTube visibility, get AI hashtag suggestions, and choose between multiple connected accounts per platform.",
   },
   {
     q: "What platforms do you support?",
-    a: "YouTube, TikTok, Instagram (Reels & Stories), Facebook, LinkedIn, Bluesky, X (Twitter), and Pinterest (video pins to any of your boards). Connect as many accounts per platform as you like and post to all of them from one upload.",
+    a: "YouTube, TikTok, Instagram (Reels & Stories), Facebook, LinkedIn, Bluesky, X (Twitter), and Pinterest (video pins to any of your boards). Connect as many accounts per platform as you like and post to all of them from one upload. X is the exception: its rules allow one X account per post.",
   },
   {
     q: "Can I import clips from Twitch or Kick?",
@@ -24,27 +24,27 @@ const FAQ_ITEMS = [
   },
   {
     q: "Is the link in bio page really free?",
-    a: "Yes — it's included with every Clip Dash subscription at no extra cost, on both the Creator and Team plans. You get a page at your own handle with unlimited links, click tracking, a custom avatar, bio, accent colour, and light or dark theme. It also fills its Recent Content grid automatically from the videos you've already published through Clip Dash, so it stays current without you touching it.",
+    a: "Yes — it's included with every Clip Dash subscription at no extra cost, on both the Creator and Team plans. You get a page at your own handle with unlimited links, a click count for each link, a custom avatar, bio, accent colour, and light or dark theme. It also fills its Recent Content grid automatically from the videos you've already published through Clip Dash, so it stays current without you touching it.",
   },
   {
     q: "How many social accounts can I connect per platform?",
-    a: "Unlimited. Connect multiple YouTube channels, TikTok accounts, Instagram profiles, and more. When scheduling, you choose which accounts to post to — including all of them at once with a single upload.",
+    a: "Unlimited. Connect multiple YouTube channels, TikTok accounts, Instagram profiles, and more. When scheduling, you choose which accounts to post to — including all of them at once with a single upload. X allows one account per post.",
   },
   {
     q: "What types of content can I post?",
-    a: "Video content — YouTube videos and Shorts (up to 256 GB / 12 hrs), TikTok clips (up to 60 min), Instagram Reels (up to 15 min) and Stories, Facebook video posts, LinkedIn videos (up to 15 min), Bluesky videos (up to 10 min / 300 MB).",
+    a: "Video: YouTube videos and Shorts, TikTok videos, Instagram Reels (up to 15 min / 300 MB) and Stories (up to 60 seconds), Facebook videos, LinkedIn videos, Bluesky videos (up to 10 min / 300 MB), X videos, and Pinterest video pins. Each platform sets its own size and length limits, and your files also count toward your plan's storage. Twitch and Kick clip imports go up to 2 GB.",
   },
   {
     q: "How much storage do I get?",
-    a: "Videos are automatically deleted from our storage after they've successfully posted to all your selected platforms. Under normal use, your storage footprint stays minimal. Drafts and failed posts are cleaned up within 7 days.",
+    a: "25 GB of active storage on Creator and 50 GB on Team. Videos are automatically deleted from our storage after they've posted to all your selected platforms, which frees the space again. Videos from failed posts may be removed once about 30 days have passed since their scheduled time. Drafts stay, and count toward your storage, until you delete them.",
   },
   {
     q: "Will my posts get less reach using this app?",
-    a: "No. Clip Dash publishes through each platform's official API — the same method native apps and major scheduling tools use. There is no known reach penalty for API-published posts.",
+    a: "No. Clip Dash publishes through each platform's official API, as other scheduling tools do. We don't know of any reach penalty for posts published this way.",
   },
   {
     q: "Do I need to share my social media passwords?",
-    a: "Never. All connections use OAuth — you authenticate directly with each platform and we only receive a secure access token. Bluesky uses an App Password, not your main account password. Your credentials stay private.",
+    a: "Never. You sign in directly with each platform (OAuth) and we only receive an access token. Bluesky is different: you create an App Password there, which we use once to sign in and don't store. Never enter your main Bluesky password.",
   },
   {
     q: "How many posts can I schedule per month?",
@@ -52,7 +52,11 @@ const FAQ_ITEMS = [
   },
   {
     q: "Can I post to multiple accounts at the same time?",
-    a: "Yes. If you have two YouTube channels connected, you can check both when scheduling and Clip Dash will post the same video to both automatically.",
+    a: "Yes. If you have two YouTube channels connected, you can check both when scheduling and Clip Dash will post the same video to both automatically. X is the exception, with one account per post.",
+  },
+  {
+    q: "Do I need a credit card for the free trial?",
+    a: "You can create an account without one. Starting the 7-day trial does ask for a card at checkout. You aren't charged until the trial ends, and you can cancel before then.",
   },
   {
     q: "Can I cancel anytime?",
@@ -60,55 +64,13 @@ const FAQ_ITEMS = [
   },
   {
     q: "Can I get a refund?",
-    a: "We offer refunds within 7 days of your first charge if you haven't published any posts. Reach out to support and we'll sort it out.",
+    a: "Refunds are covered in section 10 of our Terms of Service (clipdash.org/terms). If a charge looks wrong, email support@clipdash.org and we'll look into it.",
   },
   {
     q: "I have another question",
     a: "Email us at support@clipdash.org and we'll get back to you within one business day.",
   },
 ];
-
-const PRICING_PLANS = {
-  creator: {
-    name: "Creator",
-    eyebrow: "For solo creators",
-    monthly: 9.99,
-    annualMonthly: 8.17,
-    annualTotal: 98,
-    annualSavings: 22,
-    highlight: "Most popular for solo posting",
-    ctaMonthly: "Start free trial",
-    ctaAnnual: "Start free trial",
-    included: [
-      "Unlimited uploads and scheduled posts",
-      "All 8 supported platforms",
-      "Multiple accounts per platform",
-      "AI tag suggestions and analytics",
-      "Unified comments inbox",
-      "Smart queue scheduling",
-    ],
-  },
-  team: {
-    name: "Team",
-    eyebrow: "For editors, brands, and operators",
-    monthly: 19.99,
-    annualMonthly: 16.58,
-    annualTotal: 199,
-    annualSavings: 41,
-    highlight: "Best for teams running multiple channels",
-    ctaMonthly: "Start team trial",
-    ctaAnnual: "Start team trial",
-    included: [
-      "Everything in Creator",
-      "Up to 5 team members",
-      "Shared platform connections",
-      "Role-based permissions",
-      "Shared uploads library and comments inbox",
-      "AI Clips access and team workflows",
-      "Priority email support",
-    ],
-  },
-} as const;
 
 function FaqAccordion() {
   const [open, setOpen] = useState<number | null>(null);
@@ -144,13 +106,11 @@ function FaqAccordion() {
 
 export default function Home() {
   const [user, setUser] = useState<{ email?: string } | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [billingPeriod, setBillingPeriod] = useState<"monthly" | "annual">("annual");
+  const [billingPeriod, setBillingPeriod] = useState<"monthly" | "annual">("monthly");
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       setUser(data.session?.user ?? null);
-      setLoaded(true);
     });
   }, []);
 
@@ -178,33 +138,31 @@ export default function Home() {
         <div className="mx-auto max-w-6xl px-6 py-4 flex items-center justify-between">
           <LogoLink className="flex items-center" />
           <div className="flex items-center gap-3">
-            {loaded && (
-              user ? (
-                <>
-                  <span className="hidden sm:inline text-sm text-white/40">{user.email}</span>
-                  <a
-                    href="/dashboard"
-                    className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
-                  >
-                    Open Dashboard
-                  </a>
-                </>
-              ) : (
-                <>
-                  <a
-                    href="/login"
-                    className="rounded-full border border-white/10 bg-white/5 px-5 py-2 text-sm text-white/70 hover:bg-white/10 transition-colors"
-                  >
-                    Sign In
-                  </a>
-                  <a
-                    href="/login"
-                    className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
-                  >
-                    Get Started
-                  </a>
-                </>
-              )
+            {user ? (
+              <>
+                <span className="hidden sm:inline text-sm text-white/40">{user.email}</span>
+                <a
+                  href="/dashboard"
+                  className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
+                >
+                  Open Dashboard
+                </a>
+              </>
+            ) : (
+              <>
+                <a
+                  href="/login"
+                  className="rounded-full border border-white/10 bg-white/5 whitespace-nowrap px-4 py-2 text-sm text-white/70 sm:px-5 hover:bg-white/10 transition-colors"
+                >
+                  Sign In
+                </a>
+                <a
+                  href="/login?mode=signup"
+                  className="rounded-full bg-white whitespace-nowrap px-4 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors sm:px-5"
+                >
+                  Get Started
+                </a>
+              </>
             )}
           </div>
         </div>
@@ -228,22 +186,20 @@ export default function Home() {
         <p className="mt-6 text-lg sm:text-xl text-white/50 max-w-2xl mx-auto leading-relaxed">
           Stop logging into 8 apps to post the same video. Upload once or use a Twitch/Kick clip link to auto-publish to YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, and Pinterest.</p>
         <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-4">
-          {loaded && (
-            user ? (
-              <a
-                href="/dashboard"
-                className="rounded-full bg-white px-8 py-3.5 text-base font-semibold text-black hover:bg-white/90 transition-colors"
-              >
-                Open Dashboard
-              </a>
-            ) : (
-              <a
-                href="/login"
-                className="rounded-full bg-white px-8 py-3.5 text-base font-semibold text-black hover:bg-white/90 transition-colors"
-              >
-                Try For Free →
-              </a>
-            )
+          {user ? (
+            <a
+              href="/dashboard"
+              className="rounded-full bg-white px-8 py-3.5 text-base font-semibold text-black hover:bg-white/90 transition-colors"
+            >
+              Open Dashboard
+            </a>
+          ) : (
+            <a
+              href="/login?mode=signup"
+              className="rounded-full bg-white px-8 py-3.5 text-base font-semibold text-black hover:bg-white/90 transition-colors"
+            >
+              Try For Free →
+            </a>
           )}
           <a
             href="#how"
@@ -254,7 +210,7 @@ export default function Home() {
         </div>
 
         {/* Platform icons */}
-        <div className="mt-14 flex items-center justify-center gap-7" aria-label="Supported platforms">
+        <div className="mx-auto mt-14 grid max-w-[260px] grid-cols-4 place-items-center gap-7 sm:flex sm:max-w-none sm:justify-center" aria-label="Supported platforms">
           {[
             { delay: "0s",     color: "text-red-400",    glow: "drop-shadow(0 0 6px rgb(248 113 113)) drop-shadow(0 0 14px rgb(248 113 113 / 0.5))",  svg: <svg className="w-6 h-6" viewBox="0 0 24 24" fill="currentColor"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814ZM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/></svg> },
             { delay: "0.55s",  color: "text-white/70",   glow: "drop-shadow(0 0 6px rgb(255 255 255)) drop-shadow(0 0 14px rgb(255 255 255 / 0.4))",   svg: <svg className="w-6 h-6" viewBox="0 0 24 24" fill="currentColor"><path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z"/></svg> },
@@ -278,9 +234,11 @@ export default function Home() {
         {/* Product screenshot */}
         <div className="mt-14 rounded-2xl border border-white/10 bg-white/[0.02] p-2 shadow-[0_0_100px_rgba(96,165,250,0.12),0_0_50px_rgba(167,139,250,0.08)] text-left">
           <img
-            src="/product-scheduler.png?v=privacy-1"
+            src="/product-scheduler.webp"
+            width={1551}
+            height={1014}
             alt="Clip Dash scheduling interface — configure platforms, accounts, and preview in one view"
-            className="w-full rounded-xl"
+            className="h-auto w-full rounded-xl"
           />
         </div>
       </section>
@@ -337,7 +295,7 @@ export default function Home() {
                 <UsersThree className="w-6 h-6" weight="duotone" />
               ),
               title: "Multiple Accounts Per Platform",
-              desc: "Connect multiple YouTube channels, TikTok accounts, or Instagram profiles and post to all of them at once.",
+              desc: "Connect multiple YouTube channels, TikTok accounts, or Instagram profiles and post to all of them at once (X allows one account per post).",
               color: "purple",
               category: "Account management",
             },
@@ -399,13 +357,13 @@ export default function Home() {
       <section id="how" className="relative z-10 mx-auto max-w-6xl px-6 py-20">
         <div className="text-center mb-14">
           <h2 className="text-3xl sm:text-4xl font-bold tracking-tight">How it works</h2>
-          <p className="mt-4 text-white/40 text-lg">From upload to published in under 60 seconds.</p>
+          <p className="mt-4 text-white/40 text-lg">Upload once, pick your platforms, and Clip Dash posts for you.</p>
         </div>
         <div className="flex flex-col sm:flex-row gap-4">
           {[
             { step: "1", title: "Upload or import", desc: "Drop your video file or paste a Twitch/Kick clip link, then add your title, description, hashtags, and thumbnail in one place." },
             { step: "2", title: "Pick platforms and accounts", desc: "Select which platforms to post to. If you have multiple YouTube channels or TikTok accounts, choose which ones to post to — or all of them at once." },
-            { step: "3", title: "Schedule and relax", desc: "Set a time, hit schedule, and walk away. No re-uploading, no re-logging in. Clip Dash posts automatically and all your comments land in one unified inbox." },
+            { step: "3", title: "Schedule and relax", desc: "Set a time, hit schedule, and walk away. No re-uploading, no re-logging in. Clip Dash posts automatically and comments from YouTube, Instagram, Facebook, and Bluesky land in one inbox." },
           ].map((s, i) => (
             <Fragment key={s.step}>
               <div className="flex-1 rounded-2xl border border-white/10 bg-white/[0.02] p-6 text-center">
@@ -437,9 +395,12 @@ export default function Home() {
         </div>
         <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-2 shadow-[0_0_60px_rgba(96,165,250,0.08)]">
           <img
-            src="/product-calendar.png"
+            src="/product-calendar.webp"
+            width={1919}
+            height={899}
+            loading="lazy"
             alt="Clip Dash content calendar showing a full month of scheduled posts across all platforms"
-            className="w-full rounded-xl"
+            className="h-auto w-full rounded-xl"
           />
         </div>
         <div className="mt-6 flex items-center justify-center flex-wrap gap-5 text-sm text-white/45">
@@ -483,7 +444,7 @@ export default function Home() {
                 {[
                   "A clean clipdash.org page at your own handle — set it up in about a minute.",
                   "Your latest videos appear automatically, pulled from the posts you already scheduled.",
-                  "Unlimited links with click tracking, so you can see what your audience actually taps.",
+                  "Unlimited links, each with its own click count, so you can see what your audience taps.",
                   "Custom avatar, bio, accent colour, and light or dark theme.",
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-2.5 text-sm text-white/60 leading-relaxed">
@@ -493,7 +454,7 @@ export default function Home() {
                 ))}
               </ul>
               <a
-                href="/login"
+                href="/login?mode=signup"
                 className="mt-8 inline-block rounded-full bg-white px-7 py-3 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
               >
                 Claim your page — free with any plan
@@ -562,7 +523,7 @@ export default function Home() {
                 Posting one clip to eight apps means eight logins, eight uploads and eight rewritten captions. That's time that should go into making content, not managing it.
               </p>
               <p className="mt-3 text-white/45 text-base leading-relaxed max-w-md">
-                Clip Dash compresses an entire distribution workflow into a 60-second upload session. Schedule once, publish everywhere, automatically.
+                With Clip Dash you upload and schedule once, and it publishes to every platform you picked.
               </p>
             </div>
 
@@ -570,15 +531,15 @@ export default function Home() {
             <div className="grid grid-cols-2 divide-x divide-y divide-white/[0.07]">
               {[
                 {
-                  before: "30 min",
-                  after: "60 sec",
+                  before: "8 uploads",
+                  after: "1 upload",
                   label: "to publish across all platforms",
                   sub: "per video",
                 },
                 {
                   before: "8 logins",
-                  after: "1 upload",
-                  label: "for full cross-platform distribution",
+                  after: "1 login",
+                  label: "after you connect your accounts",
                   sub: "every time",
                 },
                 {
@@ -594,10 +555,10 @@ export default function Home() {
                   sub: "YouTube, TikTok, IG, FB, LinkedIn, Bluesky, X, Pinterest",
                 },
               ].map((s) => (
-                <div key={s.label} className="p-8 flex flex-col justify-between gap-4">
+                <div key={s.label} className="p-5 sm:p-8 flex flex-col justify-between gap-4">
                   <div>
-                    <div className="text-[1.625rem] font-semibold text-white/70 line-through mb-1">{s.before}</div>
-                    <div className="text-3xl sm:text-4xl font-bold bg-gradient-to-r from-blue-400 to-purple-400 bg-clip-text text-transparent">
+                    <div className="text-xl sm:text-[1.625rem] font-semibold text-white/70 line-through mb-1">{s.before}</div>
+                    <div className="text-2xl sm:text-4xl font-bold bg-gradient-to-r from-blue-400 to-purple-400 bg-clip-text text-transparent">
                       {s.after}
                     </div>
                   </div>
@@ -627,12 +588,14 @@ export default function Home() {
         <div className="flex flex-col items-center gap-4 mb-10">
           <div className="flex rounded-full border border-white/10 bg-black/30 p-1 text-sm backdrop-blur">
             <button
+              aria-pressed={billingPeriod === "monthly"}
               onClick={() => setBillingPeriod("monthly")}
               className={`rounded-full px-4 py-2 font-medium transition-all ${billingPeriod === "monthly" ? "bg-white text-black shadow-[0_8px_24px_rgba(255,255,255,0.12)]" : "text-white/50 hover:text-white/80"}`}
             >
               Monthly
             </button>
             <button
+              aria-pressed={billingPeriod === "annual"}
               onClick={() => setBillingPeriod("annual")}
               className={`rounded-full px-4 py-2 font-medium transition-all ${billingPeriod === "annual" ? "bg-gradient-to-r from-blue-300 via-violet-300 to-fuchsia-300 text-black shadow-[0_10px_30px_rgba(167,139,250,0.25)]" : "text-white/50 hover:text-white/80"}`}
             >
@@ -695,6 +658,10 @@ export default function Home() {
               </li>
               <li className="flex items-start gap-2">
                 <Check className="w-4 h-4 text-blue-400 mt-0.5 shrink-0" weight="bold" />
+                25 GB of active video storage
+              </li>
+              <li className="flex items-start gap-2">
+                <Check className="w-4 h-4 text-blue-400 mt-0.5 shrink-0" weight="bold" />
                 All 8 supported platforms
               </li>
               <li className="flex items-start gap-2">
@@ -720,12 +687,12 @@ export default function Home() {
             </ul>
             </div>
             <a
-              href="/login"
+              href="/login?mode=signup"
               className="block text-center rounded-xl bg-white px-6 py-3.5 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
             >
               {billingPeriod === "annual" ? "Start free — 7 days, then $98/yr" : "Start free — 7 days, then $9.99/mo"}
             </a>
-            <p className="mt-2 text-center text-xs text-white/40">No payment needed to sign up</p>
+            <p className="mt-2 text-center text-xs text-white/40">Card required at checkout. No charge until the trial ends.</p>
           </div>
 
           {/* Team */}
@@ -761,7 +728,7 @@ export default function Home() {
             <ul className="space-y-3 text-sm text-white/68 mt-4">
               <li className="flex items-start gap-2">
                 <Check className="w-4 h-4 text-white/30 mt-0.5 shrink-0" weight="bold" />
-                Everything in Creator
+                Everything in Creator, with 50 GB of active video storage
               </li>
               <li className="flex items-start gap-2">
                 <Check className="w-4 h-4 text-violet-300 mt-0.5 shrink-0" weight="bold" />
@@ -790,12 +757,12 @@ export default function Home() {
             </ul>
             </div>
             <a
-              href="/login"
+              href="/login?mode=signup"
               className="block text-center rounded-xl bg-gradient-to-r from-violet-300 via-fuchsia-300 to-blue-300 px-6 py-3.5 text-sm font-semibold text-black hover:brightness-105 transition-colors"
             >
               {billingPeriod === "annual" ? "Start free — 7 days, then $199/yr" : "Start free — 7 days, then $19.99/mo"}
             </a>
-            <p className="mt-2 text-center text-xs text-violet-100/50">No payment needed to sign up</p>
+            <p className="mt-2 text-center text-xs text-violet-100/50">Card required at checkout. No charge until the trial ends.</p>
           </div>
         </div>
       </section>
@@ -846,25 +813,23 @@ export default function Home() {
           Stop posting manually. Start growing.
         </h2>
         <p className="mt-4 text-white/40 text-lg max-w-xl mx-auto">
-          Try Clip Dash free for 7 days — no credit card hassle, no charge until your trial ends. Cancel anytime.
+          Try Clip Dash free for 7 days. A card is required to start the trial, and you aren't charged until it ends. Cancel anytime.
         </p>
         <div className="mt-8">
-          {loaded && (
-            user ? (
-              <a
-                href="/dashboard"
-                className="inline-block rounded-full bg-white px-8 py-3.5 text-base font-semibold text-black hover:bg-white/90 transition-colors"
-              >
-                Open Dashboard
-              </a>
-            ) : (
-              <a
-                href="/login"
-                className="inline-block rounded-full bg-white px-8 py-3.5 text-base font-semibold text-black hover:bg-white/90 transition-colors"
-              >
-                Start your 7-day free trial →
-              </a>
-            )
+          {user ? (
+            <a
+              href="/dashboard"
+              className="inline-block rounded-full bg-white px-8 py-3.5 text-base font-semibold text-black hover:bg-white/90 transition-colors"
+            >
+              Open Dashboard
+            </a>
+          ) : (
+            <a
+              href="/login?mode=signup"
+              className="inline-block rounded-full bg-white px-8 py-3.5 text-base font-semibold text-black hover:bg-white/90 transition-colors"
+            >
+              Start your 7-day free trial →
+            </a>
           )}
         </div>
       </section>
@@ -877,7 +842,7 @@ export default function Home() {
               &copy; {new Date().getFullYear()} Clip Dash. All rights reserved.{" "}
               Clip Dash is operated by Shaky Ventures LLC.
             </div>
-            <div className="flex items-center gap-6 text-sm text-white/40">
+            <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-sm text-white/40">
               <a href="/dashboard" className="hover:text-white/70 transition-colors">Dashboard</a>
               <a href="/blog" className="hover:text-white/70 transition-colors">Blog</a>
               <a href="/platforms" className="hover:text-white/70 transition-colors">Platforms</a>

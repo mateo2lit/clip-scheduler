@@ -18,6 +18,8 @@ const WORKFLOWS = [
   "ai-clips-transcribe-chunk.yml",
   "overlay-burn.yml",
   "process-clip.yml",
+  "follower-snapshots.yml",
+  "refresh-tokens.yml",
 ];
 
 const indentOf = (line) => line.match(/^ */)[0].length;
@@ -146,5 +148,30 @@ test("values written to GITHUB_ENV / GITHUB_OUTPUT from inputs are stripped of n
       const safe = /tr -d '\\r\\n'|tr -cd '0-9'|stat -c%s|json\.dumps/.test(assigned);
       assert.ok(safe, `${name} line ${i + 1}: ${m[2]} reaches GITHUB_${m[3]} without stripping newlines`);
     }
+  }
+});
+
+test("every Supabase call sends the key as apikey as well as Authorization, so both kinds of key work", () => {
+  // New secret keys (sb_secret_...) aren't JWTs: on Authorization alone they are refused. With the same
+  // value on both headers, as supabase-js sends them, old and new keys both work.
+  const dir = path.join(root, ".github/workflows");
+  let calls = 0;
+  for (const name of fs.readdirSync(dir)) {
+    const lines = fs.readFileSync(path.join(dir, name), "utf8").split(/\r?\n/);
+    for (const [i, line] of lines.entries()) {
+      if (!/Bearer .*(SERVICE_ROLE_KEY|SERVICE_KEY|service_key|\{KEY\}|\$\{SR\})/.test(line)) continue;
+      calls++;
+      assert.match(lines.slice(Math.max(0, i - 1), i + 2).join("\n"), /apikey/, `${name} line ${i + 1}`);
+    }
+  }
+  assert.ok(calls > 40, `only ${calls} calls found`);
+});
+
+test("run logs show no replies from Supabase or the site, which can hold account, team or user ids", () => {
+  const dir = path.join(root, ".github/workflows");
+  for (const name of fs.readdirSync(dir)) {
+    const yml = fs.readFileSync(path.join(dir, name), "utf8");
+    assert.doesNotMatch(yml, /(cat|head -c \d+) \/tmp\/(\w*upload\w*resp\w*|row|upload_row_response)\.txt/, name);
+    assert.doesNotMatch(yml, /fail-with-body/, name);
   }
 });

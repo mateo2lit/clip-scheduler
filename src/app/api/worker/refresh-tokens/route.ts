@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { refreshFacebookToken } from "@/lib/facebook";
 import { refreshInstagramToken } from "@/lib/instagram";
-import { refreshXTokens } from "@/lib/x";
+import { getXAccessToken } from "@/lib/x";
+import { freshAccountToken } from "@/lib/freshAccountToken";
 import { refreshLinkedInToken } from "@/lib/linkedin";
 import {
   refreshBlueskySession,
@@ -10,6 +11,7 @@ import {
 } from "@/lib/blueskyUpload";
 import { refreshPinterestToken } from "@/lib/pinterest";
 import { sendReconnectEmail } from "@/lib/email";
+import { isReconnectError } from "@/lib/postingRules";
 import { getWorkerSecret, getCronSecret } from "@/lib/workerSecret";
 
 const RECONNECT_EMAIL_THROTTLE_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -17,6 +19,7 @@ const RECONNECT_EMAIL_THROTTLE_MS = 24 * 60 * 60 * 1000; // 24 hours
 function isHardReconnectError(message: string): boolean {
   const m = (message || "").toLowerCase();
   return (
+    isReconnectError(m) ||
     m.includes("revoked") ||
     m.includes("expired") ||
     m.includes("invalid_token") ||
@@ -70,6 +73,22 @@ async function maybeSendReconnectEmail(acct: {
 }
 
 export const runtime = "nodejs";
+export const maxDuration = 300;
+
+/**
+ * Saves an account's renewed tokens, trying a second time after a short wait. Throws when they
+ * could not be saved, so the account is reported as failed: several platforms have already
+ * replaced the old token by then. The wording must not match isHardReconnectError.
+ */
+async function saveAccount(id: string, patch: Record<string, unknown>) {
+  const save = async () => (await supabaseAdmin.from("platform_accounts").update(patch).eq("id", id)).error;
+  if (!(await save())) return;
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const error = await save();
+  if (!error) return;
+  console.error(`[refresh-tokens] saving account ${id} failed:`, error.message);
+  throw new Error("Refreshed but could not save the new token");
+}
 
 function requireWorkerAuth(req: Request) {
   const workerSecret = getWorkerSecret();
@@ -85,6 +104,172 @@ function requireWorkerAuth(req: Request) {
   if (!valid) throw new Error("Unauthorized worker request");
 }
 
+/** Uploads read per page of the nightly scan (under PostgREST's 1,000-row cap). */
+const CLEANUP_UPLOAD_PAGE = 500;
+/** Upload ids per scheduled_posts lookup. */
+const CLEANUP_POSTS_CHUNK = 100;
+/** PostgREST's row cap for one select. */
+const CLEANUP_ROW_CAP = 1000;
+/** No new page or chunk of the storage cleanup starts after this long into the run (maxDuration is 300 s). */
+const STORAGE_CLEANUP_DEADLINE_MS = 240_000;
+
+/** A failed post keeps its video this long after its scheduled time, so Retry still works. */
+const FAILED_POST_KEEPS_FILE_MS = 30 * 24 * 60 * 60 * 1000;
+
+type StorageCleanupReport = {
+  uploads_checked: number;
+  /** Files due for deletion and their size. They are only deleted when NIGHTLY_FILE_CLEANUP is "on". */
+  files_due: number;
+  bytes_due: number;
+  files_deleted: number;
+  stopped_early: boolean;
+  errors: number;
+};
+
+/**
+ * The storage cleanups: the 7-day safety net for uploads whose posts are all finished (it only
+ * counts unless NIGHTLY_FILE_CLEANUP is "on"), and orphaned AI Clips audio chunks. `startedAt` is
+ * when the run began. Never throws.
+ */
+async function runStorageCleanup(startedAt: number): Promise<StorageCleanupReport> {
+  const report: StorageCleanupReport = { uploads_checked: 0, files_due: 0, bytes_due: 0, files_deleted: 0, stopped_early: false, errors: 0 };
+  const deleteFiles = (process.env.NIGHTLY_FILE_CLEANUP ?? "").trim() === "on";
+  const timeUp = () => {
+    if (Date.now() - startedAt < STORAGE_CLEANUP_DEADLINE_MS) return false;
+    report.stopped_early = true;
+    return true;
+  };
+
+  // ── 7-day storage cleanup safety net ────────────────────────────────────────
+  // Deletes files for uploads where every scheduled_post is in a terminal state
+  // and a post's scheduled_for is older than 7 days, or 30 days for a failed post.
+  // This catches files that were never cleaned up (e.g., a post that permanently failed).
+  // Walks only uploads whose file is still there (storage_deleted = false), in id order, a page at
+  // a time, so files already cleaned can't crowd out newer ones. An upload with no posts at all is
+  // left to the API cleanup's own rule.
+  try {
+    const DEFAULT_BUCKET = process.env.UPLOADS_BUCKET || "uploads";
+    const sevenDaysAgoMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const failedCutoffMs = Date.now() - FAILED_POST_KEEPS_FILE_MS;
+
+    // The scheduled_posts rows (status, scheduled_for) of these uploads, or null if they can't all be read.
+    const postsOf = async (ids: string[]): Promise<Map<string, any[]> | null> => {
+      const { data, error } = await supabaseAdmin
+        .from("scheduled_posts")
+        .select("upload_id, status, scheduled_for")
+        .in("upload_id", ids)
+        .limit(CLEANUP_ROW_CAP);
+      if (error || !data || data.length >= CLEANUP_ROW_CAP) return null;
+      const byUpload = new Map<string, any[]>(ids.map((id) => [id, []]));
+      for (const p of data as any[]) byUpload.get(p.upload_id)?.push(p);
+      return byUpload;
+    };
+
+    let lastId: string | null = null;
+    pages: for (;;) {
+      if (timeUp()) break;
+      // Keyset paging (id > last id seen): a page's own deletions can't shift the next page.
+      let pageQuery = supabaseAdmin
+        .from("uploads")
+        // Every column: naming one the table doesn't have fails the whole read.
+        .select("*")
+        .eq("storage_deleted", false);
+      if (lastId) pageQuery = pageQuery.gt("id", lastId);
+      const { data: page, error: pageErr } = await pageQuery.order("id", { ascending: true }).limit(CLEANUP_UPLOAD_PAGE);
+      if (pageErr || !page) {
+        report.errors += 1;
+        break;
+      }
+      if (page.length === 0) break;
+      lastId = (page[page.length - 1] as any).id;
+      report.uploads_checked += page.length;
+
+      for (let i = 0; i < page.length; i += CLEANUP_POSTS_CHUNK) {
+        if (timeUp()) break pages;
+        const part = page.slice(i, i + CLEANUP_POSTS_CHUNK) as any[];
+        let byUpload = await postsOf(part.map((u) => u.id));
+        if (!byUpload) {
+          // Too many rows (or a failed read) for the chunk: ask per upload; one that still can't be read is skipped.
+          byUpload = new Map();
+          for (const u of part) {
+            const one = await postsOf([u.id]);
+            if (one) byUpload.set(u.id, one.get(u.id)!);
+            else report.errors += 1;
+          }
+        }
+
+        for (const upload of part) {
+          const allPosts = byUpload.get(upload.id);
+          if (!allPosts || allPosts.length === 0) continue;
+          // Only delete if ALL posts for this upload are in terminal states
+          if (!allPosts.every((p: any) => ["posted", "failed"].includes(p.status))) continue;
+          // ...and one of them was scheduled more than 7 days ago.
+          if (!allPosts.some((p: any) => p.scheduled_for && Date.parse(p.scheduled_for) < sevenDaysAgoMs)) continue;
+
+          // ...and none is a failed post that could still be retried (no date counts as recent).
+          if (allPosts.some((p: any) => p.status === "failed" && !(Date.parse(p.scheduled_for ?? "") < failedCutoffMs))) continue;
+
+          const pathCol = ["file_path", "storage_path", "path", "object_path"].find(
+            (k) => typeof upload[k] === "string" && upload[k].trim()
+          );
+          if (!pathCol) continue;
+
+          const storagePath = upload[pathCol];
+          const bucket = upload.bucket?.trim() || DEFAULT_BUCKET;
+          report.files_due += 1;
+          report.bytes_due += Number(upload.file_size) || 0;
+          if (!deleteFiles) continue;
+
+          try {
+            const { error: removeErr } = await supabaseAdmin.storage.from(bucket).remove([storagePath]);
+            if (removeErr) {
+              report.errors += 1; // Still there: tried again tomorrow
+              continue;
+            }
+            await supabaseAdmin.from("uploads").update({ storage_deleted: true }).eq("id", upload.id);
+            report.files_deleted += 1;
+          } catch {
+            report.errors += 1; // Non-fatal
+          }
+        }
+      }
+      if (page.length < CLEANUP_UPLOAD_PAGE) break;
+    }
+  } catch {
+    // Non-fatal — don't let cleanup failure affect the token refresh response
+    report.errors += 1;
+  }
+
+  // Cleanup orphaned ai_audio_chunks/* (large-path audio chunks from failed/abandoned jobs)
+  try {
+    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+    // Find chunk rows older than 24h whose parent job is in a terminal state
+    const { data: orphans } = await supabaseAdmin
+      .from("ai_clip_audio_chunks")
+      .select("id, job_id, storage_path, ai_clip_jobs!inner(status)")
+      .lt("created_at", cutoff)
+      .in("ai_clip_jobs.status", ["failed", "done"])
+      .limit(500);
+
+    if (orphans?.length) {
+      const paths = orphans.map((r) => r.storage_path);
+      const { error: removeErr } = await supabaseAdmin.storage.from("clips").remove(paths);
+      if (removeErr) {
+        report.errors += 1; // These rows hold the only record of the paths, so keep them
+      } else {
+        await supabaseAdmin
+          .from("ai_clip_audio_chunks")
+          .delete()
+          .in("id", orphans.map((r) => r.id));
+      }
+    }
+  } catch {
+    // Non-fatal — don't let cleanup failure affect the token refresh response
+  }
+  return report;
+}
+
 /**
  * Refresh Facebook, Instagram, X, LinkedIn, and Bluesky tokens.
  * Facebook/Instagram/X/LinkedIn refresh when expiry is within 7 days OR null/missing.
@@ -94,7 +279,9 @@ function requireWorkerAuth(req: Request) {
  */
 async function runRefresh(req: Request) {
   requireWorkerAuth(req);
+  const startedAt = Date.now();
 
+  // No account ids or raw platform answers here: the backup workflow prints this in its log.
   const results: any[] = [];
 
   const sevenDaysFromNow = Date.now() + 7 * 24 * 60 * 60 * 1000;
@@ -108,11 +295,13 @@ async function runRefresh(req: Request) {
     .order("expiry", { ascending: true, nullsFirst: true });
 
   if (error) {
-    return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    const storageCleanup = await runStorageCleanup(startedAt);
+    return NextResponse.json({ ok: false, error: error.message, storage_cleanup: storageCleanup }, { status: 500 });
   }
 
   if (!accounts || accounts.length === 0) {
-    return NextResponse.json({ ok: true, message: "No accounts to refresh", refreshed: 0, results: [] });
+    const storageCleanup = await runStorageCleanup(startedAt);
+    return NextResponse.json({ ok: true, message: "No accounts to refresh", refreshed: 0, results: [], storage_cleanup: storageCleanup });
   }
 
   // Filter: Bluesky always refreshes; everyone else only when expiring soon or missing expiry.
@@ -157,10 +346,7 @@ async function runRefresh(req: Request) {
           updateData.page_access_token = page.access_token;
         }
 
-        await supabaseAdmin
-          .from("platform_accounts")
-          .update(updateData)
-          .eq("id", acct.id);
+        await saveAccount(acct.id, updateData);
       } else if (acct.provider === "instagram") {
         const token = acct.access_token;
         if (!token) throw new Error("No token to refresh");
@@ -169,32 +355,24 @@ async function runRefresh(req: Request) {
         newToken = refreshed.access_token;
         newExpiry = new Date(Date.now() + (refreshed.expires_in || 5184000) * 1000).toISOString();
 
-        await supabaseAdmin
-          .from("platform_accounts")
-          .update({
-            access_token: newToken,
-            refresh_token: newToken,
-            expiry: newExpiry,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", acct.id);
+        await saveAccount(acct.id, {
+          access_token: newToken,
+          refresh_token: newToken,
+          expiry: newExpiry,
+          updated_at: new Date().toISOString(),
+        });
       } else if (acct.provider === "x") {
-        const token = acct.refresh_token;
-        if (!token) throw new Error("No refresh_token to refresh");
+        if (!acct.refresh_token) throw new Error("No refresh_token to refresh");
 
-        const refreshed = await refreshXTokens(token);
-        const newXToken = refreshed.access_token;
-        const newXExpiry = new Date(Date.now() + refreshed.expires_in * 1000).toISOString();
-
-        await supabaseAdmin
+        // X's refresh tokens work once, and a post may have renewed this login since the list was
+        // read, so this starts from the row as it is now. It saves the renewed pair itself.
+        const token = await freshAccountToken(supabaseAdmin, acct, getXAccessToken);
+        const { data: savedRow, error: readError } = await supabaseAdmin
           .from("platform_accounts")
-          .update({
-            access_token: newXToken,
-            refresh_token: refreshed.refresh_token,
-            expiry: newXExpiry,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", acct.id);
+          .select("access_token")
+          .eq("id", acct.id)
+          .maybeSingle();
+        if (!readError && savedRow && savedRow.access_token !== token) throw new Error("Refreshed but could not save the new token");
       } else if (acct.provider === "linkedin") {
         const refreshTokenStored = acct.refresh_token;
         if (!refreshTokenStored || refreshTokenStored === acct.access_token) {
@@ -209,16 +387,13 @@ async function runRefresh(req: Request) {
         newToken = refreshed.access_token;
         newExpiry = new Date(Date.now() + (refreshed.expires_in || 5184000) * 1000).toISOString();
 
-        await supabaseAdmin
-          .from("platform_accounts")
-          .update({
-            access_token: newToken,
-            // LinkedIn rotates refresh tokens; keep old one if a new one wasn't issued.
-            refresh_token: refreshed.refresh_token || refreshTokenStored,
-            expiry: newExpiry,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", acct.id);
+        await saveAccount(acct.id, {
+          access_token: newToken,
+          // LinkedIn rotates refresh tokens; keep old one if a new one wasn't issued.
+          refresh_token: refreshed.refresh_token || refreshTokenStored,
+          expiry: newExpiry,
+          updated_at: new Date().toISOString(),
+        });
       } else if (acct.provider === "bluesky") {
         const refreshJwt = acct.refresh_token;
         if (!refreshJwt) throw new Error("No Bluesky refreshJwt on file");
@@ -230,15 +405,12 @@ async function runRefresh(req: Request) {
 
         const refreshed = await refreshBlueskySession(serviceUrl, refreshJwt);
 
-        await supabaseAdmin
-          .from("platform_accounts")
-          .update({
-            access_token: refreshed.accessJwt,
-            refresh_token: refreshed.refreshJwt,
-            // Bluesky doesn't expose a stable expiry; clear it so the next run picks this up again.
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", acct.id);
+        await saveAccount(acct.id, {
+          access_token: refreshed.accessJwt,
+          refresh_token: refreshed.refreshJwt,
+          // Bluesky doesn't expose a stable expiry; clear it so the next run picks this up again.
+          updated_at: new Date().toISOString(),
+        });
       } else if (acct.provider === "pinterest") {
           const token = acct.refresh_token ?? acct.access_token;
           if (!token) throw new Error("No token to refresh");
@@ -247,15 +419,12 @@ async function runRefresh(req: Request) {
           newToken = refreshed.access_token;
           newExpiry = new Date(Date.now() + (refreshed.expires_in || 2592000) * 1000).toISOString();
 
-          await supabaseAdmin
-            .from("platform_accounts")
-            .update({
-              access_token: newToken,
-              refresh_token: refreshed.refresh_token,
-              expiry: newExpiry,
-              updated_at: new Date().toISOString(),
-            })
-            .eq("id", acct.id);
+          await saveAccount(acct.id, {
+            access_token: newToken,
+            refresh_token: refreshed.refresh_token,
+            expiry: newExpiry,
+            updated_at: new Date().toISOString(),
+          });
       } else {
         continue;
       }
@@ -269,10 +438,11 @@ async function runRefresh(req: Request) {
           .eq("id", acct.id);
       }
 
-      results.push({ id: acct.id, provider: acct.provider, ok: true });
+      results.push({ provider: acct.provider, ok: true });
     } catch (e: any) {
       const message = e?.message || "Unknown error";
-      results.push({ id: acct.id, provider: acct.provider, ok: false, error: message });
+      console.error(`[refresh-tokens] ${acct.provider} account ${acct.id}:`, message);
+      results.push({ provider: acct.provider, ok: false, error: `${message.split(/[:{]/)[0].trim().slice(0, 80)}` });
 
       if (isHardReconnectError(message)) {
         try {
@@ -289,92 +459,22 @@ async function runRefresh(req: Request) {
     }
   }
 
-  // ── 30-day storage cleanup safety net ───────────────────────────────────────
-  // Deletes files for uploads where every scheduled_post is in a terminal state
-  // and the latest scheduled_for is older than 30 days.
-  // This catches files that were never cleaned up (e.g., a post that permanently failed).
-  try {
-    const DEFAULT_BUCKET = process.env.UPLOADS_BUCKET || "uploads";
-    const thirtyDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const storageCleanup = await runStorageCleanup(startedAt);
 
-    const { data: oldPosts } = await supabaseAdmin
-      .from("scheduled_posts")
-      .select("upload_id")
-      .in("status", ["posted", "failed"])
-      .lt("scheduled_for", thirtyDaysAgo)
-      .not("upload_id", "is", null);
-
-    if (oldPosts && oldPosts.length > 0) {
-      const uploadIds = [...new Set(oldPosts.map((p: any) => p.upload_id))];
-
-      for (const uploadId of uploadIds) {
-        // Only delete if ALL posts for this upload are in terminal states
-        const { data: allPosts } = await supabaseAdmin
-          .from("scheduled_posts")
-          .select("status")
-          .eq("upload_id", uploadId);
-
-        if (!allPosts || !allPosts.every((p: any) => ["posted", "failed"].includes(p.status))) {
-          continue;
-        }
-
-        const { data: upload } = await supabaseAdmin
-          .from("uploads")
-          .select("bucket, file_path, storage_path, path, object_path")
-          .eq("id", uploadId)
-          .maybeSingle();
-
-        if (!upload) continue;
-
-        const pathCol = ["file_path", "storage_path", "path", "object_path"].find(
-          (k) => typeof (upload as any)[k] === "string" && (upload as any)[k].trim()
-        );
-        if (!pathCol) continue;
-
-        const storagePath = (upload as any)[pathCol];
-        const bucket = (upload as any).bucket?.trim() || DEFAULT_BUCKET;
-
-        try {
-          await supabaseAdmin.storage.from(bucket).remove([storagePath]);
-          await supabaseAdmin.from("uploads").update({ storage_deleted: true }).eq("id", uploadId);
-        } catch {
-          // Non-fatal
-        }
-      }
-    }
-  } catch {
-    // Non-fatal — don't let cleanup failure affect the token refresh response
-  }
-
-  // Cleanup orphaned ai_audio_chunks/* (large-path audio chunks from failed/abandoned jobs)
-  try {
-    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-
-    // Find chunk rows older than 24h whose parent job is in a terminal state
-    const { data: orphans } = await supabaseAdmin
-      .from("ai_clip_audio_chunks")
-      .select("id, job_id, storage_path, ai_clip_jobs!inner(status)")
-      .lt("created_at", cutoff)
-      .in("ai_clip_jobs.status", ["failed", "done"])
-      .limit(500);
-
-    if (orphans?.length) {
-      const paths = orphans.map((r) => r.storage_path);
-      await supabaseAdmin.storage.from("clips").remove(paths);
-      await supabaseAdmin
-        .from("ai_clip_audio_chunks")
-        .delete()
-        .in("id", orphans.map((r) => r.id));
-    }
-  } catch {
-    // Non-fatal — don't let cleanup failure affect the token refresh response
+  // One dead login is that customer's to fix (they get an email); most of them failing means the
+  // job itself is broken, and it must not answer "ok".
+  const failed = results.filter((r) => !r.ok).length;
+  const jobBroken = failed >= 3 && failed > results.length / 2;
+  if (jobBroken || storageCleanup.errors > 0) {
+    console.error(`[nightly-job-problem] refresh-tokens: ${failed} of ${results.length} refreshes failed, ${storageCleanup.errors} cleanup errors`);
   }
 
   return NextResponse.json({
-    ok: true,
-    refreshed: results.filter((r) => r.ok).length,
-    failed: results.filter((r) => !r.ok).length,
+    ok: !jobBroken,
+    refreshed: results.length - failed,
+    failed,
     results,
+    storage_cleanup: storageCleanup,
   });
 }
 

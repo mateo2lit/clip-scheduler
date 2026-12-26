@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
-import { getTeamContext } from "@/lib/teamAuth";
+import { guardAiRequest } from "@/lib/aiGuard";
 import { claudeText } from "@/lib/claudeText";
+import { AI_TEXT_LIMITS, MAX_AI_TAGS, aiText, aiTextList } from "@/lib/aiInput";
 
 export const runtime = "nodejs";
 
@@ -11,8 +12,8 @@ const client = new Anthropic({
 
 export async function POST(req: Request) {
   try {
-    const result = await getTeamContext(req);
-    if (!result.ok) return result.error;
+    const guard = await guardAiRequest(req, "score");
+    if (!guard.ok) return guard.error;
 
     if (!process.env.ANTHROPIC_API_KEY) {
       return NextResponse.json(
@@ -21,8 +22,12 @@ export async function POST(req: Request) {
       );
     }
 
-    const body = await req.json();
-    const { title, description, platform, hashtags, scheduledTime } = body;
+    const { body } = guard;
+    const title = aiText(body.title, AI_TEXT_LIMITS.title);
+    const description = aiText(body.description, 500);
+    const platform = aiText(body.platform, AI_TEXT_LIMITS.word);
+    const hashtags = aiTextList(body.hashtags, MAX_AI_TAGS, AI_TEXT_LIMITS.tag);
+    const scheduledTime = aiText(body.scheduledTime, AI_TEXT_LIMITS.word);
 
     if (!title && !description) {
       return NextResponse.json(
@@ -31,11 +36,16 @@ export async function POST(req: Request) {
       );
     }
 
-    const scheduledDate = scheduledTime ? new Date(scheduledTime) : null;
+    // The composer sends the time as typed, without a zone, so day and hour are the user's own.
+    const parsedTime = scheduledTime ? new Date(scheduledTime) : null;
+    const scheduledDate = parsedTime && !Number.isNaN(parsedTime.getTime()) ? parsedTime : null;
     const dayOfWeek = scheduledDate
       ? ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][scheduledDate.getDay()]
       : null;
     const hour = scheduledDate ? scheduledDate.getHours() : null;
+
+    const limitReached = await guard.countUse();
+    if (limitReached) return limitReached;
 
     const message = await client.messages.create({
       model: "claude-haiku-5-5",
@@ -49,9 +59,9 @@ export async function POST(req: Request) {
 
 Post details:
 - Title: ${title || "(none)"}
-- Description: ${description ? description.slice(0, 500) : "(none)"}
+- Description: ${description || "(none)"}
 - Platform: ${platform || "unknown"}
-- Hashtags: ${hashtags?.length ? hashtags.join(", ") : "(none)"}
+- Hashtags: ${hashtags.length ? hashtags.join(", ") : "(none)"}
 ${dayOfWeek ? `- Scheduled: ${dayOfWeek} at ${hour}:00` : ""}
 
 Respond with ONLY valid JSON (no markdown, no code blocks):
@@ -86,7 +96,7 @@ Scoring criteria:
       parsed = JSON.parse(cleaned);
     } catch {
       return NextResponse.json(
-        { ok: false, error: "Failed to parse AI response" },
+        { ok: false, error: "Couldn't score this post right now. Please try again." },
         { status: 500 }
       );
     }
@@ -101,7 +111,7 @@ Scoring criteria:
   } catch (e: any) {
     console.error("[AI Score]", e?.message);
     return NextResponse.json(
-      { ok: false, error: e?.message || "AI scoring failed" },
+      { ok: false, error: "Couldn't score this post right now. Please try again." },
       { status: 500 }
     );
   }

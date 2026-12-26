@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { supabase } from "@/app/login/supabaseClient";
 import {
   ArrowUp,
@@ -18,13 +17,17 @@ import {
   Check,
   PencilSimple,
   Question,
+  Warning,
 } from "@phosphor-icons/react/dist/ssr";
 import { LogoLink } from "@/components/LogoLink";
+import { PastDueBanner } from "@/components/PastDueBanner";
+import { countPostGroups, FAILED_NOTICE_DAYS } from "@/lib/failedPosts";
 
+// null = could not be loaded, shown as a dash rather than a wrong 0
 type PostCounts = {
-  scheduled: number;
-  posted: number;
-  drafts: number;
+  scheduled: number | null;
+  posted: number | null;
+  drafts: number | null;
 };
 
 type AnalyticsTotals = {
@@ -39,14 +42,14 @@ function formatStat(n: number): string {
 }
 
 export default function DashboardPage() {
-  const router = useRouter();
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
-  const [counts, setCounts] = useState<PostCounts>({ scheduled: 0, posted: 0, drafts: 0 });
+  const [counts, setCounts] = useState<PostCounts>({ scheduled: null, posted: null, drafts: null });
   const [loading, setLoading] = useState(true);
   const [totals, setTotals] = useState<AnalyticsTotals | null>(null);
   const [totalsLoading, setTotalsLoading] = useState(true);
-  const [plan, setPlan] = useState<string | null>(null);
-  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [failedCount, setFailedCount] = useState(0);
+  const [pastDue, setPastDue] = useState(false);
+  const [isOwner, setIsOwner] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -84,7 +87,7 @@ export default function DashboardPage() {
         const json = await res.json();
         if (json.ok) {
           teamId = json.teamId;
-          setPlan(json.plan ?? "creator");
+          setIsOwner(json.role === "owner");
         }
       } catch {}
 
@@ -94,8 +97,17 @@ export default function DashboardPage() {
         return;
       }
 
+      // Billing state — reads Stripe, so it doesn't hold up the rest
+      fetch("/api/team/plan", { headers: { Authorization: `Bearer ${token}` } })
+        .then((res) => res.json())
+        .then((json) => {
+          if (!cancelled) setPastDue(json.plan_status === "past_due");
+        })
+        .catch(() => {});
+
       // Post counts — fast
-      const [scheduledRes, postedRes, draftsRes] = await Promise.all([
+      const failedSince = new Date(Date.now() - FAILED_NOTICE_DAYS * 24 * 60 * 60 * 1000).toISOString();
+      const [scheduledRes, postedRes, draftsRes, failedRes] = await Promise.all([
         supabase
           .from("scheduled_posts")
           .select("id", { count: "exact", head: true })
@@ -111,15 +123,22 @@ export default function DashboardPage() {
           .select("id", { count: "exact", head: true })
           .eq("team_id", teamId)
           .eq("status", "draft"),
+        supabase
+          .from("scheduled_posts")
+          .select("id, group_id")
+          .eq("team_id", teamId)
+          .eq("status", "failed")
+          .gte("scheduled_for", failedSince),
       ]);
 
       if (cancelled) return;
 
       setCounts({
-        scheduled: scheduledRes.count ?? 0,
-        posted: postedRes.count ?? 0,
-        drafts: draftsRes.count ?? 0,
+        scheduled: scheduledRes.error ? null : scheduledRes.count ?? 0,
+        posted: postedRes.error ? null : postedRes.count ?? 0,
+        drafts: draftsRes.error ? null : draftsRes.count ?? 0,
       });
+      setFailedCount(countPostGroups(failedRes.data));
       setLoading(false);
 
       // Analytics totals — slow (external API calls), loads separately
@@ -179,6 +198,9 @@ export default function DashboardPage() {
         <div className="mx-auto max-w-6xl px-6 py-4 flex items-center justify-between">
           <LogoLink className="flex items-center" />
           <div className="flex items-center gap-3">
+            <Link href="/ai-clips" className="whitespace-nowrap text-sm text-white/40 hover:text-white/70 transition-colors" title="Included in the Team plan">
+              AI Clips
+            </Link>
             <Link href="/settings" className="text-sm text-white/40 hover:text-white/70 transition-colors">
               Settings
             </Link>
@@ -190,13 +212,28 @@ export default function DashboardPage() {
       </nav>
 
       <div className="relative z-10 mx-auto max-w-6xl px-6 pt-10 pb-16">
+        {pastDue && <PastDueBanner isOwner={isOwner} className="mb-4" />}
+
+        {failedCount > 0 && (
+          <Link
+            href="/scheduled"
+            className="group mb-4 flex items-center justify-between gap-3 rounded-2xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm text-red-300 transition-colors hover:bg-red-500/15"
+          >
+            <span className="flex items-center gap-2">
+              <Warning className="h-4 w-4 shrink-0" weight="fill" />
+              {failedCount === 1 ? "1 post" : `${failedCount} posts`} failed to publish in the last {FAILED_NOTICE_DAYS} days. Review and retry.
+            </span>
+            <CaretRight className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5" weight="bold" />
+          </Link>
+        )}
+
         {/* Stats row */}
-        <div className="grid grid-cols-3 gap-4">
+        <div className="grid grid-cols-3 gap-2 sm:gap-4">
           {/* Total Views */}
-          <div className="rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-5 py-4">
-            <p className="text-xs text-white/40 uppercase tracking-wider">Views <span className="normal-case tracking-normal text-white/20">· 30d</span></p>
-            <div className="flex items-end gap-2 mt-1.5">
-              <p className="text-3xl font-bold tabular-nums text-white">
+          <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
+            <p className="text-[10px] sm:text-xs text-white/40 uppercase tracking-normal sm:tracking-wider">Views <span className="normal-case tracking-normal text-white/20">· 30d</span></p>
+            <div className="flex flex-wrap items-end gap-x-2 mt-1.5">
+              <p className="text-xl sm:text-3xl font-bold tabular-nums text-white">
                 {totalsLoading ? (
                   <span className="inline-block w-12 h-8 rounded bg-white/[0.06] animate-pulse" />
                 ) : totals ? (
@@ -219,25 +256,25 @@ export default function DashboardPage() {
           </div>
 
           {/* Posted */}
-          <div className="rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-5 py-4">
-            <p className="text-xs text-white/40 uppercase tracking-wider">Posted</p>
-            <p className="text-3xl font-bold mt-1.5 tabular-nums text-emerald-400">
+          <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
+            <p className="text-[10px] sm:text-xs text-white/40 uppercase tracking-normal sm:tracking-wider">Posted</p>
+            <p className="text-xl sm:text-3xl font-bold mt-1.5 tabular-nums text-emerald-400">
               {loading ? (
                 <span className="inline-block w-8 h-8 rounded bg-white/[0.06] animate-pulse" />
               ) : (
-                counts.posted
+                counts.posted ?? <span className="text-white/20 text-2xl">—</span>
               )}
             </p>
           </div>
 
           {/* Scheduled */}
-          <div className="rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-5 py-4">
-            <p className="text-xs text-white/40 uppercase tracking-wider">Scheduled</p>
-            <p className="text-3xl font-bold mt-1.5 tabular-nums text-blue-400">
+          <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
+            <p className="text-[10px] sm:text-xs text-white/40 uppercase tracking-normal sm:tracking-wider">Scheduled</p>
+            <p className="text-xl sm:text-3xl font-bold mt-1.5 tabular-nums text-blue-400">
               {loading ? (
                 <span className="inline-block w-8 h-8 rounded bg-white/[0.06] animate-pulse" />
               ) : (
-                counts.scheduled
+                counts.scheduled ?? <span className="text-white/20 text-2xl">—</span>
               )}
             </p>
           </div>
@@ -282,7 +319,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Quick access row */}
-        <div className="mt-4 grid grid-cols-2 md:grid-cols-3 gap-4">
+        <div className="mt-4 grid grid-cols-2 md:grid-cols-4 gap-4">
           <Link
             href="/comments"
             className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 hover:bg-white/[0.04] hover:border-white/20 transition-all"
@@ -309,6 +346,18 @@ export default function DashboardPage() {
               <LinkSimple className="w-4 h-4 text-pink-400" weight="bold" />
             </div>
             <span className="text-sm font-medium text-white/70 group-hover:text-white/90 transition-colors">Link in Bio</span>
+          </Link>
+          <Link
+            href="/ai-clips"
+            className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 hover:bg-white/[0.04] hover:border-white/20 transition-all"
+          >
+            <div className="h-8 w-8 shrink-0 rounded-lg bg-violet-500/10 flex items-center justify-center group-hover:bg-violet-500/15 transition-colors">
+              <Sparkle className="w-4 h-4 text-violet-400" weight="duotone" />
+            </div>
+            <span>
+              <span className="block text-sm font-medium text-white/70 group-hover:text-white/90 transition-colors">AI Clips</span>
+              <span className="block text-xs text-white/40">Team plan</span>
+            </span>
           </Link>
         </div>
 
@@ -380,7 +429,7 @@ export default function DashboardPage() {
                   {loading ? (
                     <span className="inline-block w-8 h-8 rounded bg-white/[0.06] animate-pulse" />
                   ) : (
-                    card.count
+                    card.count ?? "—"
                   )}
                 </span>
               </div>
@@ -405,47 +454,12 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* AI Clips upgrade modal */}
-      {showUpgradeModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm px-4"
-          onClick={() => setShowUpgradeModal(false)}
-        >
-          <div
-            className="relative w-full max-w-sm rounded-3xl border border-violet-500/25 bg-[#0d0d0d] p-7 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-500/15">
-              <Sparkle className="h-6 w-6 text-violet-400" weight="duotone" />
-            </div>
-            <h2 className="text-lg font-bold text-white">Team Plan Required</h2>
-            <p className="mt-2 text-sm text-white/50 leading-relaxed">
-              AI Clips automatically cuts your long-form videos into short clips ready to schedule — it&apos;s available on the Team plan.
-            </p>
-            <div className="mt-6 flex flex-col gap-2">
-              <Link
-                href="/settings?tab=billing"
-                className="flex w-full items-center justify-center rounded-2xl bg-gradient-to-r from-violet-500 to-purple-500 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-                onClick={() => setShowUpgradeModal(false)}
-              >
-                Upgrade to Team · $19.99/mo
-              </Link>
-              <button
-                onClick={() => setShowUpgradeModal(false)}
-                className="w-full rounded-2xl py-3 text-sm text-white/40 hover:text-white/60 transition-colors"
-              >
-                Maybe later
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Floating help button */}
       <a
         href="/support"
         className="fixed bottom-6 right-6 z-50 flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/[0.06] text-white/50 shadow-lg backdrop-blur-sm transition-all hover:border-white/20 hover:bg-white/[0.12] hover:text-white/80"
         title="Help & Support"
+        aria-label="Help and support"
       >
         <Question className="h-4 w-4" weight="bold" />
       </a>

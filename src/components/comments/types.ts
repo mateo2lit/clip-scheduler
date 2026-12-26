@@ -45,6 +45,11 @@ export type CommentFlags = {
 export type ArchiveFilter = "active" | "archived" | "starred";
 export type DateRange = "3d" | "7d" | "14d" | "30d";
 
+/** Platforms /api/comments/reply can post to. X is left out because it charges for every request. */
+export const REPLY_PLATFORMS: ReadonlySet<Comment["platform"]> = new Set(["youtube", "facebook", "instagram", "bluesky"]);
+/** Platforms /api/comments/like can act on. */
+export const LIKE_PLATFORMS: ReadonlySet<Comment["platform"]> = new Set(["facebook"]);
+
 export const platformLabels: Record<string, string> = {
   youtube: "YouTube",
   facebook: "Facebook",

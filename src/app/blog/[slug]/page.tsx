@@ -26,7 +26,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const post = getPost(params.slug)
   if (!post) return {}
   return {
-    title: `${post.title} — Clip Dash`,
+    title: post.title,
     description: post.description,
     openGraph: {
       title: post.title,
@@ -97,7 +97,7 @@ export default async function BlogPostPage({ params }: Props) {
         <div className="mx-auto max-w-3xl px-6 py-4 flex items-center justify-between">
           <LogoLink className="" />
           <Link
-            href="/login"
+            href="/login?mode=signup"
             className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
           >
             Get Started
@@ -155,7 +155,7 @@ export default async function BlogPostPage({ params }: Props) {
             Clip Dash auto-publishes to YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, and Pinterest from one upload. Start free for 7 days.
           </p>
           <Link
-            href="/login"
+            href="/login?mode=signup"
             className="mt-6 inline-block rounded-full bg-white px-8 py-3 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
           >
             Start free — 7 days free
@@ -170,7 +170,7 @@ export default async function BlogPostPage({ params }: Props) {
           <div className="flex items-center gap-6 text-sm text-white/40">
             <Link href="/blog" className="hover:text-white/70 transition-colors">Blog</Link>
             <Link href="/support" className="hover:text-white/70 transition-colors">Support</Link>
-            <Link href="/login" className="hover:text-white/70 transition-colors">Get Started</Link>
+            <Link href="/login?mode=signup" className="hover:text-white/70 transition-colors">Get Started</Link>
           </div>
         </div>
       </footer>

@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "./supabaseAdmin";
 import { detectVideoContainer, remuxToMp4 } from "./videoRemux";
+import { shortenForBluesky } from "./blueskyCaption";
 import { blueskySelfLabels, blueskyThreadgateAllow, type BlueskyReplyGate } from "./postOptions";
 
 const BSKY_SERVICE = "https://bsky.social";
@@ -137,18 +138,25 @@ export function detectBlueskyFacets(text: string): BlueskyFacet[] {
   // URLs
   const urlRegex = /https?:\/\/[^\s\])"'>]+/g;
   let match: RegExpExecArray | null;
+  const urlRanges: Array<[number, number]> = [];
   while ((match = urlRegex.exec(text)) !== null) {
+    // A full stop or comma after a link belongs to the sentence, not the link.
+    const url = match[0].replace(/[.,;:!?\u2026]+$/, "");
     const pre = encoder.encode(text.slice(0, match.index));
-    const body = encoder.encode(match[0]);
+    const body = encoder.encode(url);
+    urlRanges.push([match.index, match.index + url.length]);
     facets.push({
       index: { byteStart: pre.length, byteEnd: pre.length + body.length },
-      features: [{ $type: "app.bsky.richtext.facet#link", uri: match[0] }],
+      features: [{ $type: "app.bsky.richtext.facet#link", uri: url }],
     });
   }
 
   // Hashtags
   const tagRegex = /#([a-zA-Z][a-zA-Z0-9_]*)/g;
   while ((match = tagRegex.exec(text)) !== null) {
+    // The # inside a link is part of the link; facets may not overlap.
+    const at = match.index;
+    if (urlRanges.some(([from, to]) => at >= from && at < to)) continue;
     const pre = encoder.encode(text.slice(0, match.index));
     const body = encoder.encode(match[0]);
     facets.push({
@@ -421,8 +429,8 @@ export async function checkBlueskyVideoJob(jobId: string): Promise<
     // Not JSON; handled below.
   }
 
-  // A 5xx is the service having a bad moment; the next worker run checks again.
-  if (res.status >= 500) return { status: "processing" };
+  // A 5xx or a rate limit says nothing about the video; the next worker run checks again.
+  if (res.status >= 500 || res.status === 429) return { status: "processing" };
   if (!res.ok) return { status: "failed", error: `Bluesky video check failed: ${res.status} ${job.message || job.error || text}` };
 
   if (job.state === "JOB_STATE_FAILED") {
@@ -466,9 +474,13 @@ async function createVideoPostRecord(
 ): Promise<{ uri: string; cid: string; accessJwt: string; refreshJwt: string }> {
   // Create post record with video embed
   const now = new Date().toISOString();
+  // New posts are checked when they are scheduled; this keeps ones scheduled before that going out.
+  const text = shortenForBluesky(caption);
+  const facets = detectBlueskyFacets(text);
   const record: any = {
     $type: "app.bsky.feed.post",
-    text: caption,
+    text,
+    ...(facets.length > 0 ? { facets } : {}),
     createdAt: now,
     embed: {
       $type: "app.bsky.embed.video",
@@ -661,7 +673,7 @@ export async function postTextToBluesky(args: PostTextToBlueskyArgs): Promise<{
   }
 
   const now = new Date().toISOString();
-  const text = args.text;
+  const text = shortenForBluesky(args.text);
   const facets = detectBlueskyFacets(text);
 
   const record: any = {

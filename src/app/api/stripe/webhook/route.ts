@@ -1,7 +1,42 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getStripe, getPlanFromPriceId } from "@/lib/stripe";
+import { isLiveStatus, pickLiveSubscription, planStatusFor, teamFieldsFor } from "@/lib/subscriptionState";
+import { completeOnboarding } from "@/lib/completeOnboarding";
 import Stripe from "stripe";
+
+/** Supabase reports a failed write in `error` rather than throwing; surface it as a 500 so Stripe retries. */
+function check(result: { error: { message?: string } | null }, what: string) {
+  if (result.error) throw new Error(`${what}: ${result.error.message ?? "database error"}`);
+}
+
+/** The team this Stripe customer pays for, or null when there is none. */
+async function teamForCustomer(customerId: string) {
+  const { data, error } = await supabaseAdmin
+    .from("teams")
+    .select("id, stripe_subscription_id")
+    .eq("stripe_customer_id", customerId)
+    .single();
+  // PGRST116 = no single matching team: nothing to update.
+  if (error && error.code !== "PGRST116") check({ error }, "team lookup");
+  return data ?? null;
+}
+
+/** The columns to write. A price we don't know says nothing about the plan, so the saved one stays. */
+function teamFields(subscription: Stripe.Subscription) {
+  const { plan, ...fields } = teamFieldsFor(subscription, getPlanFromPriceId);
+  if (plan === "none") {
+    console.error("Stripe webhook: price is not one of our plans. subscription:", subscription.id);
+    return fields;
+  }
+  return { ...fields, plan };
+}
+
+/** The invoice's subscription id. Older webhook API versions put it on the invoice itself. */
+function invoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
+  const sub = invoice.parent?.subscription_details?.subscription ?? (invoice as any).subscription ?? null;
+  return typeof sub === "string" ? sub : sub?.id ?? null;
+}
 
 export async function POST(req: Request) {
   const body = await req.text();
@@ -34,73 +69,49 @@ export async function POST(req: Request) {
         const subscription = await getStripe().subscriptions.retrieve(
           session.subscription as string
         );
-        const priceId = subscription.items.data[0]?.price?.id;
-        const plan = priceId ? getPlanFromPriceId(priceId) : "none";
 
-        const trialEnd = subscription.trial_end
-          ? new Date(subscription.trial_end * 1000).toISOString()
-          : null;
+        // A resent event about a subscription that has ended must not replace a newer one.
+        const live = isLiveStatus(subscription.status);
+        if (!live) {
+          const { data: team, error } = await supabaseAdmin
+            .from("teams")
+            .select("stripe_subscription_id")
+            .eq("id", teamId)
+            .maybeSingle();
+          check({ error }, "checkout team lookup");
+          if (team?.stripe_subscription_id && team.stripe_subscription_id !== subscription.id) break;
+        }
 
-        await supabaseAdmin
-          .from("teams")
-          .update({
-            stripe_subscription_id: subscription.id,
-            plan,
-            plan_status: subscription.status === "trialing" ? "trialing" : "active",
-            trial_ends_at: trialEnd,
-          })
-          .eq("id", teamId);
+        check(
+          await supabaseAdmin.from("teams").update(teamFields(subscription)).eq("id", teamId),
+          "checkout team update",
+        );
+        // They have paid, so the app must not ask them to pick a plan again.
+        if (live) await completeOnboarding(teamId);
 
         break;
       }
 
       case "customer.subscription.updated": {
-        const subscription = event.data.object as Stripe.Subscription;
+        // Stripe does not guarantee event order, so apply the subscription as it is now
+        // rather than this event's snapshot; a late, older event then rewrites the current state.
+        const eventSubscription = event.data.object as Stripe.Subscription;
+        const subscription = await getStripe().subscriptions.retrieve(eventSubscription.id);
         const customerId = subscription.customer as string;
 
-        const { data: team } = await supabaseAdmin
-          .from("teams")
-          .select("id")
-          .eq("stripe_customer_id", customerId)
-          .single();
-
+        const team = await teamForCustomer(customerId);
         if (!team) break;
 
-        const priceId = subscription.items.data[0]?.price?.id;
-        const plan = priceId ? getPlanFromPriceId(priceId) : "none";
+        // An event about another subscription only counts when that one is paid for: a finished
+        // or failing duplicate must not switch off the plan the team is on.
+        const isStored = !team.stripe_subscription_id || team.stripe_subscription_id === subscription.id;
+        const status = planStatusFor(subscription.status);
+        if (!isStored && status !== "active" && status !== "trialing") break;
 
-        let planStatus: string;
-        switch (subscription.status) {
-          case "trialing":
-            planStatus = "trialing";
-            break;
-          case "active":
-            planStatus = "active";
-            break;
-          case "past_due":
-            planStatus = "past_due";
-            break;
-          case "canceled":
-          case "unpaid":
-            planStatus = "canceled";
-            break;
-          default:
-            planStatus = "inactive";
-        }
-
-        const trialEnd = subscription.trial_end
-          ? new Date(subscription.trial_end * 1000).toISOString()
-          : null;
-
-        await supabaseAdmin
-          .from("teams")
-          .update({
-            stripe_subscription_id: subscription.id,
-            plan,
-            plan_status: planStatus,
-            trial_ends_at: trialEnd,
-          })
-          .eq("id", team.id);
+        check(
+          await supabaseAdmin.from("teams").update(teamFields(subscription)).eq("id", team.id),
+          "subscription team update",
+        );
 
         break;
       }
@@ -109,13 +120,21 @@ export async function POST(req: Request) {
         const subscription = event.data.object as Stripe.Subscription;
         const customerId = subscription.customer as string;
 
-        await supabaseAdmin
-          .from("teams")
-          .update({
-            plan: "none",
-            plan_status: "canceled",
-          })
-          .eq("stripe_customer_id", customerId);
+        const team = await teamForCustomer(customerId);
+        if (!team) break;
+        if (team.stripe_subscription_id && team.stripe_subscription_id !== subscription.id) break;
+
+        // The customer may still pay for another subscription: move the team to that one.
+        const { data: all } = await getStripe().subscriptions.list({ customer: customerId, limit: 100 });
+        const live = pickLiveSubscription(all.filter((s) => s.id !== subscription.id));
+
+        check(
+          await supabaseAdmin
+            .from("teams")
+            .update(live ? teamFields(live) : { plan: "none", plan_status: "canceled" })
+            .eq("id", team.id),
+          "subscription deleted team update",
+        );
 
         break;
       }
@@ -124,17 +143,30 @@ export async function POST(req: Request) {
         const invoice = event.data.object as Stripe.Invoice;
         const customerId = invoice.customer as string;
 
-        await supabaseAdmin
-          .from("teams")
-          .update({ plan_status: "past_due" })
-          .eq("stripe_customer_id", customerId);
+        const subscriptionId = invoiceSubscriptionId(invoice);
+        if (!subscriptionId) break;
+        const team = await teamForCustomer(customerId);
+        if (!team) break;
+        if (team.stripe_subscription_id && subscriptionId !== team.stripe_subscription_id) break;
+
+        // This event can arrive after the payment went through or the plan ended, so write what
+        // the subscription is now.
+        const subscription = await getStripe().subscriptions.retrieve(subscriptionId);
+
+        check(
+          await supabaseAdmin
+            .from("teams")
+            .update({ plan_status: planStatusFor(subscription.status) })
+            .eq("id", team.id),
+          "payment failed team update",
+        );
 
         break;
       }
     }
   } catch (err: any) {
     console.error("Webhook handler error:", err);
-    return NextResponse.json({ error: "Webhook handler failed" }, { status: 500 });
+    return NextResponse.json({ ok: false, error: "Webhook handler failed" }, { status: 500 });
   }
 
   return NextResponse.json({ received: true });

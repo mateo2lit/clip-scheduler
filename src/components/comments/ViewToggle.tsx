@@ -32,6 +32,8 @@ export default function ViewToggle({
         <button
           key={v.mode}
           onClick={() => setViewMode(v.mode)}
+          aria-label={v.label}
+          aria-pressed={viewMode === v.mode}
           className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-all ${
             viewMode === v.mode
               ? "bg-white/10 text-white shadow-sm"

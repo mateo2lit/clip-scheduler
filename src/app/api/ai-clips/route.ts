@@ -34,13 +34,15 @@ export async function GET(req: Request) {
     startOfMonth.setDate(1);
     startOfMonth.setHours(0, 0, 0, 0);
 
-    const creditsUsed = (data ?? [])
-      .filter(
-        (j) =>
-          j.status !== "failed" &&
-          new Date(j.created_at) >= startOfMonth
-      )
-      .reduce((sum, j) => sum + (j.source_duration_minutes ?? 0), 0);
+    // Its own query: the list above stops at the latest 20 jobs, and the monthly limit counts them all
+    const { data: usageRows } = await supabaseAdmin
+      .from("ai_clip_jobs")
+      .select("source_duration_minutes")
+      .eq("team_id", teamId)
+      .neq("status", "failed")
+      .gte("created_at", startOfMonth.toISOString());
+
+    const creditsUsed = (usageRows ?? []).reduce((sum, j) => sum + (j.source_duration_minutes ?? 0), 0);
 
     return NextResponse.json({ ok: true, data: data ?? [], creditsUsed });
   } catch (e: any) {

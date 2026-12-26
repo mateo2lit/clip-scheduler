@@ -1,130 +1,35 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { getTeamContext } from "@/lib/teamAuth";
-import { getStripe } from "@/lib/stripe";
+import { getSessionUser } from "@/lib/teamAuth";
+import { deleteAccount } from "@/lib/accountDeletion";
 
 export const runtime = "nodejs";
+
+// Removing a large account's files takes a while.
+export const maxDuration = 300;
 
 /**
  * DELETE /api/account/delete
  *
- * Deletes all user data:
- * - Scheduled posts
- * - Uploads (DB rows + storage files)
- * - Platform accounts
- * - Team membership (and team if owner)
- * - Auth user account
- *
- * Required for Meta app review (data deletion callback).
+ * Cancels the user's subscriptions, then deletes everything of theirs: posts, uploads and
+ * their files, connected accounts, the teams they own, their memberships and their login.
+ * Says `ok: true` only when all of it is gone (see src/lib/accountDeletion.ts).
  */
 export async function DELETE(req: Request) {
   try {
-    const result = await getTeamContext(req);
-    if (!result.ok) return result.error;
+    const session = await getSessionUser(req);
+    if (!session.ok) return session.error;
 
-    const { userId, teamId, role } = result.ctx;
-
-    // 1) Delete scheduled posts for this team
-    await supabaseAdmin
-      .from("scheduled_posts")
-      .delete()
-      .eq("user_id", userId);
-
-    // 2) Delete uploads — remove storage files first, then DB rows
-    const { data: uploads } = await supabaseAdmin
-      .from("uploads")
-      .select("id, bucket, file_path")
-      .eq("user_id", userId);
-
-    if (uploads && uploads.length > 0) {
-      // Group by bucket for batch deletion
-      const byBucket: Record<string, string[]> = {};
-      for (const u of uploads) {
-        const bucket = u.bucket || "uploads";
-        if (!byBucket[bucket]) byBucket[bucket] = [];
-        if (u.file_path) byBucket[bucket].push(u.file_path);
-      }
-
-      for (const [bucket, paths] of Object.entries(byBucket)) {
-        if (paths.length > 0) {
-          await supabaseAdmin.storage.from(bucket).remove(paths);
-        }
-      }
-
-      await supabaseAdmin
-        .from("uploads")
-        .delete()
-        .eq("user_id", userId);
+    const result = await deleteAccount(session.user.id);
+    if (!result.ok) {
+      return NextResponse.json({ ok: false, error: result.error }, { status: result.status });
     }
-
-    // 3) Delete platform accounts
-    await supabaseAdmin
-      .from("platform_accounts")
-      .delete()
-      .eq("user_id", userId);
-
-    // 4) Handle team cleanup
-    if (role === "owner") {
-      // Cancel Stripe subscription before deleting team row (otherwise user keeps getting billed)
-      const { data: team } = await supabaseAdmin
-        .from("teams")
-        .select("stripe_subscription_id")
-        .eq("id", teamId)
-        .single();
-
-      if (team?.stripe_subscription_id) {
-        try {
-          await getStripe().subscriptions.cancel(team.stripe_subscription_id);
-        } catch (stripeErr: any) {
-          // Log but don't block deletion — subscription may already be cancelled
-          console.error(
-            "[Account Delete] Stripe cancellation failed — MANUAL ACTION REQUIRED.",
-            "subscription_id:", team.stripe_subscription_id,
-            "error:", stripeErr?.message
-          );
-        }
-      } else {
-        console.warn("[Account Delete] No stripe_subscription_id on team — subscription not cancelled. team_id:", teamId);
-      }
-
-      // Delete all team invites
-      await supabaseAdmin
-        .from("team_invites")
-        .delete()
-        .eq("team_id", teamId);
-
-      // Delete all team members
-      await supabaseAdmin
-        .from("team_members")
-        .delete()
-        .eq("team_id", teamId);
-
-      // Delete the team itself
-      await supabaseAdmin
-        .from("teams")
-        .delete()
-        .eq("id", teamId);
-    } else {
-      // Just remove this member from the team
-      await supabaseAdmin
-        .from("team_members")
-        .delete()
-        .eq("user_id", userId)
-        .eq("team_id", teamId);
-    }
-
-    // 5) Delete the auth user
-    const { error: deleteUserErr } = await supabaseAdmin.auth.admin.deleteUser(userId);
-    if (deleteUserErr) {
-      console.error("[Account Delete] Failed to delete auth user:", deleteUserErr.message);
-    }
-
     return NextResponse.json({ ok: true, message: "Account and all data deleted" });
   } catch (e: any) {
     console.error("[Account Delete] Error:", e?.message);
     return NextResponse.json(
-      { ok: false, error: e?.message || "Server error" },
+      { ok: false, error: "Something went wrong and your account may not be fully deleted. Please try again, or contact support." },
       { status: 500 }
     );
   }
@@ -194,16 +99,20 @@ export async function POST(req: Request) {
 
     // Delete only the connections that came from the app that signed the request.
     // Instagram rows made before meta_user_id existed are matched by their Instagram ID.
+    const results: { error: { message?: string } | null }[] = [];
     if (fromFacebook) {
-      await supabaseAdmin.from("platform_accounts").delete()
-        .eq("provider", "facebook").eq("meta_user_id", metaUserId);
+      results.push(await supabaseAdmin.from("platform_accounts").delete()
+        .eq("provider", "facebook").eq("meta_user_id", metaUserId));
     }
     if (fromInstagram) {
-      await supabaseAdmin.from("platform_accounts").delete()
-        .eq("provider", "instagram").eq("meta_user_id", metaUserId);
-      await supabaseAdmin.from("platform_accounts").delete()
-        .eq("provider", "instagram").eq("ig_user_id", metaUserId);
+      results.push(await supabaseAdmin.from("platform_accounts").delete()
+        .eq("provider", "instagram").eq("meta_user_id", metaUserId));
+      results.push(await supabaseAdmin.from("platform_accounts").delete()
+        .eq("provider", "instagram").eq("ig_user_id", metaUserId));
     }
+    // A confirmation code says the data is gone, so a failed delete doesn't get one.
+    const failed = results.find((r) => r.error);
+    if (failed) throw new Error(failed.error?.message ?? "database error");
 
     const siteUrl =
       process.env.SITE_URL ||

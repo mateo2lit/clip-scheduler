@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
-import { getTeamContext } from "@/lib/teamAuth";
+import { guardAiRequest } from "@/lib/aiGuard";
 import { claudeText } from "@/lib/claudeText";
+import { AI_TEXT_LIMITS, MAX_AI_PLATFORMS, MAX_AI_TAGS, aiText, aiTextList } from "@/lib/aiInput";
 
 export const runtime = "nodejs";
 
@@ -11,8 +12,8 @@ const client = new Anthropic({
 
 export async function POST(req: Request) {
   try {
-    const result = await getTeamContext(req);
-    if (!result.ok) return result.error;
+    const guard = await guardAiRequest(req, "suggest");
+    if (!guard.ok) return guard.error;
 
     if (!process.env.ANTHROPIC_API_KEY) {
       return NextResponse.json(
@@ -21,11 +22,16 @@ export async function POST(req: Request) {
       );
     }
 
-    const body = await req.json();
-    const { title, description, platforms, filename, existingHashtags, context } = body;
+    const { body } = guard;
+    const title = aiText(body.title, AI_TEXT_LIMITS.title);
+    const description = aiText(body.description, AI_TEXT_LIMITS.description);
+    const filename = aiText(body.filename, AI_TEXT_LIMITS.filename);
+    const context = aiText(body.context, AI_TEXT_LIMITS.context);
+    const platformList = aiTextList(body.platforms, MAX_AI_PLATFORMS, AI_TEXT_LIMITS.word).join(", ") || "youtube";
+    const existingTags = aiTextList(body.existingHashtags, MAX_AI_TAGS, AI_TEXT_LIMITS.tag).join(", ");
 
-    const platformList = (platforms || ["youtube"]).join(", ");
-    const existingTags = (existingHashtags || []).join(", ");
+    const limitReached = await guard.countUse();
+    if (limitReached) return limitReached;
 
     const message = await client.messages.create({
       model: "claude-haiku-5-5",
@@ -80,7 +86,7 @@ Rules:
       parsed = JSON.parse(cleaned);
     } catch {
       return NextResponse.json(
-        { ok: false, error: "Failed to parse AI response" },
+        { ok: false, error: "Couldn't suggest hashtags right now. Please try again." },
         { status: 500 }
       );
     }
@@ -96,7 +102,7 @@ Rules:
   } catch (e: any) {
     console.error("[AI Suggest]", e?.message);
     return NextResponse.json(
-      { ok: false, error: e?.message || "AI suggestion failed" },
+      { ok: false, error: "Couldn't suggest hashtags right now. Please try again." },
       { status: 500 }
     );
   }

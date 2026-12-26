@@ -23,3 +23,21 @@
 .animate-float {
   animation: float 3.8s ease-in-out infinite;
 }
+
+/* Horizontal chip rows that scroll without showing a scrollbar */
+.scrollbar-none {
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* iPhones zoom the page in when a focused field has text under 16px, and stay zoomed.
+   Outside any @layer so it wins over the text-size classes; larger fields keep their size. */
+@media (max-width: 639px) and (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], .text-lg, .text-xl),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}

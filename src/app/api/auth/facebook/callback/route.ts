@@ -9,8 +9,9 @@ import {
   type SavedFacebookPage,
 } from "@/lib/facebook";
 import { requireOwnerOrAdmin } from "@/lib/teamAuth";
-import { verifyOAuthState } from "@/lib/oauthState";
+import { endOAuthFlow, oauthStateErrorCode, readOAuthFlow } from "@/lib/oauthState";
 import { cookies } from "next/headers";
+import { GRAPH_FACEBOOK } from "@/lib/platformVersions";
 
 export const runtime = "nodejs";
 
@@ -28,6 +29,10 @@ function redirectError(req: Request, code: string): NextResponse {
 }
 
 export async function GET(req: Request) {
+  return endOAuthFlow(req, await handler(req));
+}
+
+async function handler(req: Request): Promise<NextResponse> {
   try {
     const url = new URL(req.url);
 
@@ -39,21 +44,18 @@ export async function GET(req: Request) {
     if (!code) return redirectError(req, "invalid");
     if (!state) return redirectError(req, "invalid");
 
-    const userId = verifyOAuthState(state);
+    const { userId, teamId } = readOAuthFlow("facebook", state, req);
 
+    // They must still be an owner or admin of the team they started from.
     const { data: membership } = await supabaseAdmin
       .from("team_members")
-      .select("team_id, role")
+      .select("role")
       .eq("user_id", userId)
+      .eq("team_id", teamId)
       .limit(1)
       .maybeSingle();
 
-    if (!membership) return redirectError(req, "no_team");
-
-    const ownerCheckResult = requireOwnerOrAdmin(membership.role);
-    if (ownerCheckResult) return ownerCheckResult;
-
-    const teamId = membership.team_id;
+    if (!membership || requireOwnerOrAdmin(membership.role)) return redirectError(req, "no_team");
 
     const { appId, appSecret, redirectUri } = getFacebookAuthConfig();
 
@@ -66,7 +68,7 @@ export async function GET(req: Request) {
     });
 
     const tokenRes = await fetch(
-      `https://graph.facebook.com/v21.0/oauth/access_token?${tokenParams.toString()}`
+      `${GRAPH_FACEBOOK}/oauth/access_token?${tokenParams.toString()}`
     );
 
     if (!tokenRes.ok) return redirectError(req, "token_exchange");
@@ -114,6 +116,8 @@ export async function GET(req: Request) {
           label: profileName,
           meta_user_id: metaUserId,
           updated_at: now,
+          // Reconnected: clear "we told the owner to reconnect" (and with it needs_reconnect).
+          last_reconnect_email_at: null,
         };
       });
 
@@ -156,8 +160,8 @@ export async function GET(req: Request) {
     return response;
   } catch (e: any) {
     const msg = e?.message || "";
-    if (msg.includes("expired")) return redirectError(req, "expired");
-    if (msg.includes("OAuth state")) return redirectError(req, "invalid");
+    const stateError = oauthStateErrorCode(msg);
+    if (stateError) return redirectError(req, stateError);
     return redirectError(req, "unknown");
   }
 }

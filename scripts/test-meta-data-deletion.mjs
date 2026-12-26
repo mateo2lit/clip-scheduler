@@ -14,7 +14,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FB_SECRET = "fb-app-secret";
 const IG_SECRET = "ig-app-secret";
 
-function fakeDb() {
+function fakeDb(error = null) {
   const queries = [];
   return {
     queries,
@@ -23,7 +23,7 @@ function fakeDb() {
       queries.push(q);
       const chain = new Proxy({}, {
         get(_, prop) {
-          if (prop === "then") return (resolve) => resolve({ data: null, error: null });
+          if (prop === "then") return (resolve) => resolve({ data: null, error });
           return (...args) => { q.ops.push(prop); q.args.push([prop, ...args]); return chain; };
         },
       });
@@ -42,8 +42,8 @@ function loadRoute(db) {
     crypto,
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "@/lib/supabaseAdmin": { supabaseAdmin: db },
-    "@/lib/teamAuth": { getTeamContext: async () => ({ ok: false }) },
-    "@/lib/stripe": { getStripe: () => ({}) },
+    "@/lib/teamAuth": { getSessionUser: async () => ({ ok: false }) },
+    "@/lib/accountDeletion": { deleteAccount: async () => { throw new Error("not used by Meta's callback"); } },
   };
   const context = vm.createContext({
     exports, URL, URLSearchParams, Request, Response, Headers, Promise, Buffer, JSON, Date, String,
@@ -52,7 +52,7 @@ function loadRoute(db) {
     require(s) { if (Object.hasOwn(mocks, s)) return mocks[s]; throw new Error(`Unmocked import blocked: ${s}`); },
     async fetch(url) { throw new Error(`Unmocked network call blocked: ${url}`); },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
   return exports;
 }
 
@@ -87,6 +87,14 @@ test("Meta deletion: an Instagram request deletes Instagram connections, includi
   const res = await loadRoute(db).POST(formPost(signedRequest(payload, IG_SECRET)));
   assert.equal(res.status, 200);
   assert.deepEqual(deletes(db), ["provider=instagram meta_user_id=1234567890", "provider=instagram ig_user_id=1234567890"]);
+});
+
+test("Meta deletion: a delete that fails gets an error, not a confirmation code", async () => {
+  for (const secret of [FB_SECRET, IG_SECRET]) {
+    const res = await loadRoute(fakeDb({ message: "timeout" })).POST(formPost(signedRequest(payload, secret)));
+    assert.equal(res.status, 500);
+    assert.equal((await res.json()).confirmation_code, undefined);
+  }
 });
 
 test("Meta deletion: a forged or tampered request deletes nothing", async () => {

@@ -1,15 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getTeamContext } from "@/lib/teamAuth";
+import { getTeamContext, requireOwnerOrAdmin } from "@/lib/teamAuth";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { isOwnStoragePath, FOREIGN_PATH_MESSAGE } from "@/lib/ownership";
 
 export async function POST(req: NextRequest) {
   const result = await getTeamContext(req);
   if (!result.ok) return result.error;
 
-  const { userId: _userId, teamId } = result.ctx;
+  const { userId, teamId, role } = result.ctx;
+  const denied = requireOwnerOrAdmin(role);
+  if (denied) return denied;
 
   const { uploadId, thumbnailPath } = await req.json();
-  if (!uploadId || !thumbnailPath) return NextResponse.json({ error: "Missing fields" }, { status: 400 });
+  if (!uploadId || !thumbnailPath) return NextResponse.json({ ok: false, error: "Missing fields" }, { status: 400 });
+  if (!isOwnStoragePath(thumbnailPath, { teamId, userId })) {
+    return NextResponse.json({ ok: false, error: FOREIGN_PATH_MESSAGE }, { status: 403 });
+  }
 
   // Verify this upload belongs to this user's team
   const { data: upload } = await supabaseAdmin
@@ -21,11 +27,12 @@ export async function POST(req: NextRequest) {
 
   if (!upload) return NextResponse.json({ error: "Upload not found" }, { status: 404 });
 
-  // Update thumbnail_path on all scheduled_posts for this upload
+  // Update thumbnail_path on this team's scheduled_posts for this upload
   await supabaseAdmin
     .from("scheduled_posts")
     .update({ thumbnail_path: thumbnailPath })
-    .eq("upload_id", uploadId);
+    .eq("upload_id", uploadId)
+    .eq("team_id", teamId);
 
   return NextResponse.json({ ok: true });
 }

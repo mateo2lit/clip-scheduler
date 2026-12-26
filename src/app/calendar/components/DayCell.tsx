@@ -2,7 +2,6 @@
 "use client";
 
 import { useDroppable, useDraggable } from "@dnd-kit/core";
-import { CSS } from "@dnd-kit/utilities";
 import { PostGroup } from "../types";
 import { PostCard } from "./PostCard";
 
@@ -17,15 +16,17 @@ function toCellId(date: Date): string {
 
 function DraggableCard({ group, supabaseUrl, onCardClick }: { group: PostGroup; supabaseUrl: string; onCardClick: (g: PostGroup, r: DOMRect) => void }) {
   const canDrag = group.status === "scheduled";
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+  const { listeners, setNodeRef, isDragging } = useDraggable({
     id: `group-${group.groupId}`,
     disabled: !canDrag,
     data: { group },
   });
-  const style = transform ? { transform: CSS.Translate.toString(transform) } : undefined;
+  // CardDragOverlay follows the pointer. The card itself stays in place, otherwise dragging it
+  // past the edge would keep stretching the scroll area. The card is a real button, so the
+  // drag library's own role and tab stop are left off this wrapper.
 
   return (
-    <div ref={setNodeRef} style={style} {...(canDrag ? { ...attributes, ...listeners } : {})}>
+    <div ref={setNodeRef} {...(canDrag ? listeners : {})}>
       <PostCard group={group} variant="compact" supabaseUrl={supabaseUrl} onClick={onCardClick} dimmed={isDragging} />
     </div>
   );
@@ -50,7 +51,7 @@ export function DayCell({ date, groups, isToday, isPast, supabaseUrl, onCardClic
   return (
     <div
       ref={setNodeRef}
-      className={`min-h-[140px] border-b border-r border-white/[0.04] p-2 flex flex-col gap-1 transition-colors
+      className={`h-full min-h-[140px] border-b border-r border-white/[0.04] p-2 flex flex-col gap-1 transition-colors
         ${isPast ? "opacity-50" : ""}
         ${isOver ? "bg-blue-500/[0.08] ring-1 ring-inset ring-blue-400/30" : ""}`}
     >
@@ -76,7 +77,8 @@ export function DayCell({ date, groups, isToday, isPast, supabaseUrl, onCardClic
             const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
             onOverflow(groups, rect);
           }}
-          className="text-[10px] text-white/35 hover:text-white/60 px-1 text-left transition-colors"
+          aria-label={`Show all ${groups.length} posts`}
+          className="text-[10px] text-white/50 hover:text-white/80 px-1 text-left transition-colors"
         >
           +{overflow} more
         </button>

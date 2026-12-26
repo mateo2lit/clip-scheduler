@@ -9,6 +9,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { plainModules } from "./harness.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -25,10 +26,11 @@ function loadModule(relative, mocks) {
     console: { error() {}, warn() {}, log() {} },
     require(specifier) {
       if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
+      if (Object.hasOwn(plainModules, specifier)) return plainModules[specifier];
       throw new Error(`Unmocked import blocked: ${specifier}`);
     },
   });
-  new vm.Script(compile(relative), { filename: relative }).runInContext(context, { timeout: 3000 });
+  new vm.Script(compile(relative), { filename: relative }).runInContext(context, { timeout: 30000 });
   return exports;
 }
 
@@ -42,6 +44,8 @@ function fakeDb(existing) {
       queries.push(q);
       const answer = () => {
         if (table === "teams") return { data: { plan_status: "active" }, error: null };
+        if (table === "uploads") return { data: { id: "up1", team_id: "t", user_id: "u" }, error: null };
+        if (table === "platform_accounts") return { data: { id: "acct-2", team_id: "t", user_id: "u" }, error: null };
         if (q.insert) return { data: { id: "new-row", ...q.insert[0] }, error: null };
         const eq = Object.fromEntries(q.args.filter(([op]) => op === "eq").map(([, c, v]) => [c, v]));
         const rows = existing.filter((r) => Object.entries(eq).every(([c, v]) => r[c] === v));
@@ -71,12 +75,13 @@ function loadRoute(db) {
     "@/lib/teamAuth": { getTeamContext: async () => ({ ok: true, ctx: { teamId: "t", userId: "u", role: "owner" } }) },
     "@/lib/scheduledPostSettings": settings,
     "@/lib/accountLimits": accountLimits,
+    "@/lib/ownership": loadModule("src/lib/ownership.ts", {}),
   });
 }
 
 const post = (over) => ({
   group_id: "g1", provider: "x", platform_account_id: "acct-2", upload_id: "up1",
-  scheduled_for: "2026-10-12T15:00:00.000Z", status: "scheduled", title: "Clip", description: "Hello",
+  scheduled_for: "2099-10-12T15:00:00.000Z", status: "scheduled", title: "Clip", description: "Hello",
   ...over,
 });
 

@@ -6,6 +6,8 @@ import { reapStaleAiClipJobs } from "@/lib/aiClipJobs";
 export const runtime = "nodejs";
 export const maxDuration = 30;
 
+const MONTHLY_CREDIT_LIMIT = 300; // minutes of source video per month
+
 const GITHUB_PAT = process.env.GITHUB_PAT!;
 const GITHUB_REPO = process.env.GITHUB_REPO || "mateo2lit/clip-scheduler";
 
@@ -13,12 +15,15 @@ const GITHUB_REPO = process.env.GITHUB_REPO || "mateo2lit/clip-scheduler";
 // confirm you're not a bot"), so YouTube videos have to be uploaded as files.
 const ALLOWED_DOMAINS = ["twitch.tv", "www.twitch.tv", "m.twitch.tv"];
 
-function isAllowedUrl(rawUrl: string): boolean {
+/** The link to store and download, or null when it isn't a Twitch link. The runner takes https only. */
+function normaliseTwitchUrl(rawUrl: string): string | null {
   try {
     const url = new URL(rawUrl);
-    return ALLOWED_DOMAINS.some((d) => url.hostname === d || url.hostname.endsWith("." + d));
+    if (url.protocol === "http:") url.protocol = "https:";
+    if (url.protocol !== "https:") return null;
+    return ALLOWED_DOMAINS.some((d) => url.hostname === d || url.hostname.endsWith("." + d)) ? url.href : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -67,16 +72,17 @@ export async function POST(req: Request) {
 
     const body = await req.json().catch(() => ({}));
     const clip_count = Math.min(10, Math.max(3, Number(body.clip_count) || 5));
-    const source_url: string = (body.source_url || "").trim();
+    const rawUrl: string = String(body.source_url || "").trim();
     const genre = body.genre || "auto";
     const clip_length = body.clip_length || "auto";
     const auto_hook = body.auto_hook !== false;
     const moment_prompt = String(body.moment_prompt || "").slice(0, 500);
 
-    if (!source_url) {
+    if (!rawUrl) {
       return NextResponse.json({ ok: false, error: "URL is required." }, { status: 400 });
     }
-    if (!isAllowedUrl(source_url)) {
+    const source_url = normaliseTwitchUrl(rawUrl);
+    if (!source_url) {
       return NextResponse.json(
         { ok: false, error: "Only Twitch VOD links are supported. For YouTube videos, upload the file." },
         { status: 400 }
@@ -99,6 +105,34 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { ok: false, error: "A job is already running. Please wait for it to finish." },
         { status: 409 }
+      );
+    }
+
+    // Monthly credit check. The video's length isn't known until it's downloaded, so this only
+    // stops a team with nothing left; the runner records the real length on the job.
+    const startOfMonth = new Date();
+    startOfMonth.setDate(1);
+    startOfMonth.setHours(0, 0, 0, 0);
+
+    const { data: usageRows } = await supabaseAdmin
+      .from("ai_clip_jobs")
+      .select("source_duration_minutes")
+      .eq("team_id", teamId)
+      .neq("status", "failed")
+      .gte("created_at", startOfMonth.toISOString());
+
+    const creditsUsed = (usageRows ?? []).reduce(
+      (sum, row) => sum + (row.source_duration_minutes ?? 0),
+      0
+    );
+
+    if (creditsUsed >= MONTHLY_CREDIT_LIMIT) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `Monthly credit limit reached. You have used ${Math.round(creditsUsed)} of ${MONTHLY_CREDIT_LIMIT} minutes.`,
+        },
+        { status: 429 }
       );
     }
 
@@ -129,9 +163,20 @@ export async function POST(req: Request) {
 
     // Dispatch workflow immediately (no file upload needed)
     if (GITHUB_PAT) {
-      // IDs only: inputs are public, and the link and prompt are the user's. The workflow reads
-      // them from the row inserted above.
-      await dispatchWorkflow({ job_id: jobId, team_id: teamId, user_id: userId });
+      // The job id only: inputs are public, and the link and prompt are the user's. The workflow
+      // reads them, and the team and user, from the row inserted above.
+      try {
+        await dispatchWorkflow({ job_id: jobId });
+      } catch (dispatchErr: any) {
+        // Nothing will ever work on this job, so close it or it blocks the team's next one.
+        console.error("ai-clips dispatch failed:", dispatchErr?.message);
+        const message = "We couldn't start this job. Please try again in a few minutes.";
+        await supabaseAdmin
+          .from("ai_clip_jobs")
+          .update({ status: "failed", error: message, updated_at: new Date().toISOString() })
+          .eq("id", jobId);
+        return NextResponse.json({ ok: false, error: message }, { status: 502 });
+      }
     } else {
       console.warn("GITHUB_PAT not set — ai-clips workflow not dispatched");
     }

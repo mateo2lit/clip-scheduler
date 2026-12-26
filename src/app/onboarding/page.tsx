@@ -21,7 +21,7 @@ const ROLES: { key: Role; emoji: string; label: string; sub: string }[] = [
 const ROLE_WELCOME: Record<Role, string> = {
   creator: "We'll focus your dashboard on growing your personal brand.",
   business: "We'll help you schedule content across your business profiles.",
-  agency: "We'll set you up for managing multiple client accounts.",
+  agency: "Connect your clients' accounts and choose which ones each post goes to.",
   brand: "We'll streamline your content distribution across every channel.",
 };
 
@@ -119,7 +119,7 @@ export default function OnboardingPage() {
   const [blueskyError, setBlueskyError] = useState<string | null>(null);
   const [justConnected, setJustConnected] = useState<string | null>(null);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
-  const [billingPeriod, setBillingPeriod] = useState<"monthly" | "annual">("annual");
+  const [billingPeriod, setBillingPeriod] = useState<"monthly" | "annual">("monthly");
 
   const fetchConnectedAccounts = useCallback(async (token?: string) => {
     let accessToken = token;
@@ -246,10 +246,12 @@ export default function OnboardingPage() {
         body: JSON.stringify({ priceId }),
       });
       const json = await res.json();
-      if (json.url) window.location.href = json.url;
+      if (json.url) { window.location.href = json.url; return; }
+      alert(json.error || "Couldn't open the checkout. Please try again.");
     } catch {
-      setCheckoutLoading(false);
+      alert("Couldn't open the checkout. Please try again.");
     }
+    setCheckoutLoading(false);
   }
 
   async function finish() {

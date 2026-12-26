@@ -5,15 +5,17 @@ import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "./supabaseClient";
 import { LogoLink } from "@/components/LogoLink";
+import { authCallbackUrl, INVITES_PATH, loginModeFromParams, loginRedirectFromParams } from "@/lib/signInFlow";
 
 type Mode = "login" | "signup" | "forgot";
 
 export default function LoginClient() {
   const params = useSearchParams();
   const router = useRouter();
-  const [email, setEmail] = useState("");
+  const redirectTo = loginRedirectFromParams(params);
+  const [email, setEmail] = useState(params.get("email") ?? "");
   const [password, setPassword] = useState("");
-  const [mode, setMode] = useState<Mode>("login");
+  const [mode, setMode] = useState<Mode>(() => loginModeFromParams(params));
   const [msg, setMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -39,8 +41,7 @@ export default function LoginClient() {
       if (error) {
         setMsg(error.message);
       } else {
-        const redirect = params.get("redirect");
-        router.push(redirect && redirect.startsWith("/") ? redirect : "/dashboard");
+        router.push(redirectTo ?? "/dashboard");
         return;
       }
     } else if (mode === "signup") {
@@ -48,7 +49,7 @@ export default function LoginClient() {
         email,
         password,
         options: {
-          emailRedirectTo: `${origin}/auth/callback`,
+          emailRedirectTo: authCallbackUrl(origin, redirectTo),
         },
       });
       if (error) {
@@ -76,7 +77,7 @@ export default function LoginClient() {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
-      options: { redirectTo: `${origin}/auth/callback` },
+      options: { redirectTo: authCallbackUrl(origin, redirectTo) },
     });
     if (error) {
       setMsg(error.message);
@@ -117,6 +118,12 @@ export default function LoginClient() {
           <h1 className="text-2xl font-bold tracking-tight text-center">{heading}</h1>
           <p className="mt-2 text-sm text-white/40 text-center">{subtitle}</p>
 
+          {redirectTo === INVITES_PATH && mode !== "forgot" && !msg ? (
+            <div className="mt-6 rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white/70">
+              To answer your team invite, {mode === "signup" ? "create an account" : "sign in"} with the email address it was sent to.
+            </div>
+          ) : null}
+
           {msg ? (
             <div className="mt-6 rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white/70 whitespace-pre-wrap">
               {msg}
@@ -154,6 +161,8 @@ export default function LoginClient() {
               type="email"
               required
               placeholder="you@email.com"
+              aria-label="Email"
+              autoComplete="email"
               className="w-full rounded-full border border-white/10 bg-white/5 px-5 py-3 text-sm text-white placeholder:text-white/30 outline-none focus:border-white/20 transition-colors"
             />
 
@@ -165,6 +174,8 @@ export default function LoginClient() {
                 required
                 minLength={6}
                 placeholder="Password"
+                aria-label="Password"
+                autoComplete={mode === "signup" ? "new-password" : "current-password"}
                 className="w-full rounded-full border border-white/10 bg-white/5 px-5 py-3 text-sm text-white placeholder:text-white/30 outline-none focus:border-white/20 transition-colors"
               />
             )}
@@ -176,6 +187,14 @@ export default function LoginClient() {
               {buttonLabel}
             </button>
           </form>
+
+          {mode === "signup" && (
+            <p className="mt-4 text-center text-xs text-white/60">
+              By creating an account, you agree to our{" "}
+              <Link href="/terms" className="underline hover:text-white transition-colors">Terms of Service</Link> and{" "}
+              <Link href="/privacy" className="underline hover:text-white transition-colors">Privacy Policy</Link>.
+            </p>
+          )}
 
           <div className="mt-5 space-y-2 text-center text-sm text-white/40">
             {mode === "login" && (

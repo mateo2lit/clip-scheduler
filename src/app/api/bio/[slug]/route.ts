@@ -6,6 +6,7 @@ import {
   resolvePlatformThumbnail,
   normalizeExternalUrl,
 } from "@/lib/bioHelpers";
+import { isPublicPost, movedToSlug } from "@/lib/bioPages";
 
 export const runtime = "nodejs";
 
@@ -22,6 +23,12 @@ export async function GET(req: Request, { params }: { params: { slug: string } }
 
     if (!page) {
       return NextResponse.json({ ok: false, error: "Page not found" }, { status: 404 });
+    }
+
+    // An old handle of a team whose page has moved is no longer a page of its own.
+    const movedTo = await movedToSlug(supabaseAdmin, page);
+    if (movedTo) {
+      return NextResponse.json({ ok: false, error: "Page not found", movedTo }, { status: 404 });
     }
 
     const { data: links } = await supabaseAdmin
@@ -41,7 +48,7 @@ export async function GET(req: Request, { params }: { params: { slug: string } }
     if (page.show_recent_posts) {
       const { data: posts } = await supabaseAdmin
         .from("scheduled_posts")
-        .select("id, title, description, provider, platform_post_id, thumbnail_path, posted_at, group_id, upload_id, youtube_settings, platform_accounts!inner(profile_name,platform_user_id)")
+        .select("*, platform_accounts!inner(profile_name,platform_user_id)")
         .eq("team_id", page.team_id)
         .eq("status", "posted")
         .order("posted_at", { ascending: false })
@@ -51,7 +58,8 @@ export async function GET(req: Request, { params }: { params: { slug: string } }
       // Order is preserved from the query, so `order` is newest-first.
       const order: string[] = [];
       const groups = new Map<string, any[]>();
-      for (const p of posts || []) {
+      // Anyone can open this page, so only posts published as public belong on it.
+      for (const p of (posts || []).filter(isPublicPost)) {
         const key = p.group_id || p.upload_id || p.id;
         if (!groups.has(key)) {
           groups.set(key, []);
@@ -96,7 +104,6 @@ export async function GET(req: Request, { params }: { params: { slug: string } }
         return {
           id: newest.id,
           title: newest.title,
-          description: newest.description,
           provider: (imageRow ?? linkRow ?? newest).provider,
           thumbnail_url: thumbnailUrl,
           permalink: resolvePostPermalink(linkRow.provider, linkRow.platform_post_id, linkRow.platform_accounts, { youtubeIsShort: (linkRow as any).youtube_settings?.is_short === true }),

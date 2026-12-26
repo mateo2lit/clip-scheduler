@@ -28,7 +28,8 @@ type LargeJob = {
 export async function finishLargeJob(
   file: Blob,
   job: LargeJob,
-  token: string,
+  /** Asked for before each request: cutting and uploading can outlast one sign-in token. */
+  getToken: () => Promise<string>,
   onProgress: (p: FinishProgress) => void,
 ): Promise<void> {
   const moments = job.result_moments_json ?? [];
@@ -45,7 +46,7 @@ export async function finishLargeJob(
     // connection this is the long part: upload through a signed URL to report progress.
     const urlRes = await fetch(`/api/ai-clips/${job.id}/clip-upload-url`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${await getToken()}`, "Content-Type": "application/json" },
       body: JSON.stringify({ index: i }),
     });
     const signed = await urlRes.json().catch(() => null);
@@ -57,7 +58,7 @@ export async function finishLargeJob(
 
     const res = await fetch("/api/uploads/create", {
       method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${await getToken()}`, "Content-Type": "application/json" },
       body: JSON.stringify({ bucket: "clips", file_path: objectKey, file_size: blob.size }),
     });
     const out = await res.json().catch(() => null);
@@ -68,7 +69,7 @@ export async function finishLargeJob(
   onProgress({ phase: "saving", clip: moments.length, total: moments.length });
   const res = await fetch(`/api/ai-clips/${job.id}/clips`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${await getToken()}`, "Content-Type": "application/json" },
     body: JSON.stringify({ clips }),
   });
   const out = await res.json().catch(() => null);

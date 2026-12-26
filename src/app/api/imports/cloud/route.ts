@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
+import { ACTIVE_JOB_LIMIT_MESSAGE, atActiveJobLimit, closeJobOverLimit } from "@/lib/activeJobs";
 import { storageLimitBytes } from "@/lib/storageLimits";
 import {
   cloudImportSizeError,
@@ -40,6 +41,10 @@ export async function POST(req: Request) {
     if (!parsed.ok) return NextResponse.json({ ok: false, error: parsed.error }, { status: parsed.status });
     const request = parsed.value;
 
+    if (await atActiveJobLimit(supabaseAdmin, "import_jobs", teamId)) {
+      return NextResponse.json({ ok: false, error: ACTIVE_JOB_LIMIT_MESSAGE.import_jobs }, { status: 429 });
+    }
+
     const verified = await verifyCloudFile(request);
     if (!verified.ok) return NextResponse.json({ ok: false, error: verified.error }, { status: verified.status });
     const file = verified.value;
@@ -75,6 +80,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Failed to create import job." }, { status: 500 });
     }
 
+    if (await closeJobOverLimit(supabaseAdmin, "import_jobs", teamId, job.id)) {
+      return NextResponse.json({ ok: false, error: ACTIVE_JOB_LIMIT_MESSAGE.import_jobs }, { status: 429 });
+    }
+
     const markFailed = async (error: string) => {
       await supabaseAdmin.from("import_job_secrets").delete().eq("job_id", job.id);
       await supabaseAdmin.from("import_jobs").update({ status: "failed", error }).eq("id", job.id);
@@ -84,8 +93,10 @@ export async function POST(req: Request) {
       .from("import_job_secrets")
       .insert({ job_id: job.id, secret: secretFor(request) });
     if (secretErr) {
-      await markFailed("Couldn't start the import.");
-      return NextResponse.json({ ok: false, error: "Failed to create import job." }, { status: 500 });
+      console.error("[imports/cloud] could not store the download link:", secretErr.message);
+      const error = "Google Drive and Dropbox imports aren't working right now. Download the video and upload the file instead.";
+      await markFailed(error);
+      return NextResponse.json({ ok: false, error }, { status: 503 });
     }
 
     try {

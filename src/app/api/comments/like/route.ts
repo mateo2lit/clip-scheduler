@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
-import { getYouTubeOAuthClient, getYouTubeApi } from "@/lib/youtube";
+import { GRAPH_FACEBOOK } from "@/lib/platformVersions";
 
 export const runtime = "nodejs";
 
@@ -28,31 +28,19 @@ export async function POST(req: Request) {
 
     const { data: account } = await supabaseAdmin
       .from("platform_accounts")
-      .select("provider, refresh_token, access_token, page_access_token")
+      .select("provider, page_access_token")
       .eq("team_id", teamId)
       .eq("id", platformAccountId)
       .maybeSingle();
 
-    if (!account) {
+    if (!account || account.provider !== platform) {
       return NextResponse.json(
         { ok: false, error: "Account not found" },
         { status: 400 }
       );
     }
 
-    if (platform === "youtube") {
-      const auth = await getYouTubeOAuthClient({
-        refreshToken: account.refresh_token,
-      });
-      const youtube = getYouTubeApi(auth);
-
-      await youtube.comments.setModerationStatus({
-        id: [commentId],
-        moderationStatus: "published",
-      });
-
-      return NextResponse.json({ ok: true, note: "YouTube does not support liking comments via API. Comment was approved instead." });
-    } else if (platform === "facebook") {
+    if (platform === "facebook") {
       const token = account.page_access_token;
       if (!token) {
         return NextResponse.json(
@@ -61,7 +49,7 @@ export async function POST(req: Request) {
         );
       }
 
-      const url = `https://graph.facebook.com/v21.0/${commentId}/likes`;
+      const url = `${GRAPH_FACEBOOK}/${commentId}/likes`;
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -74,15 +62,10 @@ export async function POST(req: Request) {
       }
 
       return NextResponse.json({ ok: true });
-    } else if (platform === "instagram") {
-      // Instagram Graph API does not support liking comments programmatically
-      return NextResponse.json({
-        ok: true,
-        note: "Instagram does not support liking comments via API.",
-      });
     } else {
+      // YouTube, Instagram and Bluesky likes aren't available here, so never report one as done.
       return NextResponse.json(
-        { ok: false, error: `Like not supported for platform: ${platform}` },
+        { ok: false, error: "Likes from ClipDash only work on Facebook comments." },
         { status: 400 }
       );
     }

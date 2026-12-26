@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getFacebookAuthConfig } from "@/lib/facebook";
 import { getTeamContext, requireOwnerOrAdmin } from "@/lib/teamAuth";
-import { generateOAuthState } from "@/lib/oauthState";
+import { beginOAuthFlow, rightAddressUrl } from "@/lib/oauthState";
+import { FACEBOOK_OAUTH_DIALOG } from "@/lib/platformVersions";
 
 export const runtime = "nodejs";
 
@@ -16,23 +17,27 @@ async function handler(req: Request) {
   const result = await getTeamContext(req);
   if (!result.ok) return result.error;
 
-  const { userId, role } = result.ctx;
+  const { userId, teamId, role } = result.ctx;
   const ownerCheck = requireOwnerOrAdmin(role);
   if (ownerCheck) return ownerCheck;
 
   const { appId, redirectUri } = getFacebookAuthConfig();
+
+  const elsewhere = rightAddressUrl(req, redirectUri);
+  if (elsewhere) return NextResponse.json({ ok: true, url: elsewhere });
+  const flow = beginOAuthFlow({ platform: "facebook", userId, teamId, req, callbackUrl: redirectUri });
 
   const params = new URLSearchParams({
     client_id: appId,
     redirect_uri: redirectUri,
     response_type: "code",
     scope: "pages_manage_posts,pages_read_engagement,pages_read_user_content,pages_show_list,pages_manage_engagement",
-    state: generateOAuthState(userId),
+    state: flow.state,
   });
 
-  const authUrl = `https://www.facebook.com/v21.0/dialog/oauth?${params.toString()}`;
+  const authUrl = `${FACEBOOK_OAUTH_DIALOG}?${params.toString()}`;
 
-  return NextResponse.json({ ok: true, url: authUrl, redirectUri });
+  return flow.keep(NextResponse.json({ ok: true, url: authUrl, redirectUri }));
 }
 
 export async function POST(req: Request) {

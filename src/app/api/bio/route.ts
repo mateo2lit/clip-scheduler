@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
-import { normalizeExternalUrl } from "@/lib/bioHelpers";
+import { loadBioPage, saveBioPage, SlugTakenError } from "@/lib/bioPages";
 
 export const runtime = "nodejs";
 
@@ -11,23 +11,8 @@ export async function GET(req: Request) {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;
 
-    const { data: page } = await supabaseAdmin
-      .from("bio_pages")
-      .select("*")
-      .eq("team_id", result.ctx.teamId)
-      .maybeSingle();
-
-    if (!page) {
-      return NextResponse.json({ ok: true, page: null, links: [] });
-    }
-
-    const { data: links } = await supabaseAdmin
-      .from("bio_links")
-      .select("*")
-      .eq("bio_page_id", page.id)
-      .order("sort_order", { ascending: true });
-
-    return NextResponse.json({ ok: true, page, links: links || [] });
+    const found = await loadBioPage(supabaseAdmin, result.ctx.teamId);
+    return NextResponse.json({ ok: true, page: found?.page ?? null, links: found?.links ?? [] });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message }, { status: 500 });
   }
@@ -49,70 +34,26 @@ export async function POST(req: Request) {
       );
     }
 
-    // Check slug uniqueness (excluding own team)
-    const { data: existing } = await supabaseAdmin
-      .from("bio_pages")
-      .select("id, team_id")
-      .eq("slug", slug)
-      .maybeSingle();
-
-    if (existing && existing.team_id !== result.ctx.teamId) {
-      return NextResponse.json({ ok: false, error: "This URL is already taken" }, { status: 409 });
-    }
-
-    // Upsert bio page
-    const pageData = {
-      team_id: result.ctx.teamId,
-      slug,
-      display_name: display_name || "",
-      bio: bio || "",
-      avatar_url: avatar_url || null,
-      theme: theme || "dark",
-      accent_color: accent_color || "#8b5cf6",
-      show_recent_posts: show_recent_posts !== false,
-      updated_at: new Date().toISOString(),
-    };
-
-    let pageId: string;
-
-    if (existing && existing.team_id === result.ctx.teamId) {
-      await supabaseAdmin
-        .from("bio_pages")
-        .update(pageData)
-        .eq("id", existing.id);
-      pageId = existing.id;
-    } else {
-      const { data: created, error: createErr } = await supabaseAdmin
-        .from("bio_pages")
-        .insert(pageData)
-        .select("id")
-        .single();
-      if (createErr) throw createErr;
-      pageId = created.id;
-    }
-
-    // Update links
-    if (Array.isArray(links)) {
-      // Delete old links
-      await supabaseAdmin.from("bio_links").delete().eq("bio_page_id", pageId);
-
-      // Insert new links (normalize URLs so we always store a full https:// URL)
-      if (links.length > 0) {
-        const linkRows = links
-          .filter((l: any) => l.title && l.url)
-          .map((l: any, i: number) => ({
-            bio_page_id: pageId,
-            title: String(l.title).trim(),
-            url: normalizeExternalUrl(l.url),
-            icon: l.icon || null,
-            sort_order: i,
-          }));
-        if (linkRows.length > 0) await supabaseAdmin.from("bio_links").insert(linkRows);
-      }
-    }
+    const pageId = await saveBioPage(
+      supabaseAdmin,
+      result.ctx.teamId,
+      {
+        slug,
+        display_name: display_name || "",
+        bio: bio || "",
+        avatar_url: avatar_url || null,
+        theme: theme === "light" ? "light" : "dark",
+        accent_color: /^#[0-9a-f]{6}$/i.test(accent_color ?? "") ? accent_color : "#8b5cf6",
+        show_recent_posts: show_recent_posts !== false,
+      },
+      Array.isArray(links) ? links : null
+    );
 
     return NextResponse.json({ ok: true, pageId, slug });
   } catch (e: any) {
+    if (e instanceof SlugTakenError) {
+      return NextResponse.json({ ok: false, error: e.message }, { status: 409 });
+    }
     return NextResponse.json({ ok: false, error: e?.message }, { status: 500 });
   }
 }

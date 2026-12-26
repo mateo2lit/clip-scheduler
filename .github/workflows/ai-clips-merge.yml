@@ -37,10 +37,32 @@ jobs:
           cat > merge-job.mts <<'TSEOF'
           import { mergeChunkTranscripts } from "./src/lib/aiClipsTranscriptMerge.ts";
           import Anthropic from "@anthropic-ai/sdk";
+          import { execFileSync } from "node:child_process";
+          import { writeFileSync } from "node:fs";
 
           const SB = process.env.SUPABASE_URL!;
           const SR = process.env.SUPABASE_SERVICE_ROLE_KEY!;
           const JOB = process.env.JOB_ID!;
+
+          // Ends the job with a message meant for the user; the next step saves it on the job row.
+          function fail(message: string, detail: string): never {
+            writeFileSync("/tmp/user_error.txt", message);
+            console.error(detail);
+            process.exit(1);
+          }
+
+          // The prompt and the check of Claude's answer are shared with small files (ai-clips.yml), so
+          // clip length, genre, topic and hook mean the same thing for both.
+          function momentFinder(request: object) {
+            try {
+              return JSON.parse(execFileSync(process.env.PYTHON || "python3", ["-I", "scripts/ai_clips_moments.py"], {
+                input: JSON.stringify(request), encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+              }));
+            } catch {
+              // The original error can carry the transcript, and run logs are public
+              throw new Error("ai_clips_moments.py failed");
+            }
+          }
 
           async function rest(path: string, init: RequestInit = {}) {
             const r = await fetch(`${SB}/rest/v1/${path}`, {
@@ -53,7 +75,7 @@ jobs:
               },
             });
             const body = await r.text();
-            if (!r.ok) throw new Error(`${path} → ${r.status} ${body}`);
+            if (!r.ok) throw new Error(`${path.split("?")[0]} → ${r.status}`); // no ids or row data: public logs
             // PATCH answers 204 with an empty body
             return body ? JSON.parse(body) : null;
           }
@@ -67,15 +89,8 @@ jobs:
 
           const failed = chunks.filter((c) => c.status !== "done");
           if (failed.length) {
-            await rest(`ai_clip_jobs?id=eq.${JOB}`, {
-              method: "PATCH",
-              body: JSON.stringify({
-                status: "failed",
-                error: `${failed.length} chunk(s) failed to transcribe`,
-                updated_at: new Date().toISOString(),
-              }),
-            });
-            process.exit(1);
+            fail("Part of the audio couldn't be transcribed, so no clips were made and no minutes were used. Please try again.",
+              `${failed.length} of ${chunks.length} chunks failed to transcribe`);
           }
 
           // 2. Merge
@@ -89,7 +104,7 @@ jobs:
             }),
           });
 
-          // 3. Claude detection (single-pass for now; map-reduce TBD if transcript too long)
+          // 3. Claude detection
           // Claude can only pick real timestamps if it sees them, so send timed lines
           // ("[12.3s-20.1s] text", same format as the small path) instead of plain text.
           const words = merged.word_segments_json;
@@ -112,89 +127,55 @@ jobs:
           if (line) lines.push(`[${line.start.toFixed(1)}s-${line.end.toFixed(1)}s] ${line.words.join(" ")}`);
           const timedTranscript = lines.join("\n");
 
-          const anthropic = new Anthropic();
-          // Kept deliberately in step with the small-path prompt in ai-clips.yml so a
-          // clip scored 90 here means the same thing as a clip scored 90 there.
-          const detectPrompt = `You are picking the best ${job.clip_count} short moments from this transcript for social-media clips. Each clip should be 15-90 seconds.
-
-          For each moment return:
-          - "start_sec" / "end_sec": seconds (numbers)
-          - "title": 5-10 words, descriptive, suitable as a post title
-          - "hook_title": an on-screen hook of AT MOST 8 words, written to stop a scroll. No trailing period.
-          - "score": integer 0-100 estimating how well this clip would perform as a standalone short
-          - "reason": ONE short sentence explaining the score
-
-          Score honestly and use the whole range — a flat list of 80s is useless:
-          - 85-100: strong hook in the first 3 seconds, clear payoff, stands alone with no missing context
-          - 65-84: interesting and self-contained, but a slow opening or a mild payoff
-          - 40-64: decent content that needs setup the viewer will not have, or it meanders
-          - 0-39: filler, small talk, or no discernible hook
-
-          Order the array from HIGHEST score to LOWEST. Return JSON only:
-          [{"start_sec":<number>,"end_sec":<number>,"title":"<short>","hook_title":"<hook>","score":<0-100>,"reason":"<one sentence>"}]
-
-          The video is ${Math.round(durationSec)} seconds long. Take start_sec/end_sec from the transcript timestamps.
-
-          Transcript (format: [start-end] text):
-          ${timedTranscript.slice(0, 100_000)}`;
-
-          // Haiku 5.5 thinks before it answers and the thinking counts toward max_tokens,
-          // so the cap leaves room for it. No temperature/top_p/top_k (non-default values 400).
-          const resp = await anthropic.messages.create({
-            model: "claude-haiku-5-5",
-            max_tokens: 16000,
-            output_config: { effort: "medium" },
-            messages: [{ role: "user", content: detectPrompt }],
-          });
-          // The reply can start with thinking blocks: read text blocks by type, never content[0].
-          // A refusal, or max_tokens with no text, leaves txt empty -> evenly spaced fallback below.
-          const txt = resp.stop_reason === "refusal"
-            ? ""
-            : resp.content.map((b) => (b.type === "text" ? b.text : "")).join("");
-          console.log(`Claude: ${txt.length} chars, stop_reason=${resp.stop_reason}, tokens in=${resp.usage.input_tokens} out=${resp.usage.output_tokens}`);
-          const jsonMatch = txt.match(/\[[\s\S]*\]/);
-          let moments: any[] = [];
-          try {
-            moments = jsonMatch ? JSON.parse(jsonMatch[0]) : [];
-          } catch { moments = []; }
-
-          // Drop moments outside the video and clamp the rest to it
-          moments = moments
-            .map((m) => ({ ...m, start_sec: Math.max(0, Number(m.start_sec)), end_sec: Math.min(durationSec, Number(m.end_sec)) }))
-            .filter((m) => Number.isFinite(m.start_sec) && Number.isFinite(m.end_sec) && m.end_sec - m.start_sec >= 5);
-
-          // Fallback: evenly spaced
-          if (!moments.length) {
-            const dur = durationSec;
-            const step = dur / job.clip_count;
-            moments = Array.from({ length: job.clip_count }, (_, i) => ({
-              start_sec: Math.round(i * step),
-              end_sec: Math.round(i * step + Math.min(60, step * 0.8)),
-              title: `Moment ${i + 1}`,
-            }));
-          }
-
-          // Score is advisory — a missing or junk value falls back to 50 (neutral)
-          // rather than 0, which would read as a verdict.
-          const clampScore = (raw) => {
-            const n = Math.round(Number(raw));
-            return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 50;
+          const settings = {
+            clip_count: job.clip_count,
+            genre: job.genre,
+            clip_length: job.clip_length,
+            auto_hook: job.auto_hook,
+            moment_prompt: job.moment_prompt,
           };
+          const { prompt, stats } = momentFinder({
+            op: "prompt", settings, duration: durationSec, transcript: timedTranscript || "[No speech detected]",
+          });
+          console.log(`Transcript: ${stats.transcript_chars} chars, sent ${stats.sent_chars}, sampled=${stats.sampled}`);
 
-          // Claude is asked to return best-first; re-sorting guarantees it.
-          moments.sort((a, b) => clampScore(b?.score) - clampScore(a?.score));
+          const anthropic = new Anthropic();
+          // An answer that can't be used is asked for once more. After that the job fails, which
+          // doesn't count its minutes, rather than handing over clips nobody picked.
+          let moments: any[] = [];
+          for (let attempt = 1; attempt <= 2 && !moments.length; attempt++) {
+            // Haiku 5.5 thinks before it answers and the thinking counts toward max_tokens,
+            // so the cap leaves room for it. No temperature/top_p/top_k (non-default values 400).
+            const resp = await anthropic.messages.create({
+              model: "claude-haiku-5-5",
+              max_tokens: 16000,
+              output_config: { effort: "medium" },
+              messages: [{ role: "user", content: prompt }],
+            });
+            // The reply can start with thinking blocks: read text blocks by type, never content[0].
+            const reply = resp.stop_reason === "refusal"
+              ? ""
+              : resp.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+            // Best first, inside the video, never padded
+            moments = momentFinder({ op: "moments", settings, duration: durationSec, reply }).moments;
+            console.log(`Claude ${attempt}: ${reply.length} chars, stop_reason=${resp.stop_reason}, tokens in=${resp.usage.input_tokens} out=${resp.usage.output_tokens}, moments=${moments.length}`);
+          }
+          if (!moments.length) {
+            fail("We couldn't find any moments to clip in this video, so no minutes were used. Try again, or try a video with more talking.",
+              "No usable moments");
+          }
 
           // Attach subtitle word_segments per moment
           const enriched = moments.map((m, i) => ({
             index: i,
-            start_sec: m.start_sec,
-            end_sec: m.end_sec,
-            title: m.title || `Moment ${i + 1}`,
-            hook_title: String(m.hook_title || "").slice(0, 100),
-            score: clampScore(m?.score),
-            reason: String(m.reason || "").slice(0, 300),
+            start_sec: m.start,
+            end_sec: m.end,
+            title: m.title,
+            hook_title: m.hook_title,
+            score: m.score,
+            reason: m.reason,
             subtitles_json: merged.word_segments_json.filter(
-              (w) => w.start >= m.start_sec && w.end <= m.end_sec
+              (w) => w.start >= m.start && w.end <= m.end
             ),
           }));
 
@@ -228,8 +209,8 @@ jobs:
                 body: JSON.stringify({
                   from: "notifications@clipdash.org",
                   to: email,
-                  subject: `Your AI clips are ready (${enriched.length} clips)`,
-                  html: `<p>Your clips are ready: <a href="https://clipdash.org/ai-clips/${JOB}">View clips →</a></p>`,
+                  subject: `We found ${enriched.length} moments in your video`,
+                  html: `<p>We found the best ${enriched.length} moments in your video. If your clips aren't cut yet, open the project on the computer that has the video to finish them: <a href="https://clipdash.org/ai-clips/${JOB}">Open project →</a></p>`,
                 }),
               });
               await rest(`ai_clip_jobs?id=eq.${JOB}`, {
@@ -255,16 +236,25 @@ jobs:
           npx tsx merge-job.mts
 
       - name: Mark job failed on error
-        if: failure()
+        # cancelled() covers the job timeout and manual cancels, which skip failure() steps
+        if: failure() || cancelled()
         # Values reach the script through env only (public repo, public logs)
         env:
+          JOB_STATUS: ${{ job.status }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           JOB_ID: ${{ inputs.job_id }}
         run: |
+          ERR_MSG="Something went wrong while finding your clips. No minutes were used. Please try again."
+          if [ "$JOB_STATUS" = "cancelled" ]; then
+            ERR_MSG="Finding your clips took too long. No minutes were used. Please try again."
+          fi
+          # The merge script writes a message meant for the user when it knows the cause
+          if [ -s /tmp/user_error.txt ]; then ERR_MSG=$(head -c 300 /tmp/user_error.txt); fi
+          # status=neq.done: an error after the moments were saved (email, cleanup) must not undo them
           curl -sS -X PATCH \
-            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}" \
+            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}&status=neq.done" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: application/json" \
-            -d '{"status":"failed","error":"merge workflow failed","updated_at":"'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'"}'
+            -d "$(jq -nc --arg e "${ERR_MSG}" '{status:"failed",error:$e,updated_at:(now|todate)}')"

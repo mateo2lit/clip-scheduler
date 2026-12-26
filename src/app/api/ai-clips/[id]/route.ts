@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
+import { reapStaleAiClipJobs } from "@/lib/aiClipJobs";
 
 export const runtime = "nodejs";
 
@@ -9,6 +10,10 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;
     const { teamId } = result.ctx;
+
+    // An open page follows its job through this route until it's done or failed, so a job that
+    // died has to be closed here too, not only when the list is loaded.
+    await reapStaleAiClipJobs(teamId);
 
     const { data, error } = await supabaseAdmin
       .from("ai_clip_jobs")

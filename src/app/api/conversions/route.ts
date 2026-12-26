@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
+import { ACTIVE_JOB_LIMIT_MESSAGE, atActiveJobLimit, closeJobOverLimit } from "@/lib/activeJobs";
 import { storageLimitBytes } from "@/lib/storageLimits";
 
 export const runtime = "nodejs";
@@ -39,7 +40,7 @@ export async function POST(req: Request) {
     // Verify upload belongs to this team
     const { data: upload } = await supabaseAdmin
       .from("uploads")
-      .select("id, file_path, file_size")
+      .select("id")
       .eq("id", upload_id)
       .eq("team_id", teamId)
       .single();
@@ -64,6 +65,10 @@ export async function POST(req: Request) {
       );
     }
 
+    if (await atActiveJobLimit(supabaseAdmin, "vertical_conversions", teamId)) {
+      return NextResponse.json({ ok: false, error: ACTIVE_JOB_LIMIT_MESSAGE.vertical_conversions }, { status: 429 });
+    }
+
     // Insert vertical_conversions row
     const { data: job, error: jobErr } = await supabaseAdmin
       .from("vertical_conversions")
@@ -81,6 +86,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Failed to create conversion job." }, { status: 500 });
     }
 
+    if (await closeJobOverLimit(supabaseAdmin, "vertical_conversions", teamId, job.id)) {
+      return NextResponse.json({ ok: false, error: ACTIVE_JOB_LIMIT_MESSAGE.vertical_conversions }, { status: 429 });
+    }
+
     // Dispatch GitHub Actions workflow
     if (!GITHUB_PAT) {
       console.warn("GITHUB_PAT not set — conversion job created but workflow not dispatched");
@@ -94,24 +103,21 @@ export async function POST(req: Request) {
             Accept: "application/vnd.github+json",
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({
-            ref: "main",
-            inputs: {
-              job_id: job.id,
-              source_file_path: upload.file_path,
-              team_id: teamId,
-              user_id: userId,
-              style,
-            },
-          }),
+          // The repo is public, so workflow inputs are public too. Send the job id only;
+          // the runner reads the team, user, style and source upload from the job row.
+          body: JSON.stringify({ ref: "main", inputs: { job_id: job.id } }),
         }
       );
 
       if (!dispatchRes.ok) {
         const errText = await dispatchRes.text();
         console.error("GitHub dispatch failed:", dispatchRes.status, errText);
+        await supabaseAdmin
+          .from("vertical_conversions")
+          .update({ status: "failed", error: "Couldn't start the conversion. Try again." })
+          .eq("id", job.id);
         return NextResponse.json(
-          { ok: false, error: `Conversion worker could not be started (GitHub ${dispatchRes.status}): ${errText.slice(0, 200)}` },
+          { ok: false, error: "Couldn't start the conversion. Try again." },
           { status: 500 }
         );
       }

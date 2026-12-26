@@ -7,6 +7,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { Readable } from "node:stream";
 import ts from "typescript";
+import * as postingRules from "../src/lib/postingRules.ts";
 import { youtubeExtras } from "../src/lib/postOptions.ts";
 import { resolvePlatformSettings } from "../src/lib/scheduledPostSettings.ts";
 
@@ -45,6 +46,7 @@ function loadUploader() {
     exports, console,
     require(specifier) {
       if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
+      if (specifier === "./postingRules") return postingRules;
       throw new Error(`Unexpected import: ${specifier}`);
     },
     fetch: async (url) => {

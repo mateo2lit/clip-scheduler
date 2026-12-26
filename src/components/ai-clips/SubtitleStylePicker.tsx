@@ -284,18 +284,25 @@ function PresetsTab({
             return (
               <div
                 key={cp.id}
-                onClick={() => onSelect("custom", cp.style)}
-                className="flex items-center gap-2 rounded-lg px-2.5 py-2 bg-white/[0.03] border border-white/10 hover:border-white/25 hover:bg-white/[0.05] transition-all cursor-pointer group"
+                className="flex items-center rounded-lg bg-white/[0.03] border border-white/10 hover:border-white/25 focus-within:border-white/25 hover:bg-white/[0.05] transition-all group"
               >
-                {/* Color dot */}
-                <div
-                  className="w-2.5 h-2.5 rounded-full flex-shrink-0 border border-white/20"
-                  style={{ backgroundColor: cp.style.highlightColor ?? "#ffffff" }}
-                />
-                <p className="flex-1 text-xs text-white/70 truncate">{cp.name}</p>
                 <button
-                  onClick={(e) => { e.stopPropagation(); onDeleteCustom(cp.id); }}
-                  className="opacity-0 group-hover:opacity-100 text-white/25 hover:text-red-400 transition-all text-xs leading-none flex-shrink-0"
+                  type="button"
+                  onClick={() => onSelect("custom", cp.style)}
+                  className="flex flex-1 min-w-0 items-center gap-2 px-2.5 py-2 text-left"
+                >
+                  {/* Color dot */}
+                  <span
+                    className="w-2.5 h-2.5 rounded-full flex-shrink-0 border border-white/20"
+                    style={{ backgroundColor: cp.style.highlightColor ?? "#ffffff" }}
+                  />
+                  <span className="flex-1 text-xs text-white/70 truncate">{cp.name}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDeleteCustom(cp.id)}
+                  aria-label={`Delete preset ${cp.name}`}
+                  className="px-2.5 py-2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-white/25 hover:text-red-400 transition-all text-xs leading-none flex-shrink-0"
                   title="Delete preset"
                 >
                   ✕

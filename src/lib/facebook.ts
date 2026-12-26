@@ -1,3 +1,5 @@
+import { GRAPH_FACEBOOK } from "./platformVersions";
+
 type FacebookAuthConfig = {
   appId: string;
   appSecret: string;
@@ -42,7 +44,7 @@ export async function exchangeForLongLivedToken(shortToken: string): Promise<{
   });
 
   const res = await fetch(
-    `https://graph.facebook.com/v21.0/oauth/access_token?${params.toString()}`
+    `${GRAPH_FACEBOOK}/oauth/access_token?${params.toString()}`
   );
 
   if (!res.ok) {
@@ -74,7 +76,7 @@ export async function exchangeForLongLivedToken(shortToken: string): Promise<{
 export async function getFacebookUserId(accessToken: string): Promise<string | null> {
   try {
     const res = await fetch(
-      `https://graph.facebook.com/v21.0/me?fields=id&access_token=${encodeURIComponent(accessToken)}`
+      `${GRAPH_FACEBOOK}/me?fields=id&access_token=${encodeURIComponent(accessToken)}`
     );
     if (!res.ok) return null;
     const data = await res.json();
@@ -88,7 +90,7 @@ export async function getFacebookUserPages(accessToken: string): Promise<
   Array<{ id: string; name: string; access_token: string }>
 > {
   const res = await fetch(
-    `https://graph.facebook.com/v21.0/me/accounts?fields=id,name,access_token&access_token=${encodeURIComponent(accessToken)}`
+    `${GRAPH_FACEBOOK}/me/accounts?fields=id,name,access_token&access_token=${encodeURIComponent(accessToken)}`
   );
 
   if (!res.ok) {
@@ -129,7 +131,7 @@ export async function refreshFacebookToken(token: string): Promise<{
   });
 
   const res = await fetch(
-    `https://graph.facebook.com/v21.0/oauth/access_token?${params.toString()}`
+    `${GRAPH_FACEBOOK}/oauth/access_token?${params.toString()}`
   );
 
   if (!res.ok) {

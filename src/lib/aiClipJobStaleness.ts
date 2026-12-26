@@ -21,7 +21,7 @@ export type ActiveAiClipStatus = (typeof ACTIVE_AI_CLIP_STATUSES)[number];
  * we call it dead.
  *
  * Three hours is chosen to clear two things at once: the generation workflow
- * gives up at 30 minutes, and a large-path upload heartbeats `updated_at` on
+ * gives up at 90 minutes, and a large-path upload heartbeats `updated_at` on
  * every audio chunk, so any live job refreshes far more often than this. A job
  * silent for three hours is not slow, it is abandoned — most often because the
  * browser tab doing the client-side work was closed mid-flight.

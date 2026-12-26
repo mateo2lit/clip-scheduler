@@ -33,11 +33,11 @@ const FAQ_CATEGORIES = [
       },
       {
         q: "What video formats and file sizes are supported?",
-        a: "Clip Dash accepts MP4, MOV, and WebM files. Storage limits depend on your plan: Creator gets 25 GB of active storage, Team gets 50 GB. Per-platform limits: YouTube 256 GB, TikTok 4 GB, Instagram 1 GB, Facebook 10 GB, LinkedIn 5 GB, Bluesky 300 MB. We recommend H.264 MP4 for the broadest compatibility.",
+        a: "Clip Dash accepts MP4, MOV, and WebM files. Storage limits depend on your plan: Creator gets 25 GB of active storage, Team gets 50 GB. Per-platform limits: YouTube 256 GB, TikTok 4 GB, Instagram Reels 300 MB (Stories 100 MB), Facebook 10 GB, LinkedIn 5 GB, Bluesky 300 MB, X 512 MB, Pinterest 2 GB. We recommend H.264 MP4 for the broadest compatibility.",
       },
       {
         q: "How does auto-publishing work?",
-        a: "A worker runs every minute on the server and picks up posts scheduled for the current time. It uses your stored OAuth credentials to publish on your behalf and sends you a confirmation email when it succeeds or fails. You don't need to be logged in or do anything — it's fully automatic.",
+        a: "A worker runs every minute on the server and picks up posts scheduled for the current time. It uses your stored OAuth credentials to publish on your behalf and emails you when a post succeeds or fails, unless you turn those emails off. You don't need to be logged in or do anything — it's fully automatic.",
       },
       {
         q: "Do I need to be online when my posts publish?",
@@ -54,11 +54,11 @@ const FAQ_CATEGORIES = [
       },
       {
         q: "Can I post to multiple platforms simultaneously?",
-        a: "Yes. On the upload page, select as many platforms and accounts as you want. Clip Dash creates a separate scheduled post per account, so all of them publish at the same time without any extra work on your end.",
+        a: "Yes. On the upload page, select as many platforms and accounts as you want. Clip Dash creates a separate scheduled post per account, so they all publish around the same time without extra work. X is the exception: its rules allow one X account per post.",
       },
       {
         q: "What happens if a post fails?",
-        a: "The post stays in your Scheduled list with a \"Failed\" status and shows the reason. You'll also receive an email notification. After fixing the underlying issue (e.g., reconnecting the platform), you can retry the post from the Scheduled page.",
+        a: "The post stays in your Scheduled list with a \"Failed\" status and shows the reason. We email you too, unless you turned that off. After fixing the underlying issue (e.g., reconnecting the platform), you can retry the post from the Scheduled page.",
       },
       {
         q: "Can I schedule different captions per platform?",
@@ -71,19 +71,19 @@ const FAQ_CATEGORIES = [
     items: [
       {
         q: "Why is TikTok posting not working?",
-        a: "TikTok requires Content Posting API approval for the video.publish scope. Clip Dash has been approved (March 2026). If posting is still failing, try disconnecting and reconnecting your TikTok account in Settings → Connected Accounts.",
+        a: "TikTok requires Content Posting API approval for the video.publish scope. Clip Dash has been approved (March 2026). If posting fails, open Settings → Connected Accounts, click \"Reconnect\" (or \"+ Add account\"), and sign in to the same TikTok account. Do not disconnect it first, or its scheduled posts will not publish.",
       },
       {
         q: "Can I connect more than one account per platform?",
-        a: "Yes, all platforms support multiple accounts. Connect each account separately in Settings → Connected Accounts. On the upload page, each connected account appears as a separate checkbox so you can choose exactly which ones to post to.",
+        a: "Yes, all platforms support multiple accounts. Connect each account separately in Settings → Connected Accounts. On the upload page, each connected account appears as a separate checkbox so you can choose exactly which ones to post to. X allows one account per post.",
       },
       {
         q: "My account shows a reconnect warning — what do I do?",
-        a: "OAuth tokens expire over time: Facebook/Instagram/LinkedIn tokens last about 60 days, and some platforms revoke tokens when permissions change. Go to Settings → Connected Accounts, disconnect the affected account, and reconnect it. All future scheduled posts will use the fresh credentials.",
+        a: "OAuth tokens expire over time: Facebook/Instagram/LinkedIn tokens last about 60 days, and some platforms revoke tokens when permissions change. Go to Settings → Connected Accounts, click Reconnect, and sign in to the same account. Do not disconnect it first, or its scheduled posts will not publish. Your scheduled posts then use the new sign-in.",
       },
       {
         q: "What are the video size and length limits per platform?",
-        a: "TikTok: 4 GB / 10 min. Instagram: 1 GB / 15 min. YouTube: 256 GB / 12 hours. Facebook: 10 GB / 4 hours. LinkedIn: 5 GB / 15 min. Bluesky: 300 MB / 10 minutes. For short-form video we recommend staying under 60 seconds for maximum reach.",
+        a: "TikTok: 4 GB (the maximum length depends on your TikTok account). Instagram: Reels 300 MB / 15 min, Stories 100 MB / 60 seconds. YouTube: 256 GB / 12 hours. Facebook: 10 GB / 4 hours. LinkedIn: 5 GB / 15 min. Bluesky: 300 MB / 10 minutes. For short-form video we recommend staying under 60 seconds for maximum reach.",
       },
     ],
   },
@@ -92,7 +92,7 @@ const FAQ_CATEGORIES = [
     items: [
       {
         q: "What's the difference between Creator and Team plans?",
-        a: "Creator ($9.99/month): 1 user, 25 GB active storage, all 8 platforms. Team ($19.99/month): multiple users sharing one workspace, 50 GB active storage, shared platform accounts so the whole team can post from the same accounts.",
+        a: "Creator ($9.99/month): 1 user, 25 GB active storage, all 8 platforms. Team ($19.99/month): multiple users sharing one workspace, 50 GB active storage, shared platform accounts so the whole team can post from the same accounts, and AI Clips.",
       },
       {
         q: "How does storage work?",
@@ -100,11 +100,11 @@ const FAQ_CATEGORIES = [
       },
       {
         q: "Can I cancel anytime?",
-        a: "Yes. Go to Settings → Subscription and click \"Manage Billing\" to open the Stripe customer portal. You can cancel there. Your subscription stays active until the end of the current billing period.",
+        a: "Yes. Go to Settings → Subscription and click \"Manage\" to open the Stripe customer portal. You can cancel there. Your subscription stays active until the end of the current billing period.",
       },
       {
         q: "Can I switch between Creator and Team plans?",
-        a: "Yes, via the Stripe portal in Settings → Subscription. Upgrades take effect immediately (prorated). Downgrades take effect at the next billing cycle. Note: downgrading to Creator removes non-owner team members from the workspace.",
+        a: "Yes, via the Stripe portal in Settings → Subscription. Upgrades take effect immediately (prorated). Downgrades take effect at the next billing cycle. Creator is a one-person plan: you can't invite people on it, so remove your team members in Settings → Team before you downgrade.",
       },
     ],
   },
@@ -113,15 +113,15 @@ const FAQ_CATEGORIES = [
     items: [
       {
         q: "How do I add team members?",
-        a: "Team members are available on the Team plan only. Go to Settings → Team and enter the email address of the person you want to invite. You can assign them the Admin role (full access except billing) or Member role (can post and schedule but can't manage accounts or billing).",
+        a: "Team members are available on the Team plan only. Go to Settings → Team and enter the email address of the person you want to invite. The invite stays pending until they sign in with that email and accept it. They join as a Member (can post and schedule but can't manage accounts or billing), and you can then promote them to Admin (can also connect and disconnect accounts).",
       },
       {
         q: "How do I delete my account?",
-        a: "Go to Settings → Danger Zone and click \"Delete Account\". You'll be asked to type \"DELETE MY ACCOUNT\" to confirm. This permanently removes your account, all your uploads, scheduled posts, connected accounts, and team data. It cannot be undone.",
+        a: "Go to Settings → Danger Zone and click \"Delete\". You'll be asked to type \"DELETE MY ACCOUNT\" to confirm. This permanently removes your account, all your uploads, scheduled posts, connected accounts, and team data. It cannot be undone.",
       },
       {
         q: "Where is my data stored?",
-        a: "Video files are stored in Supabase Storage, which runs on AWS. Source files are automatically deleted after all scheduled posts for that upload finish publishing. Account metadata and post history are retained in our database until you delete your account.",
+        a: "Video files are stored in Supabase Storage, which runs on AWS. Source files are automatically deleted after all scheduled posts for that upload finish publishing. The file of a failed post may be removed once about 30 days have passed since its scheduled time. Account metadata and post history are retained in our database until you delete your account.",
       },
     ],
   },
@@ -133,9 +133,9 @@ const ARTICLES = [
   {
     title: "Best Times to Post on Every Platform in 2026",
     excerpt:
-      "Data-backed posting windows for YouTube, TikTok, Instagram, Facebook, LinkedIn, and Bluesky.",
+      "Posting windows to try first on YouTube, TikTok, Instagram, Facebook, LinkedIn, and Bluesky.",
     readTime: "4 min read",
-    content: `Platform-by-platform breakdown based on 2026 engagement data:
+    content: `Good windows to start with on each platform. Your own audience may differ, so check your Analytics page:
 
 **TikTok:** 6–10am and 7–11pm in your audience's local timezone. Early morning catches commuters; late evening catches wind-down scrolling.
 
@@ -193,7 +193,7 @@ This workflow turns a 2-hour filming session into content that runs across all e
 - Create templates for recurring series (e.g., "Weekly tip #X") so you only need to write the variable part.
 - Front-load your best content for the beginning of the month while your energy is high.
 
-Creators who batch report spending 80% less mental energy on content distribution while maintaining better consistency than daily creators.`,
+Batching takes the daily decision out of posting, which makes it easier to stay consistent.`,
   },
   {
     title: "Short-Form Video Specs Cheat Sheet: Every Platform's Requirements",
@@ -204,9 +204,9 @@ Creators who batch report spending 80% less mental energy on content distributio
 
 | Platform | Resolution | Aspect Ratio | Max File Size | Max Length | Recommended |
 |----------|------------|--------------|---------------|------------|-------------|
-| TikTok | 1080×1920 | 9:16 | 4 GB | 10 min | 15–60 sec |
-| Instagram Reels | 1080×1920 | 9:16 | 1 GB | 15 min | 15–30 sec |
-| YouTube Shorts | 1080×1920 | 9:16 | 256 GB | 60 sec (Shorts badge) | Under 60 sec |
+| TikTok | 1080×1920 | 9:16 | 4 GB | Depends on your account | 15–60 sec |
+| Instagram Reels | 1080×1920 | 9:16 | 300 MB | 15 min | 15–30 sec |
+| YouTube Shorts | 1080×1920 | 9:16 | 256 GB | 3 min | Under 60 sec |
 | Facebook Reels | 1080×1920 | 9:16 | 10 GB | 90 sec | 15–60 sec |
 | LinkedIn | 1080×1920 or 1920×1080 | 9:16 or 16:9 | 5 GB | 15 min | Under 3 min |
 | Bluesky | 1080×1920 | 9:16 | 300 MB | 10 min | Under 60 sec |
@@ -215,7 +215,7 @@ Creators who batch report spending 80% less mental energy on content distributio
 
 **Bluesky note:** Bluesky accounts need a verified email before posting video, and Bluesky limits how many videos an account can post per day.
 
-**YouTube Shorts:** Videos up to 3 minutes can be uploaded, but only videos under 60 seconds receive the "Shorts" badge and Short feed placement.`,
+**YouTube Shorts:** Vertical or square videos up to 3 minutes long count as Shorts.`,
   },
   {
     title: "Why Your TikTok Views Dropped (And How to Fix It)",
@@ -428,6 +428,7 @@ export default function SupportPage() {
           <div className="flex items-start gap-3">
             <Link
               href="/dashboard"
+              aria-label="Back to dashboard"
               className="mt-0.5 flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/40 transition-all hover:bg-white/10 hover:text-white/70"
             >
               <CaretLeft className="h-4 w-4" weight="bold" />
@@ -447,6 +448,7 @@ export default function SupportPage() {
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
+              aria-current={tab === t.id ? "page" : undefined}
               className={`rounded-xl px-4 py-2 text-sm font-medium transition-all ${
                 tab === t.id
                   ? "bg-white text-black shadow-sm"
@@ -475,6 +477,7 @@ export default function SupportPage() {
                     return (
                       <button
                         key={key}
+                        aria-expanded={isOpen}
                         onClick={() => setOpenItem(isOpen ? null : key)}
                         className="w-full text-left px-5 py-4 hover:bg-white/[0.02] transition-colors"
                       >
@@ -501,7 +504,7 @@ export default function SupportPage() {
         {tab === "submit" && (
           <div className="mx-auto max-w-2xl">
             {submitSuccess ? (
-              <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.06] p-6 text-center">
+              <div role="status" className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.06] p-6 text-center">
                 <div className="mb-3 flex justify-center">
                   <div className="flex h-10 w-10 items-center justify-center rounded-full border border-emerald-400/20 bg-emerald-400/10">
                     <CheckCircle className="h-5 w-5 text-emerald-400" weight="duotone" />
@@ -531,18 +534,19 @@ export default function SupportPage() {
                 <h2 className="text-base font-semibold text-white">Submit a support ticket</h2>
 
                 {submitError && (
-                  <div className="rounded-xl border border-red-500/20 bg-red-500/[0.08] px-4 py-3 text-sm text-red-300">
+                  <div role="alert" className="rounded-xl border border-red-500/20 bg-red-500/[0.08] px-4 py-3 text-sm text-red-300">
                     {submitError}
                   </div>
                 )}
 
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-white/50">Type</label>
-                  <div className="flex flex-wrap gap-2">
+                  <p id="ticket-type" className="block text-xs font-medium text-white/50">Type</p>
+                  <div role="group" aria-labelledby="ticket-type" className="flex flex-wrap gap-2">
                     {(["question", "bug", "billing", "feature"] as TicketType[]).map((t) => (
                       <button
                         key={t}
                         type="button"
+                        aria-pressed={ticketType === t}
                         onClick={() => setTicketType(t)}
                         className={`rounded-full border px-4 py-2 text-sm transition-all ${
                           ticketType === t
@@ -557,8 +561,9 @@ export default function SupportPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-white/50">Subject</label>
+                  <label htmlFor="ticket-subject" className="block text-xs font-medium text-white/50">Subject</label>
                   <input
+                    id="ticket-subject"
                     type="text"
                     value={ticketSubject}
                     onChange={(e) => setTicketSubject(e.target.value.slice(0, 200))}
@@ -569,8 +574,9 @@ export default function SupportPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-white/50">Description</label>
+                  <label htmlFor="ticket-description" className="block text-xs font-medium text-white/50">Description</label>
                   <textarea
+                    id="ticket-description"
                     value={ticketDescription}
                     onChange={(e) => setTicketDescription(e.target.value.slice(0, 5000))}
                     placeholder="Describe your issue in detail. Include steps to reproduce if it's a bug."
@@ -685,10 +691,14 @@ export default function SupportPage() {
               return (
                 <div
                   key={idx}
-                  onClick={() => setOpenArticle(isOpen ? null : idx)}
-                  className={`rounded-2xl border border-white/[0.07] bg-white/[0.02] p-5 cursor-pointer transition-all hover:border-white/[0.12] hover:bg-white/[0.035] ${isOpen ? "sm:col-span-2" : ""}`}
+                  className={`rounded-2xl border border-white/[0.07] bg-white/[0.02] p-5 transition-all hover:border-white/[0.12] hover:bg-white/[0.035] ${isOpen ? "sm:col-span-2" : ""}`}
                 >
-                  <div className="flex items-start justify-between gap-3">
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenArticle(isOpen ? null : idx)}
+                    className="flex w-full items-start justify-between gap-3 text-left"
+                  >
                     <div className="min-w-0">
                       <div className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold text-white/40 mb-2">
                         {String(idx + 1).padStart(2, "0")}
@@ -701,7 +711,7 @@ export default function SupportPage() {
                       className={`mt-1 h-4 w-4 shrink-0 text-white/25 transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`}
                       weight="bold"
                     />
-                  </div>
+                  </button>
 
                   {isOpen && (
                     <div className="mt-4 border-t border-white/[0.05] pt-4">

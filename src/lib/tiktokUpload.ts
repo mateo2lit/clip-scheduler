@@ -1,8 +1,8 @@
 import { supabaseAdmin } from "./supabaseAdmin";
 import { getTikTokAccessToken } from "./tiktok";
+import { freshAccountToken } from "./freshAccountToken";
 
 type UploadToTikTokArgs = {
-  userId: string;
   platformAccountId: string;
   refreshToken: string;
   accessToken?: string | null;
@@ -26,17 +26,12 @@ function assertOk(condition: any, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || "https://clipdash.org").replace(/\/+$/, "");
 
 export async function uploadSupabaseVideoToTikTok(args: UploadToTikTokArgs): Promise<{
   publishId: string;
 }> {
   const {
-    userId,
     platformAccountId,
     refreshToken,
     accessToken: existingAccessToken,
@@ -56,26 +51,14 @@ export async function uploadSupabaseVideoToTikTok(args: UploadToTikTokArgs): Pro
   assertOk(refreshToken, "Missing refreshToken");
   assertOk(bucket, "Missing bucket");
   assertOk(storagePath, "Missing storagePath");
-  assertOk(title, "Missing title");
   assertOk(process.env.TIKTOK_PROXY_SECRET, "Missing TIKTOK_PROXY_SECRET env var");
 
-  // 1) Get fresh access token
-  const tokens = await getTikTokAccessToken({
-    refreshToken,
-    accessToken: existingAccessToken,
-    expiresAt: existingExpiresAt,
-  });
-
-  // Persist refreshed tokens
-  await supabaseAdmin
-    .from("platform_accounts")
-    .update({
-      access_token: tokens.accessToken,
-      refresh_token: tokens.refreshToken,
-      expiry: tokens.expiresAt.toISOString(),
-    })
-    .eq("id", platformAccountId)
-    .eq("user_id", userId);
+  // 1) Get fresh access token (a renewed pair is saved to the account's own row)
+  const accessToken = await freshAccountToken(
+    supabaseAdmin,
+    { id: platformAccountId, access_token: existingAccessToken, refresh_token: refreshToken, expiry: existingExpiresAt },
+    getTikTokAccessToken
+  );
 
   // 2) Build proxy URL — TikTok fetches from clipdash.org (verified domain).
   //    The proxy streams the file from Supabase without buffering it in memory.
@@ -87,12 +70,13 @@ export async function uploadSupabaseVideoToTikTok(args: UploadToTikTokArgs): Pro
     {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${tokens.accessToken}`,
+        Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json; charset=UTF-8",
       },
       body: JSON.stringify({
         post_info: {
-          title: title.slice(0, 2200),
+          // No caption: the field is left out, and TikTok posts the video without one.
+          ...(title ? { title: title.slice(0, 2200) } : {}),
           privacy_level: privacyLevel,
           disable_comment: !allowComments,
           disable_duet: !allowDuet,
@@ -130,10 +114,18 @@ export async function uploadSupabaseVideoToTikTok(args: UploadToTikTokArgs): Pro
   return { publishId };
 }
 
+/**
+ * Asks TikTok how a publish is going. An answer that says nothing about the post itself (an
+ * outage, a rate limit, a login problem) reads as "processing": the video was already handed over.
+ *
+ * `postId` is the public video id. TikTok only gives it for public posts, once its own review is
+ * done, so it can be missing at first. It is read from the raw text because it is a 64-bit number,
+ * which JSON.parse would round.
+ */
 export async function checkTikTokPublishStatus(
   publishId: string,
   accessToken: string,
-): Promise<{ status: "processing" | "posted" | "failed"; failReason?: string }> {
+): Promise<{ status: "processing" | "posted" | "failed"; failReason?: string; postId?: string }> {
   const statusRes = await fetch(
     "https://open.tiktokapis.com/v2/post/publish/status/fetch/",
     {
@@ -146,12 +138,25 @@ export async function checkTikTokPublishStatus(
     }
   );
 
+  const text = await statusRes.text();
+  let data: any = null;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { status: "processing" };
+  }
+
+  if (data?.error?.code === "invalid_publish_id") {
+    return { status: "failed", failReason: "TikTok has no record of this upload. Check TikTok before retrying" };
+  }
   if (!statusRes.ok) return { status: "processing" };
 
-  const data = await statusRes.json();
   const tiktokStatus = data.data?.status;
-
-  if (tiktokStatus === "PUBLISH_COMPLETE") return { status: "posted" };
+  if (tiktokStatus === "PUBLISH_COMPLETE") {
+    // "publicaly" is TikTok's own spelling.
+    const postId = /"publicaly_available_post_id"\s*:\s*\[\s*"?(\d+)/.exec(text)?.[1];
+    return postId ? { status: "posted", postId } : { status: "posted" };
+  }
   if (tiktokStatus === "FAILED") {
     return { status: "failed", failReason: data.data?.fail_reason || "Unknown reason" };
   }

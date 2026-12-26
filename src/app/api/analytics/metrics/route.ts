@@ -19,10 +19,44 @@ import {
   fetchRecentTikTokPosts,
   fetchRecentXPosts,
   fetchRecentPinterestPosts,
+  type RecentPosts,
 } from "@/lib/recentPlatformPosts";
 import { getXAccessToken } from "@/lib/x";
+import { getTikTokAccessToken } from "@/lib/tiktok";
+import { freshAccountToken, type TokenRefresher } from "@/lib/freshAccountToken";
+import { settleProviders } from "@/lib/settleProviders";
+import { withDeadline } from "@/lib/withDeadline";
+import type { AccountCoverage } from "@/lib/analyticsCoverage";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
+
+/** An account that hasn't answered by then is reported as an error and the rest is shown. */
+const ACCOUNT_DEADLINE_MS = 35_000;
+
+/**
+ * Most posts read per account in one load. Lower where the platform needs a request per post
+ * (Instagram, Pinterest) or charges per post read (X).
+ */
+const POST_CAP: Record<string, number> = {
+  youtube: 300,
+  tiktok: 300,
+  bluesky: 300,
+  facebook: 200,
+  instagram: 100,
+  pinterest: 100,
+  x: 100,
+};
+
+const LABELS: Record<string, string> = {
+  youtube: "YouTube",
+  tiktok: "TikTok",
+  bluesky: "Bluesky",
+  facebook: "Facebook",
+  instagram: "Instagram",
+  pinterest: "Pinterest",
+  x: "X",
+};
 
 export async function GET(req: Request) {
   try {
@@ -34,7 +68,7 @@ export async function GET(req: Request) {
     // Load all platform accounts for this team, grouped by provider
     const { data: accounts } = await supabaseAdmin
       .from("platform_accounts")
-      .select("id, provider, refresh_token, access_token, expiry, page_id, page_access_token, ig_user_id, platform_user_id")
+      .select("id, provider, refresh_token, access_token, expiry, page_id, page_access_token, ig_user_id, platform_user_id, profile_name, label")
       .eq("team_id", teamId)
       .in("provider", ["youtube", "facebook", "instagram", "bluesky", "tiktok", "x", "pinterest"]);
 
@@ -56,162 +90,118 @@ export async function GET(req: Request) {
     };
     const windowMs = rangeMs[range] ?? rangeMs["1w"];
     const sinceIso = new Date(now - windowMs).toISOString();
-    const maxResultsByRange: Record<string, number> = {
-      "24h": 25,
-      "1w": 50,
-      "1m": 100,
-      "2m": 150,
-      "1y": 200,
-    };
-    const maxResults = maxResultsByRange[range] ?? 50;
+    const coverage: AccountCoverage[] = [];
 
-    const errors: string[] = [];
-    const allMetrics: UnifiedMetric[] = [];
-
-    // Fetch from all YouTube accounts
-    const ytResults = await Promise.allSettled(
-      (acctsByProvider.get("youtube") ?? [])
-        .filter((a) => a.refresh_token)
-        .map(async (a) => {
-          const recent = await fetchRecentYouTubePosts({ refreshToken: a.refresh_token, maxResults, sinceIso });
-          if (recent.error) errors.push(recent.error);
-          if (recent.posts.length === 0) return [] as UnifiedMetric[];
-          const r = await fetchYouTubeMetrics(recent.posts, a.refresh_token);
-          if (r.error) errors.push(r.error);
-          return r.metrics;
-        })
-    );
-    for (const r of ytResults) {
-      if (r.status === "fulfilled") allMetrics.push(...r.value);
-      else errors.push(r.reason?.message || "YouTube fetch error");
+    /** Lists one account's posts, then reads their numbers, and records what was covered. */
+    async function readAccount(
+      a: any,
+      errors: string[],
+      list: (window: { maxResults: number; sinceIso: string }) => Promise<RecentPosts>,
+      read: (posts: RecentPosts["posts"]) => Promise<{ metrics: UnifiedMetric[]; error?: string }>
+    ): Promise<UnifiedMetric[]> {
+      const work = async () => {
+        const recent = await list({ maxResults: POST_CAP[a.provider] ?? 50, sinceIso });
+        const r = recent.posts.length > 0 ? await read(recent.posts) : { metrics: [] as UnifiedMetric[] };
+        return { recent, r };
+      };
+      const { recent, r } = await withDeadline(
+        work(),
+        ACCOUNT_DEADLINE_MS,
+        `${LABELS[a.provider]} took too long to answer. Try again in a few minutes.`
+      );
+      if (recent.error) errors.push(recent.error);
+      if (r.error) errors.push(r.error);
+      coverage.push({
+        platform: a.provider,
+        accountName: a.profile_name || a.label || "",
+        posts: r.metrics.length,
+        truncated: recent.truncated === true,
+        oldest: recent.oldest ? new Date(recent.oldest).toISOString() : null,
+      });
+      return r.metrics;
     }
 
-    // Fetch from all Facebook accounts
-    const fbResults = await Promise.allSettled(
-      (acctsByProvider.get("facebook") ?? [])
-        .filter((a) => a.page_id && a.page_access_token)
-        .map(async (a) => {
-          const recent = await fetchRecentFacebookPosts({ pageId: a.page_id, pageAccessToken: a.page_access_token, maxResults, sinceIso });
-          if (recent.error) errors.push(recent.error);
-          if (recent.posts.length === 0) return [] as UnifiedMetric[];
-          const r = await fetchFacebookMetrics(recent.posts, a.page_access_token);
-          if (r.error) errors.push(r.error);
-          return r.metrics;
-        })
-    );
-    for (const r of fbResults) {
-      if (r.status === "fulfilled") allMetrics.push(...r.value);
-      else errors.push(r.reason?.message || "Facebook fetch error");
+    /** The account's access token, renewed when it has expired. */
+    async function freshToken(a: any, refresh: TokenRefresher): Promise<string> {
+      try {
+        return await freshAccountToken(supabaseAdmin, a, refresh);
+      } catch (e: any) {
+        console.error(`[analytics] ${a.provider} login renewal failed for account ${a.id}:`, e?.message);
+        const name = a.profile_name || a.label;
+        throw new Error(
+          `${LABELS[a.provider]}${name ? ` (${name})` : ""}: ClipDash couldn't sign in. If this keeps happening, reconnect the account in Settings.`
+        );
+      }
     }
 
-    // Fetch from all Instagram accounts
-    const igResults = await Promise.allSettled(
-      (acctsByProvider.get("instagram") ?? [])
-        .filter((a) => a.ig_user_id && a.access_token)
-        .map(async (a) => {
-          const recent = await fetchRecentInstagramPosts({ igUserId: a.ig_user_id, accessToken: a.access_token, maxResults, sinceIso });
-          if (recent.error) errors.push(recent.error);
-          if (recent.posts.length === 0) return [] as UnifiedMetric[];
-          const r = await fetchInstagramMetrics(recent.posts, a.access_token);
-          if (r.error) errors.push(r.error);
-          return r.metrics;
-        })
-    );
-    for (const r of igResults) {
-      if (r.status === "fulfilled") allMetrics.push(...r.value);
-      else errors.push(r.reason?.message || "Instagram fetch error");
-    }
-
-    // Fetch from all TikTok accounts — use video.list API to discover all videos (not just Clip Dash ones)
-    const ttResults = await Promise.allSettled(
-      (acctsByProvider.get("tiktok") ?? [])
-        .filter((a) => a.access_token)
-        .map(async (a) => {
-          const recent = await fetchRecentTikTokPosts({ accessToken: a.access_token, maxResults, sinceIso });
-          if (recent.error) errors.push(recent.error);
-          if (recent.posts.length === 0) return [] as UnifiedMetric[];
-          const r = await fetchTikTokMetrics(recent.posts, a.access_token);
-          if (r.error) errors.push(r.error);
-          return r.metrics;
-        })
-    );
-    for (const r of ttResults) {
-      if (r.status === "fulfilled") allMetrics.push(...r.value);
-      else errors.push(r.reason?.message || "TikTok fetch error");
-    }
-
-    // Fetch from all Bluesky accounts
-    const bskyResults = await Promise.allSettled(
-      (acctsByProvider.get("bluesky") ?? [])
-        .filter((a) => a.platform_user_id)
-        .map(async (a) => {
-          const recent = await fetchRecentBlueskyPosts({ did: a.platform_user_id, maxResults, sinceIso });
-          if (recent.error) errors.push(recent.error);
-          if (recent.posts.length === 0) return [] as UnifiedMetric[];
-          const r = await fetchBlueskyMetrics(recent.posts);
-          if (r.error) errors.push(r.error);
-          return r.metrics;
-        })
-    );
-    for (const r of bskyResults) {
-      if (r.status === "fulfilled") allMetrics.push(...r.value);
-      else errors.push(r.reason?.message || "Bluesky fetch error");
-    }
-
-    // Fetch from all X accounts
-    const xResults = await Promise.allSettled(
-      (acctsByProvider.get("x") ?? [])
-        .filter((a) => a.refresh_token && a.platform_user_id)
-        .map(async (a) => {
+    // All platforms run at once; results and errors are merged in this order.
+    const { items: allMetrics, errors } = await settleProviders<UnifiedMetric>([
+      {
+        accounts: (acctsByProvider.get("youtube") ?? [])
+          .filter((a) => a.refresh_token),
+        fetchError: "YouTube fetch error",
+        run: (a, errors) => readAccount(a, errors,
+          (w) => fetchRecentYouTubePosts({ refreshToken: a.refresh_token, ...w }),
+          (posts) => fetchYouTubeMetrics(posts, a.refresh_token)),
+      },
+      {
+        accounts: (acctsByProvider.get("facebook") ?? [])
+          .filter((a) => a.page_id && a.page_access_token),
+        fetchError: "Facebook fetch error",
+        run: (a, errors) => readAccount(a, errors,
+          (w) => fetchRecentFacebookPosts({ pageId: a.page_id, pageAccessToken: a.page_access_token, ...w }),
+          (posts) => fetchFacebookMetrics(posts, a.page_access_token)),
+      },
+      {
+        accounts: (acctsByProvider.get("instagram") ?? [])
+          .filter((a) => a.ig_user_id && a.access_token),
+        fetchError: "Instagram fetch error",
+        run: (a, errors) => readAccount(a, errors,
+          (w) => fetchRecentInstagramPosts({ igUserId: a.ig_user_id, accessToken: a.access_token, ...w }),
+          (posts) => fetchInstagramMetrics(posts, a.access_token)),
+      },
+      // TikTok: the video.list API discovers all videos (not just Clip Dash ones)
+      {
+        accounts: (acctsByProvider.get("tiktok") ?? [])
+          .filter((a) => a.refresh_token || a.access_token),
+        fetchError: "TikTok fetch error",
+        run: async (a, errors) => {
+          // TikTok access tokens are short-lived, so the stored one may have expired.
+          const accessToken = await freshToken(a, getTikTokAccessToken);
+          return readAccount(a, errors,
+            (w) => fetchRecentTikTokPosts({ accessToken, ...w }),
+            (posts) => fetchTikTokMetrics(posts, accessToken));
+        },
+      },
+      {
+        accounts: (acctsByProvider.get("bluesky") ?? [])
+          .filter((a) => a.platform_user_id),
+        fetchError: "Bluesky fetch error",
+        run: (a, errors) => readAccount(a, errors,
+          (w) => fetchRecentBlueskyPosts({ did: a.platform_user_id, ...w }),
+          (posts) => fetchBlueskyMetrics(posts)),
+      },
+      {
+        accounts: (acctsByProvider.get("x") ?? [])
+          .filter((a) => a.refresh_token && a.platform_user_id),
+        fetchError: "X fetch error",
+        run: async (a, errors) => {
           // X access tokens last 2 hours, so the stored one is usually stale.
-          const tokens = await getXAccessToken({
-            refreshToken: a.refresh_token,
-            accessToken: a.access_token,
-            expiresAt: a.expiry,
-          });
-
-          // X rotates the refresh token on every refresh; save the new pair.
-          if (tokens.accessToken !== a.access_token) {
-            await supabaseAdmin
-              .from("platform_accounts")
-              .update({
-                access_token: tokens.accessToken,
-                refresh_token: tokens.refreshToken,
-                expiry: tokens.expiresAt.toISOString(),
-              })
-              .eq("id", a.id);
-          }
-
-          const recent = await fetchRecentXPosts({ accessToken: tokens.accessToken, platformUserId: a.platform_user_id, maxResults, sinceIso });
-          if (recent.error) errors.push(recent.error);
-          if (recent.posts.length === 0) return [] as UnifiedMetric[];
-          const r = await fetchXMetrics(recent.posts, tokens.accessToken);
-          if (r.error) errors.push(r.error);
-          return r.metrics;
-        })
-    );
-    for (const r of xResults) {
-      if (r.status === "fulfilled") allMetrics.push(...r.value);
-      else errors.push(r.reason?.message || "X fetch error");
-    }
-
-    // Fetch from all Pinterest accounts
-    const ptResults = await Promise.allSettled(
-      (acctsByProvider.get("pinterest") ?? [])
-        .filter((a) => a.access_token)
-        .map(async (a) => {
-          const recent = await fetchRecentPinterestPosts({ accessToken: a.access_token, maxResults, sinceIso });
-          if (recent.error) errors.push(recent.error);
-          if (recent.posts.length === 0) return [] as UnifiedMetric[];
-          const r = await fetchPinterestMetrics(recent.posts, a.access_token);
-          if (r.error) errors.push(r.error);
-          return r.metrics;
-        })
-    );
-    for (const r of ptResults) {
-      if (r.status === "fulfilled") allMetrics.push(...r.value);
-      else errors.push(r.reason?.message || "Pinterest fetch error");
-    }
+          const accessToken = await freshToken(a, getXAccessToken);
+          return readAccount(a, errors,
+            (w) => fetchRecentXPosts({ accessToken, platformUserId: a.platform_user_id, ...w }),
+            (posts) => fetchXMetrics(posts, accessToken));
+        },
+      },
+      {
+        accounts: (acctsByProvider.get("pinterest") ?? [])
+          .filter((a) => a.access_token),
+        fetchError: "Pinterest fetch error",
+        run: (a, errors) => readAccount(a, errors,
+          (w) => fetchRecentPinterestPosts({ accessToken: a.access_token, ...w }),
+          (posts) => fetchPinterestMetrics(posts, a.access_token)),
+      },
+    ]);
 
     // Sort by most recent first
     allMetrics.sort(
@@ -219,13 +209,13 @@ export async function GET(req: Request) {
     );
 
     const totals = {
-      views: allMetrics.reduce((sum, m) => sum + m.views, 0),
+      views: allMetrics.reduce((sum, m) => sum + (m.views ?? 0), 0),
       likes: allMetrics.reduce((sum, m) => sum + m.likes, 0),
       comments: allMetrics.reduce((sum, m) => sum + m.comments, 0),
       shares: allMetrics.reduce((sum, m) => sum + (m.shares ?? 0), 0),
     };
 
-    return NextResponse.json({ ok: true, errors, range, metrics: allMetrics, totals });
+    return NextResponse.json({ ok: true, errors, range, metrics: allMetrics, totals, coverage });
   } catch (e: any) {
     return NextResponse.json(
       { ok: false, error: e?.message || "Unknown error" },

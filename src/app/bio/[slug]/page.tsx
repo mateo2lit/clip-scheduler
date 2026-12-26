@@ -24,7 +24,6 @@ type BioLink = {
 type RecentPost = {
   id: string;
   title: string;
-  description: string;
   provider: string;
   thumbnail_url: string | null;
   permalink: string | null;
@@ -126,6 +125,10 @@ export default function PublicBioPage() {
     fetch(`/api/bio/${encodeURIComponent(slug)}`)
       .then((r) => r.json())
       .then((json) => {
+        if (json.movedTo) {
+          window.location.replace(`/bio/${encodeURIComponent(json.movedTo)}`);
+          return; // keep the spinner until the current page opens
+        }
         if (json.ok) {
           setPage(json.page);
           setLinks(json.links || []);
@@ -133,9 +136,12 @@ export default function PublicBioPage() {
         } else {
           setNotFound(true);
         }
+        setLoading(false);
       })
-      .catch(() => setNotFound(true))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        setNotFound(true);
+        setLoading(false);
+      });
   }, [slug]);
 
   function trackClick(linkId: string) {

@@ -2,6 +2,12 @@ import Link from "next/link";
 import { CaretRight } from "@phosphor-icons/react/dist/ssr";
 import { ComingSoonBadge } from "@/components/ComingSoonBadge";
 import { LogoLink } from "@/components/LogoLink";
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Supported platforms",
+  description: "Schedule one video to YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, and Pinterest from a single upload.",
+};
 
 const PLATFORMS = [
   {
@@ -108,7 +114,7 @@ const PLATFORMS = [
     color: "text-red-500",
     bg: "bg-red-500/10",
     border: "border-red-500/20",
-    tagline: "Idea Pins & Video Pins",
+    tagline: "Video Pins",
     description: "Publish video Pins to your Pinterest boards. Pins keep surfacing in search for months after you post, which makes Pinterest the longest-tail platform Clip Dash supports.",
     icon: (
       <svg className="w-8 h-8" viewBox="0 0 24 24" fill="currentColor">
@@ -127,7 +133,7 @@ export default function PlatformsPage() {
       <nav className="border-b border-white/5">
         <div className="mx-auto max-w-6xl px-6 py-4 flex items-center justify-between">
           <LogoLink className="flex items-center" />
-          <Link href="/login" className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors">
+          <Link href="/login?mode=signup" className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors">
             Get Started
           </Link>
         </div>

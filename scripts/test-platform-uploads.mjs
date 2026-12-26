@@ -27,7 +27,7 @@ function load(relative, mocks, fetchImpl) {
       throw new Error(`Unmocked import blocked: ${specifier}`);
     },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 5000 });
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
   return exports;
 }
 

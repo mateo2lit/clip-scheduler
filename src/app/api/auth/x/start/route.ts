@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { getXAuthConfig } from "@/lib/x";
 import { getTeamContext, requireOwnerOrAdmin } from "@/lib/teamAuth";
-import { generateOAuthState } from "@/lib/oauthState";
-import crypto from "node:crypto";
+import { beginOAuthFlow, rightAddressUrl } from "@/lib/oauthState";
 
 export const runtime = "nodejs";
 
@@ -15,20 +14,11 @@ function getSiteUrl(req: Request) {
   );
 }
 
-function generateCodeVerifier(): string {
-  return crypto.randomBytes(32).toString("base64url");
-}
-
-async function generateCodeChallenge(verifier: string): Promise<string> {
-  const hash = crypto.createHash("sha256").update(verifier).digest();
-  return hash.toString("base64url");
-}
-
 async function handler(req: Request) {
   const result = await getTeamContext(req);
   if (!result.ok) return result.error;
 
-  const { userId, role } = result.ctx;
+  const { userId, teamId, role } = result.ctx;
   const ownerCheck = requireOwnerOrAdmin(role);
   if (ownerCheck) return ownerCheck;
 
@@ -36,23 +26,23 @@ async function handler(req: Request) {
   const siteUrl = getSiteUrl(req);
   const redirectUri = `${siteUrl}/api/auth/x/callback`;
 
-  const codeVerifier = generateCodeVerifier();
-  const codeChallenge = await generateCodeChallenge(codeVerifier);
-  const state = `${generateOAuthState(userId)}:${codeVerifier}`;
+  const elsewhere = rightAddressUrl(req, redirectUri);
+  if (elsewhere) return NextResponse.json({ ok: true, url: elsewhere });
+  const flow = beginOAuthFlow({ platform: "x", userId, teamId, req, callbackUrl: redirectUri });
 
   const params = new URLSearchParams({
     client_id: clientId,
     response_type: "code",
     scope: "tweet.write tweet.read users.read offline.access media.write",
     redirect_uri: redirectUri,
-    state,
-    code_challenge: codeChallenge,
+    state: flow.state,
+    code_challenge: flow.codeChallenge,
     code_challenge_method: "S256",
   });
 
   const authUrl = `https://twitter.com/i/oauth2/authorize?${params.toString()}`;
 
-  return NextResponse.json({ ok: true, url: authUrl, redirectUri });
+  return flow.keep(NextResponse.json({ ok: true, url: authUrl, redirectUri }));
 }
 
 export async function POST(req: Request) {

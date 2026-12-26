@@ -9,6 +9,10 @@ import { SubtitleStyle, DEFAULT_SUBTITLE_STYLE } from "@/app/ai-clips/types";
 import { SubtitleStylePicker } from "@/components/ai-clips/SubtitleStylePicker";
 import { LinkSimple, CaretRight, Check, CloudArrowUp } from "@phosphor-icons/react/dist/ssr";
 import type { FinishProgress } from "@/lib/aiClips/finishLargeJob";
+import { pollJob } from "@/lib/aiClips/pollJob";
+import { chunkSecondsFor } from "@/lib/aiClips/chunkPlan";
+import type { VideoTracks } from "@/lib/aiClips/largeFileSupport";
+import { loadCaptionStyle, saveCaptionStyle } from "@/app/ai-clips/captionStylePref";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -79,13 +83,14 @@ const DURATION_THRESHOLD_SECONDS = 30 * 60;                 // 30 min
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-async function readVideoDurationSafe(file: File): Promise<{ minutes: number; useLargePath: boolean; failed: boolean; hasAudio: boolean | null }> {
+async function readVideoDurationSafe(file: File): Promise<{ minutes: number; useLargePath: boolean; failed: boolean; hasAudio: boolean | null; tracks: VideoTracks | null }> {
   // Always try mp4box first — fast and doesn't hang
   let durationSec = 0;
   // null = couldn't tell (non-MP4); the server still fails it cleanly
   let hasAudio: boolean | null = null;
+  let tracks: VideoTracks | null = null;
   try {
-    ({ durationSec, hasAudio } = await probeMp4(file));
+    ({ durationSec, hasAudio, tracks } = await probeMp4(file));
   } catch {
     // Fall back to <video> blob URL with a 10s timeout for non-MP4 small files
     durationSec = await new Promise<number>((resolve) => {
@@ -101,7 +106,7 @@ async function readVideoDurationSafe(file: File): Promise<{ minutes: number; use
   const minutes = durationSec / 60;
   const failed = !Number.isFinite(durationSec) || durationSec <= 0;
   const useLargePath = file.size > FILE_SIZE_THRESHOLD_BYTES || durationSec > DURATION_THRESHOLD_SECONDS;
-  return { minutes: Math.ceil(minutes * 10) / 10, useLargePath, failed, hasAudio };
+  return { minutes: Math.ceil(minutes * 10) / 10, useLargePath, failed, hasAudio, tracks };
 }
 
 function uploadFileWithProgress(file: File, signedUrl: string, onProgress: (pct: number) => void): Promise<void> {
@@ -114,6 +119,12 @@ function uploadFileWithProgress(file: File, signedUrl: string, onProgress: (pct:
     xhr.setRequestHeader("Content-Type", file.type || "video/mp4");
     xhr.send(file);
   });
+}
+
+/** The current sign-in token. Supabase renews it about hourly, so long jobs ask again each time. */
+async function freshToken(fallback: string): Promise<string> {
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token ?? fallback;
 }
 
 // Chrome's wording for a file it lost access to mid-read ("The requested file could not
@@ -334,7 +345,7 @@ export default function AiClipsPage() {
   // Set when a pasted link couldn't be downloaded and the user chose to upload the file instead.
   const [uploadInsteadFor, setUploadInsteadFor] = useState<string | null>(null);
 
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const stopPollingRef = useRef<(() => void) | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isLargeJob = activeJob?.processing_path === "large";
@@ -371,9 +382,9 @@ export default function AiClipsPage() {
     setFinishing({ phase: "cutting", clip: 1, total: job.result_moments_json?.length || 1 });
     try {
       const { finishLargeJob } = await import("@/lib/aiClips/finishLargeJob");
-      await finishLargeJob(file, job, token, setFinishing);
+      await finishLargeJob(file, job, () => freshToken(token), setFinishing);
       largeFileRef.current = null;
-      const res = await fetch(`/api/ai-clips/${job.id}`, { headers: { Authorization: `Bearer ${token}` } });
+      const res = await fetch(`/api/ai-clips/${job.id}`, { headers: { Authorization: `Bearer ${await freshToken(token)}` } });
       const json = await res.json().catch(() => null);
       const finished: AiClipJob = json?.ok && json.job ? json.job : job;
       setActiveJob(finished);
@@ -428,45 +439,43 @@ export default function AiClipsPage() {
     }
 
     boot();
-    return () => { cancelled = true; if (pollRef.current) clearInterval(pollRef.current); };
+    return () => { cancelled = true; stopPollingRef.current?.(); };
   }, []);
+
+  // Keep the token current while the page stays open; an old one is refused after about an hour.
+  useEffect(() => {
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.access_token) setAuthToken(session.access_token);
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => { setSubtitleStyle(loadCaptionStyle(DEFAULT_SUBTITLE_STYLE)); }, []);
 
   // ── Polling ─────────────────────────────────────────────────────────────
 
   const startPolling = useCallback((jobId: string, token: string) => {
-    if (pollRef.current) clearInterval(pollRef.current);
-    const startTime = Date.now();
-
-    pollRef.current = setInterval(async () => {
-      if (Date.now() - startTime > 15 * 60 * 1000) {
-        clearInterval(pollRef.current!);
-        setActiveJob((prev) => prev?.id === jobId ? { ...prev, status: "failed", error: "Job timed out." } : prev);
-        return;
-      }
-      try {
-        const res = await fetch(`/api/ai-clips/${jobId}`, { headers: { Authorization: `Bearer ${token}` } });
+    stopPollingRef.current?.();
+    stopPollingRef.current = pollJob<AiClipJob>(
+      async () => {
+        const res = await fetch(`/api/ai-clips/${jobId}`, { headers: { Authorization: `Bearer ${await freshToken(token)}` } });
         const json = await res.json();
-        if (json.ok && json.job) {
-          const job: AiClipJob = json.job;
-          setActiveJob(job);
-          if (job.status === "done" || job.status === "failed") {
-            clearInterval(pollRef.current!);
-            if (job.status === "done") {
-              setCreditsUsed((prev) => prev + (job.source_duration_minutes ?? 0));
-              if (needsLargeFinish(job) && largeFileRef.current) {
-                // Moments are in; this tab still has the video, so cut the clips now.
-                // Claim the file first so an overlapping poll can't start a second run.
-                if (largeFinishJobRef.current === job.id) return;
-                largeFinishJobRef.current = job.id;
-                void finishLargeInTab(job, token);
-                return;
-              }
-              setPastJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
-            }
-          }
+        return json.ok && json.job ? json.job : null;
+      },
+      (job) => {
+        setActiveJob(job);
+        if (job.status !== "done") return;
+        setCreditsUsed((prev) => prev + (job.source_duration_minutes ?? 0));
+        if (needsLargeFinish(job) && largeFileRef.current) {
+          // Moments are in; this tab still has the video, so cut the clips now.
+          if (largeFinishJobRef.current === job.id) return;
+          largeFinishJobRef.current = job.id;
+          void finishLargeInTab(job, token);
+          return;
         }
-      } catch {}
-    }, 2500);
+        setPastJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
+      },
+    );
   }, []);
 
   function handleUrlChange(val: string) {
@@ -480,9 +489,22 @@ export default function AiClipsPage() {
     setFile(selectedFile);
     setSubmitError(null);
     setLargePathRefusal(null);
+    setLargePathCaps(null);
 
-    const { minutes, useLargePath, failed, hasAudio } = await readVideoDurationSafe(selectedFile);
+    const { minutes, useLargePath, failed, hasAudio, tracks } = await readVideoDurationSafe(selectedFile);
     setFileDurationMinutes(minutes);
+
+    // Refused here, before a job exists, so a file that can't be clipped never uses minutes.
+    if (useLargePath && LARGE_ENABLED && hasAudio !== false) {
+      const caps = await detectCodecCapabilities(selectedFile, tracks);
+      setLargePathCaps(caps);
+      if (!caps.canExtract) {
+        setLargePathRefusal(caps.reasons.join(" "));
+        setFile(null);
+        setFileDurationMinutes(0);
+        return;
+      }
+    }
 
     if (failed) {
       setSubmitError(
@@ -504,16 +526,6 @@ export default function AiClipsPage() {
       setSubmitError("This file is too large for the current pipeline. Compress to under 1 GB or paste a URL instead.");
       setFile(null);
       return;
-    }
-
-    if (useLargePath) {
-      const caps = await detectCodecCapabilities(selectedFile);
-      setLargePathCaps(caps);
-      if (!caps.canExtract) {
-        setLargePathRefusal(caps.reasons.join(" "));
-      }
-    } else {
-      setLargePathCaps(null);
     }
   }
 
@@ -627,7 +639,7 @@ export default function AiClipsPage() {
 
       const startRes = await fetch(`/api/ai-clips/${jobId}/start`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${authToken}` },
+        headers: { Authorization: `Bearer ${await freshToken(authToken)}` },
       });
       const startJson = await startRes.json();
       if (!startJson.ok) {
@@ -697,20 +709,14 @@ export default function AiClipsPage() {
 
       // 2. Extract + upload chunks
       const { extractAudioChunks } = await import("@/lib/aiClips/audioExtractor");
-      const { extractAudioChunksFfmpeg } = await import("@/lib/aiClips/ffmpegFallback");
       const { uploadChunkStream } = await import("@/lib/aiClips/chunkedUploader");
 
       // MP4/MOV audio is read straight from the file (no WebCodecs needed); the extractor
       // hands non-AAC audio to FFmpeg.wasm itself.
-      const generator = largePathCaps.container === "mp4" || largePathCaps.container === "mov"
-        ? extractAudioChunks(file, {
-            chunkSeconds: 30,
-            onProgress: (sec, totalSec) => setExtractionProgress((p) => ({ ...p, sec, totalSec })),
-          })
-        : extractAudioChunksFfmpeg(file, {
-            chunkSeconds: 30,
-            onProgress: (sec, totalSec) => setExtractionProgress((p) => ({ ...p, sec, totalSec })),
-          });
+      const generator = extractAudioChunks(file, {
+        chunkSeconds: chunkSecondsFor(fileDurationMinutes * 60),
+        onProgress: (sec, totalSec) => setExtractionProgress((p) => ({ ...p, sec, totalSec })),
+      });
 
       await uploadChunkStream(generator, chunkUploadToken, {
         onChunkUploaded: (idx) => setExtractionProgress((p) => ({ ...p, done: idx + 1 })),
@@ -719,7 +725,7 @@ export default function AiClipsPage() {
       // 3. Start the matrix
       const startRes = await fetch(`/api/ai-clips/large/${jobId}/start`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${authToken}` },
+        headers: { Authorization: `Bearer ${await freshToken(authToken)}` },
       });
       const startJson = await startRes.json();
       if (!startJson.ok) {
@@ -945,15 +951,15 @@ export default function AiClipsPage() {
 
               {showFileOptions && (
                 <div className="mt-3 space-y-4">
-                  <div
-                    onClick={() => { fileInputRef.current?.click(); setInputMode("file"); }}
-                    className="group cursor-pointer rounded-2xl border-2 border-dashed border-white/10 hover:border-white/20 transition-colors p-6 flex flex-col items-center justify-center gap-3 text-center"
+                  <label
+                    onClick={() => setInputMode("file")}
+                    className="group cursor-pointer focus-within:border-violet-400/60 rounded-2xl border-2 border-dashed border-white/10 hover:border-white/20 transition-colors p-6 flex flex-col items-center justify-center gap-3 text-center"
                   >
                     <input
                       ref={fileInputRef}
                       type="file"
                       accept="video/*"
-                      className="hidden"
+                      className="sr-only"
                       onChange={(e) => {
                         const f = e.target.files?.[0];
                         if (f) { handleFileSelected(f); setInputMode("file"); }
@@ -974,7 +980,7 @@ export default function AiClipsPage() {
                           </p>
                         </div>
                         <button
-                          onClick={(e) => { e.stopPropagation(); setFile(null); setFileDurationMinutes(0); setSubmitError(null); }}
+                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); setFile(null); setFileDurationMinutes(0); setSubmitError(null); setLargePathRefusal(null); }}
                           className="text-xs text-white/30 hover:text-white/60 transition-colors"
                         >
                           Change file
@@ -988,10 +994,11 @@ export default function AiClipsPage() {
                         <div>
                           <p className="text-sm font-medium text-white/70">Drop a video file here</p>
                           <p className="text-xs text-white/30 mt-0.5">or click to browse · MP4, MOV, MKV</p>
+                          <p className="text-xs text-white/30 mt-0.5">Over 30 minutes or 1 GB: MP4 or MOV with H.264 video</p>
                         </div>
                       </>
                     )}
-                  </div>
+                  </label>
 
                   {file && fileDurationMinutes > 0 && (
                     <div className={`rounded-xl px-4 py-2.5 text-xs flex items-center gap-2 ${
@@ -1160,7 +1167,7 @@ export default function AiClipsPage() {
                     </button>
                     {showSubtitleConfig && (
                       <div className="mt-4">
-                        <SubtitleStylePicker style={subtitleStyle} onChange={setSubtitleStyle} sourceFile={file} />
+                        <SubtitleStylePicker style={subtitleStyle} onChange={(style) => { setSubtitleStyle(style); saveCaptionStyle(style); }} sourceFile={file} />
                       </div>
                     )}
                   </div>

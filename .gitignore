@@ -64,3 +64,6 @@ clipdash_leads_log_*.txt
 
 # Internal docs
 ClipDash-GTM-Playbook.docx
+
+# Python bytecode from running scripts/*.py locally
+scripts/__pycache__/

@@ -157,7 +157,7 @@ export async function uploadToPinterest(args: PinterestUploadArgs): Promise<{ pl
     headers,
     body: JSON.stringify({
       board_id: boardId,
-      title: title.slice(0, 100),
+      ...(title ? { title: title.slice(0, 100) } : {}),
       description: (description ?? "").slice(0, PINTEREST_DESCRIPTION_MAX),
       ...pinFields,
       media_source: {

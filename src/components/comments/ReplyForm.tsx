@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import type { EnrichedComment, SavedReply } from "./types";
+import { countBlueskyGraphemes } from "@/lib/blueskyUtils";
 import { Check, BookmarkSimple, X as XIcon, PaperPlaneTilt } from "@phosphor-icons/react/dist/ssr";
 
 const platformCharLimits: Record<string, number> = {
@@ -41,6 +42,8 @@ export default function ReplyForm({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const charLimit = platformCharLimits[comment.platform] || 10000;
+  // Bluesky counts an emoji as one character, like people do.
+  const charCount = comment.platform === "bluesky" ? countBlueskyGraphemes(text) : text.length;
 
   useEffect(() => {
     textareaRef.current?.focus();
@@ -83,7 +86,7 @@ export default function ReplyForm({
   }
 
   async function send() {
-    if (!text.trim() || !authToken) return;
+    if (!text.trim() || !authToken || sending || charCount > charLimit) return;
     setSending(true);
     setError(null);
     try {
@@ -113,7 +116,7 @@ export default function ReplyForm({
 
   if (replySuccess) {
     return (
-      <div className="flex items-center gap-1.5 text-xs text-emerald-400 py-2">
+      <div role="status" className="flex items-center gap-1.5 text-xs text-emerald-400 py-2">
         <Check className="w-3.5 h-3.5" weight="bold" />
         Reply sent
       </div>
@@ -138,6 +141,7 @@ export default function ReplyForm({
             }
           }}
           placeholder="Write a reply..."
+          aria-label={`Reply to ${comment.authorName}`}
           disabled={sending}
           rows={2}
           className="w-full rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-white placeholder:text-white/25 focus:outline-none focus:border-white/20 focus:bg-white/[0.04] disabled:opacity-50 resize-none transition-colors"
@@ -145,8 +149,8 @@ export default function ReplyForm({
 
         {/* Character count */}
         <div className="absolute bottom-2 right-3 flex items-center gap-2">
-          <span className={`text-[10px] tabular-nums ${text.length > charLimit ? "text-red-400" : "text-white/20"}`}>
-            {text.length}/{charLimit}
+          <span className={`text-[10px] tabular-nums ${charCount > charLimit ? "text-red-400" : "text-white/20"}`}>
+            {charCount}/{charLimit}
           </span>
         </div>
       </div>
@@ -158,6 +162,7 @@ export default function ReplyForm({
             onClick={() => setShowSaved(!showSaved)}
             className="h-8 w-8 rounded-lg border border-white/[0.06] bg-white/[0.02] flex items-center justify-center text-white/30 hover:text-white/60 hover:bg-white/[0.05] transition-all"
             title="Saved replies"
+            aria-label="Saved replies"
           >
             <BookmarkSimple className="w-3.5 h-3.5" weight="duotone" />
           </button>
@@ -245,7 +250,7 @@ export default function ReplyForm({
 
         <button
           onClick={send}
-          disabled={sending || !text.trim() || text.length > charLimit}
+          disabled={sending || !text.trim() || charCount > charLimit}
           className="rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-30 disabled:hover:bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white transition-colors flex items-center gap-1.5"
         >
           {sending ? (
@@ -260,7 +265,7 @@ export default function ReplyForm({
         </button>
       </div>
 
-      {error && <p className="text-xs text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
     </div>
   );
 }

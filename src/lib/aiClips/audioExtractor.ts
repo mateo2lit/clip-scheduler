@@ -12,6 +12,8 @@
 import { createFile, MP4BoxBuffer, type Movie } from "mp4box";
 import type { AudioChunkMeta } from "@/types/aiClipsLarge";
 import { aacChunksFromSamples, parseAudioSpecificConfig, type AacSample } from "@/lib/aiClips/aacChunks";
+import { MAX_CHUNK_BYTES } from "@/lib/aiClips/chunkPlan";
+import type { VideoTracks } from "@/lib/aiClips/largeFileSupport";
 
 export type ExtractedChunk = AudioChunkMeta & { blob: Blob };
 
@@ -57,7 +59,7 @@ export async function* extractAudioChunks(
   const readRange = async (start: number, end: number) =>
     new Uint8Array(await file.slice(start, end).arrayBuffer());
 
-  for await (const chunk of aacChunksFromSamples(samples, adts, readRange, chunkSeconds)) {
+  for await (const chunk of aacChunksFromSamples(samples, adts, readRange, chunkSeconds, MAX_CHUNK_BYTES)) {
     opts.onProgress?.(chunk.endSec, totalDurationSec);
     yield { index: chunk.index, startSec: chunk.startSec, endSec: chunk.endSec, blob: new Blob(chunk.parts, { type: "audio/aac" }) };
   }
@@ -89,7 +91,7 @@ const PROBE_TIMEOUT_MS = 15_000;
  *
  * Hard 15s timeout prevents hangs on broken / unparseable files.
  */
-export async function probeMp4(file: File): Promise<{ durationSec: number; hasAudio: boolean }> {
+export async function probeMp4(file: File): Promise<{ durationSec: number; hasAudio: boolean; tracks: VideoTracks }> {
   // Head and tail in one pass. Trying the head alone first cost a full timeout
   // (15 s of "Reading duration…") on every file with moov at the end, which is
   // most exports (YouTube Studio, OBS); reading 15 MB up front costs nothing.
@@ -106,7 +108,7 @@ export async function probeMp4(file: File): Promise<{ durationSec: number; hasAu
 async function probeFromRanges(
   file: File,
   ranges: { start: number; end: number }[],
-): Promise<{ durationSec: number; hasAudio: boolean }> {
+): Promise<{ durationSec: number; hasAudio: boolean; tracks: VideoTracks }> {
   return new Promise((resolve, reject) => {
     const mp4 = createFile();
     let settled = false;
@@ -128,6 +130,11 @@ async function probeFromRanges(
       durationSec: info.duration / info.timescale,
       // AI Clips finds moments from speech, so a silent video can't be clipped
       hasAudio: info.tracks.some((t) => t.type === "audio"),
+      tracks: {
+        videoCodec: info.tracks.find((t) => t.type === "video")?.codec ?? null,
+        audioCodec: info.tracks.find((t) => t.type === "audio")?.codec ?? null,
+        isFragmented: !!info.isFragmented,
+      },
     }));
 
     void (async () => {

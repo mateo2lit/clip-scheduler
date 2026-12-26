@@ -94,6 +94,9 @@ jobs:
           PY
 
           echo "::add-mask::$(cat /tmp/secret)"
+          # Later steps get the team and user through env, which GitHub prints in each step's log header
+          echo "::add-mask::$(jq -r '.[0].team_id' /tmp/job.json)"
+          echo "::add-mask::$(jq -r '.[0].user_id' /tmp/job.json)"
           rm -f /tmp/secret /tmp/secret.json
 
           curl -sS -X PATCH "${AUTH[@]}" -H "Content-Type: application/json" \
@@ -158,11 +161,12 @@ jobs:
           FILE_PATH="$TEAM_ID/$JOB_ID.$EXT"
           HTTP=$(curl -sS -o /tmp/upload_response.txt -w "%{http_code}" --max-time 1500 \
             -X POST "$SUPABASE_URL/storage/v1/object/clips/$FILE_PATH" \
+            -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
             -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
             -H "Content-Type: $CONTENT_TYPE" \
             --data-binary @/tmp/source)
           if [ "$HTTP" != "200" ] && [ "$HTTP" != "201" ]; then
-            echo "Storage upload failed with status $HTTP:"; head -c 500 /tmp/upload_response.txt
+            echo "Storage upload failed with status $HTTP"
             echo "Couldn't save the video to Clip Dash storage. Try again." > /tmp/user_error.txt
             exit 1
           fi
@@ -181,7 +185,7 @@ jobs:
             "$SUPABASE_URL/rest/v1/uploads" \
             -d "{\"id\":\"$UPLOAD_ID\",\"user_id\":\"$USER_ID\",\"team_id\":\"$TEAM_ID\",\"bucket\":\"clips\",\"file_path\":\"$FILE_PATH\",\"file_size\":$ACTUAL_SIZE,\"storage_deleted\":false}")
           if [ "$STATUS" != "201" ] && [ "$STATUS" != "200" ]; then
-            echo "Failed to create uploads row ($STATUS):"; cat /tmp/row.txt; exit 1
+            echo "Failed to create uploads row ($STATUS)"; exit 1
           fi
           curl -sS -X PATCH "${AUTH[@]}" -H "Content-Type: application/json" \
             "$SUPABASE_URL/rest/v1/import_jobs?id=eq.$JOB_ID" \

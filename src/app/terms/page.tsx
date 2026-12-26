@@ -1,5 +1,11 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { CaretLeft } from "@phosphor-icons/react/dist/ssr";
+
+export const metadata: Metadata = {
+  title: "Terms of Service",
+  description: "The terms that govern your access to and use of Clip Dash.",
+};
 
 export default function TermsOfServicePage() {
   return (
@@ -18,7 +24,7 @@ export default function TermsOfServicePage() {
 
         <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-8">
           <h1 className="text-3xl font-semibold tracking-tight">Terms of Service</h1>
-          <p className="mt-2 text-sm text-white/50">Last updated: August 2026</p>
+          <p className="mt-2 text-sm text-white/50">Last updated: December 2026</p>
           <p className="mt-5 text-sm text-white/70 max-w-3xl">
             These Terms of Service govern your access to and use of Clip Dash. By using the Service, you agree to be bound by these terms. If you do not agree, do not use the Service.
           </p>
@@ -40,10 +46,10 @@ export default function TermsOfServicePage() {
             <section>
               <h2 className="text-base font-medium text-white mb-3">2. Description of Service</h2>
               <p>
-                Clip Dash is a video scheduling and publishing platform that allows content creators and teams to upload video content and schedule it for automatic publication across connected social media platforms, including YouTube, TikTok, Instagram (Business/Creator accounts only), Facebook, LinkedIn, Bluesky, and Pinterest. The Service acts as an authorized intermediary, publishing content on your behalf using the access credentials you explicitly grant.
+                Clip Dash is a video scheduling and publishing platform that allows content creators and teams to upload video content and schedule it for automatic publication across connected social media platforms, including YouTube, TikTok, Instagram (Business/Creator accounts only), Facebook, LinkedIn, Bluesky, X, and Pinterest. The Service acts as an authorized intermediary, publishing content on your behalf using the access credentials you explicitly grant.
               </p>
               <p className="mt-2">
-                The Service includes features for team collaboration, post scheduling, content templates, analytics viewing, comment management, and AI-assisted caption suggestions.
+                The Service includes features for team collaboration, post scheduling, content templates, analytics viewing, comment management, and AI features such as caption and hashtag suggestions and AI Clips.
               </p>
             </section>
 
@@ -84,7 +90,7 @@ export default function TermsOfServicePage() {
                 You retain full ownership of all video content, captions, and metadata you upload to the Service. By using Clip Dash, you grant us a limited, non-exclusive, royalty-free license to store, process, and transmit your content solely for the purpose of delivering the Service — specifically, to publish your content to your connected platforms at your scheduled times.
               </p>
               <p className="mt-2">
-                We do not claim ownership of your content. We do not use your content to train AI models. Your content is not shared with any third party other than the platforms you explicitly select for publication.
+                We do not claim ownership of your content. We do not use your content to train AI models. We share your content only with the platforms you select for publication and with the service providers that help us run the Service, such as hosting, video processing, and AI features, as described in our Privacy Policy.
               </p>
               <p className="mt-2">
                 You represent and warrant that: (a) you own or have the necessary rights to all content you upload; (b) your content does not infringe any third party&apos;s intellectual property, privacy, or other rights; and (c) your content complies with the terms of service of each platform you publish to and all applicable laws.
@@ -114,7 +120,11 @@ export default function TermsOfServicePage() {
             <section>
               <h2 className="text-base font-medium text-white mb-3">7. Third-Party Platforms</h2>
               <p>
-                Clip Dash integrates with YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, and other platforms. Your use of these platforms is independently subject to their own terms of service, community guidelines, and privacy policies. Clip Dash is not affiliated with, endorsed by, or responsible for any third-party platform.
+                Clip Dash integrates with YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, Pinterest, and other platforms. Your use of these platforms is independently subject to their own terms of service, community guidelines, and privacy policies. Clip Dash is not affiliated with, endorsed by, or responsible for any third-party platform.
+              </p>
+              <p className="mt-2">
+                Clip Dash uses YouTube API Services. By using Clip Dash&apos;s YouTube features, you agree to be bound by the{" "}
+                <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer" className="text-white/80 underline">YouTube Terms of Service</a>.
               </p>
               <p className="mt-2">
                 Publishing through Clip Dash does not exempt you from complying with each platform&apos;s rules. If a platform rejects, removes, or takes action on your content, that is between you and the platform. We are not liable for platform decisions regarding your content.
@@ -155,7 +165,7 @@ export default function TermsOfServicePage() {
             <section>
               <h2 className="text-base font-medium text-white mb-3">10. Cancellation and Refunds</h2>
               <p className="mb-2">
-                You may cancel your subscription at any time through Settings → Billing. Cancellation takes effect at the end of your current billing period; you retain access to paid features until then.
+                You may cancel your subscription at any time through Settings → Subscription. Cancellation takes effect at the end of your current billing period; you retain access to paid features until then.
               </p>
               <p className="mb-2">
                 Except where required by applicable consumer protection law, subscription fees are non-refundable. If you believe a billing error has occurred, contact us at <a href="mailto:support@clipdash.org" className="text-white/80 underline">support@clipdash.org</a> within 30 days of the charge, and we will review the issue in good faith.

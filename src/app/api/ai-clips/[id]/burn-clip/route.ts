@@ -2,17 +2,30 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { BURN_MODES, dispatchBurnWorkflow } from "@/lib/aiClipBurn";
+import { ACTIVE_JOB_LIMIT_MESSAGE, atActiveJobLimit, closeJobOverLimit } from "@/lib/activeJobs";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
-
-const GITHUB_PAT = process.env.GITHUB_PAT;
 
 export async function POST(req: Request, { params }: { params: { id: string } }) {
   try {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;
     const { teamId, userId } = result.ctx;
+
+    // Check active plan
+    const { data: team } = await supabaseAdmin
+      .from("teams")
+      .select("plan, plan_status")
+      .eq("id", teamId)
+      .single();
+
+    if (!team || (team.plan_status !== "active" && team.plan_status !== "trialing")) {
+      return NextResponse.json(
+        { ok: false, error: "An active plan or trial is required." },
+        { status: 403 }
+      );
+    }
 
     const { data: job } = await supabaseAdmin
       .from("ai_clip_jobs")
@@ -75,6 +88,13 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       return NextResponse.json({ ok: false, error: "Failed to generate signed URL for source clip." }, { status: 500 });
     }
 
+    if (await atActiveJobLimit(supabaseAdmin, "ai_clip_burn_jobs", teamId)) {
+      return NextResponse.json(
+        { ok: false, error: ACTIVE_JOB_LIMIT_MESSAGE.ai_clip_burn_jobs },
+        { status: 429 }
+      );
+    }
+
     const burnJobId = crypto.randomUUID();
     const burnedPath = `${teamId}/ai_burned_${burnJobId}.mp4`;
 
@@ -95,6 +115,10 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       return NextResponse.json({ ok: false, error: "Failed to create burn job." }, { status: 500 });
     }
 
+    if (await closeJobOverLimit(supabaseAdmin, "ai_clip_burn_jobs", teamId, burnJobId)) {
+      return NextResponse.json({ ok: false, error: ACTIVE_JOB_LIMIT_MESSAGE.ai_clip_burn_jobs }, { status: 429 });
+    }
+
     // Reserve the captioned upload now, so the user can schedule it while it renders.
     // The workflow fills in file_size and clears render_status when the file is ready.
     const reservedUploadId = crypto.randomUUID();
@@ -111,12 +135,13 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       render_started_at: new Date().toISOString(),
     });
     if (reserveErr) {
+      await supabaseAdmin.from("ai_clip_burn_jobs").update({ status: "failed", error: "Upload not reserved" }).eq("id", burnJobId);
       return NextResponse.json({ ok: false, error: "Failed to reserve the captioned video." }, { status: 500 });
     }
 
     // Dispatch burn workflow with IDs only: inputs are public. The runner reads the source path,
     // mode and clip title from the burn job row.
-    if (GITHUB_PAT) {
+    try {
       await dispatchBurnWorkflow({
         burn_job_id: burnJobId,
         output_path: burnedPath,
@@ -124,8 +149,16 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         user_id: userId,
         upload_id: reservedUploadId,
       });
-    } else {
-      console.warn("GITHUB_PAT not set — burn workflow not dispatched");
+    } catch (e: any) {
+      // Nothing will ever render into the slot: don't leave it (or the job) looking in progress.
+      console.error("[burn-clip] could not start the render:", e?.message);
+      await supabaseAdmin.from("ai_clip_burn_jobs")
+        .update({ status: "failed", error: e?.message || "Dispatch failed" }).eq("id", burnJobId);
+      await supabaseAdmin.from("uploads").update({ render_status: "failed" }).eq("id", reservedUploadId);
+      return NextResponse.json(
+        { ok: false, error: "Couldn't start the caption render. Please try again in a minute." },
+        { status: 502 }
+      );
     }
 
     return NextResponse.json({ ok: true, burnJobId, uploadId: reservedUploadId });

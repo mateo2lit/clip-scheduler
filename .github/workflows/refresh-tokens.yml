@@ -10,9 +10,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Call refresh-tokens endpoint
+        env:
+          WORKER_URL_REFRESH_TOKENS: ${{ secrets.WORKER_URL_REFRESH_TOKENS }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        # The reply lists connected accounts and run logs are public, so only the status is printed
         run: |
-          curl --fail-with-body --show-error --silent \
+          curl --fail --show-error --silent -o /dev/null -w "HTTP %{http_code}\n" \
             --retry 3 --retry-delay 5 --retry-connrefused \
             --max-time 300 \
-            -X POST "${{ secrets.WORKER_URL_REFRESH_TOKENS }}" \
-            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
+            -X POST "${WORKER_URL_REFRESH_TOKENS}" \
+            -H "Authorization: Bearer ${CRON_SECRET}"

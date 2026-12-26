@@ -1,102 +1,59 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { getSessionUser } from "@/lib/teamAuth";
+import { ensureOwnWorkspace, latestMembership } from "@/lib/workspaces";
 
 export const runtime = "nodejs";
 
+/**
+ * POST /api/auth/after-signup
+ * Called after a sign-in link or Google sign-in. Gives the user a workspace of their own if
+ * they have none, and says how many team invites are waiting for their answer. It never joins
+ * a team for them: that takes an explicit accept (POST /api/team/invites).
+ */
 export async function POST(req: Request) {
   try {
-    const authHeader =
-      req.headers.get("authorization") || req.headers.get("Authorization") || "";
-    const token = authHeader.startsWith("Bearer ")
-      ? authHeader.slice(7).trim()
-      : "";
+    const session = await getSessionUser(req);
+    if (!session.ok) return session.error;
+    const { user } = session;
 
-    if (!token) {
-      return NextResponse.json(
-        { ok: false, error: "Missing Authorization token" },
-        { status: 401 }
-      );
-    }
+    const { membership, error } = await latestMembership(user.id);
+    if (error) throw new Error(error);
 
-    const { data: userData, error: userErr } =
-      await supabaseAdmin.auth.getUser(token);
-
-    if (userErr || !userData?.user?.id) {
-      return NextResponse.json(
-        { ok: false, error: "Invalid or expired session" },
-        { status: 401 }
-      );
-    }
-
-    const userId = userData.user.id;
-    const userEmail = userData.user.email;
-
-    // Idempotent: if user already has a team_members row, return early
-    const { data: existing } = await supabaseAdmin
-      .from("team_members")
-      .select("id")
-      .eq("user_id", userId)
-      .limit(1)
-      .maybeSingle();
-
-    if (existing) {
-      return NextResponse.json({ ok: true, is_new: false, message: "Already has team" });
-    }
-
-    // Check for pending invites matching this user's email
-    if (userEmail) {
-      const { data: invite } = await supabaseAdmin
-        .from("team_invites")
-        .select("id, team_id")
-        .eq("email", userEmail.toLowerCase())
-        .eq("status", "pending")
-        .limit(1)
-        .maybeSingle();
-
-      if (invite) {
-        // Add user to the inviting team as member
-        await supabaseAdmin.from("team_members").insert({
-          team_id: invite.team_id,
-          user_id: userId,
-          role: "member",
-        });
-
-        // Mark invite as accepted
-        await supabaseAdmin
-          .from("team_invites")
-          .update({ status: "accepted" })
-          .eq("id", invite.id);
-
-        return NextResponse.json({ ok: true, is_new: false, message: "Joined team via invite" });
+    // Idempotent: a user who already has a team keeps it
+    let isNew = false;
+    if (!membership) {
+      const workspace = await ensureOwnWorkspace(user.id);
+      if (!workspace) {
+        return NextResponse.json(
+          { ok: false, error: "Couldn't set up your workspace. Please try again." },
+          { status: 500 }
+        );
       }
+      isNew = workspace.created;
     }
 
-    // No invite found: create a new personal team
-    const { data: team, error: teamErr } = await supabaseAdmin
-      .from("teams")
-      .insert({ name: "My Team", owner_id: userId })
-      .select("id")
-      .single();
-
-    if (teamErr || !team) {
-      return NextResponse.json(
-        { ok: false, error: teamErr?.message || "Failed to create team" },
-        { status: 500 }
-      );
+    // Invites are only shown to someone who has proved the address is theirs
+    let pendingInvites = 0;
+    if (user.email && user.email_confirmed_at) {
+      const { count } = await supabaseAdmin
+        .from("team_invites")
+        .select("id", { count: "exact", head: true })
+        .eq("email", user.email.toLowerCase())
+        .eq("status", "pending");
+      pendingInvites = count ?? 0;
     }
 
-    // Add user as owner
-    await supabaseAdmin.from("team_members").insert({
-      team_id: team.id,
-      user_id: userId,
-      role: "owner",
+    return NextResponse.json({
+      ok: true,
+      is_new: isNew,
+      pending_invites: pendingInvites,
+      message: membership ? "Already has team" : "Team created",
     });
-
-    return NextResponse.json({ ok: true, is_new: true, message: "Team created" });
   } catch (e: any) {
     console.error("POST /api/auth/after-signup failed:", e?.message ?? e);
     return NextResponse.json(
-      { ok: false, error: e?.message || "Server error" },
+      { ok: false, error: "Something went wrong. Please try again." },
       { status: 500 }
     );
   }

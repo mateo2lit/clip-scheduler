@@ -1,12 +1,17 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
+import { isOwnStoragePath, FOREIGN_PATH_MESSAGE } from "@/lib/ownership";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
 
 const GITHUB_PAT = process.env.GITHUB_PAT!;
 const GITHUB_REPO = process.env.GITHUB_REPO || "mateo2lit/clip-scheduler";
+
+const ACTIVE_STATUSES = ["pending", "transcribing", "burning"];
+// The workflow stops itself after 20 minutes, so a job that hasn't changed for this long is dead.
+const STALE_JOB_MS = 45 * 60 * 1000;
 
 export async function POST(req: Request) {
   try {
@@ -36,6 +41,25 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "sourceUploadId is required." }, { status: 400 });
     }
 
+    // The burn workflow downloads every layer's filePath with the service-role key, so each
+    // one must be inside the team's own storage.
+    const layers = overlayConfig.layers;
+    if (layers !== undefined && !Array.isArray(layers)) {
+      return NextResponse.json({ ok: false, error: "overlayConfig.layers must be a list." }, { status: 400 });
+    }
+    // The workflow reads fields from every entry, so anything but a plain object would crash it.
+    if ((layers ?? []).some((layer: unknown) => typeof layer !== "object" || layer === null || Array.isArray(layer))) {
+      return NextResponse.json({ ok: false, error: "Each overlay layer must be an object." }, { status: 400 });
+    }
+    const hasForeignFile = (layers ?? []).some((layer: any) => {
+      const filePath = layer?.filePath;
+      if (filePath === undefined || filePath === null || filePath === "") return false;
+      return !isOwnStoragePath(filePath, { teamId, userId });
+    });
+    if (hasForeignFile) {
+      return NextResponse.json({ ok: false, error: FOREIGN_PATH_MESSAGE }, { status: 403 });
+    }
+
     // Verify upload belongs to this team
     const { data: upload } = await supabaseAdmin
       .from("uploads")
@@ -48,12 +72,20 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Upload not found." }, { status: 404 });
     }
 
+    // Close jobs that died without saying so, or one would block the team for good
+    await supabaseAdmin
+      .from("overlay_burn_jobs")
+      .update({ status: "failed", error: "This took too long and was stopped. Try again, or use a shorter video." })
+      .eq("team_id", teamId)
+      .in("status", ACTIVE_STATUSES)
+      .lt("updated_at", new Date(Date.now() - STALE_JOB_MS).toISOString());
+
     // Block if another burn job is already running for this team
     const { data: activeJobs } = await supabaseAdmin
       .from("overlay_burn_jobs")
       .select("id")
       .eq("team_id", teamId)
-      .in("status", ["pending", "transcribing", "burning"])
+      .in("status", ACTIVE_STATUSES)
       .limit(1);
 
     if (activeJobs && activeJobs.length > 0) {

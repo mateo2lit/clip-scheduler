@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "../../login/supabaseClient";
-import { confirmDestination, readConfirmParams } from "@/lib/authLinks";
+import { readConfirmParams } from "@/lib/authLinks";
+import { afterSignInDestination } from "@/lib/signInFlow";
 
 /**
  * Landing page for links in Supabase's auth emails that carry a token hash
@@ -39,6 +40,7 @@ export default function AuthConfirmPage() {
 
       // New sign-ups get a team (idempotent) and the onboarding flow.
       let isNew = false;
+      let pendingInvites = 0;
       try {
         const r = await fetch("/api/auth/after-signup", {
           method: "POST",
@@ -46,10 +48,11 @@ export default function AuthConfirmPage() {
         });
         const json = await r.json().catch(() => ({}));
         isNew = Boolean(json.is_new);
+        pendingInvites = Number(json.pending_invites) || 0;
       } catch {
         // Non-fatal: the dashboard still loads.
       }
-      router.replace(confirmDestination(params, isNew));
+      router.replace(afterSignInDestination({ next: params.next, isNew, pendingInvites }));
     })();
   }, [router]);
 

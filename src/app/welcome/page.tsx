@@ -218,10 +218,14 @@ export default function WelcomePage() {
           </div>
 
           <h1 className="text-3xl font-bold tracking-tight mb-2">
-            You&apos;re in! 🎉
+            {plan ? "You're in! 🎉" : "Almost there"}
           </h1>
           <p className="text-white/50 text-base mb-6">
-            Your <span className="text-white font-medium">{planLabel}</span> plan is active.
+            {plan ? (
+              <>Your <span className="text-white font-medium">{planLabel}</span> plan is active.</>
+            ) : (
+              <>We&apos;re still setting up your plan. It will show in Settings in a minute or two, so there&apos;s no need to subscribe again.</>
+            )}
             {trialEnds && (
               <> Your trial runs until <span className="text-white font-medium">{formatDate(trialEnds)}</span>.</>
             )}
@@ -231,7 +235,7 @@ export default function WelcomePage() {
           <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 mb-6 text-left space-y-3">
             <p className="text-xs font-medium text-white/40 uppercase tracking-widest mb-2">Next steps</p>
             {[
-              { icon: "🔗", text: "Add more social accounts", link: "/settings" },
+              { icon: "🔗", text: "Add more social accounts", link: "/settings?tab=connected" },
               { icon: "📤", text: "Upload and schedule your first video", link: "/uploads" },
               { icon: "📊", text: "See your analytics after posting", link: "/analytics" },
             ].map((item, i) => (
@@ -255,7 +259,7 @@ export default function WelcomePage() {
           </button>
 
           <p className="mt-4 text-xs text-white/25">
-            No charges until your trial ends. Cancel anytime.
+            {trialEnds ? "No charges until your trial ends. Cancel anytime." : "Cancel anytime in Settings."}
           </p>
         </div>
       </div>

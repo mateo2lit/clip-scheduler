@@ -9,6 +9,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import * as platformVersions from "../src/lib/platformVersions.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -23,13 +24,14 @@ function load(fetchImpl) {
     console: { error() {}, warn() {}, log() {} },
     fetch: (...args) => fetchImpl(...args),
     require(specifier) {
+      if (specifier === "./platformVersions") return platformVersions;
       if (specifier === "./supabaseAdmin") {
         return { supabaseAdmin: { storage: { from: () => ({ createSignedUrl: async (p) => ({ data: { signedUrl: `https://storage.test/${p}` } }) }) } } };
       }
       throw new Error(`Unmocked import blocked: ${specifier}`);
     },
   });
-  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 5000 });
+  new vm.Script(compiled, { filename: relative }).runInContext(context, { timeout: 30000 });
   return exports;
 }
 

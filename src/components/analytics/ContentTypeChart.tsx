@@ -7,7 +7,7 @@ type Metric = {
   videoId: string;
   platform: string;
   title: string;
-  views: number;
+  views: number | null;
   likes: number;
   comments: number;
   shares?: number;
@@ -57,7 +57,7 @@ export default function ContentTypeChart({ metrics }: { metrics: Metric[] }) {
     for (const m of metrics) {
       const existing = byPlatform.get(m.platform) || { posts: 0, engagement: 0 };
       existing.posts += 1;
-      existing.engagement += m.views + m.likes + m.comments;
+      existing.engagement += (m.views ?? 0) + m.likes + m.comments;
       byPlatform.set(m.platform, existing);
     }
 

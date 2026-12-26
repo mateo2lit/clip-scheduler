@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "./supabaseAdmin";
 import type { LinkedInVisibility } from "./postOptions";
+import { LINKEDIN_VERSION_HEADER } from "./platformVersions";
 
 type UploadToLinkedInArgs = {
   userId: string;
@@ -10,6 +11,7 @@ type UploadToLinkedInArgs = {
   bucket: string;
   storagePath: string;
 
+  /** Optional when there is a description. */
   title: string;
   description?: string;
 
@@ -20,6 +22,26 @@ type UploadToLinkedInArgs = {
   isReshareDisabledByAuthor?: boolean;
   altText?: string;
 };
+
+const LINKEDIN_COMMENTARY_MAX = 3000;
+
+/**
+ * Text for LinkedIn's `commentary` field, which is a markup format ("little text"): each of
+ * | { } @ [ ] ( ) < > # \ * _ ~ must be backslash-escaped, or LinkedIn can drop the rest of the
+ * text. Left as they are: a # that starts a hashtag, and a mention already written in LinkedIn's
+ * own form, @[Name](urn:li:person:123). Cut the text to length before this, never after.
+ */
+export function escapeLinkedInText(text: string): string {
+  const escapePlain = (s: string) => s.replace(/[|{}@[\]()<>#\\*_~]/g, "\\$&");
+  const kept = /@\[[^\]\n]+\]\(urn:li:(?:person|organization|member|company):[\w-]+\)|(?<![\p{L}\p{N}_#&/])#(?=[\p{N}_]*\p{L})/gu;
+  let out = "";
+  let at = 0;
+  for (const m of text.matchAll(kept)) {
+    out += escapePlain(text.slice(at, m.index)) + m[0];
+    at = m.index! + m[0].length;
+  }
+  return out + escapePlain(text.slice(at));
+}
 
 function assertOk(condition: any, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -113,12 +135,12 @@ export async function uploadSupabaseVideoToLinkedIn(args: UploadToLinkedInArgs):
   assertOk(personUrn, "Missing personUrn");
   assertOk(bucket, "Missing bucket");
   assertOk(storagePath, "Missing storagePath");
-  assertOk(title, "Missing title");
+  assertOk(title || description, "Missing post text");
 
   const apiHeaders = {
     Authorization: `Bearer ${accessToken}`,
     "Content-Type": "application/json",
-    "LinkedIn-Version": "202601",
+    ...LINKEDIN_VERSION_HEADER,
     "X-Restli-Protocol-Version": "2.0.0",
   };
 
@@ -260,14 +282,14 @@ export async function uploadSupabaseVideoToLinkedIn(args: UploadToLinkedInArgs):
   }
 
   // 6) Create a post with the video
-  const postText = `${title}${description ? `\n\n${description}` : ""}`;
+  const postText = [title, description].filter(Boolean).join("\n\n");
 
   const postRes = await fetch("https://api.linkedin.com/rest/posts", {
     method: "POST",
     headers: apiHeaders,
     body: JSON.stringify({
       author: personUrn,
-      commentary: postText.slice(0, 3000),
+      commentary: escapeLinkedInText(postText.slice(0, LINKEDIN_COMMENTARY_MAX)),
       visibility,
       distribution: {
         feedDistribution: "MAIN_FEED",
@@ -276,7 +298,7 @@ export async function uploadSupabaseVideoToLinkedIn(args: UploadToLinkedInArgs):
       },
       content: {
         media: {
-          title: title.slice(0, 200),
+          ...(title ? { title: title.slice(0, 200) } : {}),
           id: videoUrn,
           ...(altText ? { altText } : {}),
         },
@@ -328,13 +350,13 @@ export async function postTextToLinkedIn(args: PostTextToLinkedInArgs): Promise<
   const apiHeaders = {
     Authorization: `Bearer ${accessToken}`,
     "Content-Type": "application/json",
-    "LinkedIn-Version": "202601",
+    ...LINKEDIN_VERSION_HEADER,
     "X-Restli-Protocol-Version": "2.0.0",
   };
 
   const body: any = {
     author: personUrn,
-    commentary: text.slice(0, 3000),
+    commentary: escapeLinkedInText(text.slice(0, LINKEDIN_COMMENTARY_MAX)),
     visibility,
     distribution: {
       feedDistribution: "MAIN_FEED",

@@ -6,8 +6,8 @@ on:
       job_id:
         description: "ai_clip_jobs row ID"
         required: true
-      # Everything below except team_id and user_id is legacy. Inputs are public (public repo),
-      # so the source link and the user's prompt are read from the ai_clip_jobs row instead.
+      # Everything below is legacy. Inputs are public (public repo), so the team, the user, the
+      # source link and the user's prompt are read from the ai_clip_jobs row instead.
       # They stay declared only so a dispatch from an older deploy isn't rejected.
       source_file_path:
         description: "Legacy, leave empty: read from the job row"
@@ -22,11 +22,13 @@ on:
         required: false
         default: ""
       team_id:
-        description: "Team ID"
-        required: true
+        description: "Legacy, leave empty: read from the job row"
+        required: false
+        default: ""
       user_id:
-        description: "User ID"
-        required: true
+        description: "Legacy, leave empty: read from the job row"
+        required: false
+        default: ""
       clip_count:
         description: "Legacy, leave empty: read from the job row"
         required: false
@@ -51,9 +53,13 @@ on:
 jobs:
   generate:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A 5-hour video (the whole monthly allowance) needs about 25 minutes of transcription alone.
+    # Must stay under STALE_ACTIVE_JOB_MS in src/lib/aiClipJobStaleness.ts (3 hours).
+    timeout-minutes: 90
+    # One run per job. One active job per team is enforced by the routes that create jobs
+    # (ai-clips/prepare, prepare-url and prepare-large refuse while one is unfinished).
     concurrency:
-      group: ai-clips-team-${{ inputs.team_id }}
+      group: ai-clips-job-${{ inputs.job_id }}
       cancel-in-progress: false
     # The repo is public, so run logs are public. Inputs and secrets reach the scripts
     # only through env (never ${{ }} inside run:), so a pasted URL or a moment prompt
@@ -62,10 +68,14 @@ jobs:
       JOB_ID: ${{ inputs.job_id }}
 
     steps:
-      # Only the word cleanup module (GTA spelled "G -T -A" etc.); the rest of the repo isn't needed
+      # Only the word cleanup module (GTA spelled "G -T -A" etc.), the moment finder's prompt and the
+      # link guard; the rest of the repo isn't needed
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/ai_clips_words.py
+          sparse-checkout: |
+            scripts/ai_clips_words.py
+            scripts/ai_clips_moments.py
+            scripts/import_url_guard.py
           sparse-checkout-cone-mode: false
 
       # The job's settings come from its DB row, not from inputs (public). GitHub prints every
@@ -87,10 +97,18 @@ jobs:
           INPUT_MOMENT_PROMPT: ${{ inputs.moment_prompt }}
         run: |
           python3 - <<'PYEOF'
-          import json, os, urllib.parse, urllib.request, uuid
+          import json, os, re, sys, urllib.parse, urllib.request, uuid
+
+          def mask(value):
+              # The runner unescapes %25, %0D and %0A in a mask, so % is escaped first. A value with a
+              # line break is refused, not masked: the part after the break would be printed.
+              if "\r" in value or "\n" in value:
+                  sys.exit("Refusing to mask a multi-line value")
+              if value:
+                  print("::add-mask::" + value.replace("%", "%25"), flush=True)
 
           env = os.environ
-          cols = "source_url,source_file_path,source_bucket,clip_count,genre,clip_length,auto_hook,moment_prompt"
+          cols = "team_id,user_id,source_url,source_file_path,source_bucket,clip_count,genre,clip_length,auto_hook,moment_prompt"
           req = urllib.request.Request(
               f"{env['SUPABASE_URL']}/rest/v1/ai_clip_jobs?id=eq.{urllib.parse.quote(env['JOB_ID'])}&select={cols}",
               headers={"Authorization": f"Bearer {env['SUPABASE_SERVICE_ROLE_KEY']}",
@@ -101,6 +119,16 @@ jobs:
           if not rows:
               raise RuntimeError("ai_clip_jobs row not found")
           row = rows[0]
+
+          # The team and user come from the row, masked before any later step prints its env header
+          # (GITHUB_ENV values, and SOURCE_FILE_PATH starts with the team id).
+          uuid_re = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+          team_id = str(row.get("team_id") or "")
+          user_id = str(row.get("user_id") or "")
+          if not uuid_re.fullmatch(team_id) or not uuid_re.fullmatch(user_id):
+              raise RuntimeError("ai_clip_jobs row has no valid team or user")
+          mask(team_id)
+          mask(user_id)
 
           def pick(col, default):
               v = row.get(col)
@@ -121,11 +149,12 @@ jobs:
               # A missing auto_hook has always meant on
               "AUTO_HOOK": pick("auto_hook", "true"),
               "MOMENT_PROMPT": pick("moment_prompt", ""),
+              "TEAM_ID": team_id,
+              "USER_ID": user_id,
           }
           url = values.pop("SOURCE_URL").replace("\r", "").replace("\n", "")
           prompt = values.pop("MOMENT_PROMPT")
-          if url:
-              print(f"::add-mask::{url}", flush=True)
+          mask(url)
           with open("/tmp/job_source_url.txt", "w", encoding="utf-8") as f:
               f.write(url)
           with open("/tmp/job_moment_prompt.txt", "w", encoding="utf-8") as f:
@@ -164,8 +193,16 @@ jobs:
           if [ -n "$SOURCE_URL" ]; then
             # Not echoed, and yt-dlp's output goes to a file only: run logs are public.
             echo "Downloading from URL"
+            # Before any download: a blocked host (even after a redirect) or a non-Twitch extractor
+            # stops the job. The guard's own message is kept only for a blocked link (exit 3); a link it
+            # couldn't open gets the "couldn't download" message below, which offers a file upload.
+            python3 -I scripts/import_url_guard.py hosts /tmp/job_source_url.txt || { [ $? = 3 ] || rm -f /tmp/user_error.txt; exit 1; }
+            python3 -I scripts/import_url_guard.py extractor ai-clips /tmp/job_source_url.txt || { [ $? = 3 ] || rm -f /tmp/user_error.txt; exit 1; }
             fetch_source() {
-              timeout 480 yt-dlp "$@" \
+              # A long VOD can take a while; 124 means the time ran out
+              local rc=0
+              timeout 1500 yt-dlp "$@" \
+                --use-extractors "twitch:.*" \
                 -f "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best" \
                 --merge-output-format mp4 \
                 --max-filesize 2G \
@@ -175,18 +212,19 @@ jobs:
                 --force-ipv4 \
                 --no-warnings \
                 -o /tmp/source.mp4 \
-                "$SOURCE_URL" >> /tmp/yt_dlp_log.txt 2>&1
-              local rc=$?
+                "$SOURCE_URL" >> /tmp/yt_dlp_log.txt 2>&1 || rc=$?
               echo "yt-dlp exit code: $rc"
+              if [ "$rc" = 124 ]; then touch /tmp/download_timed_out; fi
               return "$rc"
             }
             # YouTube links aren't accepted (prepare-url): YouTube bot-blocks GitHub's IPs.
             fetch_source
           else
-            echo "Downloading from Supabase Storage: ${SOURCE_FILE_PATH}"
+            echo "Downloading from Supabase Storage"
             HTTP_STATUS=$(curl -sS -o /tmp/source.mp4 -w "%{http_code}" \
               --max-time 600 \
               "${SUPABASE_URL}/storage/v1/object/${SOURCE_BUCKET}/${SOURCE_FILE_PATH}" \
+              -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
               -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}")
 
             echo "Download HTTP status: $HTTP_STATUS"
@@ -276,7 +314,7 @@ jobs:
           all_words = normalize_words(all_words)
           transcript = "\n".join(transcript_lines) if transcript_lines else "[No speech detected]"
 
-          with open("/tmp/transcript.txt", "w") as f:
+          with open("/tmp/transcript.txt", "w", encoding="utf-8") as f:
               f.write(transcript)
 
           with open("/tmp/word_segments.json", "w") as f:
@@ -306,11 +344,10 @@ jobs:
           import json
           import os
           import subprocess
+          import sys
+          sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "scripts"))
+          from ai_clips_moments import build_prompt, parse_moments
 
-          clip_count = int(os.environ.get("CLIP_COUNT", "5"))
-          genre = os.environ.get("GENRE", "auto") or "auto"
-          clip_length = os.environ.get("CLIP_LENGTH", "auto") or "auto"
-          auto_hook = os.environ.get("AUTO_HOOK", "true").lower() in ("true", "1", "yes")
           # From a file, not env: GitHub prints env values in each step's log header
           try:
               with open("/tmp/job_moment_prompt.txt", encoding="utf-8") as f:
@@ -318,15 +355,15 @@ jobs:
           except FileNotFoundError:
               moment_prompt = ""
 
-          # Clip duration constraints based on clip_length setting
-          length_map = {
-              "short":  (15, 45),
-              "medium": (45, 90),
-              "long":   (90, 180),
+          settings = {
+              "clip_count": os.environ.get("CLIP_COUNT", "5"),
+              "genre": os.environ.get("GENRE", "auto"),
+              "clip_length": os.environ.get("CLIP_LENGTH", "auto"),
+              "auto_hook": os.environ.get("AUTO_HOOK", "true"),
+              "moment_prompt": moment_prompt,
           }
-          min_secs, max_secs = length_map.get(clip_length, (30, 120))
 
-          with open("/tmp/transcript.txt") as f:
+          with open("/tmp/transcript.txt", encoding="utf-8") as f:
               transcript = f.read()
 
           # Get video duration
@@ -338,130 +375,38 @@ jobs:
           total_duration = float(result.stdout.strip() or "0")
           print(f"Video duration: {total_duration:.1f}s", flush=True)
 
+          prompt, stats = build_prompt(transcript, settings, total_duration)
+          print(f"Transcript: {stats['transcript_chars']} chars, sent {stats['sent_chars']}, "
+                f"sampled={stats['sampled']}", flush=True)
+
           client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
 
-          genre_context = f"This is a {genre} video. " if genre != "auto" else ""
-          hook_rule = "- At least one clip should begin with a strong hook or attention-grabbing opening\n" if auto_hook else ""
-          moment_rule = f"- Prioritize finding moments about: {moment_prompt}\n" if moment_prompt else ""
-
-          prompt = (
-              f"You are analyzing a video transcript to find the {clip_count} best moments for short-form social media clips (TikTok, Instagram Reels, YouTube Shorts).\n"
-              f"{genre_context}\n"
-              f"Video duration: {total_duration:.0f} seconds\n"
-              f"Transcript (format: [start-end] text):\n"
-              f"{transcript[:8000]}\n\n"
-              f"Find exactly {clip_count} distinct, engaging moments. Each clip must be {min_secs}-{max_secs} seconds long.\n\n"
-              "Rules:\n"
-              "- Clips must not overlap\n"
-              f"- Start/end times must be within 0 to {total_duration:.0f} seconds\n"
-              "- Prefer: high energy moments, key insights, funny/surprising moments, strong hooks\n"
-              f"{hook_rule}"
-              f"{moment_rule}"
-              "- If transcript is sparse/silent, space clips evenly across the video\n"
-              "- A clip should be self-contained: it must make sense to someone who has not seen the rest of the video\n"
-              "- Start the clip at the beginning of a thought, not mid-sentence\n\n"
-              "For each moment return these fields:\n"
-              '- "start" / "end": seconds (numbers)\n'
-              '- "title": 5-10 words, descriptive, suitable as a social media post title\n'
-              '- "hook_title": a punchy on-screen hook of AT MOST 8 words, written to stop a scroll. '
-              "Curiosity, conflict, a number, or a bold claim. This is overlay text, not a sentence — no trailing period.\n"
-              '- "score": an integer 0-100 estimating how well this clip would perform as a standalone short.\n'
-              '- "reason": ONE short sentence explaining the score.\n\n'
-              "Score honestly and use the whole range — a flat list of 80s is useless. Calibrate roughly like this:\n"
-              "- 85-100: a genuinely strong hook in the first 3 seconds, a clear payoff, and it stands alone with no missing context\n"
-              "- 65-84: interesting and self-contained, but the opening is slow or the payoff is mild\n"
-              "- 40-64: decent content that needs setup the viewer will not have, or it meanders\n"
-              "- 0-39: filler, small talk, or a section with no discernible hook at all\n"
-              "If the transcript is sparse or silent, score honestly low rather than inventing enthusiasm.\n\n"
-              "Order the array from HIGHEST score to LOWEST — the best clip must be first.\n\n"
-              "Respond with ONLY valid JSON (no markdown, no code blocks):\n"
-              '[{"start": 45.2, "end": 98.7, "title": "Compelling title here", '
-              '"hook_title": "He lost $40k in one trade", "score": 87, '
-              '"reason": "Opens on a concrete number and pays off within ten seconds."}, ...]\n\n'
-              f"Return exactly {clip_count} items."
-          )
-
-          # Haiku 5.5 thinks before it answers and the thinking counts toward max_tokens,
-          # so the cap leaves room for it. No temperature/top_p/top_k (non-default values 400).
-          msg = client.messages.create(
-              model="claude-haiku-5-5",
-              max_tokens=16000,
-              output_config={"effort": "medium"},
-              messages=[{"role": "user", "content": prompt}]
-          )
-
-          # The reply can start with thinking blocks: read text blocks by type, never content[0].
-          # A refusal, or max_tokens with no text, leaves text empty -> evenly spaced fallback below.
-          if msg.stop_reason == "refusal":
-              print("Claude declined the request (refusal)", flush=True)
-              text = ""
-          else:
-              text = "".join(b.text for b in msg.content if b.type == "text")
-          print(f"Claude response: {len(text)} chars, stop_reason={msg.stop_reason}, "
-                f"tokens in={msg.usage.input_tokens} out={msg.usage.output_tokens}", flush=True)
-
-          # Clean and parse JSON
-          cleaned = text.replace("```json", "").replace("```", "").strip()
-          try:
-              moments = json.loads(cleaned)
-              if not isinstance(moments, list):
-                  raise ValueError("Not a list")
-          except (json.JSONDecodeError, ValueError) as e:
-              print(f"JSON parse error: {e} — using evenly spaced fallback", flush=True)
-              clip_dur = min(60.0, total_duration / clip_count)
-              moments = []
-              for i in range(clip_count):
-                  start = (total_duration / clip_count) * i
-                  moments.append({
-                      "start": round(start, 1),
-                      "end": round(min(start + clip_dur, total_duration), 1),
-                      "title": f"Clip {i + 1}"
-                  })
-
-          def clamp_score(raw):
-              """Score is advisory, so a missing or junk value must never fail the run —
-              it falls back to 50 (neutral) rather than 0, which would read as a verdict."""
-              try:
-                  return max(0, min(100, int(round(float(raw)))))
-              except (TypeError, ValueError):
-                  return 50
-
-          # Validate and clamp each moment
+          # An answer that can't be used is asked for once more. After that the job fails, which
+          # doesn't count its minutes, rather than handing over clips nobody picked.
           validated = []
-          for i, m in enumerate(moments[:clip_count]):
-              start = max(0.0, float(m.get("start", 0)))
-              end = min(total_duration, float(m.get("end", start + 60)))
-              # Enforce max 120s
-              if end - start > 120:
-                  end = start + 120
-              # Enforce min 5s
-              if end - start < 5:
-                  end = min(start + 30, total_duration)
-              title = str(m.get("title", f"Clip {i + 1}"))[:200]
-              hook = str(m.get("hook_title") or "").strip()[:100]
-              reason = str(m.get("reason") or "").strip()[:300]
-              validated.append({
-                  "start": round(start, 1),
-                  "end": round(end, 1),
-                  "title": title,
-                  "hook_title": hook,
-                  "score": clamp_score(m.get("score")),
-                  "reason": reason,
-              })
+          for attempt in (1, 2):
+              # Haiku 5.5 thinks before it answers and the thinking counts toward max_tokens,
+              # so the cap leaves room for it. No temperature/top_p/top_k (non-default values 400).
+              msg = client.messages.create(
+                  model="claude-haiku-5-5",
+                  max_tokens=16000,
+                  output_config={"effort": "medium"},
+                  messages=[{"role": "user", "content": prompt}]
+              )
+              # The reply can start with thinking blocks: read text blocks by type, never content[0].
+              text = "" if msg.stop_reason == "refusal" else "".join(b.text for b in msg.content if b.type == "text")
+              validated = parse_moments(text, settings, total_duration)
+              print(f"Claude response {attempt}: {len(text)} chars, stop_reason={msg.stop_reason}, "
+                    f"tokens in={msg.usage.input_tokens} out={msg.usage.output_tokens}, "
+                    f"moments={len(validated)}", flush=True)
+              if validated:
+                  break
 
-          # Pad if Claude returned fewer than requested
-          while len(validated) < clip_count:
-              i = len(validated)
-              start = round((total_duration / clip_count) * i, 1)
-              end = round(min(start + 60, total_duration), 1)
-              validated.append({
-                  "start": start, "end": end, "title": f"Clip {i + 1}",
-                  "hook_title": "", "score": 50, "reason": "",
-              })
-
-          # Claude is asked to return best-first, but a re-sort guarantees it even when
-          # it doesn't comply — index 0 is the top clip everywhere downstream.
-          validated.sort(key=lambda m: m["score"], reverse=True)
+          if not validated:
+              with open("/tmp/user_error.txt", "w", encoding="utf-8") as f:
+                  f.write("We couldn't find any moments to clip in this video, so no minutes were used. "
+                          "Try again, or try a video with more talking.")
+              sys.exit("No usable moments")
 
           with open("/tmp/moments.json", "w") as f:
               json.dump(validated, f, indent=2)
@@ -487,8 +432,7 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          TEAM_ID: ${{ inputs.team_id }}
-          USER_ID: ${{ inputs.user_id }}
+          # TEAM_ID and USER_ID come from "Load job settings" (GITHUB_ENV, masked)
           JOB_ID: ${{ inputs.job_id }}
         run: |
           python3 - <<'PYEOF'
@@ -520,7 +464,7 @@ jobs:
               start = moment["start"]
               end = moment["end"]
               title = moment["title"]
-              duration = min(end - start, 120.0)
+              duration = end - start
               out_path = f"/tmp/clip_{i}.mp4"
 
               print(f"\nCutting clip {i+1}/{len(moments)}: {start:.1f}s-{end:.1f}s ({duration:.1f}s)", flush=True)
@@ -569,6 +513,7 @@ jobs:
                   method="POST",
                   headers={
                       "Authorization": f"Bearer {service_key}",
+                      "apikey": service_key,
                       "Content-Type": "video/mp4",
                   }
               )
@@ -661,6 +606,7 @@ jobs:
           # Clean up the temporary source file — it's no longer needed
           curl -sS -X DELETE \
             "${SUPABASE_URL}/storage/v1/object/clips" \
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: application/json" \
             -d "$(jq -nc --arg p "$SOURCE_FILE_PATH" '{prefixes:[$p]}')" \
@@ -711,20 +657,24 @@ jobs:
           PYEOF
 
       - name: Mark failed on error
-        if: failure()
+        # cancelled() covers the job timeout and manual cancels, which skip failure() steps
+        if: failure() || cancelled()
         env:
+          JOB_STATUS: ${{ job.status }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          ERR_MSG="AI clip generation failed."
-          for LOG in /tmp/ffmpeg_audio_log.txt /tmp/yt_dlp_log.txt; do
-            if [ -f "$LOG" ] && [ -s "$LOG" ]; then
-              SNIPPET=$(tail -5 "$LOG" | tr '\n' ' ' | sed 's/["\]//g' | cut -c1-300)
-              if [ -n "$SNIPPET" ]; then
-                ERR_MSG="$SNIPPET"
-              fi
-            fi
-          done
+          # One plain message per cause; the technical detail stays in the steps above
+          if [ -s /tmp/moments.json ]; then
+            ERR_MSG="We found the moments but couldn't cut the clips. No minutes were used. Please try again."
+          elif [ -s /tmp/transcript.txt ]; then
+            ERR_MSG="We couldn't pick the best moments this time. No minutes were used. Please try again."
+          else
+            ERR_MSG="We couldn't process this video. No minutes were used. Please try again."
+          fi
+          if [ "$JOB_STATUS" = "cancelled" ]; then
+            ERR_MSG="This video took too long to process. No minutes were used. Try a shorter video."
+          fi
           # A silent video fails audio extraction with an ffmpeg log line; say what it means instead.
           # Keep in sync with NO_AUDIO_MESSAGE in src/app/ai-clips/page.tsx (the browser catches MP4s first).
           if [ -s /tmp/source.mp4 ] && [ -z "$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 /tmp/source.mp4 2>/dev/null)" ]; then
@@ -737,12 +687,19 @@ jobs:
               # Keep in sync with DOWNLOAD_FAILED.unavailable in src/app/ai-clips/waitCopy.ts;
               # the app matches it to offer "Upload the video file instead".
               ERR_MSG="We couldn't download this video. It may be private, age-restricted or region-locked. Upload the video file instead, and we'll use the same settings."
+              if [ -f /tmp/download_timed_out ] || [ "$JOB_STATUS" = "cancelled" ]; then
+                # Keep in sync with DOWNLOAD_FAILED.timeout
+                ERR_MSG="This video took too long to download. Upload the video file instead, and we'll use the same settings."
+              fi
             fi
           fi
+          # The link guard writes a message meant for the user
+          if [ -s /tmp/user_error.txt ]; then ERR_MSG=$(head -c 300 /tmp/user_error.txt); fi
 
           # Also try to delete the source file on failure
           curl -sS -X DELETE \
             "${SUPABASE_URL}/storage/v1/object/clips" \
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: application/json" \
             -d "$(jq -nc --arg p "$SOURCE_FILE_PATH" '{prefixes:[$p]}')" \

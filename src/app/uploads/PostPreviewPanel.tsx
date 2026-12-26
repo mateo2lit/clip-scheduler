@@ -765,7 +765,7 @@ export default function PostPreviewPanel({
           {/* Platform tabs */}
           <div className="mb-4 flex flex-wrap gap-1.5">
             {selectedPlatforms.map((p) => (
-              <button
+              <button aria-pressed={activePlatform === p}
                 key={p}
                 onClick={() => setActivePlatform(p)}
                 className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-all ${

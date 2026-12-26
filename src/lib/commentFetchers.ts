@@ -1,4 +1,6 @@
 import { getYouTubeOAuthClient, getYouTubeApi } from "@/lib/youtube";
+import { GRAPH_FACEBOOK, GRAPH_INSTAGRAM } from "@/lib/platformVersions";
+import { settleInBatches } from "@/lib/settleInBatches";
 
 export type UnifiedComment = {
   id: string;
@@ -24,123 +26,136 @@ type PostInfo = {
   platform_post_id: string | null;
   platform_media_id?: string | null;
   thumbnail_url?: string | null;
+  lifetime_metrics?: Record<string, number> | null;
 };
 
-function parseYouTubeVideoId(input: string | null | undefined): string | null {
-  if (!input) return null;
-  const trimmed = input.trim();
-  if (!trimmed) return null;
+type FetchedComments = {
+  comments: UnifiedComment[];
+  /** True when there were more comments in the period than one load reads. */
+  truncated?: boolean;
+  error?: string;
+};
 
-  if (/^[A-Za-z0-9_-]{11}$/.test(trimmed)) return trimmed;
+/** How many posts of one account are read at the same time. */
+const POSTS_AT_ONCE = 10;
+/** Pages read per post on Facebook and Instagram. */
+const PAGES_PER_POST = 3;
 
-  try {
-    const url = new URL(trimmed);
-    const host = url.hostname.replace(/^www\./, "");
+const isBefore = (dateIso: string | null | undefined, sinceIso: string): boolean =>
+  !!dateIso && new Date(dateIso).getTime() < new Date(sinceIso).getTime();
 
-    if (host === "youtu.be") {
-      const candidate = url.pathname.split("/").filter(Boolean)[0] ?? "";
-      return /^[A-Za-z0-9_-]{11}$/.test(candidate) ? candidate : null;
+/**
+ * Reads one post's comments from the period, up to the page cap. `newestFirst` lists stop at the
+ * first older comment; the others are read on, because newer ones may still follow.
+ */
+async function readCommentPages(
+  sinceIso: string,
+  dateOf: (item: any) => string | undefined,
+  newestFirst: boolean,
+  loadPage: (cursor: string | null) => Promise<any>
+): Promise<{ items: any[]; truncated: boolean }> {
+  const items: any[] = [];
+  let cursor: string | null = null;
+  for (let page = 1; ; page++) {
+    let json: any;
+    try {
+      json = await loadPage(cursor);
+    } catch (e) {
+      if (page === 1) throw e;
+      return { items, truncated: true }; // keep the pages already read
     }
-
-    if (host.endsWith("youtube.com")) {
-      const v = url.searchParams.get("v");
-      if (v && /^[A-Za-z0-9_-]{11}$/.test(v)) return v;
-
-      const segments = url.pathname.split("/").filter(Boolean);
-      const hasPathId =
-        segments.length >= 2 &&
-        (segments[0] === "shorts" || segments[0] === "embed" || segments[0] === "live");
-      if (hasPathId && /^[A-Za-z0-9_-]{11}$/.test(segments[1])) return segments[1];
-    }
-  } catch {
-    // Not a URL, fall through.
+    const list: any[] = json?.data ?? [];
+    const inside = list.filter((item) => !isBefore(dateOf(item), sinceIso));
+    items.push(...inside);
+    cursor = json?.paging?.next ? json.paging.cursors?.after ?? null : null;
+    if (!cursor || (newestFirst && inside.length < list.length)) return { items, truncated: false };
+    if (page >= PAGES_PER_POST) return { items, truncated: true };
   }
-
-  return null;
-}
-
-function isIgnorableYouTubeCommentsError(message: string): boolean {
-  const msg = (message || "").toLowerCase();
-  return (
-    msg.includes("disabled comments") ||
-    msg.includes("commentsdisabled") ||
-    (msg.includes("videoid") && msg.includes("could not be found"))
-  );
 }
 
 // ── YouTube ─────────────────────────────────────────────────────────
 
-export async function fetchYouTubeComments(
-  posts: PostInfo[],
-  refreshToken: string,
-  accountId: string,
-  accountLabel: string
-): Promise<{ comments: UnifiedComment[]; error?: string }> {
+/**
+ * Reads the newest comments across the whole channel, so a comment on an old video shows up too.
+ * Costs 1 quota unit per 100 comments plus 1 per 50 videos for the titles.
+ */
+export async function fetchYouTubeComments(params: {
+  refreshToken: string;
+  sinceIso: string;
+  accountId: string;
+  accountLabel: string;
+}): Promise<FetchedComments> {
+  const { refreshToken, sinceIso, accountId, accountLabel } = params;
+  const MAX_PAGES = 3;
   try {
     const auth = await getYouTubeOAuthClient({ refreshToken });
     const youtube = getYouTubeApi(auth);
 
-    const results = await Promise.allSettled(
-      posts.map(async (post) => {
-        const videoId = parseYouTubeVideoId(post.platform_post_id);
-        if (!videoId) return [];
+    const channels = await youtube.channels.list({ part: ["id"], mine: true });
+    const channelId = channels.data.items?.[0]?.id;
+    if (!channelId) return { comments: [] };
 
-        try {
-          const res = await youtube.commentThreads.list({
-            part: ["snippet"],
-            videoId,
-            maxResults: 20,
-          });
-
-          const items = res.data.items ?? [];
-          return items.map((item): UnifiedComment => {
-            const snippet = item.snippet!.topLevelComment!.snippet!;
-            const topLevelCommentId = item.snippet?.topLevelComment?.id ?? item.id ?? "";
-            const postUrl = `https://www.youtube.com/watch?v=${videoId}`;
-            const commentUrl = topLevelCommentId
-              ? `${postUrl}&lc=${encodeURIComponent(topLevelCommentId)}`
-              : undefined;
-            return {
-              id: item.id ?? `yt-${videoId}-${Math.random()}`,
-              replyId: topLevelCommentId || undefined,
-              platform: "youtube",
-              accountId,
-              accountLabel,
-              postTitle: post.title ?? "Untitled",
-              postId: videoId,
-              postUrl,
-              commentUrl,
-              postThumbnailUrl: post.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-              authorName: snippet.authorDisplayName ?? "Unknown",
-              authorImageUrl: snippet.authorProfileImageUrl ?? null,
-              text: snippet.textOriginal ?? snippet.textDisplay ?? "",
-              publishedAt: snippet.publishedAt ?? new Date().toISOString(),
-              likeCount: snippet.likeCount ?? 0,
-            };
-          });
-        } catch (e: any) {
-          // Comments disabled on private/unlisted videos — skip silently
-          const msg = e?.message || "";
-          if (isIgnorableYouTubeCommentsError(msg)) {
-            return [];
-          }
-          throw e;
-        }
-      })
-    );
-
-    const comments: UnifiedComment[] = [];
-    const perVideoErrors: string[] = [];
-    for (const r of results) {
-      if (r.status === "fulfilled") comments.push(...r.value);
-      else perVideoErrors.push(r.reason?.message || "Unknown video error");
+    const threads: any[] = [];
+    let truncated = false;
+    let pageToken: string | undefined;
+    for (let page = 1; ; page++) {
+      const res: { data: any } = await youtube.commentThreads.list({
+        part: ["snippet"],
+        allThreadsRelatedToChannelId: channelId,
+        order: "time",
+        maxResults: 100,
+        ...(pageToken ? { pageToken } : {}),
+      });
+      const items: any[] = res.data.items ?? [];
+      const inside = items.filter((t) => !isBefore(t.snippet?.topLevelComment?.snippet?.publishedAt, sinceIso));
+      threads.push(...inside.filter((t) => t.snippet?.videoId && t.snippet?.topLevelComment?.snippet));
+      pageToken = res.data.nextPageToken ?? undefined;
+      if (!pageToken || inside.length < items.length) break;
+      if (page >= MAX_PAGES) {
+        truncated = true;
+        break;
+      }
     }
-    // Filter out "comments disabled" errors that slipped through
-    const realErrors = perVideoErrors.filter((e) => !isIgnorableYouTubeCommentsError(e));
-    return {
-      comments,
-      error: realErrors.length > 0 ? `YouTube: ${realErrors[0]}` : undefined,
-    };
+
+    // The threads only carry video ids. A failure here costs the titles, not the comments.
+    const titles = new Map<string, { title: string; thumbnail: string | null }>();
+    const videoIds = [...new Set(threads.map((t) => t.snippet.videoId as string))];
+    try {
+      for (let i = 0; i < videoIds.length; i += 50) {
+        const res = await youtube.videos.list({ part: ["snippet"], id: videoIds.slice(i, i + 50) });
+        for (const v of res.data.items ?? []) {
+          if (v.id) titles.set(v.id, { title: v.snippet?.title ?? "Untitled", thumbnail: v.snippet?.thumbnails?.medium?.url ?? null });
+        }
+      }
+    } catch (e: any) {
+      console.error("[comments] YouTube video titles failed:", e?.message);
+    }
+
+    const comments = threads.map((item): UnifiedComment => {
+      const videoId: string = item.snippet.videoId;
+      const snippet = item.snippet.topLevelComment.snippet;
+      const topLevelCommentId: string = item.snippet.topLevelComment.id ?? item.id ?? "";
+      const postUrl = `https://www.youtube.com/watch?v=${videoId}`;
+      return {
+        id: item.id ?? `yt-${videoId}-${Math.random()}`,
+        replyId: topLevelCommentId || undefined,
+        platform: "youtube",
+        accountId,
+        accountLabel,
+        postTitle: titles.get(videoId)?.title ?? "Untitled",
+        postId: videoId,
+        postUrl,
+        commentUrl: topLevelCommentId ? `${postUrl}&lc=${encodeURIComponent(topLevelCommentId)}` : undefined,
+        postThumbnailUrl: titles.get(videoId)?.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        authorName: snippet.authorDisplayName ?? "Unknown",
+        authorImageUrl: snippet.authorProfileImageUrl ?? null,
+        text: snippet.textOriginal ?? snippet.textDisplay ?? "",
+        publishedAt: snippet.publishedAt ?? new Date().toISOString(),
+        likeCount: snippet.likeCount ?? 0,
+      };
+    });
+
+    return { comments, truncated };
   } catch (e: any) {
     return { comments: [], error: `YouTube: ${e?.message || "Unknown error"}` };
   }
@@ -152,23 +167,37 @@ export async function fetchFacebookComments(
   posts: PostInfo[],
   pageAccessToken: string,
   accountId: string,
-  accountLabel: string
-): Promise<{ comments: UnifiedComment[]; error?: string }> {
+  accountLabel: string,
+  sinceIso: string
+): Promise<FetchedComments> {
   try {
-    const results = await Promise.allSettled(
-      posts.map(async (post) => {
+    let truncated = false;
+    const results = await settleInBatches(
+      // No request for posts the listing already said have no comments.
+      posts.filter((p) => p.lifetime_metrics?.comments !== 0),
+      POSTS_AT_ONCE,
+      async (post) => {
         const postId = post.platform_post_id;
         if (!postId) return [];
 
-        const url = `https://graph.facebook.com/v21.0/${postId}/comments?fields=from{id,name},message,created_time,like_count&access_token=${encodeURIComponent(pageAccessToken)}`;
-        const res = await fetch(url);
-        if (!res.ok) {
-          const errBody = await res.json().catch(() => ({}));
-          throw new Error(errBody?.error?.message || `HTTP ${res.status}`);
-        }
-
-        const json = await res.json();
-        const items: any[] = json.data ?? [];
+        const { items, truncated: more } = await readCommentPages(sinceIso, (c) => c.created_time, false, async (cursor) => {
+          const qs = new URLSearchParams({
+            fields: "from{id,name},message,created_time,like_count",
+            // Both are requests, not guarantees, so readCommentPages checks every date itself.
+            order: "reverse_chronological",
+            since: String(Math.floor(new Date(sinceIso).getTime() / 1000)),
+            limit: "100",
+            access_token: pageAccessToken,
+          });
+          if (cursor) qs.set("after", cursor);
+          const res = await fetch(`${GRAPH_FACEBOOK}/${postId}/comments?${qs}`);
+          if (!res.ok) {
+            const errBody = await res.json().catch(() => ({}));
+            throw new Error(errBody?.error?.message || `HTTP ${res.status}`);
+          }
+          return res.json();
+        });
+        if (more) truncated = true;
 
         return items.map((item): UnifiedComment => {
           const postParts = postId.split("_");
@@ -195,7 +224,7 @@ export async function fetchFacebookComments(
             likeCount: item.like_count ?? 0,
           };
         });
-      })
+      }
     );
 
     const comments: UnifiedComment[] = [];
@@ -206,6 +235,7 @@ export async function fetchFacebookComments(
     }
     return {
       comments,
+      truncated,
       error: perPostErrors.length > 0 ? `Facebook: ${perPostErrors[0]}` : undefined,
     };
   } catch (e: any) {
@@ -220,9 +250,11 @@ export async function fetchInstagramComments(
   accessToken: string,
   igUserId: string,
   accountId: string,
-  accountLabel: string
-): Promise<{ comments: UnifiedComment[]; error?: string }> {
+  accountLabel: string,
+  sinceIso: string
+): Promise<FetchedComments> {
   try {
+    let truncated = false;
     // Build permalink → media ID lookup for posts missing platform_media_id
     let permalinkToMediaId: Map<string, string> | null = null;
     const needsLookup = posts.some((p) => !p.platform_media_id && p.platform_post_id?.startsWith("https://"));
@@ -230,7 +262,7 @@ export async function fetchInstagramComments(
     if (needsLookup) {
       try {
         const mediaRes = await fetch(
-          `https://graph.instagram.com/v21.0/${igUserId}/media?fields=id,permalink&limit=50&access_token=${encodeURIComponent(accessToken)}`
+          `${GRAPH_INSTAGRAM}/${igUserId}/media?fields=id,permalink&limit=50&access_token=${encodeURIComponent(accessToken)}`
         );
         if (mediaRes.ok) {
           const mediaJson = await mediaRes.json();
@@ -244,8 +276,10 @@ export async function fetchInstagramComments(
       }
     }
 
-    const results = await Promise.allSettled(
-      posts.map(async (post) => {
+    const results = await settleInBatches(
+      posts.filter((p) => p.lifetime_metrics?.comments_count !== 0),
+      POSTS_AT_ONCE,
+      async (post) => {
         let mediaId = post.platform_media_id;
 
         if (!mediaId && post.platform_post_id?.startsWith("https://") && permalinkToMediaId) {
@@ -259,21 +293,27 @@ export async function fetchInstagramComments(
 
         if (!mediaId) return [];
 
-        const url = `https://graph.instagram.com/v21.0/${mediaId}/comments?fields=id,text,username,timestamp,like_count&access_token=${encodeURIComponent(accessToken)}`;
-        const res = await fetch(url);
+        const { items, truncated: more } = await readCommentPages(sinceIso, (c) => c.timestamp, true, async (cursor) => {
+          const qs = new URLSearchParams({
+            fields: "id,text,username,timestamp,like_count",
+            limit: "50",
+            access_token: accessToken,
+          });
+          if (cursor) qs.set("after", cursor);
+          const res = await fetch(`${GRAPH_INSTAGRAM}/${mediaId}/comments?${qs}`);
 
-        if (!res.ok) {
-          const errBody = await res.json().catch(() => ({}));
-          const code = errBody?.error?.code;
-          // Permission error — user needs to reconnect
-          if (code === 190 || code === 10 || res.status === 403) {
-            throw new Error("reconnect_required");
+          if (!res.ok) {
+            const errBody = await res.json().catch(() => ({}));
+            const code = errBody?.error?.code;
+            // Permission error — user needs to reconnect
+            if (code === 190 || code === 10 || res.status === 403) {
+              throw new Error("reconnect_required");
+            }
+            return null;
           }
-          return [];
-        }
-
-        const json = await res.json();
-        const items: any[] = json.data ?? [];
+          return res.json();
+        });
+        if (more) truncated = true;
 
         return items.map((item): UnifiedComment => ({
           id: item.id ?? `ig-${mediaId}-${Math.random()}`,
@@ -291,7 +331,7 @@ export async function fetchInstagramComments(
           publishedAt: item.timestamp ?? new Date().toISOString(),
           likeCount: item.like_count ?? 0,
         }));
-      })
+      }
     );
 
     let reconnectNeeded = false;
@@ -306,6 +346,7 @@ export async function fetchInstagramComments(
 
     return {
       comments,
+      truncated,
       error: reconnectNeeded ? "Reconnect Instagram to see comments" : undefined,
     };
   } catch (e: any) {
@@ -321,11 +362,14 @@ export async function fetchInstagramComments(
 export async function fetchBlueskyComments(
   posts: PostInfo[],
   accountId: string,
-  accountLabel: string
-): Promise<{ comments: UnifiedComment[]; error?: string }> {
+  accountLabel: string,
+  sinceIso: string
+): Promise<FetchedComments> {
   try {
-    const results = await Promise.allSettled(
-      posts.map(async (post) => {
+    const results = await settleInBatches(
+      posts.filter((p) => p.lifetime_metrics?.replyCount !== 0),
+      POSTS_AT_ONCE,
+      async (post) => {
         const uri = post.platform_post_id;
         if (!uri) return [];
 
@@ -339,6 +383,7 @@ export async function fetchBlueskyComments(
 
         return replies
           .filter((r) => r.$type === "app.bsky.feed.defs#threadViewPost" && r.post)
+          .filter((r) => !isBefore(r.post.record?.createdAt, sinceIso))
           .map((r): UnifiedComment => {
             const rPost = r.post;
             const author = rPost.author ?? {};
@@ -366,7 +411,7 @@ export async function fetchBlueskyComments(
               likeCount: rPost.likeCount ?? 0,
             };
           });
-      })
+      }
     );
 
     const comments: UnifiedComment[] = [];
@@ -391,10 +436,13 @@ export async function fetchXComments(
   accessToken: string,
   accountId: string,
   accountLabel: string
-): Promise<{ comments: UnifiedComment[]; error?: string }> {
+): Promise<FetchedComments> {
   try {
-    const results = await Promise.allSettled(
-      posts.map(async (post) => {
+    const results = await settleInBatches(
+      // X charges for reads, so skip posts it already said have no replies.
+      posts.filter((p) => p.lifetime_metrics?.reply_count !== 0),
+      POSTS_AT_ONCE,
+      async (post) => {
         const tweetId = post.platform_post_id;
         if (!tweetId) return [];
 
@@ -447,7 +495,7 @@ export async function fetchXComments(
             likeCount: tweet.public_metrics?.like_count ?? 0,
           };
         });
-      })
+      }
     );
 
     const comments: UnifiedComment[] = [];

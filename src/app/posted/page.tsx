@@ -7,6 +7,24 @@ import { getPostUrl } from "@/lib/postLinks";
 import { CaretLeft, Check, ArrowSquareOut, FilmSlate } from "@phosphor-icons/react/dist/ssr";
 import { PlatformIcon } from "@/components/PlatformIcon";
 import { LogoLink } from "@/components/LogoLink";
+import { postedHasMore, postedPageRange, summarizePosted } from "@/lib/postedPaging";
+
+const POSTED_COLUMNS = "id, title, description, provider, scheduled_for, posted_at, platform_post_id, status, group_id, thumbnail_path, privacy_status, platform_account_id, youtube_settings";
+
+/** One page of the posted list, newest first (id breaks ties so pages never overlap). */
+async function fetchPostedPage(teamId: string, loaded: number) {
+  const { from, to } = postedPageRange(loaded);
+  const { data, error } = await supabase
+    .from("scheduled_posts")
+    .select(POSTED_COLUMNS)
+    .eq("team_id", teamId)
+    .eq("status", "posted")
+    .order("posted_at", { ascending: false })
+    .order("id", { ascending: true })
+    .range(from, to);
+  if (error) throw error; // a failed load must not look like an empty history
+  return (data ?? []) as PostedPost[];
+}
 
 type PostedPost = {
   id: string;
@@ -66,7 +84,7 @@ function providerLabel(provider: string | null) {
   const labels: Record<string, string> = {
     youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram",
     facebook: "Facebook", linkedin: "LinkedIn", bluesky: "Bluesky",
-    pinterest: "Pinterest",
+    pinterest: "Pinterest", x: "X", threads: "Threads",
   };
   return labels[provider.toLowerCase()] || provider;
 }
@@ -79,6 +97,7 @@ function ProviderIcon({ provider, className = "w-4 h-4" }: { provider: string | 
   if (p === "tiktok") return <svg className={`${className} text-white/80`} viewBox="0 0 24 24" fill="currentColor"><path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07Z" /></svg>;
   if (p === "linkedin") return <svg className={`${className} text-blue-400`} viewBox="0 0 24 24" fill="currentColor"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286ZM5.337 7.433a2.062 2.062 0 0 1-2.063-2.065 2.064 2.064 0 1 1 2.063 2.065Zm1.782 13.019H3.555V9h3.564v11.452ZM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003Z" /></svg>;
   if (p === "bluesky") return <svg className={`${className} text-sky-400`} viewBox="0 0 600 530" fill="currentColor"><path d="m135.72 44.03c66.496 49.921 138.02 151.14 164.28 205.46 26.262-54.316 97.782-155.54 164.28-205.46 47.98-36.021 125.72-63.892 125.72 24.795 0 17.712-10.155 148.79-16.111 170.07-20.703 73.984-96.144 92.854-163.25 81.433 117.3 19.964 147.14 86.092 82.697 152.22-122.39 125.59-175.91-31.511-189.63-71.766-2.514-7.3797-3.6904-10.832-3.7077-7.8964-0.0174-2.9357-1.1937 0.51669-3.7077 7.8964-13.714 40.255-67.233 197.36-189.63 71.766-64.444-66.128-34.605-132.26 82.697-152.22-67.106 11.421-142.55-7.4491-163.25-81.433-5.9562-21.282-16.111-152.36-16.111-170.07 0-88.687 77.742-60.816 125.72-24.795z" /></svg>;
+  if (p === "x") return <PlatformIcon provider="x" className={`${className} text-white/80`} />;
   if (p === "pinterest") return <PlatformIcon provider="pinterest" className={`${className} text-red-500`} />;
   return <span className="text-[10px] text-white/40">{providerLabel(provider)}</span>;
 }
@@ -133,8 +152,8 @@ function PostThumbnail({ group }: { group: PostGroup }) {
   const [idx, setIdx] = useState(0);
   const src = candidates[idx] ?? null;
 
-  const cls = "h-[72px] w-[128px] shrink-0 rounded-xl object-cover border border-white/[0.08]";
-  const placeholder = "h-[72px] w-[128px] shrink-0 rounded-xl border border-white/[0.08] flex items-center justify-center";
+  const cls = "h-[45px] w-[80px] sm:h-[72px] sm:w-[128px] shrink-0 rounded-xl object-cover border border-white/[0.08]";
+  const placeholder = "h-[45px] w-[80px] sm:h-[72px] sm:w-[128px] shrink-0 rounded-xl border border-white/[0.08] flex items-center justify-center";
 
   if (!src) {
     if (hasPrivateYouTube) {
@@ -169,6 +188,13 @@ export default function PostedPage() {
   const [loading, setLoading] = useState(true);
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [accountMap, setAccountMap] = useState<Map<string, AccountInfo>>(new Map());
+  const [teamId, setTeamId] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [summary, setSummary] = useState<ReturnType<typeof summarizePosted> | null>(null);
 
   useEffect(() => {
     async function load() {
@@ -184,16 +210,23 @@ export default function PostedPage() {
         if (json.ok) teamId = json.teamId;
       } catch {}
 
-      if (!teamId) { setLoading(false); return; }
+      if (!teamId) { setLoadError(true); setLoading(false); return; }
 
-      const { data } = await supabase
-        .from("scheduled_posts")
-        .select("id, title, description, provider, scheduled_for, posted_at, platform_post_id, status, group_id, thumbnail_path, privacy_status, platform_account_id, youtube_settings")
-        .eq("team_id", teamId)
-        .eq("status", "posted")
-        .order("posted_at", { ascending: false });
+      // The list loads a page at a time; the header numbers need only a few columns of every row.
+      const [firstPage, summaryRes] = await Promise.all([
+        fetchPostedPage(teamId, 0),
+        supabase
+          .from("scheduled_posts")
+          .select("id, group_id, provider, posted_at")
+          .eq("team_id", teamId)
+          .eq("status", "posted")
+          .order("posted_at", { ascending: false }),
+      ]);
 
-      setPosts(data ?? []);
+      setTeamId(teamId);
+      setPosts(firstPage);
+      setHasMore(postedHasMore(firstPage.length));
+      if (summaryRes.data) setSummary(summarizePosted(summaryRes.data, new Date()));
 
       // Load account avatars/names for pfp pills
       try {
@@ -210,17 +243,33 @@ export default function PostedPage() {
 
       setLoading(false);
     }
-    load();
-  }, []);
+    load().catch(() => { setLoadError(true); setLoading(false); });
+  }, [loadAttempt]);
+
+  async function loadMore() {
+    if (!teamId || loadingMore) return;
+    setLoadingMore(true);
+    setLoadMoreError(false);
+    try {
+      const page = await fetchPostedPage(teamId, posts.length);
+      setPosts((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        return [...prev, ...page.filter((p) => !seen.has(p.id))];
+      });
+      setHasMore(postedHasMore(page.length));
+    } catch {
+      setLoadMoreError(true);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   const groups = groupPosts(posts);
-  const platformCount = new Set(groups.flatMap((g) => g.posts.map((p) => p.provider || "unknown"))).size;
-  const now = new Date();
-  const thisMonthCount = groups.filter((g) => {
-    if (!g.posted_at) return false;
-    const d = new Date(g.posted_at);
-    return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
-  }).length;
+  // Header numbers cover every posted row; if that query failed, fall back to what is loaded.
+  const counts = summary ?? summarizePosted(posts, new Date());
+  const uploadCount = counts.uploads;
+  const platformCount = counts.platforms;
+  const thisMonthCount = counts.thisMonth;
 
   // Group by month
   const byMonth: { label: string; groups: PostGroup[] }[] = [];
@@ -237,7 +286,7 @@ export default function PostedPage() {
 
       {/* Nav */}
       <nav className="relative z-10 border-b border-white/[0.06]">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-6">
           <LogoLink className="flex items-center" />
           <div className="flex items-center gap-3">
             <Link href="/settings" className="text-sm text-white/35 transition-colors hover:text-white/65">Settings</Link>
@@ -248,7 +297,7 @@ export default function PostedPage() {
         </div>
       </nav>
 
-      <div className="relative z-10 mx-auto max-w-5xl px-6 pb-20 pt-10">
+      <div className="relative z-10 mx-auto max-w-5xl px-4 pb-20 pt-6 sm:px-6 sm:pt-10">
 
         {/* Page header — matches scheduled page style */}
         <section className="mb-8 rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-8">
@@ -260,14 +309,15 @@ export default function PostedPage() {
             <div className="flex items-start gap-3">
               <Link
                 href="/dashboard"
-                className="mt-0.5 flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/40 transition-all hover:bg-white/10 hover:text-white/70"
+                aria-label="Back to dashboard"
+                className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/40 transition-all hover:bg-white/10 hover:text-white/70"
               >
                 <CaretLeft className="h-4 w-4" weight="bold" />
               </Link>
               <div>
                 <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">Posted Content</h1>
                 <p className="mt-2 text-sm text-white/70 sm:text-base">
-                  {loading ? "Loading history..." : `${groups.length} upload${groups.length === 1 ? "" : "s"} across ${platformCount} platform${platformCount === 1 ? "" : "s"}.`}
+                  {loading ? "Loading history..." : `${uploadCount} upload${uploadCount === 1 ? "" : "s"} across ${platformCount} platform${platformCount === 1 ? "" : "s"}.`}
                 </p>
               </div>
             </div>
@@ -283,7 +333,7 @@ export default function PostedPage() {
           <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
               <p className="text-xs uppercase tracking-wider text-white/40">All Time</p>
-              <p className="mt-1 text-2xl font-semibold text-white">{loading ? "..." : groups.length}</p>
+              <p className="mt-1 text-2xl font-semibold text-white">{loading ? "..." : uploadCount}</p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
               <p className="text-xs uppercase tracking-wider text-white/40">This Month</p>
@@ -300,11 +350,11 @@ export default function PostedPage() {
         {loading ? (
           <div className="space-y-3">
             {[...Array(4)].map((_, i) => (
-              <div key={i} className="flex items-center gap-4 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-4">
-                <div className="h-[72px] w-[128px] shrink-0 animate-pulse rounded-xl bg-white/[0.05]" />
-                <div className="flex-1 space-y-2">
-                  <div className="h-4 w-48 animate-pulse rounded bg-white/[0.06]" />
-                  <div className="h-3 w-64 animate-pulse rounded bg-white/[0.04]" />
+              <div key={i} className="flex items-center gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3 sm:gap-4 sm:p-4">
+                <div className="h-[45px] w-[80px] sm:h-[72px] sm:w-[128px] shrink-0 animate-pulse rounded-xl bg-white/[0.05]" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="h-4 w-48 max-w-full animate-pulse rounded bg-white/[0.06]" />
+                  <div className="h-3 w-64 max-w-full animate-pulse rounded bg-white/[0.04]" />
                   <div className="flex gap-2 pt-1">
                     <div className="h-6 w-20 animate-pulse rounded-full bg-white/[0.04]" />
                     <div className="h-6 w-24 animate-pulse rounded-full bg-white/[0.04]" />
@@ -312,6 +362,18 @@ export default function PostedPage() {
                 </div>
               </div>
             ))}
+          </div>
+        ) : loadError && groups.length === 0 ? (
+          <div role="alert" className="flex flex-col items-center justify-center rounded-2xl border border-white/[0.07] bg-white/[0.02] px-6 py-20 text-center">
+            <p className="font-semibold text-white">Couldn&apos;t load your posts</p>
+            <p className="mt-1.5 max-w-xs text-sm text-white/60">Your posts are safe. Check your connection and try again.</p>
+            <button
+              type="button"
+              onClick={() => { setLoading(true); setLoadError(false); setLoadAttempt((n) => n + 1); }}
+              className="mt-6 rounded-full border border-white/10 bg-white/[0.04] px-5 py-2.5 text-sm font-medium text-white/80 transition-colors hover:bg-white/[0.08]"
+            >
+              Try again
+            </button>
           </div>
         ) : groups.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-white/[0.07] bg-white/[0.02] px-6 py-20 text-center">
@@ -340,14 +402,14 @@ export default function PostedPage() {
                   {monthGroups.map((group) => (
                     <div
                       key={group.groupId}
-                      className="flex items-start gap-4 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4 transition-all hover:border-white/[0.12] hover:bg-white/[0.035]"
+                      className="flex items-start gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-3 sm:gap-4 sm:p-4 transition-all hover:border-white/[0.12] hover:bg-white/[0.035]"
                     >
                       <PostThumbnail group={group} />
 
                       <div className="min-w-0 flex-1">
                         {/* Title row */}
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
+                        <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                          <div className="min-w-0 max-w-full">
                             <p className="truncate font-medium text-white/90">
                               {group.title || "Untitled"}
                             </p>
@@ -355,9 +417,9 @@ export default function PostedPage() {
                               <p className="mt-0.5 line-clamp-1 text-xs text-white/35">{group.description}</p>
                             )}
                           </div>
-                          <div className="shrink-0 text-right">
-                            <p className="text-xs font-medium text-white/40">{formatRelativeDate(group.posted_at)}</p>
-                            <p className="mt-0.5 text-[11px] text-white/20">{formatTime(group.posted_at)}</p>
+                          <div className="flex items-baseline gap-2 sm:block sm:shrink-0 sm:text-right">
+                            <p className="text-xs font-medium text-white/50">{formatRelativeDate(group.posted_at)}</p>
+                            <p className="text-[11px] text-white/50 sm:mt-0.5">{formatTime(group.posted_at)}</p>
                           </div>
                         </div>
 
@@ -391,14 +453,14 @@ export default function PostedPage() {
                                 href={url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-white/60 transition-all hover:border-white/20 hover:bg-white/[0.09] hover:text-white/90"
+                                className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.05] px-3 py-2.5 sm:px-2.5 sm:py-1 text-[11px] font-medium text-white/60 transition-all hover:border-white/20 hover:bg-white/[0.09] hover:text-white/90"
                               >
                                 {pillContent}
                               </a>
                             ) : (
                               <span
                                 key={post.id}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.06] px-2.5 py-1 text-[11px] text-white/25"
+                                className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.06] px-3 py-2.5 sm:px-2.5 sm:py-1 text-[11px] text-white/50"
                               >
                                 {pillContent}
                               </span>
@@ -411,6 +473,19 @@ export default function PostedPage() {
                 </div>
               </div>
             ))}
+            {hasMore && (
+              <div className="flex flex-col items-center gap-2">
+                {loadMoreError && <p role="alert" className="text-xs text-red-300">Couldn&apos;t load more posts. Please try again.</p>}
+                <button
+                  type="button"
+                  onClick={loadMore}
+                  disabled={loadingMore}
+                  className="rounded-full border border-white/10 bg-white/[0.04] px-5 py-2.5 text-sm font-medium text-white/60 transition-colors hover:bg-white/[0.08] hover:text-white/80 disabled:opacity-50"
+                >
+                  {loadingMore ? "Loading..." : "Load more"}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

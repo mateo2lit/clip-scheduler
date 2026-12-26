@@ -27,12 +27,19 @@ interface BrandAsset {
 type ExternalBurnStatus = "idle" | "pending" | "transcribing" | "burning" | "done" | "failed";
 
 interface EnhancePanelProps {
+  /** The video overlays are added to: the 9:16 conversion when there is one, otherwise the upload. */
   uploadId: string | null;
+  /** Identifies the user's video. Overlay settings reset when it changes, not when it is converted. */
+  videoKey: string | null;
+  /** The source is already portrait, so there is nothing to reframe. */
+  sourceIsVertical?: boolean;
+  /** A 9:16 conversion is running; overlays have to wait for its result. */
+  converting?: boolean;
   teamId: string;
   videoWidth: number | null;
   videoHeight: number | null;
   thumbnailUrl?: string | null;
-  onBurnStart: (jobId: string) => void;
+  onBurnStart: (jobId: string, sourceUploadId: string, videoKey: string | null) => void;
   /** Passed down from parent so panel can reflect job progress/failure */
   burnStatus?: ExternalBurnStatus;
   burnError?: string | null;
@@ -46,12 +53,13 @@ const DEFAULT_CONFIG: OverlayConfig = {
 
 // ── Toggle ────────────────────────────────────────────────────────────────────
 
-function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={label}
       onClick={() => onChange(!checked)}
       className={`relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
         checked ? "bg-blue-500" : "bg-white/15"
@@ -66,6 +74,9 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
 
 export function EnhanceVideoPanel({
   uploadId,
+  videoKey,
+  sourceIsVertical = false,
+  converting = false,
   teamId,
   videoWidth,
   videoHeight,
@@ -75,7 +86,9 @@ export function EnhanceVideoPanel({
   burnError,
 }: EnhancePanelProps) {
   const [open, setOpen] = useState(false);
-  const [config, setConfig] = useState<OverlayConfig>(DEFAULT_CONFIG);
+  const [chosenConfig, setConfig] = useState<OverlayConfig>(DEFAULT_CONFIG);
+  // "landscape" keeps the source's own shape, which is what a portrait source needs.
+  const config: OverlayConfig = sourceIsVertical ? { ...chosenConfig, mode: "landscape" } : chosenConfig;
   const [brandAssets, setBrandAssets] = useState<BrandAsset[]>([]);
   const [loadingAssets, setLoadingAssets] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
@@ -86,7 +99,7 @@ export function EnhanceVideoPanel({
   useEffect(() => {
     setConfig(DEFAULT_CONFIG);
     setSubmitError(null);
-  }, [uploadId]);
+  }, [videoKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -159,7 +172,7 @@ export function EnhanceVideoPanel({
   }
 
   async function handleBurn() {
-    if (!uploadId) return;
+    if (!uploadId || converting) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -173,7 +186,7 @@ export function EnhanceVideoPanel({
       });
       const json = await res.json();
       if (!json.ok) throw new Error(json.error || "Failed to start burn");
-      onBurnStart(json.jobId);
+      onBurnStart(json.jobId, uploadId, videoKey);
     } catch (e: any) {
       setSubmitError(e?.message || "Unknown error");
     } finally {
@@ -190,7 +203,7 @@ export function EnhanceVideoPanel({
   const isRunning = burnStatus === "pending" || burnStatus === "transcribing" || burnStatus === "burning";
 
   // Landscape preview fits 260px column at height 140; portrait at height 260
-  const previewHeight = config.mode === "landscape" ? 140 : 260;
+  const previewHeight = config.mode === "landscape" && !sourceIsVertical ? 140 : 260;
 
   return (
     <div className="rounded-2xl border border-white/10 overflow-hidden">
@@ -215,11 +228,13 @@ export function EnhanceVideoPanel({
         <div className="border-t border-white/10 flex flex-col">
 
           {/* Mode selector — full width */}
+          {!sourceIsVertical && (
           <div className="flex gap-1.5 px-4 pt-3 pb-2.5">
             {(["landscape", "portrait_blur", "portrait_crop"] as const).map((m) => (
               <button
                 key={m}
                 type="button"
+                aria-pressed={config.mode === m}
                 onClick={() => setConfig((c) => ({ ...c, mode: m }))}
                 className={`rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
                   config.mode === m
@@ -227,16 +242,17 @@ export function EnhanceVideoPanel({
                     : "border-transparent bg-white/[0.03] text-white/50 hover:bg-white/[0.06] hover:text-white/70"
                 }`}
               >
-                {m === "landscape" ? "16:9" : m === "portrait_blur" ? "9:16 Blur" : "9:16 Crop"}
+                {m === "landscape" ? "Original" : m === "portrait_blur" ? "9:16 Blur" : "9:16 Crop"}
               </button>
             ))}
           </div>
+          )}
 
-          {/* Two-column body: controls left, preview right */}
-          <div className="flex border-t border-white/[0.06]">
+          {/* Two-column body: controls left, preview right (stacked, preview first, on phones) */}
+          <div className="flex flex-col-reverse border-t border-white/[0.06] sm:flex-row">
 
             {/* Left: scrollable controls */}
-            <div className="flex-1 min-w-0 overflow-y-auto px-4 py-3 space-y-3" style={{ maxHeight: 480 }}>
+            <div className="flex-1 min-w-0 px-4 py-3 space-y-3 sm:max-h-[480px] sm:overflow-y-auto">
 
               {/* Captions */}
               <CaptionsSection
@@ -307,7 +323,7 @@ export function EnhanceVideoPanel({
             </div>
 
             {/* Right: preview — fixed width, not scrollable */}
-            <div className="flex-shrink-0 border-l border-white/[0.06] flex items-start justify-center px-3 py-3" style={{ width: 270 }}>
+            <div className="flex w-full flex-shrink-0 items-start justify-center border-b border-white/[0.06] px-3 py-3 sm:w-[270px] sm:border-b-0 sm:border-l">
               <VideoOverlayPreview
                 config={config}
                 thumbnailUrl={thumbnailUrl}
@@ -345,19 +361,21 @@ export function EnhanceVideoPanel({
               </div>
             )}
             {submitError && (
-              <p className="text-xs text-red-400">{submitError}</p>
+              <p role="alert" className="text-xs text-red-400">{submitError}</p>
             )}
 
             <button
               type="button"
               onClick={handleBurn}
-              disabled={submitting || isRunning || !uploadId || !hasContent}
+              disabled={submitting || isRunning || converting || !uploadId || !hasContent}
               className="w-full rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-black shadow-lg hover:bg-white/90 disabled:opacity-40 transition-all"
             >
               {submitting ? "Starting…" : isRunning ? "Burn in progress…" : burnStatus === "done" ? "Re-burn with new settings" : "Burn & Schedule"}
             </button>
             <p className="text-[10px] text-white/25 text-center">
-              {!hasContent
+              {converting
+                ? "Your video is being converted to 9:16. You can add these overlays when it's done."
+                : !hasContent
                 ? "Enable captions or add a title, text, or image above"
                 : isRunning ? "Takes 1–3 min. You can still fill out the rest of the form."
                 : "Takes 1–3 min. You can fill out title, description, and schedule while it runs."
@@ -404,7 +422,7 @@ function CaptionsSection({ enabled, style, onToggle, onStyleChange }: {
           <span className="text-xs font-medium text-white/70">Captions</span>
           <span className="text-[10px] text-white/30">auto-transcribed</span>
         </div>
-        <Toggle checked={enabled} onChange={onToggle} />
+        <Toggle checked={enabled} onChange={onToggle} label="Captions" />
       </div>
       {enabled && (
         <div className="border-t border-white/10 px-3 pb-3 pt-2">
@@ -465,12 +483,12 @@ function TitleEditor({ layer, onUpdate, showMore, onToggleMore }: {
 }) {
   return (
     <div className="space-y-3">
-      <input className={inputCls} placeholder="Title text…" value={layer.text}
+      <input aria-label="Title text" className={inputCls} placeholder="Title text…" value={layer.text}
         onChange={(e) => onUpdate({ text: e.target.value } as Partial<TitleLayer>)} />
       <div className="flex gap-3 items-end">
         <div className="flex-1">
           <p className={labelCls}>Size — {layer.fontSize}pt</p>
-          <input type="range" min={24} max={120} step={2} value={layer.fontSize}
+          <input aria-label="Font size" type="range" min={24} max={120} step={2} value={layer.fontSize}
             onChange={(e) => onUpdate({ fontSize: Number(e.target.value) } as Partial<TitleLayer>)}
             className="mt-1.5 w-full accent-blue-500" />
         </div>
@@ -478,7 +496,7 @@ function TitleEditor({ layer, onUpdate, showMore, onToggleMore }: {
           <p className={labelCls}>Position</p>
           <div className="flex gap-1 mt-1.5">
             {(["top", "bottom"] as const).map((p) => (
-              <button key={p} type="button"
+              <button aria-pressed={layer.position === p && layer.customY == null} key={p} type="button"
                 onClick={() => onUpdate({ position: p, customY: null } as Partial<TitleLayer>)}
                 className={`rounded-lg border px-3 py-1 text-xs capitalize transition-colors ${
                   layer.position === p && layer.customY == null
@@ -493,7 +511,7 @@ function TitleEditor({ layer, onUpdate, showMore, onToggleMore }: {
       {layer.customY != null && (
         <div>
           <p className={labelCls}>Vertical — {Math.round(layer.customY * 100)}% from top</p>
-          <input type="range" min={0} max={100} step={1} value={Math.round((layer.customY ?? 0) * 100)}
+          <input aria-label="Vertical position, percent from top" type="range" min={0} max={100} step={1} value={Math.round((layer.customY ?? 0) * 100)}
             onChange={(e) => onUpdate({ customY: Number(e.target.value) / 100 } as Partial<TitleLayer>)}
             className="mt-1.5 w-full accent-blue-500" />
         </div>
@@ -507,14 +525,14 @@ function TitleEditor({ layer, onUpdate, showMore, onToggleMore }: {
         <div className="space-y-3 pt-1">
           <div>
             <p className={labelCls}>Font</p>
-            <select value={layer.font} onChange={(e) => onUpdate({ font: e.target.value } as Partial<TitleLayer>)} className={"mt-1 " + inputCls}>
+            <select aria-label="Font" value={layer.font} onChange={(e) => onUpdate({ font: e.target.value } as Partial<TitleLayer>)} className={"mt-1 " + inputCls}>
               {FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
             </select>
           </div>
           <div className="flex gap-4 items-center">
             <div className="flex items-center gap-2">
               <p className={labelCls}>Color</p>
-              <input type="color" value={layer.color} onChange={(e) => onUpdate({ color: e.target.value } as Partial<TitleLayer>)} className="h-7 w-10 cursor-pointer rounded border border-white/10 bg-transparent" />
+              <input aria-label="Text color" type="color" value={layer.color} onChange={(e) => onUpdate({ color: e.target.value } as Partial<TitleLayer>)} className="h-7 w-10 cursor-pointer rounded border border-white/10 bg-transparent" />
             </div>
             <label className="flex items-center gap-1.5 cursor-pointer">
               <input type="checkbox" checked={layer.bold} onChange={(e) => onUpdate({ bold: e.target.checked } as Partial<TitleLayer>)} />
@@ -524,11 +542,11 @@ function TitleEditor({ layer, onUpdate, showMore, onToggleMore }: {
           <div className="flex gap-3 items-end">
             <div>
               <p className={labelCls}>Stroke color</p>
-              <input type="color" value={layer.stroke.color} onChange={(e) => onUpdate({ stroke: { ...layer.stroke, color: e.target.value } } as Partial<TitleLayer>)} className="mt-1 h-7 w-10 cursor-pointer rounded border border-white/10 bg-transparent" />
+              <input aria-label="Stroke color" type="color" value={layer.stroke.color} onChange={(e) => onUpdate({ stroke: { ...layer.stroke, color: e.target.value } } as Partial<TitleLayer>)} className="mt-1 h-7 w-10 cursor-pointer rounded border border-white/10 bg-transparent" />
             </div>
             <div className="flex-1">
               <p className={labelCls}>Stroke width — {layer.stroke.width}px</p>
-              <input type="range" min={0} max={8} step={0.5} value={layer.stroke.width}
+              <input aria-label="Stroke width" type="range" min={0} max={8} step={0.5} value={layer.stroke.width}
                 onChange={(e) => onUpdate({ stroke: { ...layer.stroke, width: Number(e.target.value) } } as Partial<TitleLayer>)}
                 className="mt-1.5 w-full accent-blue-500" />
             </div>
@@ -541,11 +559,11 @@ function TitleEditor({ layer, onUpdate, showMore, onToggleMore }: {
             <div className="flex gap-3 items-end">
               <div>
                 <p className={labelCls}>BG color</p>
-                <input type="color" value={layer.background.color} onChange={(e) => onUpdate({ background: { ...layer.background, color: e.target.value } } as Partial<TitleLayer>)} className="mt-1 h-7 w-10 cursor-pointer rounded border border-white/10 bg-transparent" />
+                <input aria-label="Background color" type="color" value={layer.background.color} onChange={(e) => onUpdate({ background: { ...layer.background, color: e.target.value } } as Partial<TitleLayer>)} className="mt-1 h-7 w-10 cursor-pointer rounded border border-white/10 bg-transparent" />
               </div>
               <div className="flex-1">
                 <p className={labelCls}>Opacity — {layer.background.opacity}%</p>
-                <input type="range" min={0} max={100} value={layer.background.opacity}
+                <input aria-label="Background opacity" type="range" min={0} max={100} value={layer.background.opacity}
                   onChange={(e) => onUpdate({ background: { ...layer.background, opacity: Number(e.target.value) } } as Partial<TitleLayer>)}
                   className="mt-1.5 w-full accent-blue-500" />
               </div>
@@ -565,11 +583,11 @@ function TextEditor({ layer, onUpdate, showMore, onToggleMore }: {
 }) {
   return (
     <div className="space-y-3">
-      <input className={inputCls} placeholder="Text…" value={layer.text}
+      <input aria-label="Text" className={inputCls} placeholder="Text…" value={layer.text}
         onChange={(e) => onUpdate({ text: e.target.value } as Partial<TextLayer>)} />
       <div>
         <p className={labelCls}>Size — {layer.fontSize}pt</p>
-        <input type="range" min={16} max={100} step={2} value={layer.fontSize}
+        <input aria-label="Font size" type="range" min={16} max={100} step={2} value={layer.fontSize}
           onChange={(e) => onUpdate({ fontSize: Number(e.target.value) } as Partial<TextLayer>)}
           className="mt-1.5 w-full accent-blue-500" />
       </div>
@@ -582,14 +600,14 @@ function TextEditor({ layer, onUpdate, showMore, onToggleMore }: {
         <div className="space-y-3 pt-1">
           <div>
             <p className={labelCls}>Font</p>
-            <select value={layer.font} onChange={(e) => onUpdate({ font: e.target.value } as Partial<TextLayer>)} className={"mt-1 " + inputCls}>
+            <select aria-label="Font" value={layer.font} onChange={(e) => onUpdate({ font: e.target.value } as Partial<TextLayer>)} className={"mt-1 " + inputCls}>
               {FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
             </select>
           </div>
           <div className="flex gap-4 items-center">
             <div className="flex items-center gap-2">
               <p className={labelCls}>Color</p>
-              <input type="color" value={layer.color} onChange={(e) => onUpdate({ color: e.target.value } as Partial<TextLayer>)} className="h-7 w-10 cursor-pointer rounded border border-white/10 bg-transparent" />
+              <input aria-label="Text color" type="color" value={layer.color} onChange={(e) => onUpdate({ color: e.target.value } as Partial<TextLayer>)} className="h-7 w-10 cursor-pointer rounded border border-white/10 bg-transparent" />
             </div>
             <label className="flex items-center gap-1.5 cursor-pointer">
               <input type="checkbox" checked={layer.bold} onChange={(e) => onUpdate({ bold: e.target.checked } as Partial<TextLayer>)} />
@@ -604,11 +622,11 @@ function TextEditor({ layer, onUpdate, showMore, onToggleMore }: {
             <div className="flex gap-3 items-end">
               <div>
                 <p className={labelCls}>BG color</p>
-                <input type="color" value={layer.background.color} onChange={(e) => onUpdate({ background: { ...layer.background, color: e.target.value } } as Partial<TextLayer>)} className="mt-1 h-7 w-10 cursor-pointer rounded border border-white/10 bg-transparent" />
+                <input aria-label="Background color" type="color" value={layer.background.color} onChange={(e) => onUpdate({ background: { ...layer.background, color: e.target.value } } as Partial<TextLayer>)} className="mt-1 h-7 w-10 cursor-pointer rounded border border-white/10 bg-transparent" />
               </div>
               <div className="flex-1">
                 <p className={labelCls}>Opacity — {layer.background.opacity}%</p>
-                <input type="range" min={0} max={100} value={layer.background.opacity}
+                <input aria-label="Background opacity" type="range" min={0} max={100} value={layer.background.opacity}
                   onChange={(e) => onUpdate({ background: { ...layer.background, opacity: Number(e.target.value) } } as Partial<TextLayer>)}
                   className="mt-1.5 w-full accent-blue-500" />
               </div>

@@ -9,6 +9,15 @@
  *  group's posts a minute or so apart, never this far. */
 export const RETRY_GAP_MINUTES = 15;
 
+/** Statuses that mean a row of the group can still change, so its summary must wait.
+ *  A row awaiting approval may yet be published. A draft never goes out on its own, so it
+ *  counts as finished. */
+export const GROUP_UNFINISHED_STATUSES = ["scheduled", "posting", "ig_processing", "pending_approval"] as const;
+
+export function groupIsFinished(posts: { status: string }[]): boolean {
+  return !posts.some((p) => (GROUP_UNFINISHED_STATUSES as readonly string[]).includes(p.status));
+}
+
 export type GroupResult = { platform: string; ok: boolean; error?: string };
 
 type GroupPost = {

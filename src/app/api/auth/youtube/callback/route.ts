@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { google } from "googleapis";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { requireOwnerOrAdmin } from "@/lib/teamAuth";
-import { verifyOAuthState } from "@/lib/oauthState";
+import { endOAuthFlow, oauthStateErrorCode, readOAuthFlow } from "@/lib/oauthState";
 import { cookies } from "next/headers";
 
 export const runtime = "nodejs";
@@ -27,6 +27,10 @@ function redirectError(req: Request, code: string): NextResponse {
 }
 
 export async function GET(req: Request) {
+  return endOAuthFlow(req, await handler(req));
+}
+
+async function handler(req: Request): Promise<NextResponse> {
   try {
     const url = new URL(req.url);
 
@@ -38,22 +42,18 @@ export async function GET(req: Request) {
     if (!code) return redirectError(req, "invalid");
     if (!state) return redirectError(req, "invalid");
 
-    const userId = verifyOAuthState(state);
+    const { userId, teamId } = readOAuthFlow("youtube", state, req);
 
-    // Look up team membership and verify owner role
+    // They must still be an owner or admin of the team they started from.
     const { data: membership } = await supabaseAdmin
       .from("team_members")
-      .select("team_id, role")
+      .select("role")
       .eq("user_id", userId)
+      .eq("team_id", teamId)
       .limit(1)
       .maybeSingle();
 
-    if (!membership) return redirectError(req, "no_team");
-
-    const ownerCheck = requireOwnerOrAdmin(membership.role);
-    if (ownerCheck) return ownerCheck;
-
-    const teamId = membership.team_id;
+    if (!membership || requireOwnerOrAdmin(membership.role)) return redirectError(req, "no_team");
 
     const clientId = mustEnv("GOOGLE_CLIENT_ID");
     const clientSecret = mustEnv("GOOGLE_CLIENT_SECRET");
@@ -89,7 +89,9 @@ export async function GET(req: Request) {
         }
       }
     } catch (profileErr) {
+      // A failed lookup is not "this account has no channel", so don't say that.
       console.warn("Failed to fetch YouTube channel info:", profileErr);
+      return redirectError(req, "unknown");
     }
 
     if (!channelId) return redirectError(req, "no_youtube_channel");
@@ -124,6 +126,8 @@ export async function GET(req: Request) {
         avatar_url: avatarUrl,
         label: profileName,
         updated_at: new Date().toISOString(),
+        // Reconnected: clear "we told the owner to reconnect" (and with it needs_reconnect).
+        last_reconnect_email_at: null,
       },
       { onConflict: "team_id,provider,platform_user_id" }
     );
@@ -140,8 +144,8 @@ export async function GET(req: Request) {
     return response;
   } catch (e: any) {
     const msg = e?.message || "";
-    if (msg.includes("expired")) return redirectError(req, "expired");
-    if (msg.includes("OAuth state")) return redirectError(req, "invalid");
+    const stateError = oauthStateErrorCode(msg);
+    if (stateError) return redirectError(req, stateError);
     return redirectError(req, "unknown");
   }
 }

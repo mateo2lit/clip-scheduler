@@ -6,36 +6,109 @@ on:
       job_id:
         description: "vertical_conversions row ID"
         required: true
+      # Everything below is legacy. Inputs are public (public repo), so the team, user, style and
+      # source file are read from the job row instead. They stay declared only so a dispatch from
+      # an older deploy isn't rejected.
       source_file_path:
-        description: "Source file path in Supabase Storage (clips bucket)"
-        required: true
+        description: "Legacy, ignored: read from the vertical_conversions row"
+        required: false
+        default: ""
       team_id:
-        description: "Team ID"
-        required: true
+        description: "Legacy, ignored: read from the vertical_conversions row"
+        required: false
+        default: ""
       user_id:
-        description: "User ID"
-        required: true
+        description: "Legacy, ignored: read from the vertical_conversions row"
+        required: false
+        default: ""
       style:
-        description: "Conversion style: crop or blur"
-        required: true
-        default: "blur"
+        description: "Legacy, ignored: read from the vertical_conversions row"
+        required: false
+        default: ""
 
 jobs:
   convert:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # The repo is public, so run logs are public. Inputs and secrets reach the scripts
-    # only through env (never ${{ }} inside run:), so a crafted value can't inject shell
-    # and the scripts printed in the logs contain no values.
+    # The repo is public, so run logs are public. The inputs carry the job id only; the team, user,
+    # style and source file are read from the database, masked, and kept in files under /tmp. Values
+    # reach the scripts only through env or files (never ${{ }} inside run:), so nothing can inject
+    # shell and the scripts printed in the logs contain no values.
     env:
       JOB_ID: ${{ inputs.job_id }}
-      SOURCE_FILE_PATH: ${{ inputs.source_file_path }}
-      TEAM_ID: ${{ inputs.team_id }}
-      USER_ID: ${{ inputs.user_id }}
-      STYLE: ${{ inputs.style }}
     steps:
       - name: Install ffmpeg
         run: sudo apt-get install -y ffmpeg -qq
+
+      # Only a pending job is converted, and only a file in the job's own team or user folder. A job
+      # that already ran is left as it is (/tmp/job_not_ours).
+      - name: Load job
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, re, sys, urllib.parse, urllib.request
+
+          UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+          KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+
+          def rows(query):
+              req = urllib.request.Request(f"{os.environ['SUPABASE_URL']}/rest/v1/{query}",
+                                           headers={"Authorization": f"Bearer {KEY}", "apikey": KEY})
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  return json.loads(resp.read().decode())
+
+          def mask(value):
+              # The runner unescapes %25, %0D and %0A in a mask, so % is escaped first. A value with a
+              # line break is refused, not masked: the part after the break would be printed.
+              if "\r" in value or "\n" in value:
+                  sys.exit("Refusing to mask a multi-line value")
+              print("::add-mask::" + value.replace("%", "%25"), flush=True)
+
+          job_id = os.environ["JOB_ID"]
+          if not UUID.fullmatch(job_id):
+              open("/tmp/job_not_ours", "w").write("invalid")
+              sys.exit("Invalid job id")
+          jobs = rows(f"vertical_conversions?id=eq.{job_id}&select=team_id,user_id,style,status,source_upload_id")
+          if len(jobs) != 1:
+              sys.exit("Job not found")
+          job = jobs[0]
+          team_id = str(job.get("team_id") or "")
+          user_id = str(job.get("user_id") or "")
+          upload_id = str(job.get("source_upload_id") or "")
+          if not all(UUID.fullmatch(v) for v in (team_id, user_id, upload_id)):
+              sys.exit("Job has no valid team, user or source")
+          mask(team_id)
+          mask(user_id)
+
+          if job.get("status") != "pending":
+              open("/tmp/job_not_ours", "w").write("not pending")
+              sys.exit("Job is not pending; it is left as it is")
+
+          uploads = rows(f"uploads?id=eq.{upload_id}&team_id=eq.{team_id}&select=bucket,file_path,user_id")
+          if not uploads:
+              sys.exit("Source upload not found")
+          path = str(uploads[0].get("file_path") or "")
+          # The team's folder, or a member's own folder: the job's user or whoever uploaded the file
+          folders = {team_id, user_id, str(uploads[0].get("user_id") or team_id)}
+          parts = path.split("/")
+          if ((uploads[0].get("bucket") or "clips") != "clips" or len(parts) < 2 or parts[0] not in folders
+                  or any(p in ("", ".", "..") for p in parts) or re.search(r"[\x00-\x1f\x7f\\]", path)):
+              sys.exit("The source file isn't in this job's own folder")
+          mask(path)
+
+          values = {
+              "source_url_path": urllib.parse.quote(path),
+              "team_id": team_id,
+              "user_id": user_id,
+              "style": "crop" if job.get("style") == "crop" else "blur",
+          }
+          for name, value in values.items():
+              with open(f"/tmp/job_{name}.txt", "w", encoding="utf-8") as f:
+                  f.write(value)
+          print("Loaded job, style=" + values["style"], flush=True)
+          PYEOF
 
       - name: Mark job as processing
         env:
@@ -54,9 +127,12 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
+          # Read from a file, not env: GitHub prints env values in each step's log header
+          SOURCE_URL_PATH=$(cat /tmp/job_source_url_path.txt)
           HTTP_STATUS=$(curl -sS -o /tmp/source.mp4 -w "%{http_code}" \
             --max-time 600 \
-            "${SUPABASE_URL}/storage/v1/object/clips/${SOURCE_FILE_PATH}" \
+            "${SUPABASE_URL}/storage/v1/object/clips/${SOURCE_URL_PATH}" \
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}")
 
           if [ "$HTTP_STATUS" != "200" ] && [ "$HTTP_STATUS" != "206" ]; then
@@ -78,7 +154,7 @@ jobs:
 
       - name: Convert to vertical
         run: |
-          if [ "$STYLE" = "crop" ]; then
+          if [ "$(cat /tmp/job_style.txt)" = "crop" ]; then
             ffmpeg -i /tmp/source.mp4 \
               -vf "crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920" \
               -c:v libx264 -preset fast -crf 23 -pix_fmt yuv420p -r 30 \
@@ -87,9 +163,9 @@ jobs:
               /tmp/output.mp4 -y \
               2>/tmp/convert_log.txt
           else
-            # blur (default)
+            # blur (default): the whole frame, fitted inside 1080x1920, over a blurred copy that fills it
             ffmpeg -i /tmp/source.mp4 \
-              -filter_complex "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bg];[0:v]scale=-1:720[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2" \
+              -filter_complex "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bg];[0:v]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2" \
               -c:v libx264 -preset fast -crf 23 -pix_fmt yuv420p -r 30 \
               -c:a aac -b:a 128k \
               -movflags +faststart \
@@ -117,24 +193,23 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          # Strip newlines: FILE_PATH is written to GITHUB_ENV below
-          FILE_PATH=$(printf '%s' "${TEAM_ID}/${JOB_ID}_vertical.mp4" | tr -d '\r\n')
+          FILE_PATH="$(cat /tmp/job_team_id.txt)/${JOB_ID}_vertical.mp4"
 
           HTTP_STATUS=$(curl -sS -o /tmp/upload_response.txt -w "%{http_code}" \
             --max-time 600 \
             -X POST \
             "${SUPABASE_URL}/storage/v1/object/clips/${FILE_PATH}" \
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: video/mp4" \
             --data-binary @/tmp/output.mp4)
 
           if [ "$HTTP_STATUS" != "200" ] && [ "$HTTP_STATUS" != "201" ]; then
-            echo "Storage upload failed with status $HTTP_STATUS:"
-            cat /tmp/upload_response.txt
+            echo "Storage upload failed with status $HTTP_STATUS"
             exit 1
           fi
 
-          echo "FILE_PATH=${FILE_PATH}" >> $GITHUB_ENV
+          printf '%s' "$FILE_PATH" > /tmp/job_output_path.txt
 
       - name: Create uploads row and mark job done
         env:
@@ -144,7 +219,8 @@ jobs:
           UPLOAD_ID=$(python3 -c "import uuid; print(uuid.uuid4())")
           NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
-          BODY=$(jq -nc --arg id "$UPLOAD_ID" --arg u "$USER_ID" --arg t "$TEAM_ID" --arg p "$FILE_PATH" --argjson size "$ACTUAL_SIZE" \
+          BODY=$(jq -nc --arg id "$UPLOAD_ID" --rawfile u /tmp/job_user_id.txt --rawfile t /tmp/job_team_id.txt \
+            --rawfile p /tmp/job_output_path.txt --argjson size "$ACTUAL_SIZE" \
             '{id:$id,user_id:$u,team_id:$t,bucket:"clips",file_path:$p,file_size:$size,storage_deleted:false}')
           UPLOAD_STATUS=$(curl -sS -o /tmp/upload_row_response.txt -w "%{http_code}" \
             -X POST \
@@ -156,8 +232,7 @@ jobs:
             -d "$BODY")
 
           if [ "$UPLOAD_STATUS" != "201" ] && [ "$UPLOAD_STATUS" != "200" ]; then
-            echo "Failed to create uploads row (status $UPLOAD_STATUS):"
-            cat /tmp/upload_row_response.txt
+            echo "Failed to create uploads row (status $UPLOAD_STATUS)"
             exit 1
           fi
 
@@ -169,17 +244,21 @@ jobs:
             -d "{\"status\":\"done\",\"result_upload_id\":\"${UPLOAD_ID}\",\"updated_at\":\"${NOW}\"}"
 
       - name: Mark failed on error
-        if: failure()
+        # cancelled() covers the job timeout and manual cancels, which skip failure() steps
+        if: failure() || cancelled()
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          ERR_MSG="Conversion failed."
-          if [ -f /tmp/convert_log.txt ] && [ -s /tmp/convert_log.txt ]; then
-            SNIPPET=$(tail -3 /tmp/convert_log.txt | tr '\n' ' ' | sed 's/["\]//g' | cut -c1-250)
-            if [ -n "$SNIPPET" ]; then
-              ERR_MSG="$SNIPPET"
-            fi
+          # Not this workflow's job to change: the id was wrong, or another run already took it
+          if [ -f /tmp/job_not_ours ]; then exit 0; fi
+
+          if [ ! -s /tmp/source.mp4 ]; then
+            ERR_MSG="We couldn't open the original video. Upload it again and retry the conversion."
+          elif [ ! -s /tmp/output.mp4 ]; then
+            ERR_MSG="This video couldn't be converted to vertical. Try again, or upload it as an MP4 file."
+          else
+            ERR_MSG="The converted video couldn't be saved. Please try again."
           fi
 
           curl -sS -X PATCH \

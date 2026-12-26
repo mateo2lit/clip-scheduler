@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "./supabaseAdmin";
+import { GRAPH_FACEBOOK } from "./platformVersions";
 
 type UploadToFacebookArgs = {
   userId: string;
@@ -71,7 +72,6 @@ export async function uploadSupabaseVideoToFacebook(args: UploadToFacebookArgs):
   assertOk(pageAccessToken, "Missing pageAccessToken");
   assertOk(bucket, "Missing bucket");
   assertOk(storagePath, "Missing storagePath");
-  assertOk(title, "Missing title");
 
   // 1) Create signed URL for the video file
   const signedUrl = await getSignedDownloadUrl({ bucket, path: storagePath });
@@ -80,7 +80,7 @@ export async function uploadSupabaseVideoToFacebook(args: UploadToFacebookArgs):
   // Use FormData so we can attach thumbnail as binary if needed
   const form = new FormData();
   form.append("access_token", pageAccessToken);
-  form.append("title", title.slice(0, 255));
+  if (title) form.append("title", title.slice(0, 255));
   form.append("description", (description || "").slice(0, 5000));
   form.append("file_url", signedUrl);
 
@@ -97,7 +97,7 @@ export async function uploadSupabaseVideoToFacebook(args: UploadToFacebookArgs):
   }
 
   const res = await fetch(
-    `https://graph.facebook.com/v21.0/${pageId}/videos`,
+    `${GRAPH_FACEBOOK}/${pageId}/videos`,
     {
       method: "POST",
       body: form,
@@ -154,7 +154,7 @@ export async function postTextToFacebook(args: PostTextToFacebookArgs): Promise<
     params.link = linkUrl;
   }
 
-  const res = await fetch(`https://graph.facebook.com/v21.0/${pageId}/feed`, {
+  const res = await fetch(`${GRAPH_FACEBOOK}/${pageId}/feed`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(params),

@@ -20,6 +20,10 @@ import {
   Warning,
 } from "@phosphor-icons/react/dist/ssr";
 import { LogoLink } from "@/components/LogoLink";
+import { Modal } from "@/components/Modal";
+import { PastDueBanner } from "@/components/PastDueBanner";
+import { settingsTabFor, type SettingsTab } from "@/lib/settingsTabs";
+import { cleanBlueskyHandle } from "@/lib/blueskyHandle";
 
 type ProviderKey = "youtube" | "tiktok" | "instagram" | "facebook" | "linkedin" | "bluesky" | "x" | "pinterest";
 const SPOTLIGHT_DISABLED_KEY = "clipdash:disable-hover-spotlight";
@@ -32,7 +36,6 @@ type PlatformConfig = {
   icon: React.ReactNode;
   available: boolean;
 };
-type SettingsTab = "account" | "subscription" | "connected" | "team" | "notifications" | "defaults" | "queue" | "danger";
 
 function proxiedAvatar(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -145,6 +148,17 @@ const PLATFORMS: PlatformConfig[] = [
   },
 ];
 
+const QUEUE_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+/** Every time zone this browser knows, always including the saved one. */
+function timezoneOptions(saved: string): string[] {
+  let all: string[] = [];
+  try {
+    all = (Intl as any).supportedValuesOf?.("timeZone") ?? [];
+  } catch {}
+  return Array.from(new Set([saved, Intl.DateTimeFormat().resolvedOptions().timeZone, "UTC", ...all].filter(Boolean))).sort();
+}
+
 const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; subtitle: string }> = [
   { id: "account", label: "Account", subtitle: "Profile and password" },
   { id: "subscription", label: "Subscription", subtitle: "Plan and billing" },
@@ -178,6 +192,7 @@ export default function SettingsPage() {
   const [planStatus, setPlanStatus] = useState<string>("inactive");
   const [trialEndsAt, setTrialEndsAt] = useState<string | null>(null);
   const [renewalDate, setRenewalDate] = useState<string | null>(null);
+  const [cancelsAt, setCancelsAt] = useState<string | null>(null);
   const [postedCount, setPostedCount] = useState<number>(0);
   const [planBillingInterval, setPlanBillingInterval] = useState<"month" | "year" | null>(null);
   const [planPriceAmount, setPlanPriceAmount] = useState<number | null>(null);
@@ -185,7 +200,7 @@ export default function SettingsPage() {
   const [billingPeriod, setBillingPeriod] = useState<"monthly" | "annual">("monthly");
   const [isResubscribe, setIsResubscribe] = useState(false);
 
-  type AccountInfo = { id: string; profileName?: string; avatarUrl?: string; label?: string };
+  type AccountInfo = { id: string; profileName?: string; avatarUrl?: string; label?: string; needsReconnect?: boolean };
   const [accounts, setAccounts] = useState<Record<ProviderKey, AccountInfo[]>>({
     youtube: [],
     tiktok: [],
@@ -204,6 +219,7 @@ export default function SettingsPage() {
   const [queueSchedule, setQueueSchedule] = useState<QueueScheduleConfig>({ slots: [], randomize: false, timezone: "UTC" });
   const [queueLoaded, setQueueLoaded] = useState(false);
   const [queueSaving, setQueueSaving] = useState(false);
+  const [queueLoadFailed, setQueueLoadFailed] = useState(false);
   const [newSlotTime, setNewSlotTime] = useState("12:00");
 
   const query = useMemo(() => {
@@ -243,6 +259,8 @@ export default function SettingsPage() {
     const error = query.get("error");
     if (error === "auth_denied") return { kind: "error" as const, text: "Connection was canceled." };
     if (error === "expired") return { kind: "error" as const, text: "Connection timed out — the authorization window is 15 minutes. Please try again." };
+    if (error === "other_browser") return { kind: "error" as const, text: "Finish connecting in the same browser you started in, at clipdash.org." };
+    if (error === "wrong_address") return { kind: "error" as const, text: "Accounts can only be connected here, at clipdash.org. Press Connect again to continue." };
     if (error === "invalid") return { kind: "error" as const, text: "Something went wrong during authorization. Please try again." };
     if (error === "no_team") return { kind: "error" as const, text: "Account setup issue detected. Please log out and back in." };
     if (error === "save_failed") return { kind: "error" as const, text: "Failed to save your account. Please try again." };
@@ -259,12 +277,8 @@ export default function SettingsPage() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const byQuery = query.get("tab");
-    const byHash = window.location.hash.replace("#", "");
-    const candidate = (byQuery || byHash) as SettingsTab;
-    if (SETTINGS_TABS.some((t) => t.id === candidate)) {
-      setActiveTab(candidate);
-    }
+    const tab = settingsTabFor(query, window.location.hash);
+    if (tab) setActiveTab(tab);
   }, [query]);
 
   async function loadConnectedAccounts() {
@@ -290,7 +304,7 @@ export default function SettingsPage() {
       const { json } = await safeReadJson(res);
       if (!res.ok || !json?.ok) return;
 
-      const rows = (json.data || []) as Array<{ id?: string; provider?: string; profile_name?: string; avatar_url?: string; label?: string }>;
+      const rows = (json.data || []) as Array<{ id?: string; provider?: string; profile_name?: string; avatar_url?: string; label?: string; needs_reconnect?: boolean }>;
       const next: Record<ProviderKey, AccountInfo[]> = {
         youtube: [],
         tiktok: [],
@@ -304,7 +318,7 @@ export default function SettingsPage() {
 
       for (const r of rows) {
         const p = (r.provider || "").toLowerCase() as ProviderKey;
-        if (p in next && r.id) next[p].push({ id: r.id, profileName: r.profile_name, avatarUrl: r.avatar_url, label: r.label });
+        if (p in next && r.id) next[p].push({ id: r.id, profileName: r.profile_name, avatarUrl: r.avatar_url, label: r.label, needsReconnect: r.needs_reconnect === true });
       }
 
       setAccounts(next);
@@ -351,6 +365,7 @@ export default function SettingsPage() {
         setPlanStatus(json.plan_status);
         setTrialEndsAt(json.trial_ends_at);
         setRenewalDate(json.current_period_end ?? null);
+        setCancelsAt(json.cancels_at ?? null);
         setPostedCount(json.posted_count ?? 0);
         setPlanBillingInterval(json.billing_interval ?? null);
         setPlanPriceAmount(json.price_amount ?? null);
@@ -439,7 +454,11 @@ export default function SettingsPage() {
       if (!res.ok || !json.ok) {
         setInviteError(json.error || "Failed to send invite");
       } else {
-        setInviteSuccess(json.joined ? "User added to team" : "Invite sent");
+        setInviteSuccess(
+          json.email_sent === false
+            ? "The invite is saved, but the email couldn't be sent. Ask them to sign in with that email address and open clipdash.org/invites to accept."
+            : "Invite sent. They join your team once they accept it."
+        );
         setInviteEmail("");
         loadTeamInfo();
       }
@@ -537,30 +556,6 @@ export default function SettingsPage() {
     }
   }
 
-  async function disconnectYouTube() {
-    if (!confirm("Disconnect YouTube? You'll need to reconnect before scheduling uploads.")) {
-      return;
-    }
-
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) return;
-
-      const res = await fetch("/api/platform-accounts?provider=youtube", {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      const { json } = await safeReadJson(res);
-      if (res.ok && json?.ok) {
-        setAccounts((prev) => ({ ...prev, youtube: [] }));
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }
-
   async function connectTikTok() {
     try {
       const { data: sess } = await supabase.auth.getSession();
@@ -588,30 +583,6 @@ export default function SettingsPage() {
     }
   }
 
-  async function disconnectTikTok() {
-    if (!confirm("Disconnect TikTok? You'll need to reconnect before scheduling uploads.")) {
-      return;
-    }
-
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) return;
-
-      const res = await fetch("/api/platform-accounts?provider=tiktok", {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      const { json } = await safeReadJson(res);
-      if (res.ok && json?.ok) {
-        setAccounts((prev) => ({ ...prev, tiktok: [] }));
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }
-
   async function connectFacebook() {
     try {
       const { data: sess } = await supabase.auth.getSession();
@@ -636,30 +607,6 @@ export default function SettingsPage() {
     } catch (e: any) {
       console.error(e);
       alert(e?.message || "Connect failed");
-    }
-  }
-
-  async function disconnectFacebook() {
-    if (!confirm("Disconnect Facebook? You'll need to reconnect before scheduling uploads.")) {
-      return;
-    }
-
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) return;
-
-      const res = await fetch("/api/platform-accounts?provider=facebook", {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      const { json } = await safeReadJson(res);
-      if (res.ok && json?.ok) {
-        setAccounts((prev) => ({ ...prev, facebook: [] }));
-      }
-    } catch (e) {
-      console.error(e);
     }
   }
 
@@ -696,30 +643,6 @@ export default function SettingsPage() {
     }
   }
 
-  async function disconnectInstagram() {
-    if (!confirm("Disconnect Instagram? You'll need to reconnect before scheduling uploads.")) {
-      return;
-    }
-
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) return;
-
-      const res = await fetch("/api/platform-accounts?provider=instagram", {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      const { json } = await safeReadJson(res);
-      if (res.ok && json?.ok) {
-        setAccounts((prev) => ({ ...prev, instagram: [] }));
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }
-
   async function connectLinkedIn() {
     try {
       const { data: sess } = await supabase.auth.getSession();
@@ -747,30 +670,6 @@ export default function SettingsPage() {
     }
   }
 
-  async function disconnectLinkedIn() {
-    if (!confirm("Disconnect LinkedIn? You'll need to reconnect before scheduling uploads.")) {
-      return;
-    }
-
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) return;
-
-      const res = await fetch("/api/platform-accounts?provider=linkedin", {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      const { json } = await safeReadJson(res);
-      if (res.ok && json?.ok) {
-        setAccounts((prev) => ({ ...prev, linkedin: [] }));
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }
-
   async function connectX() {
     try {
       const { data: sess } = await supabase.auth.getSession();
@@ -786,18 +685,6 @@ export default function SettingsPage() {
     } catch (e: any) { alert(e?.message || "Connect failed"); }
   }
 
-  async function disconnectX() {
-    if (!confirm("Disconnect X? You'll need to reconnect before scheduling uploads.")) return;
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) return;
-      const res = await fetch("/api/platform-accounts?provider=x", { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
-      const { json } = await safeReadJson(res);
-      if (res.ok && json?.ok) setAccounts((prev) => ({ ...prev, x: [] }));
-    } catch (e) { console.error(e); }
-  }
-
   async function connectPinterest() {
     try {
       const { data: sess } = await supabase.auth.getSession();
@@ -810,25 +697,15 @@ export default function SettingsPage() {
     } catch (e: any) { alert(e?.message || "Connect failed"); }
   }
 
-  async function disconnectPinterest() {
-    if (!confirm("Disconnect Pinterest? You'll need to reconnect before scheduling uploads.")) return;
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) return;
-      const res = await fetch("/api/platform-accounts?provider=pinterest", { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
-      const { json } = await safeReadJson(res);
-      if (res.ok && json?.ok) setAccounts((prev) => ({ ...prev, pinterest: [] }));
-    } catch (e) { console.error(e); }
-  }
-
   const [blueskyHandle, setBlueskyHandle] = useState("");
   const [blueskyPassword, setBlueskyPassword] = useState("");
   const [blueskyConnecting, setBlueskyConnecting] = useState(false);
+  const [blueskyFormOpen, setBlueskyFormOpen] = useState(false);
   const [blueskyError, setBlueskyError] = useState<string | null>(null);
 
   async function connectBluesky() {
-    if (!blueskyHandle.trim() || !blueskyPassword.trim()) { setBlueskyError("Handle and app password are required."); return; }
+    const handle = cleanBlueskyHandle(blueskyHandle);
+    if (!handle || !blueskyPassword.trim()) { setBlueskyError("Handle and app password are required."); return; }
     setBlueskyConnecting(true);
     setBlueskyError(null);
     try {
@@ -838,47 +715,49 @@ export default function SettingsPage() {
       const res = await fetch("/api/auth/bluesky/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ handle: blueskyHandle.trim(), appPassword: blueskyPassword.trim() }),
+        body: JSON.stringify({ handle, appPassword: blueskyPassword.trim() }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.ok) { setBlueskyError(json?.error || "Connection failed"); return; }
-      setBlueskyHandle(""); setBlueskyPassword("");
+      setBlueskyHandle(""); setBlueskyPassword(""); setBlueskyFormOpen(false);
       loadConnectedAccounts();
     } catch (e: any) { setBlueskyError(e?.message || "Connection failed"); }
     finally { setBlueskyConnecting(false); }
   }
 
-  async function disconnectBluesky() {
-    if (!confirm("Disconnect Bluesky?")) return;
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) return;
-      const res = await fetch("/api/platform-accounts?provider=bluesky", { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
-      const { json } = await safeReadJson(res);
-      if (res.ok && json?.ok) setAccounts((prev) => ({ ...prev, bluesky: [] }));
-    } catch (e) { console.error(e); }
-  }
-
   async function disconnectAccount(provider: ProviderKey, accountId: string) {
-    if (!confirm(`Disconnect this ${provider} account? Scheduled posts using it will not be affected.`)) return;
+    const name = PLATFORMS.find((p) => p.key === provider)?.name ?? provider;
+    if (!confirm(`Disconnect this ${name} account?`)) return;
     try {
       const { data: sess } = await supabase.auth.getSession();
       const token = sess.session?.access_token;
       if (!token) return;
-      const res = await fetch(`/api/platform-accounts?id=${accountId}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const { json } = await safeReadJson(res);
+      const send = async (confirmed: boolean) => {
+        const res = await fetch(`/api/platform-accounts?id=${encodeURIComponent(accountId)}${confirmed ? "&confirm=1" : ""}`, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const { json } = await safeReadJson(res);
+        return { res, json };
+      };
+      let { res, json } = await send(false);
+      if (res.status === 409 && json?.needs_confirm) {
+        const n = Number(json.scheduled_count) || 0;
+        const which = n === 1 ? "1 scheduled post uses" : n > 1 ? `${n} scheduled posts use` : "Scheduled posts use";
+        if (!confirm(`${which} this account and will not publish. Disconnect anyway?`)) return;
+        ({ res, json } = await send(true));
+      }
       if (res.ok && json?.ok) {
         setAccounts((prev) => ({
           ...prev,
           [provider]: prev[provider].filter((a) => a.id !== accountId),
         }));
+      } else {
+        alert(json?.error || "The account wasn't disconnected. Please try again.");
       }
     } catch (e) {
       console.error(e);
+      alert("The account wasn't disconnected. Please try again.");
     }
   }
 
@@ -1067,30 +946,32 @@ export default function SettingsPage() {
 
   // Load queue when Queue tab is opened
   useEffect(() => {
-    if (activeTab !== "queue" || queueLoaded) return;
+    if (activeTab !== "queue" || queueLoaded || queueLoadFailed) return;
     (async () => {
       try {
         const { data: sess } = await supabase.auth.getSession();
         const token = sess.session?.access_token;
         if (!token) return;
         const res = await fetch("/api/queue", { headers: { Authorization: `Bearer ${token}` } });
-        if (res.ok) {
-          const json = await res.json().catch(() => null);
-          const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-          if (json?.schedule) {
-            setQueueSchedule({ slots: json.schedule.slots || [], randomize: !!json.schedule.randomize, timezone: json.schedule.timezone || tz });
-          } else {
-            // First time setup — pre-populate with recommended times and save
-            const defaultSlots = RECOMMENDED_TIMES.map(r => ({ id: crypto.randomUUID(), time: r.time, days: r.days }));
-            const defaults = { slots: defaultSlots, randomize: false, timezone: tz };
-            setQueueSchedule(defaults);
-            await fetch("/api/queue", { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(defaults) });
-          }
+        const json = await res.json().catch(() => null);
+        // Without the saved times nothing may be edited: every change saves the whole schedule.
+        if (!res.ok || !json?.ok) { setQueueLoadFailed(true); return; }
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (json.schedule) {
+          setQueueSchedule({ slots: json.schedule.slots || [], randomize: !!json.schedule.randomize, timezone: json.schedule.timezone || tz });
+        } else {
+          // First time setup — pre-populate with recommended times and save
+          const defaultSlots = RECOMMENDED_TIMES.map(r => ({ id: crypto.randomUUID(), time: r.time, days: r.days }));
+          const defaults = { slots: defaultSlots, randomize: false, timezone: tz };
+          setQueueSchedule(defaults);
+          await fetch("/api/queue", { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(defaults) });
         }
-      } catch {}
-      setQueueLoaded(true);
+        setQueueLoaded(true);
+      } catch {
+        setQueueLoadFailed(true);
+      }
     })();
-  }, [activeTab, queueLoaded]);
+  }, [activeTab, queueLoaded, queueLoadFailed]);
 
   async function saveQueueSchedule(updated: QueueScheduleConfig) {
     try {
@@ -1130,7 +1011,7 @@ export default function SettingsPage() {
 
 
   return (
-    <main className="min-h-screen bg-[#050505] text-white relative overflow-hidden">
+    <main className="min-h-screen bg-[#050505] text-white relative overflow-x-clip">
       {/* Background gradient orbs */}
 
       {/* Nav */}
@@ -1151,6 +1032,7 @@ export default function SettingsPage() {
         <div className="flex items-center gap-3 mb-2">
           <Link
             href="/dashboard"
+            aria-label="Back to dashboard"
             className="h-8 w-8 rounded-full border border-white/10 bg-white/5 flex items-center justify-center text-white/40 hover:text-white/70 hover:bg-white/10 transition-all"
           >
             <CaretLeft className="w-4 h-4" weight="bold" />
@@ -1163,13 +1045,18 @@ export default function SettingsPage() {
 
         {/* Banner */}
         {banner && (
-          <div className={`mt-6 rounded-xl px-4 py-3 text-sm ${banner.kind === "error" ? "border border-red-500/20 bg-red-500/10 text-red-400" : banner.kind === "warning" ? "border border-amber-500/20 bg-amber-500/10 text-amber-300" : "border border-emerald-500/20 bg-emerald-500/10 text-emerald-400"}`}>
+          <div role={banner.kind === "error" ? "alert" : "status"} className={`mt-6 rounded-xl px-4 py-3 text-sm ${banner.kind === "error" ? "border border-red-500/20 bg-red-500/10 text-red-400" : banner.kind === "warning" ? "border border-amber-500/20 bg-amber-500/10 text-amber-300" : "border border-emerald-500/20 bg-emerald-500/10 text-emerald-400"}`}>
             {banner.text}
           </div>
         )}
 
-        <div className="mt-8 grid gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
-          <aside className="h-fit rounded-3xl border border-white/10 bg-white/[0.03] p-2 shadow-[0_20px_70px_rgba(2,6,23,0.45)] lg:sticky lg:top-8">
+        {/* On every other tab too: a failed payment stops scheduling */}
+        {planStatus === "past_due" && activeTab !== "subscription" && (
+          <PastDueBanner isOwner={teamRole === "owner"} className="mt-6" />
+        )}
+
+        <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
+          <aside className="flex h-fit gap-1 overflow-x-auto lg:block rounded-3xl border border-white/10 bg-white/[0.03] p-2 shadow-[0_20px_70px_rgba(2,6,23,0.45)] lg:sticky lg:top-8">
             {SETTINGS_TABS.map((tab) => (
               <button
                 key={tab.id}
@@ -1182,22 +1069,23 @@ export default function SettingsPage() {
                     window.history.replaceState({}, "", url.toString());
                   }
                 }}
-                className={`w-full rounded-2xl px-4 py-3 text-left transition-colors ${
+                aria-current={activeTab === tab.id ? "page" : undefined}
+                className={`shrink-0 whitespace-nowrap rounded-2xl px-4 py-3 text-left transition-colors lg:w-full lg:whitespace-normal ${
                   activeTab === tab.id
                     ? "bg-white/10 text-white"
                     : "text-white/60 hover:bg-white/5 hover:text-white/80"
                 }`}
               >
                 <div className="text-sm font-medium">{tab.label}</div>
-                <div className="text-xs text-white/40">{tab.subtitle}</div>
+                <div className="hidden text-xs text-white/40 lg:block">{tab.subtitle}</div>
               </button>
             ))}
             <a
               href="/support"
-              className="w-full rounded-2xl px-4 py-3 text-left transition-colors text-white/60 hover:bg-white/5 hover:text-white/80 block"
+              className="block shrink-0 whitespace-nowrap rounded-2xl px-4 py-3 text-left transition-colors text-white/60 hover:bg-white/5 hover:text-white/80 lg:w-full lg:whitespace-normal"
             >
               <div className="text-sm font-medium">Support</div>
-              <div className="text-xs text-white/40">Help & tickets</div>
+              <div className="hidden text-xs text-white/40 lg:block">Help & tickets</div>
             </a>
           </aside>
 
@@ -1208,10 +1096,10 @@ export default function SettingsPage() {
           <h2 className="text-sm font-medium text-white/60 uppercase tracking-wider mb-4">Account</h2>
           <div className="rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] divide-y divide-white/5">
             <div className="p-5">
-              <div className="flex items-center justify-between">
-                <div>
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
                   <div className="text-sm text-white/40">Email</div>
-                  <div className="mt-1 font-medium">{sessionEmail || "—"}</div>
+                  <div className="mt-1 font-medium break-all">{sessionEmail || "—"}</div>
                 </div>
                 <button
                   disabled
@@ -1271,18 +1159,7 @@ export default function SettingsPage() {
           <h2 className="text-sm font-medium text-white/60 uppercase tracking-wider">Subscription</h2>
 
           {/* Past due warning */}
-          {planStatus === "past_due" && (
-            <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-sm text-amber-400 flex items-center justify-between">
-              <span>Payment failed — please update your payment method.</span>
-              <button
-                onClick={() => handleManageSubscription()}
-                disabled={planLoading}
-                className="rounded-full bg-amber-500 px-3 py-1 text-xs font-medium text-black hover:bg-amber-400 transition-colors"
-              >
-                Update
-              </button>
-            </div>
-          )}
+          {planStatus === "past_due" && <PastDueBanner isOwner={teamRole === "owner"} />}
 
           {/* No plan — show plan picker */}
           {(plan === "none" && planStatus !== "canceled") && (
@@ -1291,12 +1168,14 @@ export default function SettingsPage() {
               <div className="flex justify-center mb-5">
                 <div className="flex rounded-full border border-white/10 bg-white/[0.03] p-0.5 text-sm">
                   <button
+                    aria-pressed={billingPeriod === "monthly"}
                     onClick={() => setBillingPeriod("monthly")}
                     className={`rounded-full px-4 py-1.5 font-medium transition-colors ${billingPeriod === "monthly" ? "bg-white text-black" : "text-white/50 hover:text-white/80"}`}
                   >
                     Monthly
                   </button>
                   <button
+                    aria-pressed={billingPeriod === "annual"}
                     onClick={() => setBillingPeriod("annual")}
                     className={`rounded-full px-4 py-1.5 font-medium transition-colors ${billingPeriod === "annual" ? "bg-white text-black" : "text-white/50 hover:text-white/80"}`}
                   >
@@ -1382,16 +1261,15 @@ export default function SettingsPage() {
             const planPriceLabel = isAnnual ? `${planPrice}/yr` : `${planPrice}/month`;
             const planStorage = plan === "team" ? "50 GB" : "25 GB";
             const isTrialing = planStatus === "trialing";
-            const dateStr = isTrialing && trialEndsAt
-              ? new Date(trialEndsAt).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
-              : renewalDate
-              ? new Date(renewalDate).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
+            const nextDate = cancelsAt ?? (isTrialing ? trialEndsAt : null) ?? renewalDate;
+            const dateStr = nextDate
+              ? new Date(nextDate).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
               : null;
             return (
               <div className="space-y-3">
                 {/* Plan header card */}
                 <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-                  <div className="flex items-start justify-between gap-4">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="flex items-center gap-3">
                       <div className={`rounded-full p-2 ${isTrialing ? "bg-amber-500/10" : "bg-emerald-500/10"}`}>
                         {isTrialing ? (
@@ -1413,7 +1291,7 @@ export default function SettingsPage() {
                             <span className="ml-2 text-white/25">·</span>
                           )}
                           {dateStr && (
-                            <span className="ml-2">{isTrialing ? "Trial ends" : "Renews"} {dateStr}</span>
+                            <span className="ml-2">{cancelsAt ? "Ends on" : isTrialing ? "Trial ends" : "Renews"} {dateStr}</span>
                           )}
                         </div>
                       </div>
@@ -1440,6 +1318,26 @@ export default function SettingsPage() {
                     )}
                   </div>
                 </div>
+
+                {/* Cancellation pending */}
+                {cancelsAt && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
+                    <p>
+                      Your plan is canceled and ends on {dateStr}. You can keep using it until then.
+                      {teamRole !== "owner" && " The team owner can resume it."}
+                    </p>
+                    {teamRole === "owner" && (
+                      <button
+                        type="button"
+                        onClick={() => handleManageSubscription()}
+                        disabled={planLoading}
+                        className="shrink-0 rounded-full bg-amber-400 px-4 py-1.5 text-xs font-semibold text-black transition-colors hover:bg-amber-300 disabled:opacity-50"
+                      >
+                        {planLoading ? "Opening..." : "Resume plan"}
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {/* Stats grid */}
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -1522,6 +1420,7 @@ export default function SettingsPage() {
               };
               const connectFn = connectFns[platform.key];
               const canManage = teamRole === "owner" || teamRole === "admin";
+              const reconnectCount = accts.filter((a) => a.needsReconnect).length;
               return (
                 <div key={platform.key} className={`rounded-2xl border transition-colors ${isConnected ? "border-white/[0.09] bg-white/[0.025]" : "border-white/[0.06] bg-white/[0.015]"}`}>
                   {/* Platform header row */}
@@ -1540,7 +1439,7 @@ export default function SettingsPage() {
                           >
                             <ArrowSquareOut className="w-3.5 h-3.5" weight="bold" />
                           </a>
-                          {isConnected && (
+                          {reconnectCount > 0 && accts.length === 1 ? null : isConnected && (
                             <span className="rounded-full border border-emerald-500/25 bg-emerald-500/[0.08] px-2 py-0.5 text-[10px] font-medium text-emerald-400">
                               {accts.length > 1 ? `${accts.length} accounts` : "Connected"}
                             </span>
@@ -1563,13 +1462,19 @@ export default function SettingsPage() {
                   </div>
 
                   <ComingSoonNote provider={platform.key} className="mx-4 mb-3.5" />
+                  {platform.key === "youtube" && canManage && (
+                    <p className="mx-4 mb-3.5 text-xs text-white/35">
+                      By connecting YouTube you agree to the{" "}
+                      <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer" className="text-white/55 underline underline-offset-2">YouTube Terms of Service</a>.
+                    </p>
+                  )}
 
                   {/* Connected account rows */}
                   {accts.length > 0 && (
                     <div className="border-t border-white/[0.06] divide-y divide-white/[0.04]">
                       {accts.map((acct) => (
-                        <div key={acct.id} className="flex items-center justify-between px-4 py-3">
-                          <div className="flex items-center gap-3">
+                        <div key={acct.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                          <div className="flex min-w-0 items-center gap-3">
                             {/* Avatar */}
                             <div className="relative w-8 h-8 shrink-0">
                               <div className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-xs font-semibold text-white/50">
@@ -1601,20 +1506,43 @@ export default function SettingsPage() {
                               <button
                                 type="button"
                                 onClick={() => setEditingName({ id: acct.id, value: acct.label || acct.profileName || "" })}
-                                className="group flex items-center gap-1.5 text-sm text-white/70 hover:text-white/90 transition-colors text-left"
+                                className="group flex min-w-0 items-center gap-1.5 break-all text-sm text-white/70 hover:text-white/90 transition-colors text-left"
                               >
                                 {acct.label || acct.profileName || <span className="text-white/25 italic text-xs">Add display name</span>}
-                                <PencilSimple className="w-3 h-3 text-white/20 group-hover:text-white/40 transition-colors" weight="bold" />
+                                <PencilSimple className="w-3 h-3 shrink-0 text-white/20 group-hover:text-white/40 transition-colors" weight="bold" />
                               </button>
+                            )}
+                            {acct.needsReconnect && (
+                              <span className="shrink-0 whitespace-nowrap rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                                Reconnect needed
+                              </span>
                             )}
                           </div>
                           {canManage && (
-                            <button
-                              onClick={() => disconnectAccount(platform.key, acct.id)}
-                              className="rounded-full border border-white/[0.08] bg-transparent px-3 py-1 text-xs text-white/35 hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-400 transition-colors"
-                            >
-                              Disconnect
-                            </button>
+                            <div className="flex shrink-0 items-center gap-2">
+                              {acct.needsReconnect && (
+                                <button
+                                  type="button"
+                                  onClick={() => (platform.key === "bluesky" ? setBlueskyFormOpen(true) : connectFn?.())}
+                                  className="rounded-full bg-amber-400 px-3 py-1 text-xs font-semibold text-black transition-colors hover:bg-amber-300"
+                                >
+                                  Reconnect
+                                </button>
+                              )}
+                              <button
+                                onClick={() => disconnectAccount(platform.key, acct.id)}
+                                className="rounded-full border border-white/[0.08] bg-transparent px-3 py-1 text-xs text-white/35 hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-400 transition-colors"
+                              >
+                                Disconnect
+                              </button>
+                            </div>
+                          )}
+                          {acct.needsReconnect && (
+                            <p className="w-full text-xs text-amber-200/70">
+                              {canManage
+                                ? "Click Reconnect and sign in to the same account. Do not disconnect it first, or its scheduled posts will not publish."
+                                : "Ask the team owner or an admin to reconnect this account."}
+                            </p>
                           )}
                         </div>
                       ))}
@@ -1625,18 +1553,18 @@ export default function SettingsPage() {
                   {platform.key === "bluesky" && canManage && (
                     <div className={`${isConnected ? "border-t border-white/[0.06]" : ""} px-4 py-3`}>
                       {isConnected ? (
-                        <details className="group">
+                        <details className="group" open={blueskyFormOpen} onToggle={(e) => setBlueskyFormOpen(e.currentTarget.open)}>
                           <summary className="cursor-pointer text-xs text-white/35 hover:text-white/60 transition-colors list-none flex items-center gap-1">
                             <Plus className="w-3 h-3" weight="bold" />
-                            Add another Bluesky account
+                            Add or reconnect a Bluesky account
                           </summary>
                           <div className="mt-3 space-y-2">
                             <div className="flex flex-col sm:flex-row gap-2">
-                              <input type="text" placeholder="@you.bsky.social" value={blueskyHandle} onChange={(e) => setBlueskyHandle(e.target.value)} className="flex-1 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/30 focus:outline-none focus:border-white/20" />
-                              <input type="password" placeholder="App password" value={blueskyPassword} onChange={(e) => setBlueskyPassword(e.target.value)} className="flex-1 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/30 focus:outline-none focus:border-white/20" />
+                              <input type="text" aria-label="Bluesky handle" placeholder="you.bsky.social" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={blueskyHandle} onChange={(e) => setBlueskyHandle(e.target.value)} className="flex-1 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/30 focus:outline-none focus:border-white/20" />
+                              <input type="password" aria-label="Bluesky app password" placeholder="App password" value={blueskyPassword} onChange={(e) => setBlueskyPassword(e.target.value)} className="flex-1 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/30 focus:outline-none focus:border-white/20" />
                               <button onClick={connectBluesky} disabled={blueskyConnecting} className="rounded-xl bg-white/10 px-4 py-2 text-sm text-white/80 hover:bg-white/15 transition-colors disabled:opacity-50 whitespace-nowrap">{blueskyConnecting ? "Connecting…" : "Connect"}</button>
                             </div>
-                            {blueskyError && <p className="text-xs text-red-400">{blueskyError}</p>}
+                            {blueskyError && <p role="alert" className="text-xs text-red-400">{blueskyError}</p>}
                           </div>
                         </details>
                       ) : (
@@ -1646,11 +1574,11 @@ export default function SettingsPage() {
                             <a href="https://bsky.app/settings/app-passwords" target="_blank" rel="noopener noreferrer" className="text-white/55 underline underline-offset-2">bsky.app → Settings → App Passwords</a>
                           </p>
                           <div className="flex flex-col sm:flex-row gap-2">
-                            <input type="text" placeholder="@you.bsky.social" value={blueskyHandle} onChange={(e) => setBlueskyHandle(e.target.value)} className="flex-1 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/30 focus:outline-none focus:border-white/20" />
-                            <input type="password" placeholder="App password" value={blueskyPassword} onChange={(e) => setBlueskyPassword(e.target.value)} className="flex-1 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/30 focus:outline-none focus:border-white/20" />
+                            <input type="text" aria-label="Bluesky handle" placeholder="you.bsky.social" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={blueskyHandle} onChange={(e) => setBlueskyHandle(e.target.value)} className="flex-1 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/30 focus:outline-none focus:border-white/20" />
+                            <input type="password" aria-label="Bluesky app password" placeholder="App password" value={blueskyPassword} onChange={(e) => setBlueskyPassword(e.target.value)} className="flex-1 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/30 focus:outline-none focus:border-white/20" />
                             <button onClick={connectBluesky} disabled={blueskyConnecting} className="rounded-xl bg-white/10 px-4 py-2 text-sm text-white/80 hover:bg-white/15 transition-colors disabled:opacity-50 whitespace-nowrap">{blueskyConnecting ? "Connecting…" : "Connect"}</button>
                           </div>
-                          {blueskyError && <p className="text-xs text-red-400">{blueskyError}</p>}
+                          {blueskyError && <p role="alert" className="text-xs text-red-400">{blueskyError}</p>}
                         </div>
                       )}
                     </div>
@@ -1728,7 +1656,7 @@ export default function SettingsPage() {
                   <div className="flex-1 min-w-0">
                     <p className="text-sm text-white/55 truncate">{invite.email}</p>
                     <p className="text-xs text-amber-400/50 mt-0.5">
-                      Sent {new Date(invite.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                      Waiting for them to accept · Sent {new Date(invite.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
                     </p>
                   </div>
                   <span className="text-[11px] border border-amber-400/20 bg-amber-400/[0.08] text-amber-300/60 rounded-full px-2 py-0.5 shrink-0">
@@ -1747,10 +1675,18 @@ export default function SettingsPage() {
             </div>
           )}
 
+          {/* Leaving is done on the Invites page */}
+          {(teamRole === "member" || teamRole === "admin") && (
+            <Link href="/invites" className="inline-block text-sm text-white/50 underline underline-offset-2 transition-colors hover:text-white/80">
+              Leave team
+            </Link>
+          )}
+
           {/* Invite form (owner only) */}
           {teamRole === "owner" && (
             <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-4 py-4">
-              <p className="text-xs font-medium text-white/35 uppercase tracking-wider mb-3">Invite a teammate</p>
+              <p className="text-xs font-medium text-white/35 uppercase tracking-wider">Invite a teammate</p>
+              <p className="mt-1 mb-3 text-xs text-white/40">We email them a link. They join your team only when they accept the invite, so it stays pending until then.</p>
               <div className="flex items-center gap-2">
                 <input
                   type="email"
@@ -1761,7 +1697,8 @@ export default function SettingsPage() {
                     setInviteSuccess(null);
                   }}
                   placeholder="colleague@example.com"
-                  className="flex-1 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white placeholder-white/25 outline-none focus:border-white/20 transition-colors"
+                  aria-label="Teammate's email"
+                  className="min-w-0 flex-1 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white placeholder-white/25 outline-none focus:border-white/20 transition-colors"
                   onKeyDown={(e) => e.key === "Enter" && handleInvite()}
                 />
                 <button
@@ -1772,8 +1709,8 @@ export default function SettingsPage() {
                   {inviteLoading ? "Sending…" : "Invite"}
                 </button>
               </div>
-              {inviteError && <p className="text-xs text-red-400 mt-2">{inviteError}</p>}
-              {inviteSuccess && <p className="text-xs text-emerald-400 mt-2">{inviteSuccess}</p>}
+              {inviteError && <p role="alert" className="text-xs text-red-400 mt-2">{inviteError}</p>}
+              {inviteSuccess && <p role="status" className="text-xs text-emerald-400 mt-2">{inviteSuccess}</p>}
             </div>
           )}
         </section>
@@ -1790,6 +1727,9 @@ export default function SettingsPage() {
                   <div className="text-sm text-white/40 mt-0.5">Light up the dark background as your mouse moves</div>
                 </div>
                 <button
+                  role="switch"
+                  aria-checked={hoverSpotlightEnabled}
+                  aria-label="Background hover spotlight"
                   onClick={() => updateHoverSpotlightPref(!hoverSpotlightEnabled)}
                   className={`relative w-11 h-6 rounded-full transition-colors ${hoverSpotlightEnabled ? "bg-emerald-500" : "bg-white/10"}`}
                 >
@@ -1804,6 +1744,9 @@ export default function SettingsPage() {
                   <div className="text-sm text-white/40 mt-0.5">Get emailed when your post goes live</div>
                 </div>
                 <button
+                  role="switch"
+                  aria-checked={notifPrefs.notify_post_success}
+                  aria-label="Post uploaded successfully"
                   onClick={() => updateNotifPref("notify_post_success", !notifPrefs.notify_post_success)}
                   disabled={notifLoading}
                   className={`relative w-11 h-6 rounded-full transition-colors ${notifPrefs.notify_post_success ? "bg-emerald-500" : "bg-white/10"}`}
@@ -1819,6 +1762,9 @@ export default function SettingsPage() {
                   <div className="text-sm text-white/40 mt-0.5">Get emailed when an upload fails</div>
                 </div>
                 <button
+                  role="switch"
+                  aria-checked={notifPrefs.notify_post_failed}
+                  aria-label="Post failed to upload"
                   onClick={() => updateNotifPref("notify_post_failed", !notifPrefs.notify_post_failed)}
                   disabled={notifLoading}
                   className={`relative w-11 h-6 rounded-full transition-colors ${notifPrefs.notify_post_failed ? "bg-emerald-500" : "bg-white/10"}`}
@@ -1834,6 +1780,9 @@ export default function SettingsPage() {
                   <div className="text-sm text-white/40 mt-0.5">Get emailed when a platform account expires</div>
                 </div>
                 <button
+                  role="switch"
+                  aria-checked={notifPrefs.notify_reconnect}
+                  aria-label="Platform needs reconnection"
                   onClick={() => updateNotifPref("notify_reconnect", !notifPrefs.notify_reconnect)}
                   disabled={notifLoading}
                   className={`relative w-11 h-6 rounded-full transition-colors ${notifPrefs.notify_reconnect ? "bg-emerald-500" : "bg-white/10"}`}
@@ -1856,6 +1805,7 @@ export default function SettingsPage() {
             {(["youtube", "tiktok", "instagram"] as const).map((p) => (
               <button
                 key={p}
+                aria-pressed={defaultsTab === p}
                 onClick={() => setDefaultsTab(p)}
                 className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                   defaultsTab === p
@@ -1873,8 +1823,9 @@ export default function SettingsPage() {
             {defaultsTab === "youtube" && (
               <div className="space-y-4">
                 <div>
-                  <label className="block text-sm text-white/60 mb-1.5">Category</label>
+                  <label htmlFor="default-yt-category" className="block text-sm text-white/60 mb-1.5">Category</label>
                   <select
+                    id="default-yt-category"
                     value={getDefault("youtube", "category", "gaming")}
                     onChange={(e) => setDefaultField("youtube", "category", e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-white/20"
@@ -1896,8 +1847,9 @@ export default function SettingsPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-sm text-white/60 mb-1.5">Visibility</label>
+                  <label htmlFor="default-yt-visibility" className="block text-sm text-white/60 mb-1.5">Visibility</label>
                   <select
+                    id="default-yt-visibility"
                     value={getDefault("youtube", "visibility", "private")}
                     onChange={(e) => setDefaultField("youtube", "visibility", e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-white/20"
@@ -1908,8 +1860,9 @@ export default function SettingsPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-sm text-white/60 mb-1.5">Video language</label>
+                  <label htmlFor="default-yt-language" className="block text-sm text-white/60 mb-1.5">Video language</label>
                   <select
+                    id="default-yt-language"
                     value={getDefault("youtube", "language", "")}
                     onChange={(e) => setDefaultField("youtube", "language", e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-white/20"
@@ -1919,8 +1872,9 @@ export default function SettingsPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-sm text-white/60 mb-1.5">Tags</label>
+                  <label htmlFor="default-yt-tags" className="block text-sm text-white/60 mb-1.5">Tags</label>
                   <input
+                    id="default-yt-tags"
                     type="text"
                     value={getDefault("youtube", "tags", "")}
                     onChange={(e) => setDefaultField("youtube", "tags", e.target.value)}
@@ -1971,11 +1925,12 @@ export default function SettingsPage() {
             {defaultsTab === "instagram" && (
               <div className="space-y-4">
                 <div>
-                  <label className="block text-sm text-white/60 mb-1.5">Default type</label>
-                  <div className="flex gap-2">
+                  <p id="default-ig-type" className="block text-sm text-white/60 mb-1.5">Default type</p>
+                  <div role="group" aria-labelledby="default-ig-type" className="flex gap-2">
                     {(["post", "reel", "story"] as const).map((type) => (
                       <button
                         key={type}
+                        aria-pressed={getDefault("instagram", "igType", "reel") === type}
                         onClick={() => setDefaultField("instagram", "igType", type)}
                         className={`flex-1 rounded-lg py-2 text-sm capitalize ${
                           getDefault("instagram", "igType", "reel") === type
@@ -1989,12 +1944,13 @@ export default function SettingsPage() {
                   </div>
                 </div>
                 <div>
-                  <label className="block text-sm text-white/60 mb-1.5">Default first comment</label>
+                  <label htmlFor="default-ig-first-comment" className="block text-sm text-white/60 mb-1.5">Default first comment</label>
                   <input
+                    id="default-ig-first-comment"
                     type="text"
                     value={getDefault("instagram", "firstComment", "")}
                     onChange={(e) => setDefaultField("instagram", "firstComment", e.target.value)}
-                    placeholder="Auto-posted as first comment..."
+                    placeholder="Added under your Reel after it publishes"
                     className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-white/20 placeholder:text-white/30"
                   />
                 </div>
@@ -2018,7 +1974,18 @@ export default function SettingsPage() {
         </section>
         )}
 
-        {activeTab === "queue" && (
+        {activeTab === "queue" && queueLoadFailed && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+            <p>Your queue didn&apos;t load. Your saved times are unchanged.</p>
+            <button type="button" onClick={() => setQueueLoadFailed(false)} className="shrink-0 rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-black transition-colors hover:bg-white/90">
+              Try again
+            </button>
+          </div>
+        )}
+        {activeTab === "queue" && !queueLoaded && !queueLoadFailed && (
+          <p className="text-sm text-white/40">Loading your queue...</p>
+        )}
+        {activeTab === "queue" && queueLoaded && (
           <section className="mt-0 space-y-6">
             <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
               <div className="mb-1 text-base font-semibold text-white">Queue Schedule</div>
@@ -2030,31 +1997,46 @@ export default function SettingsPage() {
                 <p className="mb-1 text-sm text-white/50">No slots configured yet. Add a time below to get started.</p>
               )}
               <p className="mb-4 text-xs text-white/30">Editing your schedule won&apos;t affect posts that are already scheduled.</p>
-              <p className="mb-5 text-xs text-white/40">Timezone: <span className="text-white/60">{queueSchedule.timezone}</span></p>
+              <label className="mb-5 flex flex-wrap items-center gap-2 text-xs text-white/40">
+                Time zone for these slots
+                <select
+                  value={queueSchedule.timezone}
+                  disabled={!queueLoaded}
+                  onChange={(e) => {
+                    const updated: QueueScheduleConfig = { ...queueSchedule, timezone: e.target.value };
+                    setQueueSchedule(updated); saveQueueSchedule(updated);
+                  }}
+                  className="max-w-full rounded-lg border border-white/12 bg-[#111] px-2.5 py-1.5 text-xs text-white/80 outline-none focus:border-blue-300/40"
+                >
+                  {timezoneOptions(queueSchedule.timezone).map((tz) => (
+                    <option key={tz} value={tz}>{tz.replace(/_/g, " ")}</option>
+                  ))}
+                </select>
+              </label>
 
               {queueSchedule.slots.length > 0 && (
                 <div className="mb-5 overflow-x-auto">
-                  <table className="w-full min-w-[520px] text-sm">
+                  <table className="w-full min-w-[420px] text-sm sm:min-w-[520px]">
                     <thead>
                       <tr>
-                        <th className="w-32 pb-3 pr-6 text-left text-xs font-medium text-white/40">Time</th>
+                        <th scope="col" className="w-24 pb-3 pr-2 text-left sm:w-32 sm:pr-6 text-xs font-medium text-white/40">Time</th>
                         {["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d => (
-                          <th key={d} className="w-10 pb-3 text-center text-xs font-medium text-white/40">{d}</th>
+                          <th key={d} scope="col" className="w-10 pb-3 text-center text-xs font-medium text-white/40">{d}</th>
                         ))}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/5">
                       {queueSchedule.slots.map(slot => (
                         <tr key={slot.id}>
-                          <td className="py-3 pr-6">
+                          <td className="py-3 pr-2 sm:pr-6">
                             <div className="flex items-center gap-2">
-                              <button type="button" onClick={() => removeQueueSlot(slot.id)} className="flex h-5 w-5 items-center justify-center rounded-full text-lg leading-none text-white/20 transition-colors hover:bg-red-500/10 hover:text-red-400" title="Remove">×</button>
+                              <button type="button" onClick={() => removeQueueSlot(slot.id)} className="flex h-5 w-5 items-center justify-center rounded-full text-lg leading-none text-white/20 transition-colors hover:bg-red-500/10 hover:text-red-400" title="Remove" aria-label={`Remove ${formatQueueTime(slot.time)}`}>×</button>
                               <span className="tabular-nums font-medium text-white/80">{formatQueueTime(slot.time)}</span>
                             </div>
                           </td>
                           {slot.days.map((active, i) => (
                             <td key={i} className="py-3 text-center">
-                              <button type="button" onClick={() => toggleQueueDay(slot.id, i)} className="inline-flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/5 transition-colors">
+                              <button type="button" onClick={() => toggleQueueDay(slot.id, i)} aria-pressed={active} aria-label={`${QUEUE_DAYS[i]} at ${formatQueueTime(slot.time)}`} className="inline-flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/5 transition-colors">
                                 {active ? (
                                   <CheckCircle className="h-6 w-6 text-emerald-400" weight="fill" />
                                 ) : (
@@ -2071,7 +2053,7 @@ export default function SettingsPage() {
               )}
 
               <div className="flex flex-wrap items-center gap-3">
-                <input type="time" value={newSlotTime} onChange={e => setNewSlotTime(e.target.value)} className="rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40" />
+                <input type="time" aria-label="New posting time" value={newSlotTime} onChange={e => setNewSlotTime(e.target.value)} className="rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40" />
                 <button type="button" onClick={addQueueSlot} className="flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-4 py-2 text-sm text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white">
                   <Plus className="h-4 w-4" weight="bold" />
                   Add time
@@ -2174,31 +2156,41 @@ export default function SettingsPage() {
 
       {/* Delete account modal */}
       {showDeleteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setShowDeleteModal(false)} />
-          <div className="relative w-full max-w-md rounded-2xl border border-red-500/20 bg-[#0e0e0e] p-6 shadow-2xl">
+        <Modal labelledBy="delete-account-title" onClose={() => { if (!deleteLoading) setShowDeleteModal(false); }} className="max-w-md">
+          <div className="rounded-2xl border border-red-500/20 bg-[#0e0e0e] p-6 shadow-2xl">
             {/* Icon */}
             <div className="flex items-center justify-center w-12 h-12 rounded-full bg-red-500/10 border border-red-500/20 mx-auto mb-4">
               <Warning className="w-6 h-6 text-red-400" weight="duotone" />
             </div>
 
-            <h2 className="text-lg font-semibold text-white text-center">Delete your account</h2>
+            <h2 id="delete-account-title" className="text-lg font-semibold text-white text-center">Delete your account</h2>
             <p className="mt-2 text-sm text-white/50 text-center">
-              This will permanently delete your account, all scheduled posts, uploaded videos, team, and billing data. <span className="text-white/70 font-medium">This cannot be undone.</span>
+              This will permanently delete your account, scheduled posts, uploaded videos and connected accounts. <span className="text-white/70 font-medium">This cannot be undone.</span>
             </p>
+            {teamRole && (
+              <p className="mt-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+                {teamRole === "owner"
+                  ? "You own this team, so everything in it goes too, including the posts, uploads and connected accounts your teammates added."
+                  : "Posts and connected accounts you added to your team are deleted too, so your teammates can no longer use them."}
+              </p>
+            )}
 
             <div className="mt-5 rounded-xl border border-white/5 bg-white/[0.03] p-4 space-y-1 text-sm text-white/40">
               <div className="flex items-center gap-2"><span className="text-red-400">✕</span> All scheduled and posted content</div>
               <div className="flex items-center gap-2"><span className="text-red-400">✕</span> All connected platform accounts</div>
-              <div className="flex items-center gap-2"><span className="text-red-400">✕</span> Your team and all members</div>
-              <div className="flex items-center gap-2"><span className="text-red-400">✕</span> Your subscription (not refunded)</div>
+              {/* For every role: a member of someone else's team can still own a team of their own. */}
+              <div className="flex items-start gap-2"><span className="text-red-400">✕</span> Any team you own, with everything your teammates added to it, and its subscription (canceled, not refunded)</div>
+              {teamRole && teamRole !== "owner" && (
+                <div className="flex items-center gap-2"><span className="text-red-400">✕</span> Your place in the team you joined</div>
+              )}
             </div>
 
             <div className="mt-5">
-              <label className="block text-sm text-white/50 mb-2">
+              <label htmlFor="delete-confirm" className="block text-sm text-white/50 mb-2">
                 Type <span className="font-mono font-semibold text-white/80">DELETE MY ACCOUNT</span> to confirm
               </label>
               <input
+                id="delete-confirm"
                 type="text"
                 value={deleteConfirmText}
                 onChange={(e) => { setDeleteConfirmText(e.target.value); setDeleteError(null); }}
@@ -2208,7 +2200,7 @@ export default function SettingsPage() {
                 spellCheck={false}
               />
               {deleteError && (
-                <p className="mt-2 text-sm text-red-400">{deleteError}</p>
+                <p role="alert" className="mt-2 text-sm text-red-400">{deleteError}</p>
               )}
             </div>
 
@@ -2252,7 +2244,7 @@ export default function SettingsPage() {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </main>
   );

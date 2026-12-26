@@ -1,6 +1,7 @@
 // src/app/calendar/types.ts
+import { computeGroupStatus, groupScheduledFor, type GroupStatus } from "@/lib/postGroupStatus";
 
-export type PostStatus = "scheduled" | "ig_processing" | "posted" | "failed";
+export type PostStatus = "scheduled" | "posting" | "ig_processing" | "posted" | "failed";
 
 export type ScheduledPost = {
   id: string;
@@ -12,6 +13,7 @@ export type ScheduledPost = {
   group_id: string | null;
   thumbnail_path: string | null;
   platform_account_id: string | null;
+  last_error: string | null;
 };
 
 export type PostGroup = {
@@ -19,7 +21,7 @@ export type PostGroup = {
   title: string | null;
   description: string | null;
   scheduled_for: string;
-  status: PostStatus;
+  status: GroupStatus;
   thumbnail_path: string | null;
   posts: ScheduledPost[];
 };
@@ -31,15 +33,18 @@ export const PROVIDER_META: Record<string, { label: string; dotClass: string }> 
   facebook:  { label: "Facebook",  dotClass: "bg-blue-500"   },
   linkedin:  { label: "LinkedIn",  dotClass: "bg-sky-500"    },
   bluesky:   { label: "Bluesky",   dotClass: "bg-sky-400"    },
+  x:         { label: "X",         dotClass: "bg-neutral-300" },
   pinterest: { label: "Pinterest", dotClass: "bg-red-600"    },
   threads:   { label: "Threads",   dotClass: "bg-white/50"   },
 };
 
 export const STATUS_META: Record<string, { label: string; dotClass: string; badgeClass: string }> = {
   scheduled:     { label: "Scheduled",   dotClass: "bg-blue-400",  badgeClass: "bg-blue-500/20 text-blue-300"   },
+  posting:       { label: "Posting",     dotClass: "bg-amber-400", badgeClass: "bg-amber-500/20 text-amber-300" },
   ig_processing: { label: "Processing",  dotClass: "bg-amber-400", badgeClass: "bg-amber-500/20 text-amber-300" },
   posted:        { label: "Posted",      dotClass: "bg-green-400", badgeClass: "bg-green-500/20 text-green-300" },
   failed:        { label: "Failed",      dotClass: "bg-red-400",   badgeClass: "bg-red-500/20 text-red-300"     },
+  partial_failure: { label: "Partly failed", dotClass: "bg-red-400", badgeClass: "bg-red-500/20 text-red-300" },
 };
 
 /** Resolve a thumbnail_path to a public URL. Returns null if path is empty. */
@@ -60,11 +65,16 @@ export function groupPosts(posts: ScheduledPost[]): PostGroup[] {
     groupId,
     title: members[0].title,
     description: members[0].description,
-    scheduled_for: members[0].scheduled_for,
-    status: members[0].status,
+    scheduled_for: groupScheduledFor(members),
+    status: computeGroupStatus(members),
     thumbnail_path: members[0].thumbnail_path,
     posts: members,
   }));
+}
+
+export function providerName(provider: string | null): string {
+  const key = (provider || "").toLowerCase();
+  return PROVIDER_META[key]?.label ?? (key || "Unknown");
 }
 
 export function formatTime(iso: string): string {

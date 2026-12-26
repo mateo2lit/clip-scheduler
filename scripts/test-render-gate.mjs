@@ -27,6 +27,6 @@ test("a render older than the timeout fails; just under it still waits", () => {
   assert.equal(renderGate({ render_status: "rendering", render_started_at: ago(RENDER_TIMEOUT_MS - 1000) }, now), "wait");
 });
 
-test("rendering with no start time waits rather than failing instantly", () => {
-  assert.equal(renderGate({ render_status: "rendering", render_started_at: null }, now), "wait");
+test("rendering with no start time counts as timed out: nothing else would ever end the wait", () => {
+  assert.equal(renderGate({ render_status: "rendering", render_started_at: null }, now), "fail");
 });

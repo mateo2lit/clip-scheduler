@@ -8,6 +8,8 @@ export const maxDuration = 300;
 // The URL passed to TikTok is: https://clipdash.org/api/tiktok-video-proxy?path=...&token=TIKTOK_PROXY_SECRET
 // clipdash.org is a verified domain in the TikTok developer portal.
 
+const VIDEO_TYPES = new Set(["video/mp4", "video/quicktime", "video/webm", "video/x-m4v"]);
+
 async function proxyToSupabase(req: NextRequest, method: "GET" | "HEAD") {
   const { searchParams } = req.nextUrl;
   const token = searchParams.get("token");
@@ -46,7 +48,10 @@ async function proxyToSupabase(req: NextRequest, method: "GET" | "HEAD") {
   }
 
   const headers = new Headers();
-  headers.set("Content-Type", fileRes.headers.get("content-type") || "video/mp4");
+  // Storage keeps whatever type the uploader sent; only video types are passed on as they are.
+  const storedType = (fileRes.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  headers.set("Content-Type", VIDEO_TYPES.has(storedType) ? storedType : "video/mp4");
+  headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Accept-Ranges", fileRes.headers.get("accept-ranges") || "bytes");
   const contentLength = fileRes.headers.get("content-length");
   if (contentLength) headers.set("Content-Length", contentLength);

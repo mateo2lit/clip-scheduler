@@ -8,6 +8,9 @@ import {
 
 export const runtime = "nodejs";
 
+// Each ticket sends two emails from the same allowance as post-failure and reconnect emails.
+const MAX_TICKETS_PER_DAY = 10;
+
 const VALID_TYPES = ["bug", "question", "billing", "feature"] as const;
 
 export async function GET(req: Request) {
@@ -82,6 +85,19 @@ export async function POST(req: Request) {
       );
     }
 
+    const { data: recent } = await supabaseAdmin
+      .from("support_tickets")
+      .select("id")
+      .eq("user_id", userId)
+      .gte("created_at", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
+      .limit(MAX_TICKETS_PER_DAY);
+    if ((recent?.length ?? 0) >= MAX_TICKETS_PER_DAY) {
+      return NextResponse.json(
+        { ok: false, error: `You can send ${MAX_TICKETS_PER_DAY} tickets a day. We have your earlier ones and will reply to them.` },
+        { status: 429 }
+      );
+    }
+
     const { data: userData } = await supabaseAdmin.auth.admin.getUserById(
       userId
     );
@@ -103,19 +119,12 @@ export async function POST(req: Request) {
 
     if (error) throw error;
 
-    // Fire-and-forget emails
-    if (email) {
-      sendSupportTicketUserEmail(email, ticket.subject, ticket.id).catch(
-        () => {}
-      );
-    }
-    sendSupportTicketAdminEmail(
-      ticket.subject,
-      description.trim(),
-      type,
-      email,
-      ticket.id
-    ).catch(() => {});
+    // Wait for the emails: work left over after the answer may never run. The senders log their
+    // own failures and never throw, and the ticket is saved either way.
+    await Promise.allSettled([
+      email ? sendSupportTicketUserEmail(email, ticket.subject, ticket.id) : null,
+      sendSupportTicketAdminEmail(ticket.subject, description.trim(), type, email, ticket.id),
+    ]);
 
     return NextResponse.json({ ok: true, ticket });
   } catch (e: any) {

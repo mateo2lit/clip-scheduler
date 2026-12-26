@@ -30,6 +30,7 @@ export default function SearchBar({
       <input
         type="text"
         data-search-input
+        aria-label="Search comments"
         value={local}
         onChange={(e) => handleChange(e.target.value)}
         placeholder="Search comments... (press /)"
@@ -38,6 +39,7 @@ export default function SearchBar({
       {local && (
         <button
           onClick={() => { setLocal(""); onChange(""); }}
+          aria-label="Clear search"
           className="absolute right-3 top-1/2 -translate-y-1/2 text-white/25 hover:text-white/60 transition-colors"
         >
           <XIcon className="w-3.5 h-3.5" weight="bold" />

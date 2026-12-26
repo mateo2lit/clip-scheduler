@@ -19,6 +19,7 @@ export default function KeyboardShortcutsHelp({ onClose }: { onClose: () => void
           <h3 className="text-sm font-semibold text-white/90">Keyboard Shortcuts</h3>
           <button
             onClick={onClose}
+            aria-label="Close"
             className="text-white/30 hover:text-white/60 transition-colors"
           >
             <XIcon className="w-4 h-4" weight="bold" />

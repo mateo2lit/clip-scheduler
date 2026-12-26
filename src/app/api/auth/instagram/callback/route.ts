@@ -7,7 +7,7 @@ import {
   getInstagramProfile,
 } from "@/lib/instagram";
 import { requireOwnerOrAdmin } from "@/lib/teamAuth";
-import { verifyOAuthState } from "@/lib/oauthState";
+import { endOAuthFlow, oauthStateErrorCode, readOAuthFlow } from "@/lib/oauthState";
 import { cookies } from "next/headers";
 
 export const runtime = "nodejs";
@@ -26,6 +26,10 @@ function redirectError(req: Request, code: string): NextResponse {
 }
 
 export async function GET(req: Request) {
+  return endOAuthFlow(req, await handler(req));
+}
+
+async function handler(req: Request): Promise<NextResponse> {
   try {
     const url = new URL(req.url);
 
@@ -37,22 +41,19 @@ export async function GET(req: Request) {
     if (!code) return redirectError(req, "invalid");
     if (!state) return redirectError(req, "invalid");
 
-    const userId = verifyOAuthState(state);
+    const { userId, teamId } = readOAuthFlow("instagram", state, req);
 
+    // They must still be an owner or admin of the team they started from.
     const { data: membership } = await supabaseAdmin
       .from("team_members")
-      .select("team_id, role")
+      .select("role")
       .eq("user_id", userId)
-      .order("joined_at", { ascending: false })
+      .eq("team_id", teamId)
       .limit(1)
       .maybeSingle();
 
-    if (!membership) return redirectError(req, "no_team");
+    if (!membership || requireOwnerOrAdmin(membership.role)) return redirectError(req, "no_team");
 
-    const ownerCheckResult = requireOwnerOrAdmin(membership.role);
-    if (ownerCheckResult) return ownerCheckResult;
-
-    const teamId = membership.team_id;
     const { redirectUri } = getInstagramAuthConfig();
 
     const shortLived = await exchangeCodeForToken(code, redirectUri);
@@ -81,6 +82,8 @@ export async function GET(req: Request) {
         // The app-scoped ID from the token exchange, which Meta's data-deletion requests use
         meta_user_id: shortLived.user_id && shortLived.user_id !== "undefined" ? shortLived.user_id : null,
         updated_at: new Date().toISOString(),
+        // Reconnected: clear "we told the owner to reconnect" (and with it needs_reconnect).
+        last_reconnect_email_at: null,
       },
       { onConflict: "team_id,provider,platform_user_id" }
     );
@@ -99,8 +102,8 @@ export async function GET(req: Request) {
   } catch (e: any) {
     const msg = e?.message || "";
     console.error("[instagram-callback]", msg);
-    if (msg.includes("expired")) return redirectError(req, "expired");
-    if (msg.includes("OAuth state")) return redirectError(req, "invalid");
+    const stateError = oauthStateErrorCode(msg);
+    if (stateError) return redirectError(req, stateError);
     if (msg.includes("token") || msg.includes("profile")) return redirectError(req, "token_exchange");
     return redirectError(req, "unknown");
   }

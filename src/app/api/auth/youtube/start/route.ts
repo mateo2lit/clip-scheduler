@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { google } from "googleapis";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext, requireOwnerOrAdmin } from "@/lib/teamAuth";
-import { generateOAuthState } from "@/lib/oauthState";
+import { beginOAuthFlow, rightAddressUrl } from "@/lib/oauthState";
 
 export const runtime = "nodejs";
 
@@ -36,7 +36,7 @@ async function handler(req: Request) {
   const result = await getTeamContext(req);
   if (!result.ok) return result.error;
 
-  const { userId, role } = result.ctx;
+  const { userId, teamId, role } = result.ctx;
   const ownerCheck = requireOwnerOrAdmin(role);
   if (ownerCheck) return ownerCheck;
 
@@ -49,10 +49,14 @@ async function handler(req: Request) {
     redirectUri
   );
 
+  const elsewhere = rightAddressUrl(req, redirectUri);
+  if (elsewhere) return NextResponse.json({ ok: true, url: elsewhere });
+  const flow = beginOAuthFlow({ platform: "youtube", userId, teamId, req, callbackUrl: redirectUri });
+
   // ✅ IMPORTANT:
   // - access_type=offline + prompt=consent requests a refresh token
   // - include_granted_scopes helps when users already granted some scopes previously
-  // - state=user.id so callback can upsert platform_accounts correctly
+  // - state ties the callback to this browser, user and team (see oauthState.ts)
   const authUrl = oauth2.generateAuthUrl({
     access_type: "offline",
     prompt: "consent",
@@ -62,11 +66,11 @@ async function handler(req: Request) {
       "https://www.googleapis.com/auth/youtube",
       "https://www.googleapis.com/auth/youtube.force-ssl",
     ],
-    state: generateOAuthState(userId),
+    state: flow.state,
   });
 
   // ✅ Return JSON because your Settings page expects it
-  return NextResponse.json({ ok: true, url: authUrl, redirectUri });
+  return flow.keep(NextResponse.json({ ok: true, url: authUrl, redirectUri }));
 }
 
 export async function POST(req: Request) {

@@ -1,5 +1,6 @@
 // src/lib/aiClips/codecDetect.ts
 import type { CodecCapabilities } from "@/types/aiClipsLarge";
+import { largeFileProblem, type VideoTracks } from "@/lib/aiClips/largeFileSupport";
 
 const MOBILE_UA_RE = /Mobi|Android|iPhone|iPad|iPod/i;
 
@@ -56,7 +57,7 @@ async function checkVideoEncoderH264(): Promise<boolean> {
   }
 }
 
-export async function detectCodecCapabilities(file: File): Promise<CodecCapabilities> {
+export async function detectCodecCapabilities(file: File, tracks: VideoTracks | null): Promise<CodecCapabilities> {
   const isMobile = typeof navigator !== "undefined" && MOBILE_UA_RE.test(navigator.userAgent);
   const container = await detectContainer(file);
   const reasons: string[] = [];
@@ -75,16 +76,15 @@ export async function detectCodecCapabilities(file: File): Promise<CodecCapabili
     return { canExtract: false, encoder: null, container, isMobile, reasons };
   }
 
+  const problem = largeFileProblem(container, tracks);
+  if (problem) {
+    return { canExtract: false, encoder: null, container, isMobile, reasons: [problem] };
+  }
+
   if (webcodecsAvailable && container === "mp4") {
     return { canExtract: true, encoder: "webcodecs", container, isMobile, reasons: [] };
   }
 
-  // Non-MP4 containers fall back to FFmpeg.wasm (slower, larger bundle).
-  // We still require a working WebCodecs encoder for the final clip output, OR FFmpeg can do encode too.
-  if (container !== "mp4") {
-    return { canExtract: true, encoder: "ffmpegwasm", container, isMobile, reasons: [] };
-  }
-
-  // MP4 but no WebCodecs → fall back to FFmpeg.wasm
+  // Audio and clips are copied straight from the file, so missing WebCodecs doesn't matter.
   return { canExtract: true, encoder: "ffmpegwasm", container, isMobile, reasons };
 }

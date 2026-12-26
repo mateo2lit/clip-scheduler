@@ -71,6 +71,7 @@ export const YOUTUBE_LINK_UNSUPPORTED = "YouTube links aren't supported. Downloa
 /** Written by ai-clips.yml when a pasted link can't be downloaded. `blocked` is only on older YouTube jobs. */
 export const DOWNLOAD_FAILED = {
   blocked: "YouTube blocked our download of this video. Upload the video file instead, and we'll use the same settings.",
+  timeout: "This video took too long to download. Upload the video file instead, and we'll use the same settings.",
   unavailable: "We couldn't download this video. It may be private, age-restricted or region-locked. Upload the video file instead, and we'll use the same settings.",
 };
 export const UPLOAD_INSTEAD = {
@@ -83,6 +84,7 @@ export function isDownloadFailure(error: string | null | undefined): boolean {
   if (!error) return false;
   return error === DOWNLOAD_FAILED.blocked
     || error === DOWNLOAD_FAILED.unavailable
+    || error === DOWNLOAD_FAILED.timeout
     || error.startsWith("Failed to download video");
 }
 

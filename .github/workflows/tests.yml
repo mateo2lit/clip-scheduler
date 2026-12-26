@@ -1,0 +1,44 @@
+name: Tests
+
+# The repo is public, so this also runs code from forks. Keep it on `pull_request` (never
+# `pull_request_target`), with read-only permissions, and never add a secret to this file.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          # package.json requires 24, and the tests import .ts files directly
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        id: install
+        # The tests need none of the binaries that packages download in their install scripts
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Tests
+        # Also after a failed typecheck, so one run shows both results
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm test

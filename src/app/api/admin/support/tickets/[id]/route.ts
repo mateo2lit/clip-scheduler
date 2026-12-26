@@ -44,7 +44,8 @@ export async function PATCH(
   }
 
   if (notify && status === "resolved") {
-    sendSupportTicketResolvedEmail(ticket.email, ticket.subject, reply_message ?? null).catch(() => {});
+    // Wait for it: work left over after the answer may never run.
+    await sendSupportTicketResolvedEmail(ticket.email, ticket.subject, reply_message ?? null).catch(() => {});
   }
 
   return NextResponse.json({ ok: true });

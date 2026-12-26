@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
-import { getTeamContext } from "@/lib/teamAuth";
+import { guardAiRequest } from "@/lib/aiGuard";
 import { claudeText } from "@/lib/claudeText";
+import { AI_TEXT_LIMITS, aiText } from "@/lib/aiInput";
 
 export const runtime = "nodejs";
 
@@ -11,8 +12,8 @@ const client = new Anthropic({
 
 export async function POST(req: Request) {
   try {
-    const result = await getTeamContext(req);
-    if (!result.ok) return result.error;
+    const guard = await guardAiRequest(req, "caption");
+    if (!guard.ok) return guard.error;
 
     if (!process.env.ANTHROPIC_API_KEY) {
       return NextResponse.json(
@@ -21,8 +22,12 @@ export async function POST(req: Request) {
       );
     }
 
-    const body = await req.json();
-    const { title, context, platform, tone, existingDescription } = body;
+    const { body } = guard;
+    const title = aiText(body.title, AI_TEXT_LIMITS.title);
+    const context = aiText(body.context, AI_TEXT_LIMITS.context);
+    const platform = aiText(body.platform, AI_TEXT_LIMITS.word);
+    const tone = aiText(body.tone, AI_TEXT_LIMITS.word);
+    const existingDescription = aiText(body.existingDescription, AI_TEXT_LIMITS.description);
 
     if (!title && !context) {
       return NextResponse.json(
@@ -52,6 +57,9 @@ export async function POST(req: Request) {
 
     const selectedTone = toneGuide[tone] || toneGuide.casual;
     const platformGuide = platformLimits[platform] || "Social media post. Keep it engaging.";
+
+    const limitReached = await guard.countUse();
+    if (limitReached) return limitReached;
 
     const message = await client.messages.create({
       model: "claude-haiku-5-5",
@@ -101,7 +109,7 @@ Rules:
       parsed = JSON.parse(cleaned);
     } catch {
       return NextResponse.json(
-        { ok: false, error: "Failed to parse AI response" },
+        { ok: false, error: "Couldn't write a caption right now. Please try again." },
         { status: 500 }
       );
     }
@@ -116,7 +124,7 @@ Rules:
   } catch (e: any) {
     console.error("[AI Caption]", e?.message);
     return NextResponse.json(
-      { ok: false, error: e?.message || "AI caption generation failed" },
+      { ok: false, error: "Couldn't write a caption right now. Please try again." },
       { status: 500 }
     );
   }

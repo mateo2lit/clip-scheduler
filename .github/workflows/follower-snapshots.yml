@@ -10,8 +10,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Fetch follower counts
+        env:
+          SITE_URL: ${{ secrets.SITE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        # The reply lists connected accounts and run logs are public, so only the status is printed
         run: |
-          curl --fail-with-body --show-error --silent \
+          curl --fail --show-error --silent -o /dev/null -w "HTTP %{http_code}\n" \
             --retry 3 --retry-delay 5 --retry-connrefused \
-            -X POST "${{ secrets.SITE_URL }}/api/worker/follower-snapshots" \
-            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
+            -X POST "${SITE_URL}/api/worker/follower-snapshots" \
+            -H "Authorization: Bearer ${CRON_SECRET}"

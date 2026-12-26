@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { CaretLeft, ArrowSquareOut } from "@phosphor-icons/react/dist/ssr";
 import { ComingSoonBadge, ComingSoonNote } from "@/components/ComingSoonBadge";
 import { LogoLink } from "@/components/LogoLink";
+import type { Metadata } from "next";
 
 type Feature = { label: string; detail: string };
 
@@ -38,7 +39,7 @@ const PLATFORM_CONTENT: Record<string, {
       { label: "Allow Comments", detail: "Enable or disable the comments section on the video." },
       { label: "Allow Embedding", detail: "Control whether other sites can embed your video." },
       { label: "Made for Kids", detail: "Mark videos as made for kids per YouTube's COPPA requirements." },
-      { label: "Show Like Count", detail: "Choose whether to display the public like count on the video." },
+      { label: "Public Statistics", detail: "Choose whether the video's extended statistics are public. YouTube still shows its likes and views." },
     ],
   },
   tiktok: {
@@ -79,7 +80,7 @@ const PLATFORM_CONTENT: Record<string, {
     ],
     features: [
       { label: "Post Type", detail: "Choose between Reel (standard video post) or Story (disappears after 24 hours)." },
-      { label: "First Comment", detail: "Add a pre-written first comment (great for hashtags) that posts immediately after the video goes live." },
+      { label: "First Comment", detail: "Write a first comment (great for hashtags) and Clip Dash adds it under your Reel after it publishes. Not available for Stories." },
       { label: "Async Publishing", detail: "Instagram requires a two-phase publish: Clip Dash creates a media container, then polls until Instagram finishes processing before publishing." },
     ],
     note: "Only Instagram Business and Creator accounts are supported. Personal accounts cannot use the Content Publishing API. You can switch your account type for free in the Instagram app under Settings → Account → Switch to Professional Account.",
@@ -136,7 +137,7 @@ const PLATFORM_CONTENT: Record<string, {
       "The X Premium subscription program rewards creators with ad revenue share once you hit follower and impression thresholds.",
     ],
     features: [
-      { label: "Video Upload", detail: "Videos are uploaded via the X v1.1 media upload API using chunked upload, then attached to a post via the v2 tweets API." },
+      { label: "Video Upload", detail: "Videos are uploaded in chunks through the X API and attached to your post. X allows one X account per post." },
       { label: "Caption", detail: "The post description is used as the X post text (max 280 characters for standard accounts; longer for X Premium)." },
       { label: "OAuth 2.0 + PKCE", detail: "X uses OAuth 2.0 with PKCE for secure authorization — no password is ever stored. Tokens are automatically refreshed before expiry." },
     ],
@@ -155,12 +156,12 @@ const PLATFORM_CONTENT: Record<string, {
       "Bluesky is still in a growth phase where early creators are building significant followings with relatively little competition compared to mature platforms.",
     ],
     features: [
-      { label: "Video Posts", detail: "Videos are uploaded as native Bluesky video embeds using the @atproto/api SDK." },
+      { label: "Video Posts", detail: "Videos are uploaded as native Bluesky video embeds using the AT Protocol API." },
       { label: "Caption", detail: "The post description is used as the Bluesky post text." },
       { label: "App Password Auth", detail: "Bluesky uses app passwords instead of OAuth — create one at bsky.app → Settings → App Passwords. Your main password is never stored." },
-      { label: "Sync Publishing", detail: "Unlike Instagram, Bluesky posts publish synchronously — no container polling needed." },
+      { label: "Video Processing", detail: "Bluesky processes the video first. Clip Dash checks on it and publishes the post when it is ready." },
     ],
-    note: "Connect Bluesky using your handle (e.g. @you.bsky.social) and an App Password generated in your Bluesky settings. Regular account passwords are not accepted.",
+    note: "Connect Bluesky using your handle (e.g. you.bsky.social) and an App Password generated in your Bluesky settings. Regular account passwords are not accepted.",
   },
   pinterest: {
     name: "Pinterest",
@@ -189,6 +190,15 @@ export function generateStaticParams() {
   return Object.keys(PLATFORM_CONTENT).map((key) => ({ platform: key }));
 }
 
+export function generateMetadata({ params }: { params: { platform: string } }): Metadata {
+  const content = PLATFORM_CONTENT[params.platform];
+  if (!content) return {};
+  return {
+    title: `Schedule ${content.name} videos`,
+    description: `Upload a video once and schedule it to ${content.name} and seven other platforms with Clip Dash.`,
+  };
+}
+
 export default function PlatformDetailPage({ params }: { params: { platform: string } }) {
   const content = PLATFORM_CONTENT[params.platform];
   if (!content) notFound();
@@ -202,7 +212,7 @@ export default function PlatformDetailPage({ params }: { params: { platform: str
       <nav className="border-b border-white/5">
         <div className="mx-auto max-w-6xl px-6 py-4 flex items-center justify-between">
           <LogoLink className="flex items-center" />
-          <Link href="/login" className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors">
+          <Link href="/login?mode=signup" className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors">
             Get Started
           </Link>
         </div>
@@ -272,7 +282,7 @@ export default function PlatformDetailPage({ params }: { params: { platform: str
           <p className="text-base font-semibold">Ready to schedule your first post?</p>
           <p className="mt-2 text-sm text-white/50">Connect your {content.name} account in Settings and start scheduling.</p>
           <Link
-            href="/login"
+            href="/login?mode=signup"
             className="mt-5 inline-block rounded-full bg-white px-6 py-2.5 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
           >
             Get Started Free

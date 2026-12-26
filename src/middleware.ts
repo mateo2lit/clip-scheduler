@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { strayAuthCodeRedirect } from "@/lib/authLinks";
+import { loginRedirectFromParams } from "@/lib/signInFlow";
 
 const PROTECTED_PATHS = [
   "/dashboard",
@@ -21,6 +22,7 @@ const PROTECTED_PATHS = [
   "/welcome",
   "/onboarding",
   "/support",
+  "/invites",
 ];
 
 export async function middleware(req: NextRequest) {
@@ -58,12 +60,14 @@ export async function middleware(req: NextRequest) {
 
   if (isProtected && !session) {
     const loginUrl = new URL("/login", req.url);
-    loginUrl.searchParams.set("redirect", pathname);
+    loginUrl.searchParams.set("redirect", pathname + req.nextUrl.search);
     return NextResponse.redirect(loginUrl);
   }
 
   if (pathname === "/login" && session) {
-    return NextResponse.redirect(new URL("/dashboard", req.url));
+    // Already signed in: straight on to the page the link asked for (same-site paths only).
+    const next = loginRedirectFromParams(req.nextUrl.searchParams) ?? "/dashboard";
+    return NextResponse.redirect(new URL(next, req.url));
   }
 
   return res;

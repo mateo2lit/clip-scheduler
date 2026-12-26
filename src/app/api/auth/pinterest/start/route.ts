@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getPinterestAuthConfig } from "@/lib/pinterest";
 import { getTeamContext, requireOwnerOrAdmin } from "@/lib/teamAuth";
-import { generateOAuthState } from "@/lib/oauthState";
+import { beginOAuthFlow, rightAddressUrl } from "@/lib/oauthState";
 
 export const runtime = "nodejs";
 
@@ -9,11 +9,15 @@ async function handler(req: Request) {
   const result = await getTeamContext(req);
   if (!result.ok) return result.error;
 
-  const { userId, role } = result.ctx;
+  const { userId, teamId, role } = result.ctx;
   const ownerCheck = requireOwnerOrAdmin(role);
   if (ownerCheck) return ownerCheck;
 
   const { clientId, redirectUri } = getPinterestAuthConfig();
+
+  const elsewhere = rightAddressUrl(req, redirectUri);
+  if (elsewhere) return NextResponse.json({ ok: true, url: elsewhere });
+  const flow = beginOAuthFlow({ platform: "pinterest", userId, teamId, req, callbackUrl: redirectUri });
 
   const params = new URLSearchParams({
     client_id: clientId,
@@ -24,11 +28,11 @@ async function handler(req: Request) {
     // 401 "Missing: ['boards:write']" without it. Users who connected before this
     // scope was added must reconnect to grant it.
     scope: "boards:read,boards:write,pins:read,pins:write,user_accounts:read",
-    state: generateOAuthState(userId),
+    state: flow.state,
   });
 
   const authUrl = `https://www.pinterest.com/oauth/?${params.toString()}`;
-  return NextResponse.json({ ok: true, url: authUrl });
+  return flow.keep(NextResponse.json({ ok: true, url: authUrl }));
 }
 
 export async function GET(req: Request) {

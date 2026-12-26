@@ -1,8 +1,9 @@
 import { supabaseAdmin } from "./supabaseAdmin";
 import { getXAccessToken } from "./x";
+import { freshAccountToken } from "./freshAccountToken";
+import { ByteReader } from "./linkedinUpload";
 
 type UploadToXArgs = {
-  userId: string;
   platformAccountId: string;
   refreshToken: string;
   accessToken?: string | null;
@@ -31,7 +32,6 @@ export async function uploadVideoToX(args: UploadToXArgs): Promise<{
   tweetId: string;
 }> {
   const {
-    userId,
     platformAccountId,
     refreshToken,
     accessToken: existingAccessToken,
@@ -46,25 +46,13 @@ export async function uploadVideoToX(args: UploadToXArgs): Promise<{
   assertOk(bucket, "Missing bucket");
   assertOk(storagePath, "Missing storagePath");
 
-  // 1) Get fresh access token
-  const tokens = await getXAccessToken({
-    refreshToken,
-    accessToken: existingAccessToken,
-    expiresAt: existingExpiresAt,
-  });
-
-  const accessToken = tokens.accessToken;
-
-  // Persist refreshed tokens
-  await supabaseAdmin
-    .from("platform_accounts")
-    .update({
-      access_token: tokens.accessToken,
-      refresh_token: tokens.refreshToken,
-      expiry: tokens.expiresAt.toISOString(),
-    })
-    .eq("id", platformAccountId)
-    .eq("user_id", userId);
+  // 1) Get fresh access token. X's refresh tokens work once, so a renewed pair is saved to the
+  // account's own row, whoever scheduled the post.
+  const accessToken = await freshAccountToken(
+    supabaseAdmin,
+    { id: platformAccountId, access_token: existingAccessToken, refresh_token: refreshToken, expiry: existingExpiresAt },
+    getXAccessToken
+  );
 
   // 2) Download video bytes from Supabase storage
   const { data: signedData, error: signedErr } = await supabaseAdmin.storage
@@ -75,15 +63,24 @@ export async function uploadVideoToX(args: UploadToXArgs): Promise<{
     throw new Error(`Failed to create signed URL: ${signedErr?.message || "unknown"}`);
   }
 
+  // Only the size is needed up front; each segment is read from the stream as it is sent.
+  // Loading a large video whole gets a worker run killed for memory (see CLAUDE.md).
   const videoRes = await fetch(signedData.signedUrl);
   if (!videoRes.ok) {
     throw new Error(`Failed to download video from storage: ${videoRes.status}`);
   }
 
-  const videoBuffer = await videoRes.arrayBuffer();
-  const totalBytes = videoBuffer.byteLength;
+  const sizeHeader = videoRes.headers.get("content-length");
+  const totalBytes = sizeHeader ? Number(sizeHeader) : NaN;
+  if (!videoRes.body || !Number.isFinite(totalBytes)) {
+    throw new Error(`Failed to download video from storage: no file size (${videoRes.status})`);
+  }
+  const video = new ByteReader(videoRes.body);
 
-  assertOk(totalBytes > 0, "Video file is empty");
+  if (totalBytes <= 0) {
+    await video.cancel();
+    throw new Error("Video file is empty");
+  }
 
   // 3) INIT the media upload
   const initRes = await fetch(`${MEDIA_UPLOAD_BASE}/initialize`, {
@@ -101,6 +98,7 @@ export async function uploadVideoToX(args: UploadToXArgs): Promise<{
 
   if (!initRes.ok) {
     const text = await initRes.text();
+    await video.cancel();
     throw new Error(`X media INIT failed: ${initRes.status} ${text}`);
   }
 
@@ -108,33 +106,39 @@ export async function uploadVideoToX(args: UploadToXArgs): Promise<{
   const mediaId: string = initData.data?.id;
 
   if (!mediaId) {
+    await video.cancel();
     throw new Error("X media INIT did not return media id");
   }
 
   // 4) APPEND chunks
   const totalChunks = Math.ceil(totalBytes / CHUNK_SIZE);
 
-  for (let i = 0; i < totalChunks; i++) {
-    const start = i * CHUNK_SIZE;
-    const end = Math.min(start + CHUNK_SIZE, totalBytes);
-    const chunk = videoBuffer.slice(start, end);
+  try {
+    for (let i = 0; i < totalChunks; i++) {
+      const start = i * CHUNK_SIZE;
+      const end = Math.min(start + CHUNK_SIZE, totalBytes);
+      const chunk = await video.read(end - start);
 
-    const appendForm = new FormData();
-    appendForm.append("segment_index", String(i));
-    appendForm.append("media", new Blob([chunk], { type: "video/mp4" }));
+      const appendForm = new FormData();
+      appendForm.append("segment_index", String(i));
+      appendForm.append("media", new Blob([chunk], { type: "video/mp4" }));
 
-    const appendRes = await fetch(`${MEDIA_UPLOAD_BASE}/${mediaId}/append`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: appendForm,
-    });
+      const appendRes = await fetch(`${MEDIA_UPLOAD_BASE}/${mediaId}/append`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: appendForm,
+      });
 
-    if (!appendRes.ok) {
-      const text = await appendRes.text();
-      throw new Error(`X media APPEND (segment ${i}) failed: ${appendRes.status} ${text}`);
+      if (!appendRes.ok) {
+        const text = await appendRes.text();
+        throw new Error(`X media APPEND (segment ${i}) failed: ${appendRes.status} ${text}`);
+      }
     }
+  } catch (e) {
+    await video.cancel();
+    throw e;
   }
 
   // 5) FINALIZE
@@ -228,7 +232,6 @@ export async function uploadVideoToX(args: UploadToXArgs): Promise<{
 // ── Text-only tweet ────────────────────────────────────────────────────────
 
 type PostTextToXArgs = {
-  userId: string;
   platformAccountId: string;
   refreshToken: string;
   accessToken?: string | null;
@@ -240,7 +243,6 @@ type PostTextToXArgs = {
 
 export async function postTextToX(args: PostTextToXArgs): Promise<{ tweetId: string }> {
   const {
-    userId,
     platformAccountId,
     refreshToken,
     accessToken: existingAccessToken,
@@ -251,29 +253,18 @@ export async function postTextToX(args: PostTextToXArgs): Promise<{ tweetId: str
 
   assertOk(refreshToken, "Missing refreshToken");
 
-  const tokens = await getXAccessToken({
-    refreshToken,
-    accessToken: existingAccessToken,
-    expiresAt: existingExpiresAt,
-  });
-
-  // Persist refreshed tokens
-  await supabaseAdmin
-    .from("platform_accounts")
-    .update({
-      access_token: tokens.accessToken,
-      refresh_token: tokens.refreshToken,
-      expiry: tokens.expiresAt.toISOString(),
-    })
-    .eq("id", platformAccountId)
-    .eq("user_id", userId);
+  const accessToken = await freshAccountToken(
+    supabaseAdmin,
+    { id: platformAccountId, access_token: existingAccessToken, refresh_token: refreshToken, expiry: existingExpiresAt },
+    getXAccessToken
+  );
 
   const tweetBody: any = { ...postFields, text: text.slice(0, 280) };
 
   const tweetRes = await fetch("https://api.x.com/2/tweets", {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${tokens.accessToken}`,
+      Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(tweetBody),
