@@ -177,23 +177,31 @@ export const support: SupportMessages = {
     bestTimes: {
       title: "Melhores horários para postar em cada plataforma em 2026",
       excerpt:
-        "Os horários para testar primeiro no YouTube, TikTok, Instagram, Facebook, LinkedIn e Bluesky.",
+        "Por onde começar nas oito plataformas, segundo dois estudos de 2026, e como achar o seu melhor horário.",
       readTime: "4 min de leitura",
-      content: `Estes são bons horários para começar em cada plataforma. Seu público pode ser diferente, então confira sua página Analytics (métricas):
+      content: `Nenhum horário funciona para todo mundo. Estes são os melhores horários de dois estudos de 2026, da Sprout Social e da Buffer. Os dois usam o horário local. Teste estes primeiro e depois confira seus resultados na página Analytics (métricas):
 
-**TikTok:** das 6h às 10h e das 19h às 23h, no fuso horário do seu público. De manhã cedo, você pega quem está indo para o trabalho; à noite, quem está rolando o feed para relaxar.
+**TikTok:** a Sprout Social indica terça, das 14h às 18h, e quarta, das 13h às 20h. A Buffer indica domingo às 9h e, depois, segunda às 13h.
 
-**Instagram:** terça, quarta e sexta, das 9h às 12h. As manhãs do meio da semana rendem consistentemente mais que os outros horários.
+**Instagram:** a Sprout Social indica terça, das 13h às 19h, e quarta, das 12h às 21h. A Buffer indica quinta às 9h.
 
-**YouTube:** de quinta a sábado, das 14h às 16h. As pessoas navegam mais no fim de semana, e o vídeo que sobe na quinta aproveita o pico de sexta à noite.
+**YouTube:** a Buffer indica domingo às 10h para vídeos longos e sexta às 16h para Shorts. O próprio YouTube diz que o horário de publicação não tem efeito conhecido no desempenho do vídeo a longo prazo.
 
-**Facebook:** de terça a quinta, das 13h às 15h. Aquela olhada no celular depois do almoço é o melhor momento para descobrirem seus Reels.
+**Facebook:** a Sprout Social indica terça e quarta, das 12h às 20h. A Buffer indica quinta às 9h.
 
-**LinkedIn:** de terça a quinta, das 7h às 9h. Os profissionais olham o LinkedIn antes de começar o expediente.
+**LinkedIn:** a Sprout Social indica terça, das 11h às 17h, e quarta, das 11h às 16h. A Buffer indica quarta e sexta às 16h.
 
-**Bluesky:** de manhã cedo e à noite, em qualquer dia. O público de lá é participativo, prefere texto e passa pela rede no começo e no fim do dia.
+**X:** a Sprout Social indica de terça a quinta, das 12h às 18h. A Buffer indica terça às 9h.
 
-**O mais importante:** a constância vale mais do que acertar o horário perfeito. Quem posta toda segunda às 8h vai se sair melhor do que quem posta de vez em quando nos horários de “pico”. Use a fila (Queue) do Clip Dash para criar um ritmo confiável e deixe o algoritmo trabalhar a seu favor com o tempo.`,
+**Pinterest:** a Sprout Social indica terça, das 10h às 13h, e quarta, das 8h às 13h. A Buffer não analisou essa rede.
+
+**Bluesky:** a Buffer indica sábado às 17h e, depois, sábado às 18h. A Sprout Social não analisou essa rede.
+
+**Por que eles discordam:** cada empresa olha os posts dos próprios clientes e mede os resultados do seu jeito. São médias, não uma promessa.
+
+**Como achar o seu horário:** escolha um horário por plataforma e mantenha por algumas semanas. Depois teste outro e compare vídeos parecidos. A fila (Queue) do Clip Dash mantém os horários fixos, então você não precisa estar online para postar.
+
+**Fontes (consultadas em dezembro de 2026):** sproutsocial.com/insights/best-times-to-post-on-social-media, buffer.com/resources/best-time-to-post-social-media, buffer.com/resources/best-time-to-post-on-bluesky, support.google.com/youtube/answer/141805`,
     },
     repurpose: {
       title: "Como reaproveitar um vídeo em 8 plataformas sem perder qualidade",

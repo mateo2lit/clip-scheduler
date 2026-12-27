@@ -177,23 +177,31 @@ export const support: SupportMessages = {
     bestTimes: {
       title: "Las mejores horas para publicar en cada plataforma en 2026",
       excerpt:
-        "Los horarios que conviene probar primero en YouTube, TikTok, Instagram, Facebook, LinkedIn y Bluesky.",
+        "Por dónde empezar en las ocho plataformas según dos estudios de 2026, y cómo encontrar tu mejor hora.",
       readTime: "4 min de lectura",
-      content: `Estos son buenos horarios para empezar en cada plataforma. Tu público puede ser distinto, así que revisa tu página Analytics (estadísticas):
+      content: `No hay una hora que le funcione a todo el mundo. Estos son los mejores horarios de dos estudios de 2026, de Sprout Social y Buffer. Los dos usan la hora local. Pruébalos primero y luego revisa tus resultados en tu página Analytics (estadísticas):
 
-**TikTok:** de 6 a 10 a.m. y de 7 a 11 p.m., en la zona horaria de tu público. Temprano llegas a quienes van camino al trabajo; por la noche, a quienes hacen scroll para relajarse.
+**TikTok:** Sprout Social dice martes de 2 a 6 p.m. y miércoles de 1 a 8 p.m. Buffer dice domingo a las 9 a.m. y luego lunes a la 1 p.m.
 
-**Instagram:** martes, miércoles y viernes, de 9 a.m. a 12 p.m. Las mañanas a mitad de semana superan de forma constante a los demás horarios.
+**Instagram:** Sprout Social dice martes de 1 a 7 p.m. y miércoles de 12 a 9 p.m. Buffer dice jueves a las 9 a.m.
 
-**YouTube:** de jueves a sábado, de 2 a 4 p.m. La gente explora más el fin de semana, y lo que subes el jueves aprovecha el pico del viernes por la noche.
+**YouTube:** Buffer dice domingo a las 10 a.m. para videos largos y viernes a las 4 p.m. para Shorts. El propio YouTube dice que no se sabe que la hora de publicación influya en cómo le va a un video a largo plazo.
 
-**Facebook:** de martes a jueves, de 1 a 3 p.m. El rato después de comer es el mejor momento para que descubran tus Reels.
+**Facebook:** Sprout Social dice martes y miércoles de 12 a 8 p.m. Buffer dice jueves a las 9 a.m.
 
-**LinkedIn:** de martes a jueves, de 7 a 9 a.m. Los profesionales revisan LinkedIn antes de empezar a trabajar.
+**LinkedIn:** Sprout Social dice martes de 11 a.m. a 5 p.m. y miércoles de 11 a.m. a 4 p.m. Buffer dice miércoles y viernes a las 4 p.m.
 
-**Bluesky:** temprano por la mañana y por la noche, cualquier día. Ahí predomina gente participativa que prefiere el texto y que entra al empezar y al terminar el día.
+**X:** Sprout Social dice de martes a jueves, de 12 a 6 p.m. Buffer dice martes a las 9 a.m.
 
-**La clave:** la constancia importa más que acertar a la hora perfecta. A quien publica todos los lunes a las 8 a.m. le irá mejor que a quien publica de vez en cuando en las horas "pico". Usa la cola (Queue) de Clip Dash para mantener un ritmo constante y deja que, con el tiempo, el algoritmo trabaje a tu favor.`,
+**Pinterest:** Sprout Social dice martes de 10 a.m. a 1 p.m. y miércoles de 8 a.m. a 1 p.m. Buffer no la incluye.
+
+**Bluesky:** Buffer dice sábado a las 5 p.m. y luego sábado a las 6 p.m. Sprout Social no la incluye.
+
+**Por qué no coinciden:** cada empresa analiza las publicaciones de sus propios clientes y mide los resultados a su manera. Son promedios, no una promesa.
+
+**Cómo encontrar tu hora:** elige una hora por plataforma y mantenla unas semanas. Después prueba otra y compara videos parecidos. La cola (Queue) de Clip Dash mantiene fijos los horarios, así que no tienes que estar en línea para publicar.
+
+**Fuentes (consultadas en diciembre de 2026):** sproutsocial.com/insights/best-times-to-post-on-social-media, buffer.com/resources/best-time-to-post-social-media, buffer.com/resources/best-time-to-post-on-bluesky, support.google.com/youtube/answer/141805`,
     },
     repurpose: {
       title: "Cómo reutilizar un video en 8 plataformas sin perder calidad",

@@ -179,23 +179,31 @@ export const support = {
     bestTimes: {
       title: "Best Times to Post on Every Platform in 2026",
       excerpt:
-        "Posting windows to try first on YouTube, TikTok, Instagram, Facebook, LinkedIn, and Bluesky.",
+        "Where two 2026 studies say to start on all eight platforms, and how to find your own best time.",
       readTime: "4 min read",
-      content: `Good windows to start with on each platform. Your own audience may differ, so check your Analytics page:
+      content: `No single time works for everyone. These are the top times in two 2026 studies, by Sprout Social and Buffer. Both use local time. Try them first, then check your own results on your Analytics page:
 
-**TikTok:** 6–10am and 7–11pm in your audience's local timezone. Early morning catches commuters; late evening catches wind-down scrolling.
+**TikTok:** Sprout Social says Tuesday 2–6pm and Wednesday 1–8pm. Buffer says Sunday 9am, then Monday 1pm.
 
-**Instagram:** Tuesday, Wednesday, and Friday between 9am–12pm. Midweek mornings consistently outperform other windows.
+**Instagram:** Sprout Social says Tuesday 1–7pm and Wednesday 12–9pm. Buffer says Thursday 9am.
 
-**YouTube:** Thursday through Saturday, 2–4pm. Viewers browse more on weekends; Thursday uploads catch the Friday-evening surge.
+**YouTube:** Buffer says Sunday 10am for long videos and Friday 4pm for Shorts. YouTube itself says publish time isn't known to affect how a video does in the long run.
 
-**Facebook:** Tuesday through Thursday, 1–3pm. Post-lunch browsing is the sweet spot for Reels discovery.
+**Facebook:** Sprout Social says Tuesday and Wednesday 12–8pm. Buffer says Thursday 9am.
 
-**LinkedIn:** Tuesday through Thursday, 7–9am. Professionals check LinkedIn before the workday starts.
+**LinkedIn:** Sprout Social says Tuesday 11am–5pm and Wednesday 11am–4pm. Buffer says Wednesday and Friday 4pm.
 
-**Bluesky:** Early mornings and evenings on any day. The platform skews toward engaged, text-first users who check in at the start and end of their day.
+**X:** Sprout Social says Tuesday through Thursday 12–6pm. Buffer says Tuesday 9am.
 
-**Key insight:** Consistency matters more than hitting the exact optimal window. A creator who posts every Monday at 8am will outperform one who posts at "peak" times sporadically. Use Clip Dash's Queue feature to build a reliable cadence — then let the algorithm work in your favor over time.`,
+**Pinterest:** Sprout Social says Tuesday 10am–1pm and Wednesday 8am–1pm. Buffer doesn't cover it.
+
+**Bluesky:** Buffer says Saturday 5pm, then Saturday 6pm. Sprout Social doesn't cover it.
+
+**Why they disagree:** Each company looks at its own customers' posts and measures results in its own way. These are averages, not a promise.
+
+**How to find your time:** Pick one time per platform and keep it for a few weeks. Then try another and compare similar videos. Clip Dash's Queue keeps the times fixed for you, so you don't have to be online to post.
+
+**Sources (read December 2026):** sproutsocial.com/insights/best-times-to-post-on-social-media, buffer.com/resources/best-time-to-post-social-media, buffer.com/resources/best-time-to-post-on-bluesky, support.google.com/youtube/answer/141805`,
     },
     repurpose: {
       title: "Repurpose One Video Across 8 Platforms Without Losing Quality",
