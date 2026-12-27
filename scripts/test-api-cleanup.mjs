@@ -392,7 +392,7 @@ test("through the route: refused without the worker secret, and nothing is clean
 
 // ── Time limit (the nightly route has 300 s in all, and the token refresh runs after this) ──
 
-const ALL_STEPS = ["expire_approvals", "stale_tickets", "sweep_tickets", "unused_uploads", "prune_rate", "prune_idempotency", "prune_audit"];
+const ALL_STEPS = ["expire_approvals", "stale_tickets", "sweep_tickets", "unused_uploads", "prune_rate", "prune_idempotency", "prune_audit", "prune_sign_in"];
 
 test("past its deadline the cleanup starts no step, changes nothing and reports every step as skipped", async () => {
   const db = seed();
@@ -414,7 +414,7 @@ test("the deadline stops a step between batches and skips the steps after it; a 
   assert.equal(db.storage.removed.length, 100);
   assert.equal(report.tickets_swept, 100);
   assert.deepEqual(report.stopped_early, ["sweep_tickets"]);
-  assert.deepEqual(report.skipped, ["unused_uploads", "prune_rate", "prune_idempotency", "prune_audit"]);
+  assert.deepEqual(report.skipped, ["unused_uploads", "prune_rate", "prune_idempotency", "prune_audit", "prune_sign_in"]);
   assert.deepEqual(report.errors, []);
   // The next night picks up the rest.
   const full = make();

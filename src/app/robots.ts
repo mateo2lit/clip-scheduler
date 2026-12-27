@@ -44,6 +44,7 @@ const DISALLOWED_PATHS = [
   '/invites/',
   '/approve/',
   '/drop/',
+  '/oauth/',
   '/support/',
   '/reset-password/',
   '/bio/',          // public user bio pages — don't need indexing

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../login/supabaseClient";
 import { LogoLink } from "@/components/LogoLink";
+import { disconnectAppsAfterReset } from "@/lib/oauth/afterPasswordReset";
 
 export default function ResetPasswordPage() {
   const router = useRouter();
@@ -54,8 +55,9 @@ export default function ResetPasswordPage() {
       const { error } = await supabase.auth.updateUser({ password });
       if (error) throw error;
 
-      setOk("Password updated. Redirecting to login...");
-      setTimeout(() => router.push("/login"), 900);
+      const apps = await disconnectAppsAfterReset();
+      setOk(`Password updated. ${apps}Redirecting to login...`);
+      setTimeout(() => router.push("/login"), apps ? 4000 : 900);
     } catch (err: any) {
       setError(err?.message ?? "Failed to update password.");
     } finally {

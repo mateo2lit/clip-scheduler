@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/app/login/supabaseClient";
 import { Modal } from "@/components/Modal";
+import { ConnectedApps, SignInSetup, useConnectedApps } from "@/components/settings/ConnectedApps";
 import { Check, Copy, Key, PencilSimple, Plus } from "@phosphor-icons/react/dist/ssr";
 import {
   EMPTY_KEYS,
@@ -146,14 +147,15 @@ const fmtTime = (iso: string) =>
 
 type SnippetTab = "agent" | "curl" | McpClientId | "mcp_instructions";
 
-function SetupSnippets({ apiKey }: { apiKey: string | null }) {
+function SetupSnippets({ apiKey, signIn = false }: { apiKey: string | null; signIn?: boolean }) {
   const [tab, setTab] = useState<SnippetTab>("agent");
   const [site, setSite] = useState("");
   useEffect(() => setSite(window.location.origin), []);
   const tabs: Array<{ id: SnippetTab; label: string; text: string; blocks?: SnippetBlock[]; note?: string }> = [
     { id: "agent", label: "Tell your AI assistant", text: agentSnippet(site, apiKey) },
     { id: "curl", label: "curl", text: curlSnippet(site, apiKey) },
-    ...mcpClientSnippets(site, apiKey),
+    // ChatGPT only signs in, so with that switched on it is under "Sign in" and has no key setup.
+    ...mcpClientSnippets(site, apiKey).filter((c) => !(signIn && c.id === "chatgpt")),
     { id: "mcp_instructions", label: "MCP instructions", text: mcpAgentInstructions() },
   ];
   const current = tabs.find((t) => t.id === tab) ?? tabs[0];
@@ -397,6 +399,7 @@ function NewKeyPanel({ apiKey, onClose }: { apiKey: string; onClose: () => void 
 }
 
 export function ApiAccessTab() {
+  const apps = useConnectedApps();
   const [load, setLoad] = useState<"loading" | "ready" | "error" | "disabled">("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [keys, setKeys] = useState<KeysState>(EMPTY_KEYS);
@@ -636,6 +639,8 @@ export function ApiAccessTab() {
 
   return (
     <section className="mt-0 space-y-8">
+      <ConnectedApps state={apps.state} reload={apps.reload} emails={emails} />
+
       {/* Keys */}
       <div>
         <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
@@ -819,12 +824,19 @@ export function ApiAccessTab() {
       {/* Setup */}
       <div>
         <h2 className={`${HEADING} mb-4`}>Set up your AI app</h2>
+        {apps.enabled && (
+          <div className={`${CARD} mb-4 p-5`}>
+            <h3 className="mb-2 font-medium text-white/90">Sign in with Clip Dash</h3>
+            <SignInSetup />
+          </div>
+        )}
         <div className={`${CARD} p-5 space-y-3`}>
+          {apps.enabled && <h3 className="font-medium text-white/90">Or use an API key</h3>}
           <p className="text-sm text-white/50">
             Connect an AI app to Clip Dash&apos;s MCP server, give your AI assistant this text, or try the API with curl. Replace{" "}
             <span className="font-mono text-white/70">cd_live_YOUR_KEY</span> with your key.
           </p>
-          <SetupSnippets apiKey={null} />
+          <SetupSnippets apiKey={null} signIn={apps.enabled} />
         </div>
       </div>
 
@@ -883,7 +895,7 @@ export function ApiAccessTab() {
                     </span>
                   </div>
                   <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-white/60">
-                    {ev.key_name && <span>Key: {ev.key_name}</span>}
+                    {ev.key_name && <span>By {ev.key_name}</span>}
                     {channel && <span>{channel}</span>}
                     {ev.detail && <span className="break-all">{ev.detail}</span>}
                   </div>
