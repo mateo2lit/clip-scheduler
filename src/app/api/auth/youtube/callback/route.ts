@@ -1,3 +1,4 @@
+import { hasWorkspaceSeat } from "@/lib/memberAccess";
 import { NextResponse } from "next/server";
 import { google } from "googleapis";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
@@ -47,13 +48,13 @@ async function handler(req: Request): Promise<NextResponse> {
     // They must still be an owner or admin of the team they started from.
     const { data: membership } = await supabaseAdmin
       .from("team_members")
-      .select("role")
+      .select("role, teams(plan, plan_status)")
       .eq("user_id", userId)
       .eq("team_id", teamId)
       .limit(1)
       .maybeSingle();
 
-    if (!membership || requireOwnerOrAdmin(membership.role)) return redirectError(req, "no_team");
+    if (!membership || requireOwnerOrAdmin(membership.role) || !hasWorkspaceSeat(membership.role, Array.isArray(membership.teams) ? membership.teams[0] : membership.teams)) return redirectError(req, "no_team");
 
     const clientId = mustEnv("GOOGLE_CLIENT_ID");
     const clientSecret = mustEnv("GOOGLE_CLIENT_SECRET");

@@ -13,7 +13,7 @@ export const runtime = "nodejs";
  */
 export async function POST(req: Request) {
   try {
-    const result = await getTeamContext(req);
+    const result = await getTeamContext(req, { leaving: true });
     if (!result.ok) return result.error;
     const { userId, teamId, role } = result.ctx;
 

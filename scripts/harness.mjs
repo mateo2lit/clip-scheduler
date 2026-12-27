@@ -13,6 +13,7 @@ export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 
 // Import-free project modules with no database or network of their own: tests use the real ones.
 export const plainModules = {
+  "@/lib/memberAccess": await import("../src/lib/memberAccess.ts"),
   "@/lib/postingRules": await import("../src/lib/postingRules.ts"),
   "@/lib/needsReconnect": await import("../src/lib/needsReconnect.ts"),
   "@/lib/freshAccountToken": await import("../src/lib/freshAccountToken.ts"),

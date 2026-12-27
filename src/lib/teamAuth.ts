@@ -1,3 +1,4 @@
+import { hasWorkspaceSeat } from "@/lib/memberAccess";
 import { NextResponse } from "next/server";
 import type { User } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
@@ -48,7 +49,7 @@ export async function getSessionUser(req: Request): Promise<SessionUserResult> {
   return { ok: true, user: userData.user };
 }
 
-export async function getTeamContext(req: Request): Promise<TeamContextResult> {
+export async function getTeamContext(req: Request, options: { leaving?: boolean } = {}): Promise<TeamContextResult> {
   const session = await getSessionUser(req);
   if (!session.ok) return session;
 
@@ -62,6 +63,16 @@ export async function getTeamContext(req: Request): Promise<TeamContextResult> {
   }
 
   if (membership) {
+    if (membership.role !== "owner" && !options.leaving) {
+      const {data, error: planError} = await supabaseAdmin.from("teams").select("plan, plan_status")
+        .eq("id",membership.team_id).maybeSingle();
+      if (planError || !data) return refuse("Couldn’t check workspace access. Try again.",500);
+      if (!hasWorkspaceSeat(membership.role,data)) {
+        return { ok:false, error: NextResponse.json({
+          ok:false, code:"team_paused", error:"Your access is paused until the workspace returns to Team."
+        }, { status:403, headers:{"Cache-Control":"no-store"} }) };
+      }
+    }
     return { ok: true, ctx: { userId: user.id, teamId: membership.team_id, role: membership.role } };
   }
 
