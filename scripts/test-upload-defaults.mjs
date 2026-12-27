@@ -103,7 +103,7 @@ test("the three native radios start empty and describe the selected audience", (
   const render = (value) => require("react-dom/server").renderToStaticMarkup(require("react").createElement(YouTubeVisibility, { value, onChange() {} }));
   const open = render("");
   assert.match(open, /<legend[^>]*>Who can see this on YouTube\?/);
-  assert.equal(open.match(/type="radio" name="yt-visibility"/g)?.length, 3);
+  assert.equal(open.match(/<input\b(?=[^>]*\btype="radio")(?=[^>]*\bname="yt-visibility")[^>]*>/g)?.length, 3);
   assert.doesNotMatch(open, / checked=/);
   assert.match(open, /remember it for next time/);
   for (const [choice, hint] of [["public", "Anyone can find"], ["unlisted", "people with the link"], ["private", "Only you can watch"]]) {

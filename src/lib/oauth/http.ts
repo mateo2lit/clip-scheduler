@@ -82,7 +82,7 @@ const MAX_PAGE_BODY = 32_768;
  * something must also come from our own site and be JSON: another site cannot do either.
  */
 export function pageRoute<P extends Record<string, string> = Record<string, never>>(handler: PageHandler<P>) {
-  return async (req: Request, ctx?: { params: Promise<P> }): Promise<Response> => {
+  return async (req: Request, ctx: { params: Promise<P> }): Promise<Response> => {
     if (!signInEnabled()) return notFound();
     try {
       let body: Record<string, unknown> = {};
