@@ -18,8 +18,8 @@ import math
 import re
 import sys
 
-# About 3 to 4 hours of speech with timestamps. Claude Haiku 5.5 counts roughly one token per
-# 2.5 characters, so this stays under 100,000 tokens, where its price goes up five times.
+# About 3 to 4 hours of speech with timestamps. The cap keeps one request to Claude Sonnet 5.6 to
+# very roughly 100,000 tokens, so about $0.20 of input for the longest videos.
 MAX_TRANSCRIPT_CHARS = 200_000
 
 # A longer transcript is sampled from every window of this length, never cut at the end.
