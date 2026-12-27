@@ -8,17 +8,118 @@ import { usePathname } from "next/navigation";
 import Script from "next/script";
 import { analyticsAllowed } from "@/lib/analyticsPages";
 
-export function Analytics() {
+import { cookies as en } from "@/lib/i18n/messages/en/cookies";
+import { cookies as es } from "@/lib/i18n/messages/es/cookies";
+import { cookies as pt } from "@/lib/i18n/messages/pt/cookies";
+import { cookies as fr } from "@/lib/i18n/messages/fr/cookies";
+import { cookies as de } from "@/lib/i18n/messages/de/cookies";
+import { rememberSignupSource } from "@/lib/signupSource";
+
+const copy = { en, es, pt, fr, de };
+const preference = "clipdash:analytics";
+type Choice = "yes" | "no" | null;
+function saved(): Choice {
+  try {
+    const value = localStorage.getItem(preference);
+    if (value === "yes" || value === "no") return value;
+  } catch {}
+  return null;
+}
+
+function disable() {
+  const browser = window as any;
+  browser["ga-disable-G-JMCPTQSXGB"] = true;
+  browser.gtag = undefined;
+  browser.dataLayer = [];
+  try { localStorage.removeItem("clipdash:signup-source"); } catch {}
+  const domains = ["", location.hostname, "clipdash.org"];
+  for (const cookie of document.cookie.split(";")) {
+    const name = cookie.trim().split("=")[0];
+    if (!/^_ga(?:_[A-Za-z0-9]+)?$/.test(name)) continue;
+    for (const domain of domains) {
+      document.cookie = name + "=; Max-Age=0; Path=/" + (domain ? "; Domain=" + domain : "");
+    }
+  }
+}
+
+export function Analytics({ imprint = false }: { imprint?: boolean }) {
   const pathname = usePathname();
-  const [on, setOn] = useState(false);
+  const locale = pathname?.split("/")[1] as keyof typeof copy;
+  const [settings, title, detail, accept, decline, privacy] = Object.hasOwn(copy,locale) ? copy[locale] : en;
+  const [ready,setReady] = useState(false);
+  const [editing,setEditing] = useState(false);
+  const [choice,setChoice] = useState<Choice>(null);
+  const [on,setOn] = useState(false);
+
   useEffect(() => {
-    if (analyticsAllowed(window.location.pathname, window.location.search)) setOn(true);
+    const allowed = analyticsAllowed(window.location.pathname, window.location.search);
+    const sync = () => {
+      const next = saved();
+      setChoice(next);
+      setReady(allowed);
+      setOn(allowed && next === "yes");
+      if (allowed && next === "yes") {
+        (window as any)["ga-disable-G-JMCPTQSXGB"] = false;
+        rememberSignupSource();
+      } else if (next !== "yes") disable();
+    };
+    sync();
+    const changed = (event: StorageEvent) => {
+      if (event.key === preference || event.key === null) {
+        sync();
+        if (saved() === "yes" && !(window as any).gtag && document.getElementById("gtag-init")) location.reload();
+      }
+    };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
   }, [pathname]);
-  if (!on) return null;
+
+  function choose(value: Exclude<Choice,null>) {
+    try { localStorage.setItem(preference,value); } catch {}
+    setChoice(value);
+    setEditing(false);
+    if (value === "no") {
+      disable();
+      setOn(false);
+      return;
+    }
+    (window as any)["ga-disable-G-JMCPTQSXGB"] = false;
+    if (!on && document.getElementById("gtag-init")) { location.reload(); return; }
+    rememberSignupSource();
+    setOn(true);
+  }
+
+  if (!ready) return null;
+  const action = "min-h-11 rounded-xl border border-white/30 bg-white/10 px-3 text-sm font-semibold hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-violet-300";
+  return <>
+    {choice && !editing ? (
+      <div className="flex flex-wrap justify-center gap-4 bg-[#0d0d0f] px-4 py-2 text-xs text-white/75">
+        <button type="button" className="min-h-8 underline" data-choice="edit" onClick={() => setEditing(true)}>{settings}</button>
+        {imprint && <a className="self-center underline" href="/de/impressum">Impressum</a>}
+      </div>
+    ) : (
+      <section aria-labelledby="cookie-title" className="fixed inset-x-3 bottom-3 z-[150] max-h-[90dvh] max-w-md overflow-auto rounded-2xl border border-white/20 bg-[#171621] p-5 text-white shadow-2xl sm:left-auto sm:right-5 sm:bottom-5">
+        <h2 id="cookie-title" className="font-semibold">{title}</h2>
+        <p className="mt-2 text-sm leading-relaxed text-white/80">{detail}{" "}
+          <a href="/privacy" className="underline">{privacy}</a>
+          {imprint && <> · <a href="/de/impressum" className="underline">Impressum</a></>}
+        </p>
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <button type="button" data-choice="no" className={action} onClick={() => choose("no")}>{decline}</button>
+          <button type="button" data-choice="yes" className={action} onClick={() => choose("yes")}>{accept}</button>
+        </div>
+      </section>
+    )}
+    {on && choice === "yes" && <Tags />}
+  </>;
+}
+
+function Tags() {
   return (
     <>
       <Script src="https://www.googletagmanager.com/gtag/js?id=G-JMCPTQSXGB" strategy="afterInteractive" />
       <Script id="gtag-init" strategy="afterInteractive">{`
+        if (!window["ga-disable-G-JMCPTQSXGB"]) {
         window.dataLayer = window.dataLayer || [];
         function gtag(){dataLayer.push(arguments);}
         gtag('js', new Date());
@@ -29,6 +130,7 @@ export function Analytics() {
           campaign_term: new URLSearchParams(window.location.search).get('utm_term') || undefined,
           campaign_content: new URLSearchParams(window.location.search).get('utm_content') || undefined
         });
+        }
       `}</Script>
     </>
   );

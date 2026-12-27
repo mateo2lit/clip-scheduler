@@ -86,7 +86,7 @@ function browser({ storage = new Map() } = {}) {
       get localStorage() {
         if (blocked) throw new Error("SecurityError");
         return {
-          getItem: (k) => storage.get(k) ?? null,
+          getItem: (k) => k === "clipdash:analytics" ? "yes" : storage.get(k) ?? null,
           setItem: (k, v) => { storage.set(k, v); },
           removeItem: (k) => { storage.delete(k); },
         };

@@ -70,7 +70,7 @@ export default function PrivacyPolicyPage() {
                   <strong className="text-white/80">Team and Billing Information:</strong> Team name, member email addresses, subscription plan and status, and Stripe customer and subscription IDs. Payment card details are processed and stored by Stripe — we do not store card numbers.
                 </li>
                 <li>
-                  <strong className="text-white/80">Usage and Log Data:</strong> IP addresses, browser type, device information, pages visited, feature usage, and error logs. Collected automatically by our infrastructure (Vercel, Supabase) and by Google Analytics (see section 10).
+                  <strong className="text-white/80">Usage and Log Data:</strong> IP addresses, browser type, device information, pages visited, feature usage, and error logs. Collected automatically by our infrastructure (Vercel, Supabase) and, if you accept analytics, by Google Analytics (see section 10).
                 </li>
                 <li>
                   <strong className="text-white/80">Sign-up Source:</strong> Which link, campaign, or site brought you to Clip Dash. We remember it in your browser for up to 30 days and save it with your workspace if you sign up.
@@ -152,7 +152,7 @@ export default function PrivacyPolicyPage() {
                 <li><strong className="text-white/80">Stripe Inc.:</strong> Payment processing and subscription management. Stripe processes payment card data directly and is PCI-DSS compliant. We store only your Stripe customer and subscription IDs.</li>
                 <li><strong className="text-white/80">Anthropic PBC:</strong> AI features. When you click an AI caption or hashtag button, a few still images from your video, the title, description, hashtags, file name, and note you entered, and (for AI Clips) the stored speech text of the clip are sent to Anthropic&apos;s Claude API; the full video file is not. Post scoring sends the text you entered for the post when you use it. AI Insights sends post titles and statistics from your connected platforms when you open the Analytics page. AI Clips, when you use it, sends a transcript of your video, not the video itself. Anthropic does not use this data to train models by default.</li>
                 <li><strong className="text-white/80">GitHub, Inc.:</strong> Video processing. Link, Google Drive, and Dropbox imports, vertical conversion, text overlays, and AI Clips (including transcription) run on temporary servers provided by GitHub Actions, which download your video, process it, and save the result to our storage.</li>
-                <li><strong className="text-white/80">Google Analytics (Google LLC):</strong> Website usage statistics, on public pages and in the app. See section 10.</li>
+                <li><strong className="text-white/80">Google Analytics (Google LLC):</strong> Website usage statistics, with your permission on public pages and in the app. See section 10.</li>
                 <li><strong className="text-white/80">Google Drive (Google LLC) and Dropbox (Dropbox, Inc.):</strong> Only if you choose to import a video from them.</li>
                 <li><strong className="text-white/80">Resend Inc.:</strong> Transactional email delivery (post status notifications, team invitations).</li>
               </ul>
@@ -232,7 +232,7 @@ export default function PrivacyPolicyPage() {
                 <li><strong className="text-white/80">Sign-up source:</strong> Local storage that remembers for up to 30 days which link, campaign, or site brought you to Clip Dash, saved with your workspace if you sign up</li>
               </ul>
               <p className="mt-3">
-                We do not use advertising cookies. Google Analytics loads on every page. You can opt out with the <a href="https://tools.google.com/dlpage/gaoptout" target="_blank" rel="noopener noreferrer" className="text-white/80 underline">Google Analytics opt-out browser add-on</a>. You can also clear cookies via your browser settings, which will log you out of the Service.
+                We do not use advertising cookies. Google Analytics and sign-up attribution are optional and stay off until you accept. Change your choice at any time using Cookie settings at the bottom of the page. Your browser remembers this choice in local storage. You can opt out with the <a href="https://tools.google.com/dlpage/gaoptout" target="_blank" rel="noopener noreferrer" className="text-white/80 underline">Google Analytics opt-out browser add-on</a>. You can also clear cookies via your browser settings, which will log you out of the Service.
               </p>
             </section>
 

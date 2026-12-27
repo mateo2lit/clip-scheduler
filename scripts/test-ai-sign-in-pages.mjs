@@ -110,8 +110,9 @@ test("Google Analytics is not loaded where someone connects an AI app, nor where
   const layout = fs.readFileSync(path.join(root, "src/app/layout.tsx"), "utf8");
   assert.doesNotMatch(layout, /googletagmanager|gtag/, "only through the component that checks the page");
   const component = fs.readFileSync(path.join(root, "src/components/Analytics.tsx"), "utf8");
-  assert.match(component, /if \(analyticsAllowed\(window\.location\.pathname, window\.location\.search\)\) setOn\(true\)/);
-  assert.match(component, /if \(!on\) return null;\s+return \(\s+<>\s+<Script/, "no script before that");
+  assert.ok(component.includes("const allowed = analyticsAllowed(window.location.pathname, window.location.search)"));
+  assert.ok(component.includes('setOn(allowed && next === "yes")'));
+  assert.ok(component.includes('on && choice === "yes" && <Tags />'));
 });
 
 test("the way to the permission page is a new page load, so nothing loaded earlier comes along", () => {
