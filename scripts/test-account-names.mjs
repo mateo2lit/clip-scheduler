@@ -1,11 +1,11 @@
 // Run: node --test scripts/test-account-names.mjs
-// Renaming an account keeps what the platform calls it.
+// Renaming an account keeps what the platform calls it, and disconnecting YouTube clears its video ids.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { callRoute, root, teamAuthAs } from "./harness.mjs";
-import { makeDb, loadService, testActor, plain, T, U, A, ENV } from "./apiFixtures.mjs";
+import { makeDb, loadService, testActor, plain, T, U, A, NOW, HOUR, iso, id, ENV } from "./apiFixtures.mjs";
 
 const route = (db, role = "owner") => loadService("src/app/api/platform-accounts/route.ts", db, { mocks: {
   "@/lib/teamAuth": teamAuthAs({ userId: U.me, teamId: T.team, role }), "@/lib/platformRevoke": { revokeAccounts: async () => {} } } });
@@ -42,4 +42,15 @@ test("the website shows the person's own label first, everywhere it names an acc
     assert.match(source, /\.label \|\| \w+\.profile_name/, file);
     assert.doesNotMatch(source, /profile_name \|\| \w+\.label/, file);
   }
+});
+
+test("disconnecting a YouTube account clears its video ids from the post history, and only its own", async () => {
+  const post = (n, account, provider, over = {}) => ({ id: id(900 + n), team_id: T.team, user_id: U.me, provider, platform_account_id: account, status: "posted",
+    title: "T", platform_post_id: `vid-${n}`, ig_container_id: `vid-${n}`, posted_at: iso(NOW - HOUR), ...over });
+  const db = makeDb({ scheduled_posts: [post(1, A.yt, "youtube"), post(2, A.yt, "youtube", { status: "failed" }), post(3, A.ig, "instagram"), post(4, id(77), "youtube")] });
+  const res = await callRoute(route(db).DELETE, { method: "DELETE", url: `https://clipdash.test/api/platform-accounts?id=${A.yt}` });
+  assert.equal(res.status, 200);
+  assert.equal(account(db, A.yt), undefined);
+  assert.deepEqual(db.tables.scheduled_posts.map((p) => p.platform_post_id), [null, null, "vid-3", "vid-4"]);
+  assert.deepEqual(db.tables.scheduled_posts.map((p) => p.status), ["posted", "failed", "posted", "posted"], "the posts themselves stay");
 });

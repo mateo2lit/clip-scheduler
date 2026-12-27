@@ -117,6 +117,20 @@ export async function DELETE(req: Request) {
       if (holdError) return jsonError(holdError.message, 500);
     }
 
+    // YouTube's policy (III.D.2, III.E.4.g): what we got through the person's consent goes when they
+    // end it. Tokens, name, picture and follower history go with the account row; the video ids in
+    // the post history are cleared here, while the posts still say which account they were for.
+    const youtubeIds = (disconnecting ?? []).filter((a) => a.provider === "youtube").map((a) => a.id);
+    if (youtubeIds.length > 0) {
+      const { error: idsError } = await supabaseAdmin
+        .from("scheduled_posts")
+        .update({ platform_post_id: null, ig_container_id: null })
+        .eq("team_id", teamId)
+        .in("platform_account_id", youtubeIds)
+        .in("status", ["posted", "failed"]);
+      if (idsError) return jsonError(idsError.message, 500);
+    }
+
     // End our access at the platform too (YouTube's policy requires it). Never blocks the disconnect.
     await revokeAccounts(disconnecting ?? []);
 

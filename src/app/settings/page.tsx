@@ -740,7 +740,9 @@ export default function SettingsPage() {
 
   async function disconnectAccount(provider: ProviderKey, accountId: string) {
     const name = PLATFORMS.find((p) => p.key === provider)?.name ?? provider;
-    if (!confirm(`Disconnect this ${name} account?`)) return;
+    // The disconnect route clears YouTube's video ids, as YouTube's policy asks.
+    const links = provider === "youtube" ? " The links to its videos are removed from your post history. The videos stay on YouTube." : "";
+    if (!confirm(`Disconnect this ${name} account?${links}`)) return;
     try {
       const { data: sess } = await supabase.auth.getSession();
       const token = sess.session?.access_token;
