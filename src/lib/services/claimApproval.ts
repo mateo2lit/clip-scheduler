@@ -6,6 +6,7 @@
 // may use: connected (in the team) by the key's user, and inside its allow-list (null = all of that
 // user's accounts, [] = none). Otherwise it goes back to pending_approval (as pendingAgain does) and
 // the person who connected its account is emailed.
+// A post made by a connected AI app is held to the same rules, with its connection in the key's place.
 // On a ?retryFailed=1 run, a failed post that skipped approval is put back to failed untouched.
 //
 // Website rows and approved rows return "publish" without any query. A row without `source` (a
@@ -13,6 +14,7 @@
 // on the new columns.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { isApiEnabledForTeam, publishModeFor } from "@/lib/apiV1/rollout";
+import { signInEnabled } from "@/lib/oauth/config";
 // Leaf modules only, so the posting worker does not load the whole posts service.
 import { notifyWithinLimit } from "./approvalEmail";
 import { pendingAgain, rowNeedsChoices, skippedApproval, type PostRow } from "./postRows";
@@ -20,7 +22,7 @@ import { pendingAgain, rowNeedsChoices, skippedApproval, type PostRow } from "./
 /** "publish": go on. Anything else: the worker does not publish the row in this run. */
 export type ClaimDecision = "publish" | "pending_approval" | "left_failed" | "not_published";
 
-type ClaimedRow = PostRow & { created_by_key_id?: string | null };
+type ClaimedRow = PostRow & { created_by_key_id?: string | null; created_by_connection_id?: string | null };
 /** The row as the worker read it before its claim (the claim overwrote these). */
 type BeforeClaim = {
   status?: string | null;
@@ -51,6 +53,32 @@ async function creatingKey(row: ClaimedRow): Promise<KeyRow | null> {
     .maybeSingle<KeyRow>();
   // A failed lookup cannot confirm the key: the post waits for a person rather than going out.
   return error || !data ? null : data;
+}
+
+/**
+ * The connected AI app that created the row, in the shape of a key; null when it is gone, blocked or
+ * cannot be read, or while signing in is switched off. A row made before the sign-in script ran has no
+ * created_by_connection_id, so this is then never asked.
+ */
+async function creatingConnection(row: ClaimedRow): Promise<KeyRow | null> {
+  if (!row.created_by_connection_id || !row.team_id || !signInEnabled()) return null;
+  const { data, error } = await supabaseAdmin
+    .from("oauth_connections")
+    .select("id, user_id, client_id, client_name, mode, revoked_at, expires_at, allowed_account_ids")
+    .eq("id", row.created_by_connection_id)
+    .eq("team_id", row.team_id)
+    .maybeSingle<Omit<KeyRow, "name"> & { client_id: string; client_name: string }>();
+  if (error || !data) return null;
+  const app = await supabaseAdmin.from("oauth_clients").select("blocked_at").eq("client_id", data.client_id).maybeSingle<{ blocked_at: string | null }>();
+  if (app.error || !app.data || app.data.blocked_at) return null;
+  // An allow-list is always there; a missing one means none, never all.
+  return { ...data, name: data.client_name, allowed_account_ids: data.allowed_account_ids ?? [] };
+}
+
+/** Whoever made the row: a key or a connected app. A row that names both cannot be confirmed. */
+function creator(row: ClaimedRow): Promise<KeyRow | null> {
+  if (row.created_by_connection_id) return row.created_by_key_id ? Promise.resolve(null) : creatingConnection(row);
+  return creatingKey(row);
 }
 
 /** Who connected the row's account (in the row's team), or null when it is gone or cannot be read. */
@@ -125,7 +153,7 @@ async function backToApproval(row: ClaimedRow, keyName: string | null): Promise<
 export async function approvalAtClaim(row: ClaimedRow, before: BeforeClaim, retryFailed: boolean): Promise<ClaimDecision> {
   if (!skippedApproval(row)) return "publish";
   if (retryFailed && before.status === "failed") return backToFailed(row, before);
-  const [key, account] = await Promise.all([creatingKey(row), accountOwner(row)]);
+  const [key, account] = await Promise.all([creator(row), accountOwner(row)]);
   const teamOn = !!row.team_id && isApiEnabledForTeam(row.team_id);
   const platformAuto = !!row.team_id && publishModeFor(row.provider, row.team_id) === "auto";
   if (teamOn && platformAuto && isLiveAutoKey(key) && keyMayUse(key!, account)) return "publish";

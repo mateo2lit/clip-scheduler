@@ -6,7 +6,10 @@
 // outputSchema again by the library.
 import { createMcpHandler } from "mcp-handler";
 import type { Actor } from "@/lib/auth/actor";
+import { SCOPE, signInEnabled } from "@/lib/oauth/config";
 import { resolveMcpActor } from "./auth";
+import { connectionToolError } from "./connectionErrors";
+import { toolError } from "./errors";
 import { callTool, listTools, SERVER_INFO, SERVER_INSTRUCTIONS, TOOLS, type ToolListing } from "./server";
 import type { AnyMcpTool, ToolCallResult } from "./types";
 
@@ -31,15 +34,19 @@ function toLibraryResult(r: ToolCallResult) {
   return r.isError && !ERROR_STRUCTURED ? { isError: true, content: r.content } : r;
 }
 
-export async function handleMcpPost(req: Request): Promise<Response> {
+/** ChatGPT asks each tool to say how it is reached; only while signing in is possible. */
+const signInMeta = () => (signInEnabled() ? { _meta: { securitySchemes: [{ type: "oauth2", scopes: [SCOPE] }] } } : {});
+
+/** `connected`: the actor of a signed-in AI app, from the door (checkMcpDoor). Without it the request carries an API key. */
+export async function handleMcpPost(req: Request, connected?: () => Promise<Actor>): Promise<Response> {
   let actor: Promise<Actor> | null = null;
-  const getActor = () => (actor ??= resolveMcpActor(req)); // resolved lazily, once, only for tools/call
+  const getActor = () => (actor ??= connected ? connected() : resolveMcpActor(req)); // resolved lazily, once, only for tools/call
   const handler = createMcpHandler((server) => {
     for (const tool of TOOLS) {
       server.registerTool(tool.name, {
         title: tool.title, description: tool.description, inputSchema: libraryInput(tool), outputSchema: tool.output,
-        annotations: { title: tool.title, ...tool.annotations },
-      }, async (args: unknown) => toLibraryResult(await callTool(TOOLS, tool.name, args, getActor)));
+        annotations: { title: tool.title, ...tool.annotations }, ...signInMeta(),
+      }, async (args: unknown) => toLibraryResult(await callTool(TOOLS, tool.name, args, getActor, connected ? connectionToolError : toolError)));
     }
   }, {
     serverInfo: SERVER_INFO,

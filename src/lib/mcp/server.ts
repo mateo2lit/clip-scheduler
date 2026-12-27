@@ -80,6 +80,7 @@ export async function callTool(
   name: string,
   rawArgs: unknown,
   getActor: () => Promise<Actor>,
+  asError: typeof toolError = toolError, // connectionToolError for a signed-in AI app
 ): Promise<ToolCallResult> {
   const tool = registry.find((t) => t.name === name);
   if (!tool) throw new UnknownToolError(name);
@@ -96,15 +97,15 @@ export async function callTool(
       // Paths only: a value could be a caption or a token.
       const paths = checked.error.issues.map((i: { path: PropertyKey[] }) => i.path.map(String).join(".") || "(root)").join(", ");
       console.error("[mcp] output schema mismatch", tool.name, paths);
-      return toolError(new ApiError("internal_error", { request_id: actor.requestId }), actor.requestId);
+      return asError(new ApiError("internal_error", { request_id: actor.requestId }), actor.requestId);
     }
     // The data's share of the 64 KiB result; the capped text always fits in the rest.
     if (jsonBytes(checked.data) > MCP_MAX_DATA_BYTES) {
       console.error("[mcp] result over budget", tool.name);
-      return toolError(new ApiError("internal_error", { request_id: actor.requestId }), actor.requestId);
+      return asError(new ApiError("internal_error", { request_id: actor.requestId }), actor.requestId);
     }
     return toolSuccess(checked.data as Record<string, unknown>, outcome.text);
   } catch (err) {
-    return toolError(err, actor?.requestId ?? randomUUID());
+    return asError(err, actor?.requestId ?? randomUUID());
   }
 }

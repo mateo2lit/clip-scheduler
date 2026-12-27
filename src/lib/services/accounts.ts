@@ -130,7 +130,7 @@ export async function getWorkspace(actor: Actor): Promise<Workspace> {
     team: { id: actor.teamId, name: team.data?.name ?? "" },
     storage,
     key: {
-      id: actor.keyId ?? "",
+      id: actor.keyId ?? actor.connectionId ?? "",
       name: actor.keyName ?? "",
       mode: actor.mode,
       allowed_account_ids: actor.allowedAccountIds,
