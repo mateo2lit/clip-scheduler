@@ -12,6 +12,8 @@ type LinkPreviewData = {
 
 type PostPreviewPanelProps = {
   selectedPlatforms: string[];
+  titleOverrides: Record<string, string>;
+  descriptionOverrides: Record<string, string>;
   title: string;
   description: string;
   hashtags: string[];
@@ -712,8 +714,10 @@ function PinterestPreview({ title, description, hashtags, videoPreviewUrl, thumb
 // ── Main Panel ────────────────────────────────────────────────────────────────
 export default function PostPreviewPanel({
   selectedPlatforms,
-  title,
-  description,
+  title: sharedTitle,
+  description: sharedDescription,
+  titleOverrides,
+  descriptionOverrides,
   hashtags,
   videoPreviewUrl,
   thumbnailPreview,
@@ -735,21 +739,12 @@ export default function PostPreviewPanel({
   }, [selectedPlatforms, activePlatform]);
 
   const accts = platformAccounts || {};
+  const title = postMode === "video" ? titleOverrides[activePlatform] || sharedTitle : sharedTitle;
+  const description = descriptionOverrides[activePlatform]?.trim() || sharedDescription;
 
   return (
-    <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-4 shadow-[0_20px_70px_rgba(2,6,23,0.45)] backdrop-blur-xl">
-      {/* Header */}
-      <div className="mb-4 flex items-start justify-between">
-        <div>
-          <h3 className="text-sm font-semibold text-white">Post Preview</h3>
-          <p className="mt-0.5 text-xs text-white/60">How your post will appear on each platform</p>
-        </div>
-        <div className="flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1">
-          <div className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-          <span className="text-[10px] font-semibold tracking-wide text-emerald-400">LIVE</span>
-        </div>
-      </div>
-
+    <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-3 sm:p-4">
+      <h2 className="mb-4 hidden text-sm font-semibold lg:block">Post preview</h2>
       {selectedPlatforms.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-14 text-center">
           <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/5">
@@ -758,7 +753,7 @@ export default function PostPreviewPanel({
               <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z" />
             </svg>
           </div>
-          <p className="text-sm text-white/60">Select a platform above to preview your post</p>
+          <p className="text-sm text-white/60">Select a platform to preview your post</p>
         </div>
       ) : (
         <>
@@ -768,7 +763,7 @@ export default function PostPreviewPanel({
               <button aria-pressed={activePlatform === p}
                 key={p}
                 onClick={() => setActivePlatform(p)}
-                className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-all ${
+                className={`flex min-h-11 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
                   activePlatform === p
                     ? "border-white/25 bg-white/15 text-white shadow-sm"
                     : "border-white/10 bg-white/5 text-white/60 hover:border-white/20 hover:bg-white/10 hover:text-white/90"

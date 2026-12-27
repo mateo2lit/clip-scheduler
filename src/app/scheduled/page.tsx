@@ -7,9 +7,9 @@ import { WAITING_FOR_CAPTIONS, CAPTIONS_FAILED } from "@/app/ai-clips/waitCopy";
 import { postStatusChanges } from "@/lib/postStatusChanges";
 import { Clock, PencilSimple, Warning, CheckCircle, FilmSlate } from "@phosphor-icons/react/dist/ssr";
 import { humanizePostError } from "@/lib/postErrorMessages";
-import { PlatformIcon } from "@/components/PlatformIcon";
-import { AppNav, PostsTabs } from "@/components/AppNav";
-import { countWaitingPosts } from "@/lib/postCounts";
+import { PostsHeader, PostSectionHeading, ProviderIcon, providerLabel, thumbnailSize } from "@/components/PostList";
+import { AppNav } from "@/components/AppNav";
+import { WAITING_STATUSES } from "@/lib/postCounts";
 import { computeGroupStatus, groupScheduledFor, type GroupStatus } from "@/lib/postGroupStatus";
 import { describeFailures, mayBeLiveQuestion, retryPosts, runPerPost, sendAction } from "@/lib/postActions";
 import { buildEditPatches, buildEditSections, textEditTookEffect, type EditSection } from "@/lib/scheduledEdit";
@@ -72,49 +72,6 @@ function formatTime(iso: string) {
   }
 }
 
-function getRelativeTime(iso: string) {
-  const now = new Date();
-  const target = new Date(iso);
-  const diffMs = target.getTime() - now.getTime();
-  const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-
-  if (diffMs < 0) return "Posting soon\u2026";
-  if (diffHours < 1) return "< 1 hr";
-  if (diffHours < 24) return `${diffHours}h`;
-  if (diffDays === 1) return "Tomorrow";
-  if (diffDays < 7) return `${diffDays}d`;
-  return formatDate(iso);
-}
-
-function providerLabel(provider: string | null) {
-  if (!provider) return "Unknown";
-  const labels: Record<string, string> = {
-    youtube: "YouTube",
-    tiktok: "TikTok",
-    instagram: "Instagram",
-    x: "X",
-    facebook: "Facebook",
-    linkedin: "LinkedIn",
-    bluesky: "Bluesky",
-    pinterest: "Pinterest",
-  };
-  return labels[provider.toLowerCase()] || provider;
-}
-
-function ProviderIcon({ provider, className = "w-3 h-3" }: { provider: string | null; className?: string }) {
-  const p = provider?.toLowerCase();
-  if (p === "youtube") return <svg className={`${className} text-red-400`} viewBox="0 0 24 24" fill="currentColor"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814ZM9.545 15.568V8.432L15.818 12l-6.273 3.568Z" /></svg>;
-  if (p === "facebook") return <svg className={`${className} text-blue-400`} viewBox="0 0 24 24" fill="currentColor"><path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073Z" /></svg>;
-  if (p === "instagram") return <svg className={`${className} text-pink-400`} viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069ZM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98C8.333 23.986 8.741 24 12 24c3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0Zm0 5.838a6.162 6.162 0 1 0 0 12.324 6.162 6.162 0 0 0 0-12.324ZM12 16a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm6.406-11.845a1.44 1.44 0 1 0 0 2.881 1.44 1.44 0 0 0 0-2.881Z" /></svg>;
-  if (p === "tiktok") return <svg className={`${className} text-white/70`} viewBox="0 0 24 24" fill="currentColor"><path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07Z" /></svg>;
-  if (p === "linkedin") return <svg className={`${className} text-blue-400`} viewBox="0 0 24 24" fill="currentColor"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286ZM5.337 7.433a2.062 2.062 0 0 1-2.063-2.065 2.064 2.064 0 1 1 2.063 2.065Zm1.782 13.019H3.555V9h3.564v11.452ZM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003Z" /></svg>;
-  if (p === "bluesky") return <svg className={`${className} text-sky-400`} viewBox="0 0 360 320" fill="currentColor"><path d="M180 142c-16.3-31.7-60.7-90.8-102-120C38 2 27.5-2 20 2 10 7.5 10 25.5 10 35V90c0 50 38 65 76 73-38 8-76 23-76 73v55c0 9.5 0 27.5 10 33 7.5 4 18 0 58-20 41.3-29.2 85.7-88.3 102-120zm0 0c16.3-31.7 60.7-90.8 102-120 40-20 50.5-24 58-20 10 5.5 10 23.5 10 33v55c0 50-38 65-76 73 38 8 76 23 76 73v55c0 9.5 0 27.5-10 33-7.5 4-18 0-58-20C240.7 230.8 196.3 171.7 180 142z"/></svg>;
-  if (p === "x") return <PlatformIcon provider="x" className={`${className} text-white/80`} />;
-  if (p === "pinterest") return <PlatformIcon provider="pinterest" className={`${className} text-red-500`} />;
-  return <span className="text-[10px] text-white/60">{providerLabel(provider)}</span>;
-}
-
 function groupPosts(posts: ScheduledPost[]): PostGroup[] {
   const groups = new Map<string, ScheduledPost[]>();
 
@@ -149,7 +106,7 @@ function getGroupStatusDisplay(group: PostGroup) {
   if (diffMs < 0) {
     return { text: "Posting soon\u2026", color: "text-amber-400", pulse: false };
   }
-  return { text: getRelativeTime(group.scheduled_for), color: "text-blue-400", pulse: false };
+  return { text: "Scheduled", color: "text-blue-300", pulse: false };
 }
 
 function PostingBar({ intensity = "strong" }: { intensity?: "strong" | "soft" }) {
@@ -185,23 +142,13 @@ function getScheduledGroupLabel(iso: string) {
 
 function ScheduledThumbnail({ group }: { group: PostGroup }) {
   const thumb = group.posts.map((p) => getStoredThumbnailUrl(p.thumbnail_path)).find(Boolean) || null;
-  const primaryProvider = group.posts[0]?.provider?.toLowerCase() ?? null;
-  const cls = "h-[45px] w-[80px] sm:h-[72px] sm:w-[128px] shrink-0 rounded-xl object-cover border border-white/[0.08]";
-  const placeholder = "h-[45px] w-[80px] sm:h-[72px] sm:w-[128px] shrink-0 rounded-xl border border-white/[0.08] bg-white/[0.03] flex items-center justify-center";
-  if (thumb) {
-    return <img src={thumb} alt={group.title || "Thumbnail"} className={cls} />;
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  if (thumb && thumb !== failedUrl) {
+    return <img src={thumb} alt="" className={thumbnailSize} loading="lazy" decoding="async" onError={() => setFailedUrl(thumb)} />;
   }
-  const iconMap: Record<string, React.JSX.Element> = {
-    youtube: <svg className="w-6 h-6 text-red-400/40" viewBox="0 0 24 24" fill="currentColor"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814ZM9.545 15.568V8.432L15.818 12l-6.273 3.568Z" /></svg>,
-    instagram: <svg className="w-6 h-6 text-pink-400/40" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069ZM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98C8.333 23.986 8.741 24 12 24c3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0Zm0 5.838a6.162 6.162 0 1 0 0 12.324 6.162 6.162 0 0 0 0-12.324ZM12 16a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm6.406-11.845a1.44 1.44 0 1 0 0 2.881 1.44 1.44 0 0 0 0-2.881Z" /></svg>,
-    facebook: <svg className="w-6 h-6 text-blue-400/40" viewBox="0 0 24 24" fill="currentColor"><path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073Z" /></svg>,
-    tiktok: <svg className="w-5 h-5 text-white/25" viewBox="0 0 24 24" fill="currentColor"><path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07Z" /></svg>,
-  };
   return (
-    <div className={placeholder}>
-      {iconMap[primaryProvider ?? ""] ?? (
-        <FilmSlate className="w-5 h-5 text-white/20" weight="duotone" />
-      )}
+    <div className={`${thumbnailSize} flex items-center justify-center bg-white/5`}>
+      <FilmSlate className="h-6 w-6 text-white/45" />
     </div>
   );
 }
@@ -470,14 +417,23 @@ export default function ScheduledPage() {
     showToast("Post updated", "success");
   }
 
-  // A failed post goes nowhere by itself, so it only counts as needing attention.
-  const waitingCount = countWaitingPosts(groups.flatMap((g) => g.posts));
-  const failedGroups = groups.filter((g) => g.groupStatus === "failed" || g.groupStatus === "partial_failure").length;
+  const [filter, setFilter] = useState<"all" | "queued" | "review">("all");
+  // A partial failure can still have destinations waiting to publish.
+  const queued = groups.filter((group) => group.posts.some((post) => WAITING_STATUSES.includes(post.status)));
+  const review = groups.filter((group) => group.posts.some((post) =>
+    post.status === "failed" || (post.status === "scheduled" && post.upload_id && renderStatuses[post.upload_id] === "failed")
+  ));
+  const filters = [
+    { key: "all", label: "All", count: groups.length },
+    { key: "queued", label: "Queued", count: queued.length },
+    { key: "review", label: "Review", count: review.length },
+  ] as const;
+  const visibleGroups = filter === "review" ? review : filter === "queued" ? queued : groups;
   const platformCount = new Set(groups.flatMap((g) => g.posts.map((p) => p.provider || "unknown"))).size;
 
   // Group by date label
   const byDate: { label: string; groups: PostGroup[] }[] = [];
-  for (const group of groups) {
+  for (const group of visibleGroups) {
     const label = getScheduledGroupLabel(group.scheduled_for);
     const existing = byDate.find((d) => d.label === label);
     if (existing) existing.groups.push(group);
@@ -488,43 +444,26 @@ export default function ScheduledPage() {
     <main className="relative min-h-screen overflow-hidden bg-[#050505] text-white">
       <AppNav />
 
-      <div className="relative z-10 mx-auto max-w-5xl px-4 pb-20 pt-6 sm:px-6 sm:pt-10">
-        <section className="mb-8 rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-8">
-          <PostsTabs />
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div className="flex items-start gap-3">
-              <div>
-                <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">Scheduled Posts</h1>
-                <p className="mt-2 text-sm text-white/70 sm:text-base">
-                  {loading ? "Loading queue..." : `${waitingCount} post${waitingCount === 1 ? "" : "s"} lined up to publish automatically.`}
-                </p>
+      <div className="relative z-10 mx-auto max-w-5xl px-4 pb-20 pt-5 sm:px-6 sm:pt-8">
+        <PostsHeader title="Scheduled">
+          {loading ? "Loading queue…" : groups.length > 0 && (
+            <>
+              <div role="group" aria-label="Filter queue" className="flex items-center gap-1">
+                {filters.map(({ key, label, count }) => (
+                  <button key={key} type="button" aria-pressed={filter === key}
+                    onClick={() => setFilter(key)}
+                    className={`flex min-h-11 items-center gap-1 rounded-full border px-2 text-xs font-medium transition-colors sm:gap-2 sm:px-4 sm:text-sm ${
+                      filter === key ? "border-blue-400/40 bg-blue-400/15 text-blue-200" : "border-transparent hover:bg-white/5 hover:text-white"
+                    }`}>
+                    {label}
+                    <span className={key === "review" && count ? "text-amber-300" : "tabular-nums"}>{count}</span>
+                  </button>
+                ))}
               </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Link href="/calendar" className="rounded-full border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white/70 transition-colors hover:bg-white/10">
-                Calendar
-              </Link>
-              <Link href="/upload" className="rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-black transition-colors hover:bg-white/90">
-                New upload
-              </Link>
-            </div>
-          </div>
-
-          <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-              <p className="text-xs uppercase tracking-wider text-white/60">Queued</p>
-              <p className="mt-1 text-2xl font-semibold text-white">{loading ? "..." : waitingCount}</p>
-            </div>
-            <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-              <p className="text-xs uppercase tracking-wider text-white/60">Platforms Active</p>
-              <p className="mt-1 text-2xl font-semibold text-blue-300">{loading ? "..." : platformCount}</p>
-            </div>
-            <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-              <p className="text-xs uppercase tracking-wider text-white/60">Needs Attention</p>
-              <p className="mt-1 text-2xl font-semibold text-amber-300">{loading ? "..." : failedGroups}</p>
-            </div>
-          </div>
-        </section>
+              <span className="ml-auto hidden sm:inline">{platformCount} platform{platformCount === 1 ? "" : "s"}</span>
+            </>
+          )}
+        </PostsHeader>
 
         {loading ? (
           <div className="space-y-3">
@@ -572,14 +511,16 @@ export default function ScheduledPage() {
                 Couldn&apos;t refresh your queue. Trying again. What you see may be out of date.
               </p>
             )}
+            {visibleGroups.length === 0 && (
+              <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 text-center text-sm text-white/75">
+                <p role="status">{filter === "review" ? "No posts need review." : "No posts are waiting to publish."}</p>
+                <button className="min-h-11 text-blue-300" onClick={() => setFilter("all")}>Show all posts</button>
+              </div>
+            )}
             {byDate.map(({ label, groups: dateGroups }) => (
               <div key={label}>
-                <div className="mb-3 flex items-center gap-3">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.15em] text-white/60">{label}</span>
-                  <div className="h-px flex-1 bg-white/[0.06]" />
-                  <span className="text-[11px] text-white/60">{dateGroups.length}</span>
-                </div>
-                <div className="space-y-2">
+                <PostSectionHeading label={label} count={dateGroups.length} />
+                <div className="divide-y divide-white/[0.08] overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03]">
                   {dateGroups.map((group) => {
                     const statusInfo = getGroupStatusDisplay(group);
                     const failedPosts = group.posts.filter((p) => p.status === "failed");
@@ -594,15 +535,7 @@ export default function ScheduledPage() {
                     return (
                       <div
                         key={group.groupId}
-                        className={`rounded-2xl border transition-all overflow-hidden ${
-                          isFailed
-                            ? "border-red-500/20 bg-red-500/[0.03] hover:border-red-500/30"
-                            : isPosting
-                            ? "border-amber-500/30 bg-amber-500/[0.03] shadow-[0_0_24px_rgba(245,158,11,0.06)]"
-                            : isPostingSoon
-                            ? "border-amber-500/15 bg-amber-500/[0.015]"
-                            : "border-white/[0.07] bg-white/[0.02] hover:border-white/[0.12] hover:bg-white/[0.035]"
-                        }`}
+                        className={isFailed ? "bg-red-500/[0.045]" : isPosting || isPostingSoon ? "bg-amber-500/[0.035]" : "hover:bg-white/[0.015]"}
                       >
                         {isEditing && (
                           <div className="border-b border-white/[0.06] p-3 sm:p-4">
@@ -696,7 +629,7 @@ export default function ScheduledPage() {
                               </svg>
                             </div>
                             <span className={`text-xs font-medium ${isPosting ? "text-amber-300" : "text-amber-300/80"}`}>
-                              {isPosting ? "Uploading to platforms…" : "Posting soon — worker starting up…"}
+                              {isPosting ? "Uploading to platforms…" : "Preparing to publish…"}
                             </span>
                             {isPosting && (
                               <div className="ml-auto flex flex-wrap gap-1">
@@ -711,23 +644,23 @@ export default function ScheduledPage() {
                           </div>
                         )}
 
-                        <div className="flex items-start gap-3 p-3 sm:gap-4 sm:p-4">
-                          <ScheduledThumbnail group={group} />
+                        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 p-3 sm:gap-x-5 sm:p-5">
+                          <div className="sm:row-span-2"><ScheduledThumbnail group={group} /></div>
 
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                          <div className="contents">
+                            <div className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
                               <div className="min-w-0 max-w-full">
-                                <p className="truncate font-medium text-white/90">{group.title || "Untitled"}</p>
+                                <p className="line-clamp-2 break-words text-sm font-semibold text-white sm:text-base">{group.title || "Untitled"}</p>
                                 {group.description && (
-                                  <p className="mt-0.5 line-clamp-1 text-xs text-white/60">{group.description}</p>
+                                  <p className="mt-1 line-clamp-1 break-all text-xs text-white/60 sm:text-sm">{group.description}</p>
                                 )}
                               </div>
-                              <div className="min-w-0 sm:shrink-0 sm:text-right">
-                                <p className={`text-xs font-medium ${statusInfo.color} ${statusInfo.pulse ? "animate-pulse" : ""}`}>
-                                  {statusInfo.text}
+                              <div className="min-w-0 sm:max-w-[45%] sm:shrink-0 sm:text-right">
+                                <p className={`inline-flex items-center gap-1 text-xs font-medium ${statusInfo.color} ${statusInfo.pulse ? "animate-pulse" : ""}`}>
+                                  {isFailed ? <Warning className="h-4 w-4 shrink-0" /> : <Clock className="h-4 w-4 shrink-0" />}{statusInfo.text}
                                 </p>
-                                <p className="mt-0.5 text-[11px] text-white/60">
-                                  {formatDate(group.scheduled_for)}, {formatTime(group.scheduled_for)}
+                                <p className="mt-0.5 text-xs text-white/75">
+                                  {formatTime(group.scheduled_for)} · {formatDate(group.scheduled_for)}
                                 </p>
                               </div>
                             </div>
@@ -744,7 +677,7 @@ export default function ScheduledPage() {
                                 .join("\n\n");
                               return (
                                 <p
-                                  className="mt-1.5 break-words text-xs text-red-400 sm:truncate"
+                                  className="col-span-full break-words text-sm text-red-300 sm:col-start-2"
                                   title={rawDetails}
                                 >
                                   {friendly}
@@ -752,23 +685,23 @@ export default function ScheduledPage() {
                               );
                             })()}
 
-                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                            <div className="col-span-full flex flex-wrap items-center justify-between gap-2 sm:col-start-2">
                               <div className="flex flex-wrap gap-1.5">
                                 {group.posts.map((post) => {
                                   const account = post.platform_account_id ? accountNames.get(post.platform_account_id) : undefined;
                                   return (
                                   <span
                                     key={post.id}
-                                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                                    className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium ${
                                       post.status === "failed"
                                         ? "border-red-500/30 bg-red-500/10 text-red-300"
                                         : post.status === "posting" || post.status === "ig_processing"
                                         ? "border-amber-500/30 bg-amber-500/10 text-amber-300 animate-pulse"
-                                        : "border-white/[0.12] bg-white/[0.05] text-white/60"
+                                        : "border-transparent bg-white/[0.06] text-white/80"
                                     }`}
                                     title={`${providerLabel(post.provider)}${account ? ` (${account})` : ""}: ${post.status}${post.last_error ? ` — ${humanizePostError(post.provider, post.last_error)}` : ""}`}
                                   >
-                                    <ProviderIcon provider={post.provider} className="w-3 h-3" />
+                                    <ProviderIcon provider={post.provider} />
                                     {providerLabel(post.provider)}
                                     {account && <span className="max-w-[120px] truncate font-normal text-white/60">{account}</span>}
                                     {post.status === "scheduled" && post.upload_id && renderStatuses[post.upload_id] === "rendering" && (
@@ -783,13 +716,13 @@ export default function ScheduledPage() {
                                 })}
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-2">
+                              <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                                 {waitingPosts.length > 0 && !isPosting && !isEditing && (
                                   <button
                                     onClick={() => handleStartEdit(group)}
                                     disabled={editSaving || editLoading !== null}
                                     title="Edit post"
-                                    className="inline-flex min-h-[40px] items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3.5 text-xs font-medium text-white/60 hover:bg-white/10 hover:text-white/80 transition-colors disabled:opacity-50 sm:min-h-0 sm:px-3 sm:py-1 sm:text-[11px]"
+                                    className="inline-flex min-h-11 items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3.5 text-xs font-medium text-white/60 hover:bg-white/10 hover:text-white/80 transition-colors disabled:opacity-50 sm:min-h-9 sm:px-3"
                                   >
                                     <PencilSimple className="w-3 h-3" weight="bold" />
                                     {editLoading === group.groupId ? "Opening..." : "Edit"}
@@ -799,7 +732,7 @@ export default function ScheduledPage() {
                                   <button
                                     onClick={() => handleRetry(group.groupId, failedPostIds)}
                                     disabled={retrying === group.groupId}
-                                    className="inline-flex min-h-[40px] items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3.5 text-xs font-medium text-white/60 hover:bg-white/10 hover:text-white transition-colors disabled:opacity-50 sm:min-h-0 sm:px-3 sm:py-1 sm:text-[11px]"
+                                    className="inline-flex min-h-11 items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3.5 text-xs font-medium text-white/60 hover:bg-white/10 hover:text-white transition-colors disabled:opacity-50 sm:min-h-9 sm:px-3"
                                   >
                                     {retrying === group.groupId ? "Retrying..." : "Retry"}
                                   </button>
@@ -809,7 +742,7 @@ export default function ScheduledPage() {
                                   <button
                                     onClick={() => removePosts(group.groupId, waitingPosts, `Cancel ${waitingPosts.length > 1 ? "these scheduled posts" : "this scheduled post"}?`)}
                                     disabled={canceling === group.groupId}
-                                    className="inline-flex min-h-[40px] items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3.5 text-xs font-medium text-white/60 transition-colors hover:border-red-500/20 hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50 sm:min-h-0 sm:px-3 sm:py-1 sm:text-[11px]"
+                                    className="inline-flex min-h-11 items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3.5 text-xs font-medium text-white/60 transition-colors hover:border-red-500/20 hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50 sm:min-h-9 sm:px-3"
                                   >
                                     {canceling === group.groupId ? "Canceling..." : waitingPosts.length < group.posts.length ? "Cancel waiting" : "Cancel"}
                                   </button>
@@ -818,7 +751,7 @@ export default function ScheduledPage() {
                                   <button
                                     onClick={() => removePosts(group.groupId, failedPosts, `Remove ${failedPosts.length > 1 ? "these failed posts" : "this failed post"} from your queue?`)}
                                     disabled={canceling === group.groupId}
-                                    className="inline-flex min-h-[40px] items-center gap-1 rounded-full border border-red-500/20 bg-red-500/10 px-3.5 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:opacity-50 sm:min-h-0 sm:px-3 sm:py-1 sm:text-[11px]"
+                                    className="inline-flex min-h-11 items-center gap-1 rounded-full border border-red-500/20 bg-red-500/10 px-3.5 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:opacity-50 sm:min-h-9 sm:px-3"
                                   >
                                     {canceling === group.groupId ? "Removing..." : failedPosts.length < group.posts.length ? "Remove failed" : "Remove"}
                                   </button>

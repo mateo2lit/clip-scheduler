@@ -5,8 +5,8 @@ import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
 import { getPostUrl } from "@/lib/postLinks";
 import { Check, ArrowSquareOut, FilmSlate } from "@phosphor-icons/react/dist/ssr";
-import { PlatformIcon } from "@/components/PlatformIcon";
-import { AppNav, PostsTabs } from "@/components/AppNav";
+import { PostsHeader, PostSectionHeading, ProviderIcon, providerLabel, thumbnailSize } from "@/components/PostList";
+import { AppNav } from "@/components/AppNav";
 import { postedHasMore, postedPageRange, summarizePosted, type PostedSummaryRow } from "@/lib/postedPaging";
 import { postedDayLabel } from "@/lib/postedDay";
 import { readAllRows } from "@/lib/postCounts";
@@ -43,7 +43,7 @@ type PostedPost = {
   platform_account_id?: string | null;
 };
 
-type AccountInfo = { avatarUrl: string | null; profileName: string | null };
+type AccountInfo = { profileName: string | null };
 
 type PostGroup = {
   groupId: string;
@@ -66,30 +66,6 @@ function getMonthLabel(iso: string | null) {
     return new Date(iso).toLocaleDateString(undefined, { month: "long", year: "numeric" });
   } catch { return "Unknown"; }
 }
-
-function providerLabel(provider: string | null) {
-  if (!provider) return "Unknown";
-  const labels: Record<string, string> = {
-    youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram",
-    facebook: "Facebook", linkedin: "LinkedIn", bluesky: "Bluesky",
-    pinterest: "Pinterest", x: "X", threads: "Threads",
-  };
-  return labels[provider.toLowerCase()] || provider;
-}
-
-function ProviderIcon({ provider, className = "w-4 h-4" }: { provider: string | null; className?: string }) {
-  const p = provider?.toLowerCase();
-  if (p === "youtube") return <svg className={`${className} text-red-400`} viewBox="0 0 24 24" fill="currentColor"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814ZM9.545 15.568V8.432L15.818 12l-6.273 3.568Z" /></svg>;
-  if (p === "facebook") return <svg className={`${className} text-blue-400`} viewBox="0 0 24 24" fill="currentColor"><path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073Z" /></svg>;
-  if (p === "instagram") return <svg className={`${className} text-pink-400`} viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069ZM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98C8.333 23.986 8.741 24 12 24c3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0Zm0 5.838a6.162 6.162 0 1 0 0 12.324 6.162 6.162 0 0 0 0-12.324ZM12 16a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm6.406-11.845a1.44 1.44 0 1 0 0 2.881 1.44 1.44 0 0 0 0-2.881Z" /></svg>;
-  if (p === "tiktok") return <svg className={`${className} text-white/80`} viewBox="0 0 24 24" fill="currentColor"><path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07Z" /></svg>;
-  if (p === "linkedin") return <svg className={`${className} text-blue-400`} viewBox="0 0 24 24" fill="currentColor"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286ZM5.337 7.433a2.062 2.062 0 0 1-2.063-2.065 2.064 2.064 0 1 1 2.063 2.065Zm1.782 13.019H3.555V9h3.564v11.452ZM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003Z" /></svg>;
-  if (p === "bluesky") return <svg className={`${className} text-sky-400`} viewBox="0 0 600 530" fill="currentColor"><path d="m135.72 44.03c66.496 49.921 138.02 151.14 164.28 205.46 26.262-54.316 97.782-155.54 164.28-205.46 47.98-36.021 125.72-63.892 125.72 24.795 0 17.712-10.155 148.79-16.111 170.07-20.703 73.984-96.144 92.854-163.25 81.433 117.3 19.964 147.14 86.092 82.697 152.22-122.39 125.59-175.91-31.511-189.63-71.766-2.514-7.3797-3.6904-10.832-3.7077-7.8964-0.0174-2.9357-1.1937 0.51669-3.7077 7.8964-13.714 40.255-67.233 197.36-189.63 71.766-64.444-66.128-34.605-132.26 82.697-152.22-67.106 11.421-142.55-7.4491-163.25-81.433-5.9562-21.282-16.111-152.36-16.111-170.07 0-88.687 77.742-60.816 125.72-24.795z" /></svg>;
-  if (p === "x") return <PlatformIcon provider="x" className={`${className} text-white/80`} />;
-  if (p === "pinterest") return <PlatformIcon provider="pinterest" className={`${className} text-red-500`} />;
-  return <span className="text-[10px] text-white/60">{providerLabel(provider)}</span>;
-}
-
 
 function groupPosts(posts: PostedPost[]): PostGroup[] {
   const groups = new Map<string, PostedPost[]>();
@@ -127,7 +103,6 @@ function getYouTubeThumbnailCandidates(videoId: string): string[] {
 function PostThumbnail({ group }: { group: PostGroup }) {
   const firstWithThumb = group.posts.find((p) => !!p.thumbnail_path) ?? null;
   const firstYouTube = group.posts.find((p) => p.provider === "youtube" && !!p.platform_post_id) ?? null;
-  const primaryProvider = group.posts[0]?.provider?.toLowerCase() ?? null;
   const hasYouTube = group.posts.some((p) => p.provider === "youtube");
   const hasPrivateYouTube = group.posts.some((p) => p.provider === "youtube" && (p.privacy_status || "").toLowerCase() === "private");
 
@@ -140,34 +115,16 @@ function PostThumbnail({ group }: { group: PostGroup }) {
   const [idx, setIdx] = useState(0);
   const src = candidates[idx] ?? null;
 
-  const cls = "h-[45px] w-[80px] sm:h-[72px] sm:w-[128px] shrink-0 rounded-xl object-cover border border-white/[0.08]";
-  const placeholder = "h-[45px] w-[80px] sm:h-[72px] sm:w-[128px] shrink-0 rounded-xl border border-white/[0.08] flex items-center justify-center";
-
   if (!src) {
-    if (hasPrivateYouTube) {
-      return <div className={`${placeholder} bg-white/[0.04]`}><span className="text-[9px] font-semibold tracking-widest text-white/60">PRIVATE</span></div>;
-    }
-    const iconMap: Record<string, React.JSX.Element> = {
-      youtube: <svg className="w-6 h-6 text-red-400/50" viewBox="0 0 24 24" fill="currentColor"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814ZM9.545 15.568V8.432L15.818 12l-6.273 3.568Z" /></svg>,
-      instagram: <svg className="w-6 h-6 text-pink-400/50" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069ZM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98C8.333 23.986 8.741 24 12 24c3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0Zm0 5.838a6.162 6.162 0 1 0 0 12.324 6.162 6.162 0 0 0 0-12.324ZM12 16a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm6.406-11.845a1.44 1.44 0 1 0 0 2.881 1.44 1.44 0 0 0 0-2.881Z" /></svg>,
-      facebook: <svg className="w-6 h-6 text-blue-400/50" viewBox="0 0 24 24" fill="currentColor"><path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073Z" /></svg>,
-    };
     return (
-      <div className={`${placeholder} bg-white/[0.03]`}>
-        {iconMap[primaryProvider ?? ""] ?? <FilmSlate className="w-5 h-5 text-white/20" weight="duotone" />}
+      <div className={`${thumbnailSize} flex items-center justify-center bg-white/5`}>
+        {hasPrivateYouTube ? <span className="text-xs text-white/65">Private</span> : <FilmSlate className="h-6 w-6 text-white/45" />}
       </div>
     );
   }
-
   return (
-    <img
-      src={src}
-      alt={group.title || "Post thumbnail"}
-      className={cls}
-      loading="lazy"
-      decoding="async"
-      onError={() => { if (idx < candidates.length - 1) setIdx((v) => v + 1); }}
-    />
+    <img src={src} alt="" className={thumbnailSize} loading="lazy" decoding="async"
+      onError={() => setIdx((v) => v + 1)} />
   );
 }
 
@@ -218,14 +175,14 @@ export default function PostedPage() {
       setHasMore(postedHasMore(firstPage.length));
       if (summaryRows) setSummary(summarizePosted(summaryRows, new Date()));
 
-      // Load account avatars/names for pfp pills
+      // Identify the destination alongside its platform.
       try {
         const acctRes = await fetch("/api/platform-accounts", { headers: { Authorization: `Bearer ${token}` } });
         const acctJson = await acctRes.json();
         if (acctJson.ok) {
           const map = new Map<string, AccountInfo>();
           for (const a of acctJson.data ?? []) {
-            map.set(a.id, { avatarUrl: a.avatar_url ?? null, profileName: a.profile_name ?? a.label ?? null });
+            map.set(a.id, { profileName: a.profile_name || a.label || null });
           }
           setAccountMap(map);
         }
@@ -274,44 +231,18 @@ export default function PostedPage() {
     <main className="relative min-h-screen overflow-hidden bg-[#050505] text-white">
       <AppNav />
 
-      <div className="relative z-10 mx-auto max-w-5xl px-4 pb-20 pt-6 sm:px-6 sm:pt-10">
+      <div className="relative z-10 mx-auto max-w-5xl px-4 pb-20 pt-5 sm:px-6 sm:pt-8">
 
         {/* Page header — matches scheduled page style */}
-        <section className="mb-8 rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-8">
-          <PostsTabs />
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div className="flex items-start gap-3">
-              <div>
-                <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">Posted Content</h1>
-                <p className="mt-2 text-sm text-white/70 sm:text-base">
-                  {loading ? "Loading history..." : `${uploadCount} upload${uploadCount === 1 ? "" : "s"} across ${platformCount} platform${platformCount === 1 ? "" : "s"}.`}
-                </p>
-              </div>
+        <PostsHeader title="Posted">
+          {loading ? "Loading history…" : !loadError && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:gap-x-5 sm:text-sm">
+              <span><strong className="text-white">{uploadCount}</strong> {summary ? "all time" : "loaded"}</span>
+              <span><strong className="text-blue-300">{thisMonthCount}</strong> this month</span>
+              <span><strong className="text-white">{platformCount}</strong> platform{platformCount === 1 ? "" : "s"}</span>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Link href="/calendar" className="rounded-full border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white/70 transition-colors hover:bg-white/10">
-                Calendar
-              </Link>
-              <Link href="/uploads" className="rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-black transition-colors hover:bg-white/90">
-                New upload
-              </Link>
-            </div>
-          </div>
-          <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-              <p className="text-xs uppercase tracking-wider text-white/60">All Time</p>
-              <p className="mt-1 text-2xl font-semibold text-white">{loading ? "..." : uploadCount}</p>
-            </div>
-            <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-              <p className="text-xs uppercase tracking-wider text-white/60">This Month</p>
-              <p className="mt-1 text-2xl font-semibold text-blue-300">{loading ? "..." : thisMonthCount}</p>
-            </div>
-            <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-              <p className="text-xs uppercase tracking-wider text-white/60">Platforms</p>
-              <p className="mt-1 text-2xl font-semibold text-emerald-300">{loading ? "..." : platformCount}</p>
-            </div>
-          </div>
-        </section>
+          )}
+        </PostsHeader>
 
         {/* Content */}
         {loading ? (
@@ -358,76 +289,64 @@ export default function PostedPage() {
             {byMonth.map(({ label, groups: monthGroups }) => (
               <div key={label}>
                 {/* Month header */}
-                <div className="mb-3 flex items-center gap-3">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.15em] text-white/60">{label}</span>
-                  <div className="h-px flex-1 bg-white/[0.06]" />
-                  <span className="text-[11px] text-white/60">{monthGroups.length}</span>
-                </div>
-
-                {/* Cards */}
-                <div className="space-y-2">
+                <PostSectionHeading label={label} count={monthGroups.length} />
+                <div className="divide-y divide-white/[0.08] overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03]">
                   {monthGroups.map((group) => (
                     <div
                       key={group.groupId}
-                      className="flex items-start gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-3 sm:gap-4 sm:p-4 transition-all hover:border-white/[0.12] hover:bg-white/[0.035]"
+                      className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 p-3 hover:bg-white/[0.015] sm:gap-x-5 sm:p-5"
                     >
-                      <PostThumbnail group={group} />
+                      <div className="sm:row-span-2"><PostThumbnail group={group} /></div>
 
-                      <div className="min-w-0 flex-1">
+                      <div className="contents">
                         {/* Title row */}
-                        <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                        <div className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
                           <div className="min-w-0 max-w-full">
-                            <p className="truncate font-medium text-white/90">
+                            <p className="line-clamp-2 break-words text-sm font-semibold text-white sm:text-base">
                               {group.title || "Untitled"}
                             </p>
                             {group.description && (
-                              <p className="mt-0.5 line-clamp-1 text-xs text-white/60">{group.description}</p>
+                              <p className="mt-1 line-clamp-1 break-all text-xs text-white/60 sm:text-sm">{group.description}</p>
                             )}
                           </div>
-                          <div className="flex items-baseline gap-2 sm:block sm:shrink-0 sm:text-right">
-                            <p className="text-xs font-medium text-white/60">{postedDayLabel(group.posted_at, new Date())}</p>
-                            <p className="text-[11px] text-white/60 sm:mt-0.5">{formatTime(group.posted_at)}</p>
+                          <div className="text-xs sm:shrink-0 sm:text-right">
+                            <p className="inline-flex items-center gap-1 font-medium text-emerald-300">
+                              <Check className="h-4 w-4" weight="bold" /> Published
+                            </p>
+                            <p className="mt-0.5 text-white/75">
+                              {postedDayLabel(group.posted_at, new Date())} {formatTime(group.posted_at)}
+                            </p>
                           </div>
                         </div>
 
                         {/* Platform pills */}
-                        <div className="mt-3 flex flex-wrap gap-1.5">
+                        <div className="col-span-full flex flex-wrap gap-1.5 sm:col-start-2">
                           {group.posts.map((post) => {
                             const url = getPostUrl(post.provider, post.platform_post_id, { youtubeIsShort: (post as any).youtube_settings?.is_short === true });
                             const acct = post.platform_account_id ? accountMap.get(post.platform_account_id) : undefined;
-                            const pillLabel = acct?.profileName || providerLabel(post.provider);
+                            const platform = providerLabel(post.provider);
                             const pillContent = (
                               <>
-                                {acct?.avatarUrl ? (
-                                  <img
-                                    src={acct.avatarUrl}
-                                    alt={pillLabel}
-                                    className="h-4 w-4 rounded-full object-cover shrink-0 ring-1 ring-white/10"
-                                    onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
-                                  />
-                                ) : (
-                                  <ProviderIcon provider={post.provider} className="w-3 h-3" />
-                                )}
-                                {pillLabel}
-                                {url && (
-                                  <ArrowSquareOut className="h-2.5 w-2.5 text-white/30" weight="bold" />
-                                )}
+                                <ProviderIcon provider={post.provider} />
+                                <span className="truncate">{platform}{acct?.profileName && ` · ${acct.profileName}`}</span>
+                                {url && <ArrowSquareOut className="h-4 w-4 shrink-0 text-blue-300" />}
                               </>
                             );
                             return url ? (
                               <a
                                 key={post.id}
                                 href={url}
+                                title={`Open on ${platform}${acct?.profileName ? ` · ${acct.profileName}` : ""}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.05] px-3 py-2.5 sm:px-2.5 sm:py-1 text-[11px] font-medium text-white/60 transition-all hover:border-white/20 hover:bg-white/[0.09] hover:text-white/90"
+                                className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 text-xs font-medium text-white/85 hover:border-blue-400/40 hover:bg-blue-400/10 sm:min-h-9"
                               >
                                 {pillContent}
                               </a>
                             ) : (
                               <span
                                 key={post.id}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.06] px-3 py-2.5 sm:px-2.5 sm:py-1 text-[11px] text-white/60"
+                                className="inline-flex max-w-full items-center gap-2 rounded-full px-3 py-2 text-xs text-white/65"
                               >
                                 {pillContent}
                               </span>

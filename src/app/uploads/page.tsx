@@ -12,6 +12,8 @@ function proxiedAvatar(url: string | null | undefined): string | null {
 }
 import Link from "next/link";
 import { AppNav } from "@/components/AppNav";
+import { Modal } from "@/components/Modal";
+import { PlatformIcon } from "@/components/PlatformIcon";
 import PostPreviewPanel from "./PostPreviewPanel";
 import ImportModal from "./ImportModal";
 import CloudImportButtons, { CLOUD_IMPORT_SOURCE_COUNT, type CloudImportStarted } from "./CloudImportButtons";
@@ -112,6 +114,7 @@ import {
   Crop,
   DeviceMobile,
   MonitorPlay,
+  Eye,
   FilmStrip,
   ImageSquare,
   ClockCountdown,
@@ -214,88 +217,56 @@ const PLATFORMS: PlatformConfig[] = [
     name: "YouTube",
     available: true,
     charLimit: 5000,
-    icon: (
-      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/>
-      </svg>
-    ),
+    icon: <PlatformIcon provider="youtube" className="h-5 w-5" />,
   },
   {
     key: "tiktok",
     name: "TikTok",
     available: true,
     charLimit: 2200,
-    icon: (
-      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z"/>
-      </svg>
-    ),
+    icon: <PlatformIcon provider="tiktok" className="h-5 w-5" />,
   },
   {
     key: "instagram",
     name: "Instagram",
     available: true,
     charLimit: 2200,
-    icon: (
-      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98C8.333 23.986 8.741 24 12 24c3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0zm0 5.838a6.162 6.162 0 100 12.324 6.162 6.162 0 000-12.324zM12 16a4 4 0 110-8 4 4 0 010 8zm6.406-11.845a1.44 1.44 0 100 2.881 1.44 1.44 0 000-2.881z"/>
-      </svg>
-    ),
+    icon: <PlatformIcon provider="instagram" className="h-5 w-5" />,
   },
   {
     key: "linkedin",
     name: "LinkedIn",
     available: true,
     charLimit: 3000,
-    icon: (
-      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/>
-      </svg>
-    ),
+    icon: <PlatformIcon provider="linkedin" className="h-5 w-5" />,
   },
   {
     key: "facebook",
     name: "Facebook",
     available: true,
     charLimit: 63206,
-    icon: (
-      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z"/>
-      </svg>
-    ),
+    icon: <PlatformIcon provider="facebook" className="h-5 w-5" />,
   },
   {
     key: "bluesky",
     name: "Bluesky",
     available: true,
     charLimit: 300,
-    icon: (
-      <svg className="w-5 h-5" viewBox="0 0 600 530" fill="currentColor">
-        <path d="m135.72 44.03c66.496 49.921 138.02 151.14 164.28 205.46 26.262-54.316 97.782-155.54 164.28-205.46 47.98-36.021 125.72-63.892 125.72 24.795 0 17.712-10.155 148.79-16.111 170.07-20.703 73.984-96.144 92.854-163.25 81.433 117.3 19.964 147.14 86.092 82.697 152.22-122.39 125.59-175.91-31.511-189.63-71.766-2.514-7.3797-3.6904-10.832-3.7077-7.8964-0.0174-2.9357-1.1937 0.51669-3.7077 7.8964-13.714 40.255-67.233 197.36-189.63 71.766-64.444-66.128-34.605-132.26 82.697-152.22-67.106 11.421-142.55-7.4491-163.25-81.433-5.9562-21.282-16.111-152.36-16.111-170.07 0-88.687 77.742-60.816 125.72-24.795z"/>
-      </svg>
-    ),
+    icon: <PlatformIcon provider="bluesky" className="h-5 w-5" />,
   },
   {
     key: "x",
     name: "X (Twitter)",
     available: true,
     charLimit: 280,
-    icon: (
-      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.746l7.73-8.835L1.254 2.25H8.08l4.259 5.631 5.905-5.631Zm-1.161 17.52h1.833L7.084 4.126H5.117L17.083 19.77Z"/>
-      </svg>
-    ),
+    icon: <PlatformIcon provider="x" className="h-5 w-5" />,
   },
   {
     key: "pinterest",
     name: "Pinterest",
     available: true,
     charLimit: 800,
-    icon: (
-      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M12 0C5.373 0 0 5.373 0 12c0 5.084 3.163 9.426 7.627 11.174-.105-.949-.2-2.405.042-3.441.218-.937 1.407-5.965 1.407-5.965s-.359-.719-.359-1.782c0-1.668.967-2.914 2.171-2.914 1.023 0 1.518.769 1.518 1.69 0 1.029-.655 2.568-.994 3.995-.283 1.194.599 2.169 1.777 2.169 2.133 0 3.772-2.249 3.772-5.495 0-2.873-2.064-4.882-5.012-4.882-3.414 0-5.418 2.561-5.418 5.207 0 1.031.397 2.138.893 2.738a.36.36 0 0 1 .083.345l-.333 1.36c-.053.22-.174.267-.402.161-1.499-.698-2.436-2.889-2.436-4.649 0-3.785 2.75-7.262 7.929-7.262 4.163 0 7.398 2.967 7.398 6.931 0 4.136-2.607 7.464-6.227 7.464-1.216 0-2.359-.632-2.75-1.378l-.748 2.853c-.271 1.043-1.002 2.35-1.492 3.146C9.57 23.812 10.763 24 12 24c6.627 0 12-5.373 12-12S18.627 0 12 0z"/>
-      </svg>
-    ),
+    icon: <PlatformIcon provider="pinterest" className="h-5 w-5" />,
   },
 ];
 
@@ -425,6 +396,21 @@ export default function UploadsPage() {
   const [userId, setUserId] = useState<string | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const { teamId, role } = useTeam();
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [widePreview, setWidePreview] = useState(false);
+
+  // Only mount a player in the visible preview, including when rotating a tablet.
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 64rem)");
+    function updateLayout() {
+      setWidePreview(desktop.matches);
+      if (desktop.matches) setPreviewOpen(false);
+    }
+    updateLayout();
+    desktop.addEventListener("change", updateLayout);
+    return () => desktop.removeEventListener("change", updateLayout);
+  }, []);
+
   const [step, setStep] = useState<Step>("upload");
 
   // Draft editing
@@ -2775,6 +2761,32 @@ export default function UploadsPage() {
     }
   }
 
+  const postPreview = (
+    <PostPreviewPanel
+      selectedPlatforms={selectedPlatforms}
+      title={title}
+      titleOverrides={platformTitleOverrides}
+      descriptionOverrides={platformDescOverrides}
+      description={postMode === "text" ? textPostBody : description}
+      hashtags={hashtags}
+      videoPreviewUrl={postMode === "text" ? null : videoPreviewUrl}
+      thumbnailPreview={postMode === "text" ? null : thumbnailPreview}
+      platformAccounts={platformAccounts}
+      ttNickname={ttAggregate?.nicknames[0] || null}
+      ytIsShort={ytIsShort}
+      postMode={postMode}
+      linkPreview={linkPreview}
+      pinterestBoardName={previewBoardName}
+    />
+  );
+  const videoStill = thumbnailPreview ?? autoThumbUrl;
+  const durationSeconds = videoDuration && Number.isFinite(videoDuration) ? Math.round(videoDuration) : 0;
+  const videoInfo = [
+    durationSeconds ? `${Math.floor(durationSeconds / 60)}:${String(durationSeconds % 60).padStart(2, "0")}` : null,
+    videoWidth && videoHeight ? `${videoWidth} × ${videoHeight}` : null,
+    file ? `${(file.size / 1048576).toFixed(1)} MB` : null,
+  ].filter(Boolean).join(" · ");
+
   return (
     <>
     <div className="relative min-h-screen overflow-x-clip bg-[#050505] text-white">
@@ -2785,10 +2797,12 @@ export default function UploadsPage() {
       </div>
 
       <AppNav confirmLeave={() => !uploading || confirm("Your video is still uploading. Leave this page and cancel it?")} />
-      <div className="relative z-10 mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
-        <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-8">
-          {/* Post mode toggle */}
-          <div className="mb-5 flex items-center gap-1.5">
+      <div className="relative z-10 mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+            {draftEditGroupId ? "Edit draft" : "New post"}
+          </h1>
+          <div role="group" aria-label="Post type" className="flex gap-1 rounded-full border border-white/10 bg-white/[0.03] p-1">
             <button
               type="button"
               disabled={uploading}
@@ -2801,9 +2815,9 @@ export default function UploadsPage() {
                 setStep("upload");
                 setSelectedPlatforms([]);
               }}
-              className={`rounded-full border px-4 py-1.5 text-sm font-medium transition-all ${postMode === "video" ? "border-blue-400/50 bg-blue-400/20 text-blue-200" : "border-white/10 bg-white/5 text-white/50 hover:border-white/20 hover:text-white/80"}`}
+              className={`min-h-11 rounded-full border px-2 text-sm font-medium transition-colors sm:px-4 ${postMode === "video" ? "border-blue-400/50 bg-blue-400/20 text-blue-200" : "border-transparent text-white/80 hover:bg-white/10 hover:text-white"}`}
             >
-              Video Post
+              Video post
             </button>
             <button
               type="button"
@@ -2817,47 +2831,12 @@ export default function UploadsPage() {
                 setStep("details");
                 setSelectedPlatforms((prev) => prev.filter((p) => TEXT_POST_PLATFORMS.has(p)));
               }}
-              className={`rounded-full border px-4 py-1.5 text-sm font-medium transition-all ${postMode === "text" ? "border-blue-400/50 bg-blue-400/20 text-blue-200" : "border-white/10 bg-white/5 text-white/50 hover:border-white/20 hover:text-white/80"}`}
+              className={`min-h-11 rounded-full border px-2 text-sm font-medium transition-colors sm:px-4 ${postMode === "text" ? "border-blue-400/50 bg-blue-400/20 text-blue-200" : "border-transparent text-white/80 hover:bg-white/10 hover:text-white"}`}
             >
-              Text Post
+              Text post
             </button>
           </div>
 
-          <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
-            <span className="rounded-full border border-blue-400/30 bg-blue-400/10 px-3 py-1 font-medium text-blue-300">Uploads</span>
-            {postMode === "video" ? (
-              <>
-                <span className={`rounded-full border px-3 py-1 font-medium ${step === "upload" ? "border-blue-400/30 bg-blue-400/10 text-blue-300" : "border-white/10 bg-white/5 text-white/40"}`}>1. Upload</span>
-                <span className={`rounded-full border px-3 py-1 font-medium ${step === "details" ? "border-blue-400/30 bg-blue-400/10 text-blue-300" : "border-white/10 bg-white/5 text-white/40"}`}>2. Configure</span>
-              </>
-            ) : (
-              <span className="rounded-full border border-blue-400/30 bg-blue-400/10 px-3 py-1 font-medium text-blue-300">Compose</span>
-            )}
-          </div>
-
-          <div className="flex flex-col items-start gap-4 sm:flex-row sm:justify-between">
-          <div>
-            <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-              {postMode === "text"
-                ? (draftEditGroupId ? "Edit text draft" : "Write a text post")
-                : step === "upload"
-                ? "Upload your next video"
-                : draftEditGroupId ? "Edit draft" : "Configure your post"}
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm text-white/70 sm:text-base">
-              {postMode === "text"
-                ? "Write and schedule text posts to LinkedIn, Facebook, and Bluesky — no video required."
-                : step === "upload"
-                ? "Drop in your video and move into platform setup in one smooth flow."
-                : draftEditGroupId ? "Update your draft settings and schedule or save it again." : "Tune copy, hashtags, media details, and schedule for each connected platform."}
-            </p>
-          </div>
-          {step === "details" && (
-            <button onClick={resetUpload} className="shrink-0 whitespace-nowrap rounded-full border border-white/10 bg-white/5 px-4 py-2 text-sm text-white/70 transition-colors hover:bg-white/10 hover:text-white">
-              {postMode === "text" ? "Switch to video" : "Upload different video"}
-            </button>
-          )}
-        </div>
         </div>
 
         {/* Subscribe banner */}
@@ -2891,7 +2870,7 @@ export default function UploadsPage() {
               onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
               onDragLeave={() => setDragOver(false)}
               onDrop={handleDrop}
-              className={`relative rounded-3xl border-2 border-dashed px-6 py-16 text-center shadow-[0_24px_90px_rgba(2,6,23,0.5)] transition-all backdrop-blur-xl ${dragOver ? "border-blue-400/50 bg-blue-400/10" : file ? "border-emerald-300/40 bg-emerald-300/10" : "border-white/15 bg-white/[0.03] hover:border-blue-300/35 hover:bg-white/[0.05]"}`}
+              className={`relative rounded-3xl border-2 border-dashed px-4 py-9 text-center transition-colors focus-within:ring-2 focus-within:ring-blue-300 sm:py-14 ${dragOver ? "border-blue-400/50 bg-blue-400/10" : file ? "border-emerald-300/40 bg-emerald-300/10" : "border-white/15 bg-white/[0.03] hover:border-blue-300/35 hover:bg-white/[0.05]"}`}
             >
               {uploading ? (
                 <div className="space-y-4">
@@ -2962,7 +2941,7 @@ export default function UploadsPage() {
                   <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-white/10">
                     <CloudArrowUp className="h-8 w-8 text-blue-300/80" weight="duotone" />
                   </div>
-                  <div><p className="font-medium text-white">Drop your video here</p><p className="mt-1 text-sm text-white/70">or click to browse</p></div>
+                  <div><p className="font-medium text-white">Choose a video</p><p className="mt-1 text-sm text-white/70">Browse files or drop a video here</p></div>
                   <input aria-label="Choose a video" type="file" accept="video/*" onChange={(e) => handleFileSelect(e.target.files?.[0] ?? null)} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
                 </div>
               )}
@@ -2973,7 +2952,7 @@ export default function UploadsPage() {
                 {fileSizeError}
               </div>
             )}
-            <p className="mt-4 text-center text-xs text-white/40">Supported formats: MP4, MOV, AVI, WebM</p>
+            <p className="mt-3 text-center text-xs text-white/60">Supported formats: MP4, MOV, AVI, WebM</p>
 
             {/* Import from URL */}
             <div className="mt-5 flex items-center gap-3">
@@ -2994,18 +2973,18 @@ export default function UploadsPage() {
               <button
                 onClick={() => setShowImportModal(true)}
                 disabled={planActive === false}
-                className="group w-full rounded-3xl border border-white/10 bg-white/[0.02] px-6 py-8 text-center backdrop-blur-xl transition-all hover:border-blue-400/30 hover:bg-white/[0.04] disabled:cursor-not-allowed disabled:opacity-40"
+                className="group w-full rounded-3xl border border-white/10 bg-white/[0.02] px-4 py-5 text-center transition-colors hover:border-blue-400/30 hover:bg-white/[0.04] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.06] transition-colors group-hover:border-blue-400/30 group-hover:bg-blue-400/10">
                   <LinkSimple className="w-5 h-5 text-white/50 group-hover:text-blue-300 transition-colors" weight="bold" />
                 </div>
                 <p className="text-sm font-medium text-white/70 group-hover:text-white/90 transition-colors">Import from URL</p>
-                <p className="mt-1 text-xs text-white/35">Paste a clip link and we'll fetch it for you</p>
+                <p className="mt-1 text-xs text-white/60">Paste a clip link and we'll fetch it for you</p>
                 <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-                  <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[10px] text-white/40">Twitch</span>
-                  <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[10px] text-white/40">Kick</span>
-                  <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[10px] text-white/40">Reddit</span>
-                  <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[10px] text-white/40">Vimeo</span>
+                  <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-xs text-white/65">Twitch</span>
+                  <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-xs text-white/65">Kick</span>
+                  <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-xs text-white/65">Reddit</span>
+                  <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-xs text-white/65">Vimeo</span>
                 </div>
               </button>
 
@@ -3023,20 +3002,20 @@ export default function UploadsPage() {
               {Object.entries(PLATFORM_SIZE_LIMITS)
                 .filter(([, { maxBytes }]) => maxBytes <= 5 * 1024 * 1024 * 1024)
                 .map(([platform, { label }]) => (
-                  <span key={platform} className="text-[11px] text-white/25">
+                  <span key={platform} className="text-xs text-white/60">
                     <span className="capitalize">{platform === "tiktok" ? "TikTok" : platform === "linkedin" ? "LinkedIn" : platform}</span>
-                    <span className="ml-1 text-white/40">{label}</span>
+                    <span className="ml-1 text-white/70">{label}</span>
                   </span>
                 ))}
-              <span className="text-[11px] text-white/20">· YT &amp; FB limits omitted</span>
+              <span className="text-xs text-white/60">YouTube and Facebook limits omitted</span>
             </div>
           </div>
         )}
 
         {/* Details Step */}
         {step === "details" && (
-          <div className="mt-8 grid grid-cols-1 xl:grid-cols-[1fr_400px] gap-6 items-start">
-          <div className="space-y-6">
+          <div className="mt-5 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,34%)]">
+          <div className="min-w-0 space-y-5">
             {renderJobId && accessToken && (
               <RenderProgressBanner
                 burnJobId={renderJobId}
@@ -3054,161 +3033,176 @@ export default function UploadsPage() {
                 }}
               />
             )}
-            {/* Platform Selector */}
-            <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-4 shadow-[0_20px_70px_rgba(2,6,23,0.45)] backdrop-blur-xl">
-              <div className="mb-3 text-sm text-white/70">Post to</div>
-              <div className="flex items-center gap-2 flex-wrap">
-                {(postMode === "text" ? enabledPlatforms.filter((p) => TEXT_POST_PLATFORMS.has(p.key)) : enabledPlatforms).map((platform) => (
-                  <button
-                    key={platform.key}
-                    aria-pressed={selectedPlatforms.includes(platform.key)}
-                    onClick={() => platform.available && togglePlatform(platform.key)}
-                    disabled={!platform.available}
-                    className={`relative flex items-center gap-2 rounded-full border px-4 py-2 text-sm transition-all ${selectedPlatforms.includes(platform.key) ? "border-blue-400/50 bg-blue-400/20 text-blue-200" : platform.available ? "border-white/10 bg-white/5 text-white/70 hover:border-blue-300/30 hover:bg-white/10" : "border-white/5 bg-white/[0.02] text-white/20 cursor-not-allowed"}`}
-                  >
-                    <span>{platform.icon}</span>
-                    <span>{platform.name}</span>
-                    {!platform.available && <span className="ml-1 text-[10px] text-white/20">Soon</span>}
-                    {/* Selectable, but not publishing yet — the user can set everything
-                        up now, so this marks rather than blocks. */}
-                    {platform.available && isComingSoon(platform.key) && (
-                      <span className="ml-0.5 rounded-full bg-amber-400/15 px-1.5 py-0.5 text-[9px] font-medium text-amber-300">
-                        Soon
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </div>
-              {/* Per-platform file size and length warnings */}
-              {postMode === "video" && (() => {
-                const warnings = mediaWarnings({
-                  platforms: selectedPlatforms,
-                  sizeBytes: uploadFileSize ?? file?.size ?? null,
-                  durationSec: videoDuration,
-                  igType,
-                });
-                if (warnings.length === 0) return null;
-                return (
+            <div className="rounded-3xl border border-white/10 bg-white/[0.03]">
+              {postMode === "video" && (
+                <div className="flex items-center gap-3 border-b border-white/10 p-4 sm:p-5">
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white/5 sm:w-20">
+                    {videoStill ? <img src={videoStill} alt="" className="h-full w-full object-cover" /> : <FilmStrip className="h-6 w-6 text-blue-300" />}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{file?.name || title || "Uploaded video"}</p>
+                    <p className="mt-1 text-xs text-white/60">{videoInfo}</p>
+                  </div>
+                  <button type="button" onClick={resetUpload} aria-label="Upload different video" className="min-h-11 rounded-full border border-white/10 bg-white/5 px-3 text-sm hover:bg-white/10">Change</button>
+                </div>
+              )}
+              <div className="border-b border-white/10 p-4 sm:p-5">
+                <div className="mb-3 flex items-center justify-between">
+                  <h2 className="text-sm font-semibold">Publish to</h2>
+                  <span className="text-xs text-white/60">{selectedPlatforms.length} selected</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {(postMode === "text" ? enabledPlatforms.filter((p) => TEXT_POST_PLATFORMS.has(p.key)) : enabledPlatforms).map((platform) => (
+                    <button
+                      key={platform.key}
+                      aria-pressed={selectedPlatforms.includes(platform.key)}
+                      onClick={() => platform.available && togglePlatform(platform.key)}
+                      disabled={!platform.available}
+                      className={`relative flex min-h-11 items-center gap-1.5 rounded-xl border px-2 py-2 text-xs font-medium transition-colors sm:gap-2 sm:px-3 sm:text-sm ${selectedPlatforms.includes(platform.key) ? "border-blue-400/50 bg-blue-400/20 text-blue-200" : platform.available ? "border-white/10 bg-white/5 text-white/70 hover:border-blue-300/30 hover:bg-white/10" : "border-white/5 bg-white/[0.02] text-white/20 cursor-not-allowed"}`}
+                    >
+                      <span className="shrink-0">{platform.icon}</span>
+                      <span>{platform.name}</span>
+                      {selectedPlatforms.includes(platform.key) && <Check className="ml-auto h-4 w-4 shrink-0" weight="bold" />}
+                      {!platform.available && <span className="ml-1 text-[10px] text-white/20">Soon</span>}
+                      {/* Selectable, but not publishing yet — the user can set everything
+                          up now, so this marks rather than blocks. */}
+                      {platform.available && isComingSoon(platform.key) && (
+                        <span className="ml-0.5 rounded-full bg-amber-400/15 px-1.5 py-0.5 text-[9px] font-medium text-amber-300">
+                          Soon
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+                {/* Per-platform file size and length warnings */}
+                {postMode === "video" && (() => {
+                  const warnings = mediaWarnings({
+                    platforms: selectedPlatforms,
+                    sizeBytes: uploadFileSize ?? file?.size ?? null,
+                    durationSec: videoDuration,
+                    igType,
+                  });
+                  if (warnings.length === 0) return null;
+                  return (
+                    <div className="mt-3 space-y-1.5">
+                      {warnings.map(({ platform: p, message }) => (
+                        <div key={`${p}:${message}`} className="flex items-center gap-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-300">
+                          <Warning className="h-3.5 w-3.5 shrink-0" weight="duotone" />
+                          <span className="capitalize font-medium">{p}</span>
+                          <span className="text-amber-300/70">— {message}</span>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
+
+                {/* Warn as soon as a not-yet-publishing platform is picked, rather than
+                    letting the user find out when the scheduled post fails. */}
+                {selectedPlatforms.filter(isComingSoon).length > 0 && (
                   <div className="mt-3 space-y-1.5">
-                    {warnings.map(({ platform: p, message }) => (
-                      <div key={`${p}:${message}`} className="flex items-center gap-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-300">
+                    {selectedPlatforms.filter(isComingSoon).map((p) => (
+                      <div key={p} className="flex items-center gap-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-300">
                         <Warning className="h-3.5 w-3.5 shrink-0" weight="duotone" />
                         <span className="capitalize font-medium">{p}</span>
-                        <span className="text-amber-300/70">— {message}</span>
+                        <span className="text-amber-300/70">— {comingSoonNotice(p)?.short}</span>
                       </div>
                     ))}
                   </div>
-                );
-              })()}
+                )}
 
-              {/* Warn as soon as a not-yet-publishing platform is picked, rather than
-                  letting the user find out when the scheduled post fails. */}
-              {selectedPlatforms.filter(isComingSoon).length > 0 && (
-                <div className="mt-3 space-y-1.5">
-                  {selectedPlatforms.filter(isComingSoon).map((p) => (
-                    <div key={p} className="flex items-center gap-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-300">
-                      <Warning className="h-3.5 w-3.5 shrink-0" weight="duotone" />
-                      <span className="capitalize font-medium">{p}</span>
-                      <span className="text-amber-300/70">— {comingSoonNotice(p)?.short}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Account selection for selected platforms */}
-              {selectedPlatforms.some((p) => (platformAccountsList[p]?.length ?? 0) > 0) && (
-                <div className="mt-3 space-y-2">
-                  {/* Single-account platforms — compact wrapping pills */}
-                  {(() => {
-                    const singles = selectedPlatforms.filter((p) => (platformAccountsList[p]?.length ?? 0) === 1);
-                    if (singles.length === 0) return null;
-                    return (
-                      <div className="flex flex-wrap gap-1.5">
-                        {singles.map((p) => {
-                          const acct = platformAccountsList[p][0];
-                          const platform = PLATFORMS.find((pl) => pl.key === p);
-                          return (
-                            <div key={p} className="flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 transition-colors hover:bg-white/[0.06]">
-                              <div className="relative shrink-0">
-                                {acct.avatarUrl ? (
-                                  <img src={proxiedAvatar(acct.avatarUrl) ?? ""} alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} className="h-5 w-5 rounded-full object-cover" />
-                                ) : (
-                                  <div className="h-5 w-5 rounded-full bg-white/10 flex items-center justify-center text-[9px] font-semibold text-white/50">{(acct.profileName || "?")[0]?.toUpperCase()}</div>
-                                )}
-                              </div>
-                              <div className="flex items-baseline gap-1.5 min-w-0">
-                                <span className="text-xs font-medium text-white/80 truncate">{acct.profileName || "Account"}</span>
-                                <span className="text-[10px] text-white/30 shrink-0">{platform?.name}</span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()}
-                  {/* Multi-account platforms — expanded selectors */}
-                  {selectedPlatforms.map((p) => {
-                    const accts = platformAccountsList[p] || [];
-                    if (accts.length <= 1) return null;
-                    const platform = PLATFORMS.find((pl) => pl.key === p);
-                    const selectedIds = selectedAccountIds[p] || [];
-                    const oneOnly = isOneAccountPerPost(p);
-                    return (
-                      <div key={p} className="rounded-2xl border border-white/10 bg-white/[0.02] px-4 py-3">
-                        <div className="flex items-center gap-2 mb-2">
-                          <span className="text-white/50">{platform?.icon}</span>
-                          <span className="text-xs font-medium text-white/60">{platform?.name}</span>
-                          <span className="text-xs text-white/30">— {oneOnly ? "choose one account" : "select accounts to post to"}</span>
-                          {oneOnly ? (
-                            <div className="ml-auto">
-                              <InfoTip label={`Why only one ${platform?.name} account`} align="right">
-                                {ONE_ACCOUNT_PER_POST[p]} Posting the same thing on several accounts can get them suspended.
-                              </InfoTip>
-                            </div>
-                          ) : selectedIds.length < accts.length ? (
-                            <button type="button" onClick={() => setSelectedAccountIds((prev) => ({ ...prev, [p]: accts.map((a) => a.id) }))} className="ml-auto text-xs text-blue-400/70 hover:text-blue-300 transition-colors">
-                              Select all
-                            </button>
-                          ) : (
-                            <button type="button" onClick={() => setSelectedAccountIds((prev) => ({ ...prev, [p]: [] }))} className="ml-auto text-xs text-white/40 hover:text-white/70 transition-colors">
-                              Deselect all
-                            </button>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {accts.map((acct) => {
-                            const checked = selectedIds.includes(acct.id);
+                {/* Account selection for selected platforms */}
+                {selectedPlatforms.some((p) => (platformAccountsList[p]?.length ?? 0) > 0) && (
+                  <div className="mt-3 space-y-2">
+                    {/* Single-account platforms — compact wrapping pills */}
+                    {(() => {
+                      const singles = selectedPlatforms.filter((p) => (platformAccountsList[p]?.length ?? 0) === 1);
+                      if (singles.length === 0) return null;
+                      return (
+                        <div className="flex flex-wrap gap-1.5">
+                          {singles.map((p) => {
+                            const acct = platformAccountsList[p][0];
+                            const platform = PLATFORMS.find((pl) => pl.key === p);
                             return (
-                              <button
-                                key={acct.id}
-                                type="button"
-                                aria-pressed={checked}
-                                onClick={() => toggleAccountSelection(p, acct.id)}
-                                className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs transition-all ${checked ? "border-blue-400/50 bg-blue-400/15 text-blue-200" : "border-white/10 bg-white/5 text-white/40 hover:border-white/20 hover:text-white/60"}`}
-                              >
-                                {acct.avatarUrl && <img src={proxiedAvatar(acct.avatarUrl) ?? ""} alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} className="h-4 w-4 rounded-full object-cover" />}
-                                <span>{acct.profileName || "Account"}</span>
-                                <span className={`ml-0.5 h-1.5 w-1.5 rounded-full ${checked ? "bg-blue-400" : "bg-white/20"}`} />
-                              </button>
+                              <div key={p} className="flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 transition-colors hover:bg-white/[0.06]">
+                                <div className="relative shrink-0">
+                                  {acct.avatarUrl ? (
+                                    <img src={proxiedAvatar(acct.avatarUrl) ?? ""} alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} className="h-5 w-5 rounded-full object-cover" />
+                                  ) : (
+                                    <div className="h-5 w-5 rounded-full bg-white/10 flex items-center justify-center text-[9px] font-semibold text-white/50">{(acct.profileName || "?")[0]?.toUpperCase()}</div>
+                                  )}
+                                </div>
+                                <div className="flex items-baseline gap-1.5 min-w-0">
+                                  <span className="text-xs font-medium text-white/80 truncate">{acct.profileName || "Account"}</span>
+                                  <span className="text-[10px] text-white/30 shrink-0">{platform?.name}</span>
+                                </div>
+                              </div>
                             );
                           })}
                         </div>
-                        {selectedIds.length === 0 && (
-                          <p className="mt-2 text-xs text-amber-400/70">
-                            {oneOnly ? `Choose the ${platform?.name} account to post to` : `Select at least one account to post to ${platform?.name}`}
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                      );
+                    })()}
+                    {/* Multi-account platforms — expanded selectors */}
+                    {selectedPlatforms.map((p) => {
+                      const accts = platformAccountsList[p] || [];
+                      if (accts.length <= 1) return null;
+                      const platform = PLATFORMS.find((pl) => pl.key === p);
+                      const selectedIds = selectedAccountIds[p] || [];
+                      const oneOnly = isOneAccountPerPost(p);
+                      return (
+                        <div key={p} className="rounded-2xl border border-white/10 bg-white/[0.02] px-4 py-3">
+                          <div className="flex items-center gap-2 mb-2">
+                            <span className="text-white/50">{platform?.icon}</span>
+                            <span className="text-xs font-medium text-white/60">{platform?.name}</span>
+                            <span className="text-xs text-white/30">— {oneOnly ? "choose one account" : "select accounts to post to"}</span>
+                            {oneOnly ? (
+                              <div className="ml-auto">
+                                <InfoTip label={`Why only one ${platform?.name} account`} align="right">
+                                  {ONE_ACCOUNT_PER_POST[p]} Posting the same thing on several accounts can get them suspended.
+                                </InfoTip>
+                              </div>
+                            ) : selectedIds.length < accts.length ? (
+                              <button type="button" onClick={() => setSelectedAccountIds((prev) => ({ ...prev, [p]: accts.map((a) => a.id) }))} className="ml-auto text-xs text-blue-400/70 hover:text-blue-300 transition-colors">
+                                Select all
+                              </button>
+                            ) : (
+                              <button type="button" onClick={() => setSelectedAccountIds((prev) => ({ ...prev, [p]: [] }))} className="ml-auto text-xs text-white/40 hover:text-white/70 transition-colors">
+                                Deselect all
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {accts.map((acct) => {
+                              const checked = selectedIds.includes(acct.id);
+                              return (
+                                <button
+                                  key={acct.id}
+                                  type="button"
+                                  aria-pressed={checked}
+                                  onClick={() => toggleAccountSelection(p, acct.id)}
+                                  className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs transition-all ${checked ? "border-blue-400/50 bg-blue-400/15 text-blue-200" : "border-white/10 bg-white/5 text-white/40 hover:border-white/20 hover:text-white/60"}`}
+                                >
+                                  {acct.avatarUrl && <img src={proxiedAvatar(acct.avatarUrl) ?? ""} alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} className="h-4 w-4 rounded-full object-cover" />}
+                                  <span>{acct.profileName || "Account"}</span>
+                                  <span className={`ml-0.5 h-1.5 w-1.5 rounded-full ${checked ? "bg-blue-400" : "bg-white/20"}`} />
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {selectedIds.length === 0 && (
+                            <p className="mt-2 text-xs text-amber-400/70">
+                              {oneOnly ? `Choose the ${platform?.name} account to post to` : `Select at least one account to post to ${platform?.name}`}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
-            {/* Main Content Area */}
-            <div className="overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] backdrop-blur-xl">
               {/* Templates */}
-              <div className="border-b border-white/10 px-5 py-3 flex items-center gap-2">
+              <div className="flex items-center justify-between gap-2 px-4 pt-3 sm:px-5">
+                {postMode === "video" && <label htmlFor="video-title" className="text-sm font-semibold">Video title</label>}
                 <div
                   className="relative"
                   ref={templatesMenuRef}
@@ -3219,7 +3213,7 @@ export default function UploadsPage() {
                     aria-haspopup="true"
                     aria-expanded={showTemplatesMenu}
                     onClick={() => { setShowTemplatesMenu((v) => !v); setShowSaveTemplateName(false); setTemplateIncludesTitle(false); }}
-                    className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-sm transition-colors ${showTemplatesMenu ? "bg-white/[0.12] text-white" : "bg-white/[0.06] text-white/75 hover:bg-white/[0.09] hover:text-white"}`}
+                    className={`inline-flex min-h-11 items-center gap-2 rounded-full px-3 py-1.5 text-sm transition-colors ${showTemplatesMenu ? "bg-white/[0.12] text-white" : "bg-white/[0.06] text-white/75 hover:bg-white/[0.09] hover:text-white"}`}
                   >
                     <Stack className="w-4 h-4" weight="duotone" />
                     Templates
@@ -3228,7 +3222,7 @@ export default function UploadsPage() {
                   </button>
 
                   {showTemplatesMenu && (
-                    <div className="absolute left-0 top-[calc(100%+8px)] z-30 w-[min(20rem,calc(100vw-3rem))] overflow-hidden rounded-2xl bg-[#161618] p-1.5 shadow-[0_0_0_1px_rgba(255,255,255,0.08),0_24px_60px_rgba(0,0,0,0.6)]">
+                    <div className={`absolute ${postMode === "video" ? "right-0" : "left-0"} top-[calc(100%+8px)] z-30 w-[min(20rem,calc(100vw-4rem))] overflow-hidden rounded-2xl bg-[#161618] p-1.5 shadow-[0_0_0_1px_rgba(255,255,255,0.08),0_24px_60px_rgba(0,0,0,0.6)]`}>
                       {(legacyTemplates.length > 0 || legacyPresets.length > 0) && (() => {
                         const n = legacyTemplates.length + legacyPresets.length;
                         return (
@@ -3373,8 +3367,8 @@ export default function UploadsPage() {
 
               {/* Title — video mode only */}
               {postMode === "video" && (
-              <div className="border-b border-white/10 p-5">
-                <input aria-label="Video title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Enter a title for your video" className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-lg font-medium text-white placeholder-white/30 outline-none focus:border-blue-300/40 focus:bg-white/10" />
+              <div className="px-4 pt-2 sm:px-5">
+                <input id="video-title" aria-label="Video title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Enter a title for your video" className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-lg font-medium text-white placeholder-white/30 outline-none focus:border-blue-300/40 focus:bg-white/10" />
                 {selectedPlatforms.includes("youtube") && (() => {
                   const count = Array.from(platformTitleOverrides.youtube || title).length;
                   return (
@@ -3388,8 +3382,9 @@ export default function UploadsPage() {
 
               {/* Description — video mode only */}
               {postMode === "video" && (
-              <div className="border-b border-white/10 p-5">
-                <textarea aria-label="Description" ref={descriptionRef} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What would you like to share?" rows={4} className="w-full resize-none rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white placeholder-white/30 outline-none focus:border-blue-300/40 focus:bg-white/10" />
+              <div className="border-b border-white/10 p-4 sm:p-5">
+                <label htmlFor="shared-caption" className="mb-2 block text-sm font-semibold">Shared caption</label>
+                <textarea id="shared-caption" ref={descriptionRef} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What would you like to share?" rows={4} className="w-full resize-none rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white placeholder-white/30 outline-none focus:border-blue-300/40 focus:bg-white/10" />
 
                 {/* Toolbar */}
                 <div className="mt-4 flex items-center justify-between border-t border-white/10 pt-4">
@@ -3782,7 +3777,7 @@ export default function UploadsPage() {
               )} {/* end postMode === "video" thumbnail */}
 
               {/* Scheduling */}
-              <div className="p-5">
+              <div id="publishing-time" className="scroll-mt-5 p-4 sm:p-5">
                 <div className="space-y-4" ref={schedulePickerRef}>
                   <div className="flex items-center justify-between">
                     <div>
@@ -5199,6 +5194,8 @@ export default function UploadsPage() {
               const missingAccountPlatform = selectedPlatforms.find(
                 (p) => (platformAccountsList[p]?.length ?? 0) > 1 && (selectedAccountIds[p] || []).length === 0
               );
+              const showJobDetails = verticalPending || burnPending ||
+                (verticalEnabled && conversionStatus === "failed") || (burnJobId && burnStatus === "failed");
               const publishBlocked = scheduling || selectedPlatforms.length === 0 || !!ttValidationError || !!missingAccountPlatform || scheduleTimePassed || !!captionProblem || !!pinBoardProblem || verticalPending || burnPending;
               const blockReason = selectedPlatforms.length === 0
                 ? "Select at least one platform"
@@ -5209,8 +5206,19 @@ export default function UploadsPage() {
                     ? PAST_TIME_MESSAGE
                     : captionProblem ?? pinBoardProblem);
               return (
-                <div className="sticky bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 rounded-2xl border border-white/10 bg-neutral-950 overflow-hidden">
-                  <div role="status">
+                <div className={`sticky bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 overflow-hidden rounded-2xl border border-white/10 bg-neutral-950 ${showJobDetails ? "" : "lg:grid lg:grid-cols-[auto_1fr]"}`}>
+                  <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 lg:border-0">
+                    <button type="button" onClick={() => document.getElementById("publishing-time")?.scrollIntoView({ block: "start" })}
+                      className="flex min-h-11 items-center gap-2 text-left text-xs text-white/80 hover:text-white sm:text-sm">
+                      <Clock className="h-4 w-4 shrink-0 text-blue-300" />
+                      {scheduleType === "now" ? "Publish now" : queuePreview ? "Add to queue" : scheduleSummary}
+                    </button>
+                    <button type="button" aria-haspopup="dialog" onClick={() => setPreviewOpen(true)}
+                      className="flex min-h-11 shrink-0 items-center gap-1.5 px-1 text-sm font-medium text-blue-300 lg:hidden">
+                      <Eye className="h-5 w-5" /> Preview
+                    </button>
+                  </div>
+                  <div role="status" className="lg:order-first lg:col-span-2">
                     {blockReason && (
                       <div className="flex items-center gap-2 border-b border-amber-500/20 bg-amber-500/10 px-4 py-2">
                         <Warning className="w-3.5 h-3.5 text-amber-400 shrink-0" weight="duotone" />
@@ -5219,8 +5227,8 @@ export default function UploadsPage() {
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 p-3 sm:flex-nowrap">
-                    <button onClick={() => handleSchedule(true)} disabled={scheduling} className="shrink-0 rounded-full border border-white/15 bg-white/5 px-4 py-3 text-sm text-white/70 transition-colors hover:bg-white/10 disabled:opacity-50 sm:px-6">Save as draft</button>
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-3 sm:flex-nowrap lg:justify-end">
+                    <button onClick={() => handleSchedule(true)} disabled={scheduling} className="shrink-0 rounded-full border border-white/15 bg-white/5 px-2.5 py-3 text-sm text-white/80 transition-colors hover:bg-white/10 disabled:opacity-50 sm:px-6">Save as draft</button>
 
                     {/* Conversion progress — sits between the two buttons */}
                     {verticalEnabled && (conversionStatus === "pending" || conversionStatus === "processing") && (
@@ -5282,7 +5290,7 @@ export default function UploadsPage() {
                       onClick={() => handleSchedule(false)}
                       disabled={publishBlocked}
                       title={blockReason ?? undefined}
-                      className={`shrink-0 rounded-full px-5 py-3 text-sm font-semibold sm:px-8 transition-all flex items-center gap-2 ${
+                      className={`shrink-0 rounded-full px-3 py-3 text-sm font-semibold sm:px-8 transition-all flex items-center gap-2 ${
                         publishBlocked
                           ? "bg-white/10 text-white/30 cursor-not-allowed border border-white/10"
                           : "bg-gradient-to-r from-blue-400 to-purple-400 text-black hover:from-blue-300 hover:to-purple-300 shadow-[0_0_20px_rgba(96,165,250,0.3)]"
@@ -5299,23 +5307,19 @@ export default function UploadsPage() {
             })()}
           </div>
 
-          {/* Right column — live post preview panel */}
-          <div className="hidden xl:block sticky top-6 self-start">
-            <PostPreviewPanel
-              selectedPlatforms={selectedPlatforms}
-              title={title}
-              description={postMode === "text" ? textPostBody : description}
-              hashtags={hashtags}
-              videoPreviewUrl={postMode === "text" ? null : videoPreviewUrl}
-              thumbnailPreview={postMode === "text" ? null : thumbnailPreview}
-              platformAccounts={platformAccounts}
-              ttNickname={ttAggregate?.nicknames[0] || null}
-              ytIsShort={ytIsShort}
-              postMode={postMode}
-              linkPreview={linkPreview}
-              pinterestBoardName={previewBoardName}
-            />
-          </div>
+          {widePreview ? (
+            <aside className="sticky top-5 max-h-[calc(100dvh-2.5rem)] overflow-y-auto rounded-3xl">
+              {postPreview}
+            </aside>
+          ) : previewOpen && (
+            <Modal labelledBy="preview-heading" onClose={() => setPreviewOpen(false)} className="max-w-md rounded-3xl bg-neutral-950">
+              <div className="sticky top-0 z-10 flex items-center justify-between rounded-t-3xl bg-neutral-950 px-4 py-2">
+                <h2 id="preview-heading" className="font-semibold">Post preview</h2>
+                <button type="button" onClick={() => setPreviewOpen(false)} className="min-h-11 rounded-full px-3 text-sm font-medium text-blue-300">Done</button>
+              </div>
+              {postPreview}
+            </Modal>
+          )}
           </div>
         )}
       </div>
