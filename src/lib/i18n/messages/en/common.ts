@@ -14,6 +14,8 @@ export type CommonMessages = {
   };
   /** Shown after links to pages that only exist in English, and next to sign-up buttons. Null on English pages. */
   englishOnly: { linkSuffix: string; signupNote: string } | null;
+  /** The page for a wrong address under a language. Null in English, which has src/app/not-found.tsx. */
+  notFound: { title: string; description: string; heading: string; text: string; home: string; help: string } | null;
 };
 
 export const common: CommonMessages = {
@@ -38,4 +40,5 @@ export const common: CommonMessages = {
     operator: "Clip Dash is operated by Shaky Ventures LLC.",
   },
   englishOnly: null,
+  notFound: null,
 };

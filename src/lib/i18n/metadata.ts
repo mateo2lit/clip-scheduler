@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { DEFAULT_LOCALE, LOCALE_INFO, LOCALES, languageAlternates, localePath, type Locale } from "./locales";
+import type { CommonMessages } from "./messages/en/common";
 import type { SiteMessages } from "./messages/en/site";
 
 /** The address of a language's share image. */
@@ -47,4 +48,9 @@ export function pageMetadata(
       images: [image.url],
     },
   };
+}
+
+/** Title and description of a language's not-found page. English takes them from src/app/not-found.tsx. */
+export function notFoundMetadata({ notFound }: CommonMessages): Metadata {
+  return notFound ? { title: notFound.title, description: notFound.description } : {};
 }

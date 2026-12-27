@@ -1,11 +1,6 @@
-import { SupportPage } from "@/components/public/SupportPage";
-import { getMessages } from "@/lib/i18n/messages";
-import { pageMetadata } from "@/lib/i18n/metadata";
+import { supportRoute } from "@/components/public/routes/support";
 
-const { common, site, support } = getMessages("en");
+const route = supportRoute("en");
 
-export const metadata = pageMetadata("en", "/support", site, support.meta);
-
-export default function Page() {
-  return <SupportPage locale="en" common={common} t={support} />;
-}
+export const metadata = route.metadata;
+export default route.Page;

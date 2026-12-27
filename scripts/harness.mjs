@@ -323,7 +323,7 @@ export function loadTs(rel, { mocks = {}, env = {}, now, fetch, console: console
     Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, Buffer, AbortController, AbortSignal,
     setTimeout, clearTimeout, structuredClone, Intl, crypto: globalThis.crypto, atob, btoa,
     Date: now === undefined ? Date : fixedDate(now),
-    process: { env: { ...env } },
+    process: { env: { ...env }, cwd: () => root },
     console: consoleMock ?? { error() {}, warn() {}, log() {}, info() {} },
     fetch: fetch ?? (() => { throw new Error("Unmocked network call blocked"); }),
   };

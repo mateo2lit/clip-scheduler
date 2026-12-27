@@ -16,7 +16,7 @@ import { DEFAULT_LOCALE, LOCALE_INFO, localePath, type Locale } from "@/lib/i18n
 import type { CommonMessages } from "@/lib/i18n/messages/en/common";
 import type { HomeMessages } from "@/lib/i18n/messages/en/home";
 import { fill } from "@/lib/i18n/text";
-import { PLAN_PRICES, YEARLY_DISCOUNT_PERCENT } from "@/lib/planPrices";
+import { formatPrice, PLAN_PRICES, YEARLY_DISCOUNT_PERCENT } from "@/lib/planPrices";
 import { PLATFORM_KEYS, type PlatformKey } from "@/lib/platformPages";
 
 const SUPPORT_EMAIL = "support@clipdash.org";
@@ -120,7 +120,7 @@ export function HomePage({ locale, common, t }: { locale: Locale; common: Common
   }, []);
 
   const to = (href: string) => localePath(locale, href);
-  const money = (amount: string) => `${t.pricing.currencySymbol}${amount}`;
+  const money = (amount: string) => formatPrice(locale, amount);
   const faq = Object.values(t.faq.items).map(({ q, a }): FaqItem => ({ q, a: fill(a, { email: SUPPORT_EMAIL }) }));
 
   return (
@@ -688,7 +688,7 @@ export function HomePage({ locale, common, t }: { locale: Locale; common: Common
             </div>
             <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-sm text-white/60">
               <a href={to("/dashboard")} className="hover:text-white/90 transition-colors">{common.footer.dashboard}</a>
-              <a href={to("/blog")} className="hover:text-white/90 transition-colors">{common.footer.blog}<EnglishSuffix common={common} /></a>
+              <a href={to("/blog")} className="hover:text-white/90 transition-colors">{common.footer.blog}</a>
               <a href={to("/platforms")} className="hover:text-white/90 transition-colors">{common.footer.platforms}</a>
               <a href={to("/support")} className="hover:text-white/90 transition-colors">{common.footer.support}</a>
               <a href={to("/terms")} className="hover:text-white/90 transition-colors">{common.footer.terms}<EnglishSuffix common={common} /></a>

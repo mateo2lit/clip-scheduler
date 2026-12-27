@@ -1,11 +1,6 @@
-import { PlatformsPage } from "@/components/public/PlatformsPage";
-import { getMessages } from "@/lib/i18n/messages";
-import { pageMetadata } from "@/lib/i18n/metadata";
+import { platformsRoute } from "@/components/public/routes/platforms";
 
-const { common, platforms, site } = getMessages("es");
+const route = platformsRoute("es");
 
-export const metadata = pageMetadata("es", "/platforms", site, platforms.list.meta);
-
-export default function Page() {
-  return <PlatformsPage locale="es" common={common} t={platforms} />;
-}
+export const metadata = route.metadata;
+export default route.Page;

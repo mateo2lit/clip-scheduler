@@ -137,8 +137,7 @@ export const home = {
       cancel: "Cancel anytime",
       unlimited: "Unlimited scheduling on both plans",
     },
-    // The page puts this in front of every amount, so {price} and {savings} arrive as "$98".
-    currencySymbol: "$",
+    // {price} and {savings} arrive written for the language: "$98", "98 $" (planPrices.ts).
     // Says which currency the prices are in, for languages where that isn't obvious.
     currencyNote: null as string | null,
     perMonth: "/month",

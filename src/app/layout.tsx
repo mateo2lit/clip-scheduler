@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Analytics } from "@/components/Analytics";
-import { HtmlRoot, SoftwareSchema } from "@/components/public/RouteLanguage";
+import { HtmlRoot, OnEnglishPages } from "@/components/public/RouteLanguage";
+import { SoftwareSchema } from "@/components/public/SoftwareSchema";
 import { site } from "@/lib/i18n/messages/en/site";
 import { SignupSourceCapture } from "@/components/SignupSourceCapture";
 import "./globals.css";
@@ -54,7 +55,7 @@ export default function RootLayout({
       </head>
       <body>
         <Analytics />
-        <SoftwareSchema />
+        <OnEnglishPages><SoftwareSchema locale="en" site={site} /></OnEnglishPages>
         <SignupSourceCapture />
         {children}
       </body>

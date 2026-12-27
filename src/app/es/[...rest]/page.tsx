@@ -1,8 +1,6 @@
-import { notFound } from "next/navigation";
+import { notFoundRoute } from "@/components/public/routes/language";
 
-export { metadata } from "../not-found";
+const route = notFoundRoute("es");
 
-/** Any other address under /es: shows es/not-found.tsx instead of the English one. */
-export default function Page() {
-  notFound();
-}
+export const metadata = route.metadata;
+export default route.UnknownAddress;

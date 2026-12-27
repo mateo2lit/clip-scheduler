@@ -31,7 +31,7 @@ export function LanguageBar({ locale, path }: { locale: Locale; path: string }) 
       <span className="hidden sm:inline">{text.text}</span>
       <a
         href={localePath(offer, path)}
-        hrefLang={LOCALE_INFO[offer].htmlLang}
+        hrefLang={LOCALE_INFO[offer].hreflang}
         onClick={() => dismissLanguageBar()}
         className="rounded-full bg-white px-4 py-2 font-semibold text-black transition-colors hover:bg-white/90"
       >

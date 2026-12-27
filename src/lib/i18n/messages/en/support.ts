@@ -72,8 +72,6 @@ export const support = {
     in_progress: "In Progress",
     resolved: "Resolved",
   },
-  // Goes in front of the prices in the FAQ.
-  currencySymbol: "$",
   faq: {
     gettingStarted: {
       category: "Getting Started",
