@@ -73,6 +73,13 @@ class FontTest(unittest.TestCase):
         self.assertIsNotNone(self.load("Anton", 700, "Anton-400.ttf").path)
         self.assertIsNotNone(self.load("Arial", 700, "LiberationSans-Bold.ttf").path)
 
+    def test_only_weights_the_family_has_are_asked_for(self):
+        for family, weights in {"Anton": (400, 400, 400), "Bebas Neue": (400, 400, 400), "Oswald": (400, 700, 700), "Arial": (400, 700, 700), "Poppins": (400, 700, 900)}.items():
+            self.assertEqual(tuple(c.real_weight(family, w) for w in (400, 700, 900)), weights, family)
+        for family, bold in (("Anton", "0"), ("Montserrat", "1")):
+            (style,), _ = c.title("Hi", 1080, 1920, family=family, bold=True)
+            self.assertEqual(style.split(",")[7], bold, family)
+
     def test_every_font_the_app_offers_has_known_sizes(self):
         self.assertEqual(set(c.KNOWN_METRICS), {*c.FONTS, "Arial"})
 
@@ -82,6 +89,21 @@ class NumberTest(unittest.TestCase):
         for bad in (None, "x", [], {}, float("nan"), float("inf"), "1e999"):
             self.assertEqual(c.number(bad, 5, 0, 9), 5)
         self.assertEqual((c.number("3", 5, 0, 9), c.number(99, 5, 0, 9), c.number(0, 5, 0, 9)), (3, 9, 0))
+
+
+class WordsTest(unittest.TestCase):
+    def words(self, **style):
+        return c.read_style(style)["words"]
+
+    def test_styles_saved_before_words_keep_three_or_six(self):
+        self.assertEqual((self.words(), self.words(lines=1), self.words(lines=3)), (3, 3, 6))
+        for bad in (None, "2", "", True, [2], {}, float("nan"), float("inf"), 10 ** 400):
+            self.assertEqual((self.words(words=bad, lines=1), self.words(words=bad, lines=3)), (3, 6), bad)
+
+    def test_words_are_a_whole_number_from_one_to_six(self):
+        for given, used in ((1, 1), (2, 2), (6, 6), (0, 1), (-4, 1), (2.9, 2), (7, 6), (1e9, 6)):
+            words = self.words(words=given, lines=3)
+            self.assertEqual((words, type(words)), (used, int), given)
 
 
 if __name__ == "__main__":

@@ -24,12 +24,14 @@ from install_burn_fonts import FONTS, file_name
 
 STYLE_VERSION = 2
 FRAME_W, FRAME_H = 1080, 1920
-MIN_SIZE, MAX_SIZE, DEFAULT_SIZE = 48, 125, 77     # capital letters: 2.5%, 6.5% and 4% of the height
+MIN_SIZE, MAX_SIZE, DEFAULT_SIZE = 48, 160, 77     # capital letters: 2.5%, 8.3% and 4% of the height
 MAX_OUTLINE = 20                                   # percent of the capital letter height
-SIDE_MARGIN = 0.08                                 # of the frame width, on each side
+CAPTION_MARGIN = 0.11                              # of the frame width, on each side: clear of the apps' buttons
+TITLE_MARGIN = 0.08
 EDGE_MARGIN = 0.02                                 # of the frame height, top and bottom
 LINE_PITCH = 1.75                                  # line to line, in capital letter heights
 MAX_LINES = 3
+MAX_WORDS = 6                                      # on screen at once
 POSITIONS = {"top": 0.22, "middle": 0.5}           # centre of the caption; anything else is DEFAULT_Y
 DEFAULT_Y = 0.70
 TITLE_LINES = 4
@@ -43,6 +45,7 @@ POP = ((0, 82), (90, 107), (170, 100))             # (ms, percent) after a capti
 # quarter to 2.8% of the height. Old size -> new size: the order is kept, the old default becomes the
 # new one, and nothing comes out tiny or giant.
 OLD_SIZES = ((8, 48), (36, 67), (80, 77), (120, 115))
+# (old, new) of the presets there were then
 OLD_PRESET_SIZES = {"karaoke": (40, 77), "beasty": (44, 84), "deep_diver": (36, 68), "youshaei": (48, 84), "pod_p": (38, 68)}
 
 # Without the font file: (capital height, Windows ascent, Windows descent, average capital width), em
@@ -120,17 +123,23 @@ def frame_scale(w, h):
 
 # ── Fonts ────────────────────────────────────────────────────────────────────
 
+def real_weight(family, weight):
+    """The heaviest weight the family really has, up to `weight`. Asking for more makes libass fake it."""
+    have = FONTS.get(family, (400, 700))   # Arial, which is Liberation Sans here
+    return max((w for w in have if w <= weight), default=min(have))
+
+
 class Font:
     """The measurements of one font file, in em, or the known ones when the file isn't there."""
 
     def __init__(self, family="Montserrat", weight=400, dirs=()):
         self.advances, self.path = None, None
+        self.weight = real_weight(family, weight)
         self.cap, self.ascent, self.descent, self.average = KNOWN_METRICS.get(family, KNOWN_METRICS["Arial"])
         if family in FONTS:
-            have = max((w for w in FONTS[family] if w <= weight), default=min(FONTS[family]))
-            name = file_name(family, have)
+            name = file_name(family, self.weight)
         else:
-            name = "LiberationSans-Bold.ttf" if weight >= 700 else "LiberationSans-Regular.ttf"
+            name = "LiberationSans-Bold.ttf" if self.weight >= 700 else "LiberationSans-Regular.ttf"
         for folder in (*dirs, LIBERATION_DIR):
             path = os.path.join(folder, name)
             if os.path.isfile(path):
@@ -224,6 +233,15 @@ def upgrade_size(preset, size):
             return math.floor(to_a + (size - a) / (b - a) * (to_b - to_a) + 0.5)
 
 
+def words_per_caption(s):
+    """The most words on screen at once. Styles saved before `words` go by `lines`."""
+    words = s.get("words")
+    words = number(words, None, 1, MAX_WORDS) if isinstance(words, (int, float)) and not isinstance(words, bool) else None
+    if words is None:
+        return 3 if number(s.get("lines"), 1, 0, 9) <= 1 else 6
+    return math.floor(words)
+
+
 def read_style(raw):
     """A caption style, new, old or damaged, as complete and safe version 2 values."""
     s = raw if isinstance(raw, dict) else {}
@@ -248,7 +266,7 @@ def read_style(raw):
         "highlight": ass_color(s.get("highlightColor"), "#04F827"),
         "stroke_color": ass_color(s.get("strokeColor"), "#000000"),
         "y": y if custom_y is None else number(custom_y, y, 0, 1),
-        "words": 3 if number(s.get("lines"), 1, 0, 9) <= 1 else 6,
+        "words": words_per_caption(s),
     }
 
 
@@ -364,12 +382,12 @@ def captions(raw_style, raw_words, frame_w, frame_h, font_dirs=(), clip_end=math
     em, outline = cap / font.cap, cap * s["outline"] / 100
     shadow = s["shadow"] * frame_scale(frame_w, frame_h)
     style = (f"Style: Default,{s['family']},{px(font.ass_size(em))},{s['color']},&H000000FF,{s['stroke_color']},&H80000000,"
-             f"{int(s['weight'] >= 700)},{int(s['italic'])},{int(s['underline'])},0,100,100,0,0,1,"
+             f"{int(font.weight >= 700)},{int(s['italic'])},{int(s['underline'])},0,100,100,0,0,1,"
              f"{px(outline)},{px(shadow)},5,0,0,0,1")
     # A style only knows bold or not bold; the 900 weight needs a tag, for the families that have one
-    weight_tag = "{\\b900}" if s["weight"] == 900 and 900 in FONTS.get(s["family"], ()) else ""
+    weight_tag = "{\\b900}" if font.weight == 900 else ""
 
-    room = frame_w * (1 - 2 * SIDE_MARGIN)
+    room = frame_w * (1 - 2 * CAPTION_MARGIN)
     events = []
     for group in caption_groups(prepare_words(raw_words), s["words"], clip_end):
         texts = [w["word"].upper() if s["uppercase"] else w["word"] for w in group["words"]]
@@ -410,7 +428,7 @@ def title(text, frame_w, frame_h, name="Title", family=None, bold=True, size=48,
     scale, family = frame_scale(frame_w, frame_h), safe_family(family)
     font = Font(family, 700 if bold else 400, font_dirs)
     em = number(size, 48, 8, 200) * scale
-    per_line, shrink = wrap([font.width(w) * em for w in words], font.width(" ") * em, frame_w * (1 - 2 * SIDE_MARGIN), TITLE_LINES)
+    per_line, shrink = wrap([font.width(w) * em for w in words], font.width(" ") * em, frame_w * (1 - 2 * TITLE_MARGIN), TITLE_LINES)
     em *= shrink
     lines, first = [], 0
     for count in per_line:
@@ -428,7 +446,7 @@ def title(text, frame_w, frame_h, name="Title", family=None, bold=True, size=48,
 
     outline = number(stroke, 0, 0, 40) * scale
     style = (f"Style: {name},{family},{px(font.ass_size(em))},{ass_color(color, '#FFFFFF')},&H000000FF,"
-             f"{ass_color(stroke_color, '#000000')},&HFF000000,{int(bool(bold))},0,0,0,100,100,0,0,1,{px(outline)},0,5,0,0,0,1")
+             f"{ass_color(stroke_color, '#000000')},&HFF000000,{int(font.weight >= 700)},0,0,0,100,100,0,0,1,{px(outline)},0,5,0,0,0,1")
     show = f"Dialogue: 0,{fmt_time(0)},{fmt_time(end)},{name},,0,0,0,,"
     events = []
     if box:
