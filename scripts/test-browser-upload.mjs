@@ -75,3 +75,34 @@ test("an upload can be cancelled", async () => {
   abort.abort();
   await assert.rejects(upload, /cancelled/);
 });
+
+test("lost chunk reply resumes at Storage's offset with a fresh session token",async()=>{
+  const size=6*1024*1024+3;
+  const calls=[], waiting=[];
+  const original=globalThis.fetch;
+  let tokens=0;
+  try {
+    globalThis.fetch=async (endpoint,init)=>{
+      calls.push([init.method,init.headers["Upload-Offset"],init.body?.size,init.headers.Authorization]);
+      if(init.method==="POST") return new Response(null,{status:201,headers:{Location:"/storage/v1/upload/resumable/test"}});
+      if(calls.length===2) throw new TypeError("connection lost");
+      return new Response(null,{status:204,headers:{"Upload-Offset":String(init.method==="HEAD"?size-3:size)}});
+    };
+    await uploadWithProgress(options({file:new Blob([new Uint8Array(size)]),currentToken:async()=>String(++tokens),onReconnect:v=>waiting.push(v)}));
+    assert.deepEqual(calls,[["POST",undefined,undefined,"Bearer 1"],["PATCH","0",size-3,"Bearer 2"],
+      ["HEAD",undefined,undefined,"Bearer 3"],["PATCH",String(size-3),3,"Bearer 4"]]);
+    assert.deepEqual(waiting,[true,false,false]);
+  } finally {globalThis.fetch=original}
+});
+
+test("resume refuses a foreign destination and cancellation interrupts retry", async()=>{
+  const original=globalThis.fetch;
+  const currentToken=async()=>"example";
+  try {
+    globalThis.fetch=async()=>new Response(null,{status:201,headers:{Location:"https://other.invalid/storage/v1/upload/resumable/session"}});
+    await assert.rejects(uploadWithProgress(options({currentToken})),/Unexpected upload/);
+    const ctrl=new AbortController();
+    globalThis.fetch=async()=>{throw new TypeError("offline")};
+    await assert.rejects(uploadWithProgress(options({currentToken,signal:ctrl.signal,onReconnect:()=>ctrl.abort()})),/cancelled/);
+  } finally {globalThis.fetch=original}
+});

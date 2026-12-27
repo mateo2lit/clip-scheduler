@@ -498,6 +498,7 @@ export default function UploadsPage() {
   const [file, setFile] = useState<File | null>(null);
   const [fileSizeError, setFileSizeError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [lastUploadId, setLastUploadId] = useState<string | null>(null);
   const [savedVideoName, setSavedVideoName] = useState<string | null>(null);
@@ -2114,6 +2115,7 @@ export default function UploadsPage() {
     clearVideoState();
     setUploading(true);
     setUploadProgress(0);
+    setReconnecting(false);
     track("upload_started");
 
     try {
@@ -2132,6 +2134,8 @@ export default function UploadsPage() {
         supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL!,
         anonKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
         accessToken: uploadSess.session.access_token,
+        currentToken: async () => (await supabase.auth.getSession()).data.session?.access_token ?? null,
+        onReconnect: setReconnecting,
         bucket: BUCKET,
         path: objectKey,
         file,
@@ -2193,7 +2197,7 @@ export default function UploadsPage() {
         setUploadProgress(0);
       }, 500);
     } catch (e: any) {
-      if (uploadAbort.current?.signal.aborted) return;
+      if (uploadAbort.current?.signal.aborted) { setUploadProgress(0); return; }
       track("upload_failed");
       console.error(e);
       alert(e?.message || "Upload failed");
@@ -3037,7 +3041,9 @@ export default function UploadsPage() {
                   <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-white/10">
                     <CloudArrowUp className="h-8 w-8 text-blue-300 motion-safe:animate-pulse" weight="duotone" />
                   </div>
-                  <div><p className="font-medium text-white">Uploading...</p><p className="mt-1 text-sm text-white/70">{uploadProgress}%</p><p className="mt-1 text-[13px] text-white/65">Keep this tab open until it finishes.</p></div>
+                  <div><p className="font-medium text-white">{reconnecting ? "Connection interrupted. Reconnecting…" : "Uploading..."}</p><p className="mt-1 text-sm text-white/70">{uploadProgress}%</p><p className="mt-1 text-[13px] text-white/65">Keep this tab open. If your connection drops, the upload will resume here.</p>
+                  {uploadProgress < 94 && <button type="button" onClick={() => uploadAbort.current?.abort()} className="mt-3 text-sm underline">Cancel upload</button>}
+                </div>
                   <div role="progressbar" aria-label="Upload progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={uploadProgress} className="w-full max-w-xs mx-auto h-2 bg-white/10 rounded-full overflow-hidden">
                     <div className="h-full bg-gradient-to-r from-blue-400 to-purple-400 transition-all duration-300" style={{ width: `${uploadProgress}%` }} />
                   </div>
