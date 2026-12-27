@@ -9,6 +9,7 @@ import { InAppBrowserNotice } from "@/components/InAppBrowserNotice";
 import { LogoLink } from "@/components/LogoLink";
 import { track } from "@/lib/funnel";
 import { authCallbackUrl, INVITES_PATH, loginModeFromParams, loginRedirectFromParams } from "@/lib/signInFlow";
+import { readSignupSource } from "@/lib/signupSource";
 
 type Mode = "login" | "signup" | "forgot";
 const RESEND_SECONDS = 60;
@@ -95,6 +96,7 @@ export default function LoginClient() {
         password,
         options: {
           emailRedirectTo: authCallbackUrl(origin, redirectTo),
+          data: { signup_source: readSignupSource() }, // the email may be opened on another device
         },
       });
       if (error) {

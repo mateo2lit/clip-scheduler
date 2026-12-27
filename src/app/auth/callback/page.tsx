@@ -7,6 +7,7 @@ import { supabase } from "../../login/supabaseClient";
 import { safeRedirectPath, sessionIsFresh } from "@/lib/authLinks";
 import { afterSignInDestination } from "@/lib/signInFlow";
 import { track } from "@/lib/funnel";
+import { readSignupSource } from "@/lib/signupSource";
 
 export default function AuthCallbackPage() {
   const router = useRouter();
@@ -25,7 +26,8 @@ export default function AuthCallbackPage() {
       try {
         const r = await fetch("/api/auth/after-signup", {
           method: "POST",
-          headers: { Authorization: `Bearer ${accessToken}` },
+          headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ signup_source: readSignupSource() }),
         });
         const json = await r.json().catch(() => ({}));
         isNew = Boolean(json.is_new);
