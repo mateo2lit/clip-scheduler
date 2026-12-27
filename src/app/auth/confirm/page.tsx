@@ -7,6 +7,7 @@ import Link from "next/link";
 import { supabase } from "../../login/supabaseClient";
 import { readConfirmParams } from "@/lib/authLinks";
 import { afterSignInDestination } from "@/lib/signInFlow";
+import { readSignupSource } from "@/lib/signupSource";
 
 /**
  * Landing page for links in Supabase's auth emails that carry a token hash
@@ -44,7 +45,8 @@ export default function AuthConfirmPage() {
       try {
         const r = await fetch("/api/auth/after-signup", {
           method: "POST",
-          headers: { Authorization: `Bearer ${data.session.access_token}` },
+          headers: { Authorization: `Bearer ${data.session.access_token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ signup_source: readSignupSource() }),
         });
         const json = await r.json().catch(() => ({}));
         isNew = Boolean(json.is_new);

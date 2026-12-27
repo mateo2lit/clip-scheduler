@@ -6,6 +6,7 @@ import Link from "next/link";
 import { supabase } from "./supabaseClient";
 import { LogoLink } from "@/components/LogoLink";
 import { authCallbackUrl, INVITES_PATH, loginModeFromParams, loginRedirectFromParams } from "@/lib/signInFlow";
+import { readSignupSource } from "@/lib/signupSource";
 
 type Mode = "login" | "signup" | "forgot";
 
@@ -50,6 +51,7 @@ export default function LoginClient() {
         password,
         options: {
           emailRedirectTo: authCallbackUrl(origin, redirectTo),
+          data: { signup_source: readSignupSource() }, // the email may be opened on another device
         },
       });
       if (error) {
