@@ -14,9 +14,9 @@ import {
   type UpdateApiKeyInput,
 } from "@/lib/apiV1/schemas";
 import type { ActorMode, WebActor } from "@/lib/auth/actor";
-import { expireActorTickets } from "./actorTickets";
 import { API_KEY_LIMITS, enforce, rateLimit } from "./limits";
 import { audit, auditEntryFor, type AuditAction } from "./audit";
+import { expireActorTickets } from "./actorTickets";
 
 export type ApiKeyView = {
   id: string;

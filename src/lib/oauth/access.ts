@@ -18,7 +18,7 @@ export async function accountChoices(web: WebActor): Promise<AccountChoice[]> {
   return ((data ?? []) as Array<{ id: string; provider: Platform; profile_name: string | null; label: string | null }>)
     .filter((a) => (PLATFORMS as readonly string[]).includes(a.provider))
     .map((a) => ({ id: a.id, platform: a.provider, display_name: accountDisplayName(a), available: publishModeFor(a.provider, web.teamId) !== "off" }))
-    .sort((a, b) => order(a.platform) - order(b.platform) || (a.display_name < b.display_name ? -1 : 1));
+    .sort((a, b) => Number(b.available) - Number(a.available) || order(a.platform) - order(b.platform) || (a.display_name < b.display_name ? -1 : 1));
 }
 
 export const publishModes = (teamId: string) => Object.fromEntries(PLATFORMS.map((p) => [p, publishModeFor(p, teamId)]));

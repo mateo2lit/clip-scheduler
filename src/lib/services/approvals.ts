@@ -138,7 +138,7 @@ const PREVIEW_URL_SECONDS = 900;
 const PROBE_URL_SECONDS = 60;
 const DAY_MS = 86_400_000;
 
-type ApprovalRow = PostRow & { created_by_key_id?: string | null; created_by_client_id?: string | null; thumbnail_path?: string | null };
+type ApprovalRow = PostRow & { created_by_key_id?: string | null; thumbnail_path?: string | null };
 type ApproverAccount = { id: string; provider: Platform; user_id: string; team_id: string; profile_name: string | null; label: string | null };
 type UploadInfo = {
   id: string;
@@ -379,7 +379,7 @@ async function createdBy(teamId: string, rows: ApprovalRow[]): Promise<ApprovalV
   const keyId = rows.map((r) => r.created_by_key_id).find((k): k is string => !!k);
   if (!keyId) {
     // Made by a connected AI app: its name.
-    const clientId = rows.map((r) => r.created_by_client_id).find((c): c is string => !!c);
+    const clientId = rows.map((r) => (r as { created_by_client_id?: string | null }).created_by_client_id).find((c): c is string => !!c);
     return { source, key_name: clientId ? ((await appNames([clientId])).get(clientId) ?? null) : null };
   }
   const { data, error } = await supabaseAdmin.from("api_keys").select("id, name").eq("id", keyId).eq("team_id", teamId).maybeSingle<{ id: string; name: string }>();

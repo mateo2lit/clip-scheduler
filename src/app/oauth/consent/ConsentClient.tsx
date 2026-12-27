@@ -233,9 +233,9 @@ export function ConsentClient({ requestId }: { requestId: string }) {
 
         <div className="mt-6 space-y-3 border-t border-white/10 pt-5 text-sm text-white/70">
           <p>
-            You will return to: <strong className="break-all text-white/90">{to.loopback ? `an app on this computer (${to.host})` : to.host}</strong>
+            You will return to: <strong className="break-words text-white/90">{to.loopback ? `an app on this computer (${to.host})` : to.host}</strong>
           </p>
-          <p>Only press Allow if you started this yourself. You can disconnect it any time in Settings → AI &amp; API.</p>
+          {!stop && <p>Only press Allow if you started this yourself. You can disconnect it any time in Settings → AI &amp; API.</p>}
         </div>
 
         <div role="alert">{error && <p className="mt-4 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">{error}</p>}</div>

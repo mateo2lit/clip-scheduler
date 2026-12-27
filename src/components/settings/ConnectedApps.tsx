@@ -84,7 +84,7 @@ function EditDialog({ connection, list, onClose, onSaved }: { connection: Connec
   }
   return (
     <Modal labelledBy="edit-app-title" onClose={onClose} className="max-w-lg rounded-3xl border border-white/10 bg-[#0b0b0d] p-5 sm:p-6">
-      <h2 id="edit-app-title" className="mb-5 text-lg font-semibold">What {connection.app_name} may do</h2>
+      <h2 id="edit-app-title" className="mb-5 text-lg font-semibold">Change access: {connection.app_name}</h2>
       <AppAccessFields
         appName={connection.app_name}
         form={form}
@@ -140,7 +140,7 @@ export function ConnectedApps({ state, reload, emails = {} }: { state: Connected
             <button type="button" className={SMALL} onClick={() => void reload()}>Try again</button>
           </div>
         ) : state.list.connections.length === 0 ? (
-          <p className="p-5 text-sm text-white/60">No app is connected yet. The steps are below, under Set up your AI app.</p>
+          <p className="p-5 text-sm text-white/60">No app is connected yet. The steps are below.</p>
         ) : (
           state.list.connections.map((c) => (
             <div key={c.id} className="p-4 sm:p-5">
@@ -169,7 +169,7 @@ export function ConnectedApps({ state, reload, emails = {} }: { state: Connected
               </div>
               {confirming === c.id && (
                 <div className="mt-4 rounded-2xl border border-red-500/20 bg-red-500/[0.05] p-4">
-                  <p className="text-sm text-white/85">Disconnect {c.app_name}? It stops working at once. Posts already approved still go out; posts that would go out without approval will wait for it.</p>
+                  <p className="text-sm text-white/85">Disconnect this app? It stops working at once. Posts already approved still go out; posts that would go out without approval will wait for it.</p>
                   <div className="mt-3 flex flex-wrap gap-3">
                     <button type="button" className={SMALL} disabled={busy} onClick={() => setConfirming(null)}>Keep it</button>
                     <button type="button" className={DANGER} disabled={busy} onClick={() => void disconnect(c.id)}>{busy ? "Disconnecting…" : "Disconnect"}</button>

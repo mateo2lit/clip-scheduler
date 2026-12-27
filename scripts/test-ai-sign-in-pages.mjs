@@ -55,6 +55,7 @@ test("the choices are drawn with nothing ticked but the safe level, and with the
   assert.match(html, /not available for AI apps right now/);
   assert.match(html, /I allow Claude &lt;b&gt; to see the accounts I picked/);
   assert.ok(!html.includes(text.AUTO_CONSENT_TEXT));
+  assert.match(text.aiConsentText(null), /^I allow this app to see .* The app handles this data/);
   assert.ok(draw({ ...F.newAccessForm(accounts), mode: "auto" }).includes(text.AUTO_CONSENT_TEXT));
 });
 
@@ -86,7 +87,8 @@ test("in Settings the connected apps come first, and the switch for the chat is 
   const read = (f) => fs.readFileSync(path.join(root, f), "utf8");
   const tab = read("src/components/settings/ApiAccessTab.tsx");
   assert.ok(tab.indexOf("<ConnectedApps ") > 0 && tab.indexOf("<ConnectedApps ") < tab.indexOf(">API keys</h2>"));
-  assert.ok(tab.indexOf("<SignInSetup />") < tab.indexOf("Or use an API key"));
+  assert.ok(tab.indexOf("<SignInSetup />") > 0 && tab.indexOf("<SignInSetup />") < tab.indexOf(">API keys</h2>"), "signing in is the first way, the key the other one");
+  assert.match(tab, /Or set up an app with an API key/);
   for (const f of ["src/components/settings/ConnectedApps.tsx", "src/components/settings/AppAccessFields.tsx", "src/app/oauth/consent/ConsentClient.tsx"]) {
     const source = read(f);
     assert.doesNotMatch(source, /allow_chat_approval|chat_approval/, f);

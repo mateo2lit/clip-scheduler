@@ -5,10 +5,11 @@
 import { PLATFORM_LABELS, PlatformIcon } from "@/components/PlatformIcon";
 import { modeOptions } from "@/lib/apiSetupSnippets";
 import { AUTO_CONSENT_TEXT, aiConsentText } from "@/lib/oauth/consentText";
+import { LOCAL_APP } from "@/lib/oauth/knownApps";
 import type { AccessAccount, AccessForm } from "@/lib/oauth/accessForm";
 
 const LEGEND = "mb-2 text-xs font-semibold uppercase tracking-wider text-white/60";
-const BOX = "flex cursor-pointer items-start gap-3 rounded-2xl border px-4 py-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-white/50";
+const BOX = "flex cursor-pointer gap-3 rounded-2xl border px-4 py-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-white/50";
 const boxTone = (on: boolean) => (on ? "border-white/30 bg-white/[0.07]" : "border-white/10 bg-white/[0.02] hover:bg-white/[0.04]");
 
 export function AppAccessFields({
@@ -73,7 +74,7 @@ export function AppAccessFields({
         <legend className={LEGEND}>What it may do</legend>
         <div className="space-y-2">
           {modeOptions(publishModes).map((option) => (
-            <label key={option.value} className={`${BOX} ${boxTone(form.mode === option.value)}`}>
+            <label key={option.value} className={`${BOX} items-start ${boxTone(form.mode === option.value)}`}>
               <input
                 type="radio"
                 name={`${idPrefix}-mode`}
@@ -103,9 +104,9 @@ export function AppAccessFields({
       </fieldset>
 
       {askConsent && (
-        <label className={`${BOX} ${boxTone(form.consent)}`}>
+        <label className={`${BOX} items-start ${boxTone(form.consent)}`}>
           <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-white" checked={form.consent} onChange={(e) => setForm({ ...form, consent: e.target.checked })} />
-          <span className="text-sm leading-relaxed text-white/80">{aiConsentText(appName)}</span>
+          <span className="text-sm leading-relaxed text-white/80">{aiConsentText(appName === LOCAL_APP.name ? null : appName)}</span>
         </label>
       )}
     </div>
