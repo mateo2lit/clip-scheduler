@@ -273,6 +273,14 @@ for (const kind of ["ai", "overlay"]) {
   });
 }
 
+test("a clip posted without captions renders in every shape, with its title or with nothing drawn on it", needsPython, () => {
+  const words = [{ word: "hello", start: 0, end: 1 }];
+  const texts = (mode, titleEnabled) => burn("ai", { style: { ...PRESETS.beasty, animation: "none", titleEnabled }, words, mode, size: [1280, 720], title: "My clip" }).events.map((e) => e.text);
+  for (const mode of ["portrait_blur", "portrait_auto", "portrait_crop", "portrait_45", "square", "landscape"]) assert.deepEqual(texts(mode, false), [], mode);
+  const titled = texts("portrait_blur", true).join();
+  assert.ok(titled.includes("My clip") && !/hello/i.test(titled), titled);
+});
+
 test("every multi-input render drops the rotation flag, or an upright phone clip would play sideways", () => {
   for (const [name, renders] of [["ai-clip-burn.yml", 1], ["overlay-burn.yml", 2]]) {
     const run = steps(name).map((s) => s.run ?? "").join("\n");

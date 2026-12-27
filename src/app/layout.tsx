@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Script from "next/script";
 import { HtmlRoot, SoftwareSchema } from "@/components/public/RouteLanguage";
 import { site } from "@/lib/i18n/messages/en/site";
+import { SignupSourceCapture } from "@/components/SignupSourceCapture";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -66,6 +67,7 @@ export default function RootLayout({
           });
         `}</Script>
         <SoftwareSchema />
+        <SignupSourceCapture />
         {children}
       </body>
     </HtmlRoot>
