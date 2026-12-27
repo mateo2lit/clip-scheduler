@@ -45,6 +45,7 @@ export default function OnboardingPage() {
   const [checkoutLoading, setCheckoutLoading] = useState<PlanKey | null>(null);
   const [billingPeriod, setBillingPeriod] = useState<BillingPeriod>("monthly");
   // null until it is known, so a trial is never promised to someone who already had one
+  const [free, setFree] = useState(0);
   const [trial, setTrial] = useState<boolean | null>(null);
 
   const fetchConnectedAccounts = useCallback(async (accessToken: string) => {
@@ -93,7 +94,7 @@ export default function OnboardingPage() {
 
       fetch("/api/team/plan", { headers: { Authorization: `Bearer ${data.session.access_token}` } })
         .then((r) => r.json())
-        .then((info) => setTrial(trialAvailable(info)))
+        .then((info) => { setTrial(trialAvailable(info)); setFree(info.free_remaining || 0); })
         .catch(() => {});
 
       await fetchConnectedAccounts(data.session.access_token);
@@ -223,7 +224,7 @@ export default function OnboardingPage() {
   }
 
   /** Leaves for the dashboard without a plan. The checklist there leads back to what is left. */
-  async function skipToDashboard() {
+  async function skipToDashboard(compose = false) {
     setSubmitting(true);
     track("onboarding_look_around");
     const { data } = await supabase.auth.getSession();
@@ -237,7 +238,7 @@ export default function OnboardingPage() {
         body: JSON.stringify({ platforms: providers, skipped: true }),
       }).catch(() => {});
     }
-    router.replace("/dashboard");
+    router.replace(compose ? "/uploads" : "/dashboard");
   }
 
   if (loading) {
@@ -284,7 +285,7 @@ export default function OnboardingPage() {
         </ol>
         <button
           type="button"
-          onClick={skipToDashboard}
+          onClick={() => skipToDashboard()}
           disabled={submitting}
           className="col-start-2 row-start-1 min-h-11 justify-self-end whitespace-nowrap text-sm text-white/75 underline-offset-4 hover:text-white hover:underline disabled:opacity-60 md:col-start-3"
         >
@@ -315,11 +316,12 @@ export default function OnboardingPage() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => goTo(2, "forward")}
+                    onClick={() => free ? skipToDashboard(true) : goTo(2, "forward")}
                     className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-blue-400 to-purple-400 font-semibold text-black hover:brightness-110"
                   >
-                    Choose a plan <ArrowRight aria-hidden="true" size={18} weight="bold" />
+                    {free ? "Create a free post" : "Choose a plan"} <ArrowRight aria-hidden="true" size={18} weight="bold" />
                   </button>
+                  {free > 0 && <p className="mt-3 text-center text-sm text-white/75">{free} free {free === 1 ? "post" : "posts"} left. No card needed. AI Clips and links on X require a plan.</p>}
                   {choices.length > 0 && (
                     <button
                       type="button"
@@ -448,6 +450,7 @@ export default function OnboardingPage() {
                   ? `Try it free for ${TRIAL_DAYS} days. Cancel anytime in Settings.`
                   : "A card is needed to start. Cancel anytime in Settings."}
               </p>
+              {free > 0 && <button type="button" onClick={() => skipToDashboard(true)} className="mx-auto my-4 block rounded-full bg-white px-5 py-3 font-semibold text-black">Use a free post without a card</button>}
               <PlanCards
                 billingPeriod={billingPeriod}
                 onPeriodChange={setBillingPeriod}

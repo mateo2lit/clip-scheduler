@@ -34,7 +34,7 @@ are still not to be translated.
   `slug`, in that language. Copy the frontmatter of an existing article.
 - Write it the way the table below says. Links to our own pages stay in the language (`/es/platforms/tiktok`).
 - Facts, numbers and dates need a source you have opened. Link to it in the article.
-- Say about Clip Dash only what is true on the home page. There is no free plan, and the trial asks for a card.
+- Say about Clip Dash only what is true on the home page. Each new workspace gets three posts once, without a card. A cross-posted video counts once. Failures do not count. AI Clips and links on X require a plan. The separate trial asks for a card.
 - Run `npm test -- blog i18n`. The page, the sitemap and `llms.txt` pick up the new file by themselves.
 
 ## How the translations should sound

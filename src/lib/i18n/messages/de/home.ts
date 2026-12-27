@@ -7,7 +7,7 @@ export const home: HomeMessages = {
     titleAccent: "Überall posten.",
     subtitle:
       "Nie wieder in 8 Apps einloggen, um dasselbe Video zu posten. Lade es einmal hoch oder nimm den Link zu einem Clip von Twitch/Kick, und es erscheint automatisch auf YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X und Pinterest.",
-    tryFree: "Kostenlos testen →",
+    tryFree: "3 Mal kostenlos posten →",
     howItWorks: "So funktioniert’s",
     platformsLabel: "Unterstützte Plattformen",
     screenshotAlt: "Planungsansicht von Clip Dash: Plattformen, Accounts und Vorschau auf einen Blick",
@@ -232,7 +232,7 @@ export const home: HomeMessages = {
       },
       trialCard: {
         q: "Brauche ich für die kostenlose Testphase eine Kreditkarte?",
-        a: "Einen Account kannst du ohne Karte erstellen. Wenn du die Testphase von 7 Tagen startest, wirst du beim Checkout nach einer Karte gefragt. Abgebucht wird erst, wenn die Testphase endet, und bis dahin kannst du kündigen.",
+        a: "Pro Arbeitsbereich kannst du 3 Mal gratis posten, ohne Karte. Ein Video auf mehreren Plattformen gleichzeitig zählt einmal. Fehlgeschlagene Posts zählen nicht. Für AI Clips und Links auf X brauchst du ein Abo. Wenn du die Testphase von 7 Tagen startest, wirst du beim Checkout nach einer Karte gefragt. Abgebucht wird erst, wenn die Testphase endet, und bis dahin kannst du kündigen.",
       },
       cancel: {
         q: "Kann ich jederzeit kündigen?",
@@ -251,7 +251,7 @@ export const home: HomeMessages = {
   finalCta: {
     title: "Schluss mit Posten von Hand. Zeit zu wachsen.",
     subtitle:
-      "Teste Clip Dash 7 Tage kostenlos. Für den Start der Testphase brauchst du eine Karte, abgebucht wird erst, wenn sie endet. Jederzeit kündbar.",
-    startTrial: "7 Tage kostenlos testen →",
+      "Pro Arbeitsbereich kannst du 3 Mal gratis posten, ohne Karte. Für den Start der Testphase brauchst du eine Karte, abgebucht wird erst, wenn sie endet. Jederzeit kündbar.",
+    startTrial: "3 Mal kostenlos posten →",
   },
 };
