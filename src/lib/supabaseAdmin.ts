@@ -1,4 +1,5 @@
 // src/lib/supabaseAdmin.ts
+import { protectLogins, convertLoginBatch } from "./socialLogins";
 import { createClient } from "@supabase/supabase-js";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -12,9 +13,20 @@ if (!serviceRoleKey) {
 }
 
 // Server-side admin client (service role). NEVER import this into client components.
-export const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
+const raw = createClient(supabaseUrl, serviceRoleKey, {
   auth: {
     persistSession: false,
     autoRefreshToken: false,
   },
 });
+
+const loginConfig = {
+  SOCIAL_LOGIN_MODE: process.env.SOCIAL_LOGIN_MODE,
+  SOCIAL_LOGIN_KEY: process.env.SOCIAL_LOGIN_KEY,
+};
+export const supabaseAdmin = protectLogins(raw, loginConfig);
+
+export async function maintainSavedLogins() {
+  if (process.env.VERCEL_ENV !== "production" || process.env.SOCIAL_LOGIN_BATCH !== "on") return;
+  return convertLoginBatch(raw, loginConfig);
+}

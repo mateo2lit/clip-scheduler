@@ -84,7 +84,8 @@ async function savePair(db: any, row: TokenRow, pair: TokenPair): Promise<void> 
       .from("platform_accounts")
       .update(patch)
       .eq("id", row.id)
-      .eq("refresh_token", row.refresh_token);
+      // Match the actual stored representation, even when the provider sees plain text.
+      .eq("refresh_token", (row as any)[Symbol.for("clipdash.refreshMatch")] ?? row.refresh_token);
     if (!error) return;
     if (attempt >= 2) {
       // The token in hand still works for this request, so carry on, but leave a trace.
