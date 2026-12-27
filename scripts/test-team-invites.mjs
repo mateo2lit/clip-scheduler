@@ -215,6 +215,9 @@ test("someone who is still in another team isn't given a new workspace when remo
     { id: "n2", team_id: "t-owner", user_id: "newbie", role: "member", joined_at: "2026-03-01" },
   );
   assert.equal((await s.remove("newbie")).status, 200);
+  // Their remaining workspace is currently on Creator. Membership survives the pause.
+  assert.deepEqual(await s.context("newbie"), { status: 403 });
+  s.db.tables.teams.find(t=>t.id==="t-anna").plan = "team";
   assert.deepEqual(await s.context("newbie"), { userId: "newbie", teamId: "t-anna", role: "member" });
   assert.equal(s.db.tables.teams.length, 2);
 });
