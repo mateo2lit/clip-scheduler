@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Script from "next/script";
+import { SignupSourceCapture } from "@/components/SignupSourceCapture";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -117,6 +118,7 @@ export default function RootLayout({
             }),
           }}
         />
+        <SignupSourceCapture />
         {children}
       </body>
     </html>

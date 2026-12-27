@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { User } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { hasClientIdClaim, OAUTH_TOKEN_REFUSED_MESSAGE } from "@/lib/jwtClaims";
+import { saveSignupSource } from "@/lib/saveSignupSource";
 import { ensureOwnWorkspace, latestMembership, type TeamRole } from "@/lib/workspaces";
 
 type TeamContext = {
@@ -65,6 +66,7 @@ export async function getTeamContext(req: Request): Promise<TeamContextResult> {
   if (user.email_confirmed_at || user.confirmed_at) {
     const workspace = await ensureOwnWorkspace(user.id);
     if (!workspace) return refuse("Couldn't set up your workspace. Please try again.", 500);
+    if (workspace.created) await saveSignupSource(workspace.teamId, user);
     return { ok: true, ctx: { userId: user.id, teamId: workspace.teamId, role: "owner" } };
   }
 
