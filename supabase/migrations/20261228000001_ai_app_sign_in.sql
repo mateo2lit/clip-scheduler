@@ -189,7 +189,8 @@ end;
 $$;
 
 -- 9. Code to tokens. p_challenge is S256 of the verifier the app sent. p_redirect_uri may be null
---    (OAuth 2.1 apps leave it out). result: ok | invalid | replayed (the connection is then revoked)
+--    (OAuth 2.1 apps leave it out).
+--    result: ok | invalid | replayed (used a second time: this call ended the connection)
 create or replace function public.oauth_redeem_code(
   p_code_hash text, p_client_id text, p_redirect_uri text, p_challenge text, p_resource text,
   p_access_hash text, p_refresh_hash text, p_access_seconds int, p_refresh_days int, p_max_per_client int
@@ -216,7 +217,8 @@ begin
   if k.used_at is not null then
     update public.oauth_connections x set revoked_at = now(), revoked_reason = 'code_reuse'
      where x.id = k.connection_id and x.revoked_at is null;
-    return query select 'replayed'::text, k.connection_id, null::text;
+    -- Told apart only once, so it is written down and emailed once.
+    return query select case when found then 'replayed' else 'invalid' end, k.connection_id, null::text;
     return;
   end if;
 

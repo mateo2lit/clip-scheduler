@@ -56,8 +56,9 @@ export const SIGN_IN_RPCS = {
       if (!k || k.client_id !== p.p_client_id || k.code_challenge !== p.p_challenge || k.resource !== p.p_resource || (p.p_redirect_uri !== null && k.redirect_uri !== p.p_redirect_uri)) return invalid;
       const c = connectionOf(ctx, k.connection_id);
       if (k.used_at) {
+        const result = c.revoked_at ? "invalid" : "replayed";
         if (!c.revoked_at) Object.assign(c, { revoked_at: ctx.iso(), revoked_reason: "code_reuse" });
-        return [{ result: "replayed", connection_id: k.connection_id, scope: null }];
+        return [{ result, connection_id: k.connection_id, scope: null }];
       }
       if (past(k.expires_at, ctx.now()) || c.revoked_at) return invalid;
       k.used_at = ctx.iso();

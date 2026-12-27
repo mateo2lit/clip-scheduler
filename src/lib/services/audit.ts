@@ -4,9 +4,16 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { MAX_PAGE_LIMIT, keysetPage } from "@/lib/apiV1/cursor";
 import type { Page } from "@/lib/apiV1/responses";
 import type { Actor, WebActor } from "@/lib/auth/actor";
+import { appNames } from "@/lib/oauth/appNames";
 
 export type AuditAction =
   | "request_denied"
+  | "connection_created"
+  | "connection_updated"
+  | "connection_revoked"
+  | "connection_token_reuse"
+  | "connection_code_reuse"
+  | "ai_consent"
   | "key_created"
   | "key_updated"
   | "key_revoked"
@@ -28,8 +35,9 @@ export type AuditEntry = {
   actorKind: "api_key" | "oauth" | "web" | "system";
   keyId?: string | null;
   clientId?: string | null;
+  connectionId?: string | null; // written only when set, so nothing names the column before its migration has run
   action: AuditAction;
-  targetType?: "api_key" | "upload" | "post" | "post_group" | "request" | null;
+  targetType?: "api_key" | "oauth_connection" | "upload" | "post" | "post_group" | "request" | null;
   targetId?: string | null;
   outcome: "ok" | "denied" | "error";
   detail?: string | null;
@@ -59,6 +67,7 @@ export async function audit(entry: AuditEntry): Promise<void> {
       actor_kind: entry.actorKind,
       key_id: entry.keyId ?? null,
       client_id: entry.clientId ?? null,
+      ...(entry.connectionId ? { connection_id: entry.connectionId } : {}),
       action: entry.action,
       target_type: entry.targetType ?? null,
       target_id: entry.targetId ?? null,
@@ -88,6 +97,7 @@ export function auditEntryFor(
     actorKind: actor.kind,
     keyId: actor.kind === "web" ? null : (actor.keyId ?? null),
     clientId: actor.kind === "web" ? null : (actor.clientId ?? null),
+    ...(actor.kind !== "web" && actor.connectionId ? { connectionId: actor.connectionId } : {}),
     action,
     targetType: target?.type ?? null,
     targetId: target?.id ?? null,
@@ -103,6 +113,8 @@ type AuditRow = {
   id: string;
   created_at: string;
   key_id: string | null;
+  client_id: string | null;
+  actor_kind: string;
   action: AuditAction;
   outcome: string;
   target_type: string | null;
@@ -110,7 +122,7 @@ type AuditRow = {
   detail: string | null;
   channel: "rest" | "mcp" | null;
 };
-const AUDIT_COLUMNS = "id, created_at, key_id, action, outcome, target_type, target_id, detail, channel";
+const AUDIT_COLUMNS = "id, created_at, key_id, client_id, actor_kind, action, outcome, target_type, target_id, detail, channel";
 
 /**
  * The team's activity, newest first: owners and admins see every event, members only their own.
@@ -135,6 +147,10 @@ export async function listAudit(web: WebActor, query: { before?: string; limit?:
     for (const k of data ?? []) names.set(k.id, k.name);
   }
 
+  // What a connected app did itself shows its name (20261209_api_v1.sql already has client_id).
+  const appOf = (r: AuditRow) => (r.actor_kind === "oauth" ? r.client_id : null);
+  const apps = await appNames(rows.map(appOf));
+
   return {
     events: rows.map((r) => ({
       id: r.id,
@@ -143,7 +159,7 @@ export async function listAudit(web: WebActor, query: { before?: string; limit?:
       outcome: r.outcome,
       target_type: r.target_type ?? null,
       target_id: r.target_id ?? null,
-      key_name: r.key_id ? (names.get(r.key_id) ?? null) : null,
+      key_name: r.key_id ? (names.get(r.key_id) ?? null) : (apps.get(appOf(r) ?? "") ?? null),
       detail: r.detail ?? null,
       channel: r.channel ?? null,
     })),

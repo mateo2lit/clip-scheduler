@@ -16,6 +16,14 @@ const securityHeaders = [
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
 ];
 
+// The pages where someone connects an AI app: never in a frame, never kept, and their address (it holds
+// the request's id) never passed on.
+const connectAppHeaders = [
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+  { key: "Referrer-Policy", value: "no-referrer" },
+  { key: "Cache-Control", value: "no-store" },
+];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // IMPORTANT:
@@ -25,7 +33,19 @@ const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   async headers() {
-    return [{ source: "/(.*)", headers: securityHeaders }];
+    // For the same header the later rule wins, so the stricter one goes last.
+    return [{ source: "/(.*)", headers: securityHeaders }, { source: "/oauth/:path*", headers: connectAppHeaders }];
+  },
+  // Where AI apps look up how to sign in. Rewrites, not an app/.well-known folder: TypeScript's file
+  // pattern skips folders that start with a dot. The routes answer 404 while OAUTH_SIGN_IN is off.
+  async rewrites() {
+    return {
+      beforeFiles: [
+        { source: "/.well-known/oauth-protected-resource", destination: "/api/oauth/resource-metadata" },
+        { source: "/.well-known/oauth-protected-resource/api/mcp", destination: "/api/oauth/resource-metadata" },
+        { source: "/.well-known/oauth-authorization-server", destination: "/api/oauth/server-metadata" },
+      ],
+    };
   },
 };
 

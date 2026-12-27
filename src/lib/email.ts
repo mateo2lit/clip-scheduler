@@ -667,7 +667,7 @@ export async function sendApprovalNeededEmail(
   const platformText = humanList(args.platforms.map(providerLabel));
   const posts = args.count === 1 ? "1 post" : `${args.count} posts`;
   const prepared = args.keyName
-    ? `Your API key "${args.keyName}" prepared ${posts} for ${platformText}.`
+    ? `"${args.keyName}" prepared ${posts} for ${platformText}.`
     : `${posts} ${args.count === 1 ? "was" : "were"} prepared for ${platformText}.`;
   const rows = args.targets
     .map((t) => {
@@ -694,6 +694,63 @@ export async function sendApprovalNeededEmail(
     return await sendEmail(to, "A post is waiting for your approval", rendered);
   } catch (e) {
     console.error("Failed to send approval email:", loggable(e));
+    return false;
+  }
+}
+
+const ACCESS_TEXT: Record<string, string> = {
+  read: "It can look at these accounts, your uploads and your posts, and can't change anything.",
+  prepare: "It can upload videos and prepare posts. Nothing is published until you approve it.",
+  auto: "It can upload videos and prepare posts, and where Clip Dash allows it posts go out without your approval.",
+};
+
+/** Sent after every new connection, so a person who was tricked into one, or whose login was used, finds out. */
+export async function sendAppConnectedEmail(
+  to: string,
+  args: { appName: string; workspace: string; access: string; accounts: string[] }
+): Promise<boolean> {
+  if (!canSend()) return false;
+  try {
+    const rendered = renderEmail({
+      preview: `${args.appName} can now use your ${BRAND_NAME} account.`,
+      theme: "neutral",
+      heading: `${args.appName} is connected`,
+      bodyHtml: `
+        <p style="margin:0 0 12px 0;">You connected <strong>${escapeHtml(args.appName)}</strong> to your ${BRAND_NAME} account, in the workspace ${escapeHtml(args.workspace)}.</p>
+        <p style="margin:0 0 12px 0;">${escapeHtml(ACCESS_TEXT[args.access] ?? ACCESS_TEXT.prepare)}</p>
+        <p style="margin:0 0 12px 0;">Accounts: ${escapeHtml(humanList(args.accounts))}</p>
+        <p style="margin:0;"><strong>Was this not you?</strong> Disconnect it now, then change your password.</p>
+      `,
+      primaryCtaLabel: "See or disconnect it",
+      primaryCtaUrl: appUrl("/settings?tab=api"),
+      footerNote: "We send this every time an AI app is connected to your account.",
+    });
+    return await sendEmail(to, `${args.appName} was connected to your ${BRAND_NAME} account`, rendered);
+  } catch (e) {
+    console.error("Failed to send app connected email:", loggable(e));
+    return false;
+  }
+}
+
+/** An old code or token of the app was used again, which can mean that it was stolen. */
+export async function sendAppStoppedEmail(to: string, args: { appName: string }): Promise<boolean> {
+  if (!canSend()) return false;
+  try {
+    const rendered = renderEmail({
+      preview: `We disconnected ${args.appName} from your account to be safe.`,
+      theme: "warning",
+      heading: `We disconnected ${args.appName}`,
+      bodyHtml: `
+        <p style="margin:0 0 12px 0;">An old sign-in of <strong>${escapeHtml(args.appName)}</strong> was used a second time. That can happen by accident, but it can also mean that someone copied it, so we disconnected the app.</p>
+        <p style="margin:0 0 12px 0;">Posts you already approved still go out. Posts that would have gone out without your approval now wait for it.</p>
+        <p style="margin:0;">To use the app again, connect it once more from the app.</p>
+      `,
+      primaryCtaLabel: "See what it did",
+      primaryCtaUrl: appUrl("/settings?tab=api"),
+    });
+    return await sendEmail(to, `We disconnected ${args.appName} from your ${BRAND_NAME} account`, rendered);
+  } catch (e) {
+    console.error("Failed to send app stopped email:", loggable(e));
     return false;
   }
 }

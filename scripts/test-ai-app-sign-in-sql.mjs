@@ -170,7 +170,7 @@ const CASES = {
     const h = await db.request();
     const { connection_id: id } = await db.approve(h);
     const results = await Promise.all(Array.from({ length: 12 }, (_, i) => db.redeem(`code-${h}`, `t${i}`)));
-    assert.deepEqual(results.map((r) => r.result).sort(), ["ok", ...Array(11).fill("replayed")]);
+    assert.deepEqual(results.map((r) => r.result).sort(), [...Array(10).fill("invalid"), "ok", "replayed"]);
     assert.equal((await db.select("oauth_tokens")).length, 2);
     assert.equal((await db.connection(id)).revoked_reason, "code_reuse");
   },
