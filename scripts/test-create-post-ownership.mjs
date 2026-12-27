@@ -57,6 +57,34 @@ test("a team upload and a teammate's account in the same team are accepted", asy
   assert.ok(out.inserted);
 });
 
+test("a video deleted while the post is being made: only that post goes, and the reason is given", async () => {
+  // The answers to the first and second look at the upload
+  const during = async (second) => {
+    let looks = 0;
+    const removed = [];
+    const out = await create({}, {
+      uploads: () => (++looks === 1 ? { data: UPLOADS.up1, error: null } : second),
+      scheduled_posts: (q) => {
+        if (q.ops.includes("delete")) removed.push(eqArg(q, "id"));
+        return q.payload ? { data: { id: "new", ...q.payload[0] }, error: null } : { data: [], error: null };
+      },
+    });
+    assert.ok(out.inserted);
+    assert.equal(looks, 2);
+    return { ...out, removed };
+  };
+  const gone = await during({ data: { storage_deleted: true }, error: null });
+  assert.equal(gone.status, 410);
+  assert.equal(gone.body.code, "file_removed");
+  assert.deepEqual(gone.removed, ["new"]);
+  for (const fine of [{ data: { storage_deleted: false }, error: null }, { data: null, error: { message: "timeout" } }]) {
+    const out = await during(fine);
+    assert.equal(out.status, 200);
+    assert.equal(out.body.scheduledPost.id, "new");
+    assert.deepEqual(out.removed, []);
+  }
+});
+
 test("a video that was removed from storage is refused with a reason", async () => {
   const out = await create({ upload_id: "upGone" });
   assert.equal(out.status, 410);

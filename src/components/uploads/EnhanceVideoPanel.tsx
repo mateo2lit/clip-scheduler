@@ -239,7 +239,7 @@ export function EnhanceVideoPanel({
                 className={`rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
                   config.mode === m
                     ? "border-white/30 bg-white/10 text-white"
-                    : "border-transparent bg-white/[0.03] text-white/50 hover:bg-white/[0.06] hover:text-white/70"
+                    : "border-transparent bg-white/[0.03] text-white/60 hover:bg-white/[0.06] hover:text-white/90"
                 }`}
               >
                 {m === "landscape" ? "Original" : m === "portrait_blur" ? "9:16 Blur" : "9:16 Crop"}
@@ -299,7 +299,7 @@ export function EnhanceVideoPanel({
               {/* Brand assets */}
               {brandAssets.length > 0 && (
                 <div>
-                  <p className="text-[10px] text-white/30 uppercase tracking-wider mb-2">Saved images</p>
+                  <p className="text-[10px] text-white/60 uppercase tracking-wider mb-2">Saved images</p>
                   <div className="flex flex-wrap gap-2">
                     {brandAssets.map((asset) => (
                       <button
@@ -311,14 +311,14 @@ export function EnhanceVideoPanel({
                       >
                         {asset.signedUrl
                           ? <img src={asset.signedUrl} alt={asset.name} className="w-8 h-8 object-contain rounded" />
-                          : <span className="text-xs text-white/50 px-1">{asset.name}</span>
+                          : <span className="text-xs text-white/60 px-1">{asset.name}</span>
                         }
                       </button>
                     ))}
                   </div>
                 </div>
               )}
-              {loadingAssets && <p className="text-xs text-white/25">Loading saved images…</p>}
+              {loadingAssets && <p className="text-xs text-white/60">Loading saved images…</p>}
 
             </div>
 
@@ -349,15 +349,15 @@ export function EnhanceVideoPanel({
               </div>
             )}
             {burnStatus === "done" && (
-              <div className="flex items-center gap-2 rounded-lg bg-green-500/10 border border-green-500/20 px-3 py-2">
+              <div role="status" className="flex items-center gap-2 rounded-lg bg-green-500/10 border border-green-500/20 px-3 py-2">
                 <Check className="w-3.5 h-3.5 flex-shrink-0 text-green-400" weight="bold" />
                 <span className="text-xs text-green-300">Burn complete — schedule the enhanced video below</span>
               </div>
             )}
             {burnStatus === "failed" && (
-              <div className="flex items-center gap-2 rounded-lg bg-red-500/10 border border-red-500/20 px-3 py-2">
+              <div role="alert" className="flex items-center gap-2 rounded-lg bg-red-500/10 border border-red-500/20 px-3 py-2">
                 <XIcon className="w-3.5 h-3.5 flex-shrink-0 text-red-400" weight="bold" />
-                <span className="text-xs text-red-300">{burnError || "Burn failed — check GitHub Actions logs for details"}</span>
+                <span className="text-xs text-red-300">{burnError || "The video didn't finish rendering. Please try again."}</span>
               </div>
             )}
             {submitError && (
@@ -372,7 +372,7 @@ export function EnhanceVideoPanel({
             >
               {submitting ? "Starting…" : isRunning ? "Burn in progress…" : burnStatus === "done" ? "Re-burn with new settings" : "Burn & Schedule"}
             </button>
-            <p className="text-[10px] text-white/25 text-center">
+            <p className="text-[10px] text-white/60 text-center">
               {converting
                 ? "Your video is being converted to 9:16. You can add these overlays when it's done."
                 : !hasContent
@@ -404,8 +404,8 @@ function AddButton({ icon, label, onClick, disabled }: {
   );
 }
 
-const inputCls = "w-full rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-white placeholder-white/30 outline-none focus:border-white/20";
-const labelCls = "text-[10px] text-white/35 uppercase tracking-wider";
+const inputCls = "w-full rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-white placeholder-white/50 outline-none focus:border-white/20";
+const labelCls = "text-[10px] text-white/60 uppercase tracking-wider";
 
 // ── Captions section ──────────────────────────────────────────────────────────
 
@@ -420,7 +420,7 @@ function CaptionsSection({ enabled, style, onToggle, onStyleChange }: {
       <div className="flex items-center justify-between px-3 py-2.5">
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium text-white/70">Captions</span>
-          <span className="text-[10px] text-white/30">auto-transcribed</span>
+          <span className="text-[10px] text-white/60">auto-transcribed</span>
         </div>
         <Toggle checked={enabled} onChange={onToggle} label="Captions" />
       </div>
@@ -455,12 +455,12 @@ function LayerCard({ layer, brandAssets, onUpdate, onRemove, onImageUpload }: {
         <button type="button" onClick={() => setExpanded((v) => !v)} className="flex-1 flex items-center gap-2 text-left min-w-0">
           <CaretRight className={`w-3 h-3 text-white/30 flex-shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`} weight="bold" />
           <span className="text-xs font-semibold text-white/70 flex-shrink-0">{typeLabel}</span>
-          <span className="text-xs text-white/30 truncate">{previewText}</span>
+          <span className="text-xs text-white/60 truncate">{previewText}</span>
           {layer.type === "image" && layer.publicUrl && (
             <img src={layer.publicUrl} alt="" className="w-5 h-5 object-contain rounded flex-shrink-0" />
           )}
         </button>
-        <button type="button" onClick={onRemove} className="flex-shrink-0 text-white/25 hover:text-red-400 transition-colors" aria-label="Remove">
+        <button type="button" onClick={onRemove} className="flex-shrink-0 text-white/60 hover:text-red-400 transition-colors" aria-label="Remove">
           <XIcon className="w-3.5 h-3.5" weight="bold" />
         </button>
       </div>
@@ -501,7 +501,7 @@ function TitleEditor({ layer, onUpdate, showMore, onToggleMore }: {
                 className={`rounded-lg border px-3 py-1 text-xs capitalize transition-colors ${
                   layer.position === p && layer.customY == null
                     ? "border-white/30 bg-white/10 text-white"
-                    : "border-transparent bg-white/[0.03] text-white/40 hover:bg-white/[0.06] hover:text-white/70"
+                    : "border-transparent bg-white/[0.03] text-white/60 hover:bg-white/[0.06] hover:text-white/90"
                 }`}
               >{p}</button>
             ))}
@@ -516,8 +516,8 @@ function TitleEditor({ layer, onUpdate, showMore, onToggleMore }: {
             className="mt-1.5 w-full accent-blue-500" />
         </div>
       )}
-      <p className="text-[10px] text-white/25 italic">Drag in the preview to set a custom position</p>
-      <button type="button" onClick={onToggleMore} className="text-[11px] text-white/30 hover:text-white/50 transition-colors flex items-center gap-1">
+      <p className="text-[10px] text-white/60 italic">Drag in the preview to set a custom position</p>
+      <button type="button" onClick={onToggleMore} className="text-[11px] text-white/60 hover:text-white/90 transition-colors flex items-center gap-1">
         <CaretDown className={`w-3 h-3 transition-transform ${showMore ? "rotate-180" : ""}`} weight="bold" />
         {showMore ? "Fewer options" : "More options"}
       </button>
@@ -536,7 +536,7 @@ function TitleEditor({ layer, onUpdate, showMore, onToggleMore }: {
             </div>
             <label className="flex items-center gap-1.5 cursor-pointer">
               <input type="checkbox" checked={layer.bold} onChange={(e) => onUpdate({ bold: e.target.checked } as Partial<TitleLayer>)} />
-              <span className="text-xs text-white/50">Bold</span>
+              <span className="text-xs text-white/60">Bold</span>
             </label>
           </div>
           <div className="flex gap-3 items-end">
@@ -553,7 +553,7 @@ function TitleEditor({ layer, onUpdate, showMore, onToggleMore }: {
           </div>
           <label className="flex items-center gap-2 cursor-pointer">
             <input type="checkbox" checked={layer.background.enabled} onChange={(e) => onUpdate({ background: { ...layer.background, enabled: e.target.checked } } as Partial<TitleLayer>)} />
-            <span className="text-xs text-white/50">Background box</span>
+            <span className="text-xs text-white/60">Background box</span>
           </label>
           {layer.background.enabled && (
             <div className="flex gap-3 items-end">
@@ -591,8 +591,8 @@ function TextEditor({ layer, onUpdate, showMore, onToggleMore }: {
           onChange={(e) => onUpdate({ fontSize: Number(e.target.value) } as Partial<TextLayer>)}
           className="mt-1.5 w-full accent-blue-500" />
       </div>
-      <p className="text-[10px] text-white/25 italic">Drag in the preview to reposition</p>
-      <button type="button" onClick={onToggleMore} className="text-[11px] text-white/30 hover:text-white/50 transition-colors flex items-center gap-1">
+      <p className="text-[10px] text-white/60 italic">Drag in the preview to reposition</p>
+      <button type="button" onClick={onToggleMore} className="text-[11px] text-white/60 hover:text-white/90 transition-colors flex items-center gap-1">
         <CaretDown className={`w-3 h-3 transition-transform ${showMore ? "rotate-180" : ""}`} weight="bold" />
         {showMore ? "Fewer options" : "More options"}
       </button>
@@ -611,12 +611,12 @@ function TextEditor({ layer, onUpdate, showMore, onToggleMore }: {
             </div>
             <label className="flex items-center gap-1.5 cursor-pointer">
               <input type="checkbox" checked={layer.bold} onChange={(e) => onUpdate({ bold: e.target.checked } as Partial<TextLayer>)} />
-              <span className="text-xs text-white/50">Bold</span>
+              <span className="text-xs text-white/60">Bold</span>
             </label>
           </div>
           <label className="flex items-center gap-2 cursor-pointer">
             <input type="checkbox" checked={layer.background.enabled} onChange={(e) => onUpdate({ background: { ...layer.background, enabled: e.target.checked } } as Partial<TextLayer>)} />
-            <span className="text-xs text-white/50">Background box</span>
+            <span className="text-xs text-white/60">Background box</span>
           </label>
           {layer.background.enabled && (
             <div className="flex gap-3 items-end">
@@ -657,13 +657,13 @@ function ImageEditor({ layer, brandAssets, onUpdate, onImageUpload }: {
           </button>
           <label className="flex items-center gap-1.5 cursor-pointer">
             <input type="checkbox" checked={saveToAccount} onChange={(e) => setSaveToAccount(e.target.checked)} />
-            <span className="text-[11px] text-white/40">Save to my images</span>
+            <span className="text-[11px] text-white/60">Save to my images</span>
           </label>
         </div>
       </div>
       <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="hidden"
         onChange={(e) => { const f = e.target.files?.[0]; if (f) onImageUpload(f, saveToAccount); e.target.value = ""; }} />
-      <p className="text-[10px] text-white/25 italic">Drag to reposition · drag corner to resize</p>
+      <p className="text-[10px] text-white/60 italic">Drag to reposition · drag corner to resize</p>
       {brandAssets.length > 0 && (
         <div>
           <p className={labelCls + " mb-1.5"}>Use saved image</p>
@@ -674,7 +674,7 @@ function ImageEditor({ layer, brandAssets, onUpdate, onImageUpload }: {
                 title={asset.name} className="rounded-lg border border-white/10 bg-white/5 p-1 hover:bg-white/10 transition-colors">
                 {asset.signedUrl
                   ? <img src={asset.signedUrl} alt={asset.name} className="w-7 h-7 object-contain rounded" />
-                  : <span className="text-[10px] text-white/40 px-1">{asset.name}</span>
+                  : <span className="text-[10px] text-white/60 px-1">{asset.name}</span>
                 }
               </button>
             ))}

@@ -39,7 +39,7 @@ export function MonthView({ year, month, groups, supabaseUrl, onCardClick, onOve
       {/* Day headers */}
       <div className="grid grid-cols-7 border-b border-white/[0.06] sticky top-0 z-10 bg-[#0a0a0a]">
         {DAY_NAMES.map(day => (
-          <div key={day} className="px-2 py-3 text-center text-[11px] font-medium text-white/30 uppercase tracking-wider">{day}</div>
+          <div key={day} className="px-2 py-3 text-center text-[11px] font-medium text-white/60 uppercase tracking-wider">{day}</div>
         ))}
       </div>
       {/* Cells */}

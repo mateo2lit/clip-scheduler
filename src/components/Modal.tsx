@@ -4,15 +4,19 @@ import { useEffect, useRef } from "react";
 
 /**
  * A dialog on the browser's own <dialog>: focus moves in and stays in, Escape closes it, the page
- * behind cannot be reached, and focus goes back to the button that opened it. Render it only while open.
+ * behind cannot be reached, and focus goes back to the button that opened it. Render it only while
+ * open, or pass `open` when its contents must stay mounted while it is closed. The owner decides
+ * whether closing is allowed: a dialog it keeps open stays on screen.
  */
 export function Modal({
   labelledBy,
+  open = true,
   onClose,
   className = "",
   children,
 }: {
   labelledBy: string;
+  open?: boolean;
   onClose: () => void;
   className?: string;
   children: React.ReactNode;
@@ -21,17 +25,24 @@ export function Modal({
 
   useEffect(() => {
     const dialog = ref.current;
-    if (!dialog) return;
+    if (!dialog || !open) return;
     if (!dialog.open) dialog.showModal();
     return () => dialog.close();
-  }, []);
+  }, [open]);
 
   return (
     <dialog
       ref={ref}
       aria-labelledby={labelledBy}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return; // a file picker inside was dismissed
         e.preventDefault();
+        onClose();
+      }}
+      onClose={(e) => {
+        // Browsers close it anyway on a second Escape. Still open for the owner: show it again and ask.
+        if (!open || e.target !== e.currentTarget || e.currentTarget.open) return;
+        e.currentTarget.showModal();
         onClose();
       }}
       onClick={(e) => {

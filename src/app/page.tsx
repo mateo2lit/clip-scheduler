@@ -24,7 +24,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Is the link in bio page really free?",
-    a: "Yes — it's included with every Clip Dash subscription at no extra cost, on both the Creator and Team plans. You get a page at your own handle with unlimited links, a click count for each link, a custom avatar, bio, accent colour, and light or dark theme. It also fills its Recent Content grid automatically from the videos you've already published through Clip Dash, so it stays current without you touching it.",
+    a: "Yes — it's included with every Clip Dash subscription at no extra cost, on both the Creator and Team plans. You get a page at your own handle with up to 50 links, a click count for each link, a custom avatar, bio, accent colour, and light or dark theme. It also fills its Recent Content grid automatically from the videos you've already published through Clip Dash, so it stays current without you touching it.",
   },
   {
     q: "How many social accounts can I connect per platform?",
@@ -444,7 +444,7 @@ export default function Home() {
                 {[
                   "A clean clipdash.org page at your own handle — set it up in about a minute.",
                   "Your latest videos appear automatically, pulled from the posts you already scheduled.",
-                  "Unlimited links, each with its own click count, so you can see what your audience taps.",
+                  "Up to 50 links, each with its own click count, so you can see what your audience taps.",
                   "Custom avatar, bio, accent colour, and light or dark theme.",
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-2.5 text-sm text-white/60 leading-relaxed">

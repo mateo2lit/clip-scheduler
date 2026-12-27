@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { supabase } from "@/app/login/supabaseClient";
 import Link from "next/link";
 import { ComingSoonBadge, ComingSoonNote } from "@/components/ComingSoonBadge";
 import { comingSoonNotice } from "@/lib/platformAvailability";
 import { YOUTUBE_LANGUAGES } from "@/lib/youtubeLanguages";
 import {
-  CaretLeft,
   Check,
   CheckCircle,
   Clock,
@@ -19,9 +18,11 @@ import {
   ChartBar,
   Warning,
 } from "@phosphor-icons/react/dist/ssr";
-import { LogoLink } from "@/components/LogoLink";
+import { AppNav } from "@/components/AppNav";
 import { Modal } from "@/components/Modal";
 import { PastDueBanner } from "@/components/PastDueBanner";
+import { ONBOARDING_COOKIE, connectErrorMessage, onboardingReturnPath } from "@/lib/connectMessages";
+import { signOut } from "@/lib/signOut";
 import { settingsTabFor, type SettingsTab } from "@/lib/settingsTabs";
 import { cleanBlueskyHandle } from "@/lib/blueskyHandle";
 
@@ -256,30 +257,39 @@ export default function SettingsPage() {
     if (conn === "instagram") return { kind: "success" as const, text: "Instagram connected successfully" };
     if (conn === "linkedin") return { kind: "success" as const, text: "LinkedIn connected successfully" };
     if (conn === "x") return { kind: "success" as const, text: "X connected successfully" };
+    if (conn === "pinterest") return { kind: "success" as const, text: "Pinterest connected successfully" };
     const error = query.get("error");
-    if (error === "auth_denied") return { kind: "error" as const, text: "Connection was canceled." };
-    if (error === "expired") return { kind: "error" as const, text: "Connection timed out — the authorization window is 15 minutes. Please try again." };
-    if (error === "other_browser") return { kind: "error" as const, text: "Finish connecting in the same browser you started in, at clipdash.org." };
-    if (error === "wrong_address") return { kind: "error" as const, text: "Accounts can only be connected here, at clipdash.org. Press Connect again to continue." };
-    if (error === "invalid") return { kind: "error" as const, text: "Something went wrong during authorization. Please try again." };
-    if (error === "no_team") return { kind: "error" as const, text: "Account setup issue detected. Please log out and back in." };
-    if (error === "save_failed") return { kind: "error" as const, text: "Failed to save your account. Please try again." };
-    if (error === "token_exchange") return { kind: "error" as const, text: "Connection failed — the platform returned an error. Please try again." };
-    if (error === "no_youtube_channel") return { kind: "error" as const, text: "No YouTube channel found on that Google account. Create a channel first, then reconnect." };
-    if (error === "no_refresh_token") return { kind: "error" as const, text: "Google didn't return a refresh token. Revoke Clip Scheduler's access in your Google Account security settings, then reconnect." };
-    if (error === "no_pages") return { kind: "error" as const, text: "No Facebook Pages found on that account. You need a Facebook Page to post — create one at facebook.com, then reconnect." };
-    if (error === "unknown") return { kind: "error" as const, text: "Something went wrong. Please try again or contact support if it persists." };
+    const connectError = connectErrorMessage(error);
+    if (connectError) return { kind: "error" as const, text: connectError };
     const checkout = query.get("checkout");
     if (checkout === "success") return { kind: "success" as const, text: "Subscription activated! Welcome to ClipDash." };
     if (checkout === "canceled") return { kind: "info" as const, text: "Checkout was canceled. You can try again anytime." };
     return null;
   }, [query, accounts.facebook]);
 
+  // A connect started during onboarding that failed belongs back there. Otherwise a leftover
+  // marker is dropped, so connects started here come back here.
+  useEffect(() => {
+    const back = onboardingReturnPath(new URLSearchParams(window.location.search).get("error"), document.cookie);
+    document.cookie = `${ONBOARDING_COOKIE}=; path=/; max-age=0; SameSite=Lax`;
+    if (back) window.location.replace(back);
+  }, []);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const tab = settingsTabFor(query, window.location.hash);
     if (tab) setActiveTab(tab);
   }, [query]);
+
+  // On phones the tabs are a row that scrolls sideways: a link to a later one must not open with it out of sight.
+  const tabsRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const row = tabsRef.current;
+    const tab = row?.querySelector<HTMLElement>("[aria-current=page]");
+    if (!row || !tab || row.scrollWidth <= row.clientWidth) return;
+    const offset = tab.getBoundingClientRect().left - row.getBoundingClientRect().left;
+    row.scrollLeft += offset - (row.clientWidth - tab.offsetWidth) / 2;
+  }, [activeTab]);
 
   async function loadConnectedAccounts() {
     setLoading(true);
@@ -895,11 +905,6 @@ export default function SettingsPage() {
     setDefaultsSaving(false);
   }
 
-  async function handleSignOut() {
-    await supabase.auth.signOut();
-    window.location.href = "/login";
-  }
-
   useEffect(() => {
     async function init() {
       const { data: sess } = await supabase.auth.getSession();
@@ -1012,34 +1017,14 @@ export default function SettingsPage() {
 
   return (
     <main className="min-h-screen bg-[#050505] text-white relative overflow-x-clip">
-      {/* Background gradient orbs */}
-
-      {/* Nav */}
-      <nav className="relative z-10 border-b border-white/5">
-        <div className="mx-auto max-w-6xl px-6 py-4 flex items-center justify-between">
-          <LogoLink className="flex items-center" />
-          <div className="flex items-center gap-3">
-            <span className="text-sm text-white/40">Settings</span>
-            <div className="h-7 w-7 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-[11px] font-semibold">
-              {sessionEmail ? sessionEmail[0].toUpperCase() : "?"}
-            </div>
-          </div>
-        </div>
-      </nav>
+      <AppNav />
 
       <div className="relative z-10 mx-auto max-w-6xl px-6 pt-10 pb-16">
         {/* Header */}
         <div className="flex items-center gap-3 mb-2">
-          <Link
-            href="/dashboard"
-            aria-label="Back to dashboard"
-            className="h-8 w-8 rounded-full border border-white/10 bg-white/5 flex items-center justify-center text-white/40 hover:text-white/70 hover:bg-white/10 transition-all"
-          >
-            <CaretLeft className="w-4 h-4" weight="bold" />
-          </Link>
           <div>
             <h1 className="text-lg font-semibold tracking-tight">Settings</h1>
-            <p className="text-sm text-white/40">Manage your account and preferences</p>
+            <p className="text-sm text-white/60">Manage your account and preferences</p>
           </div>
         </div>
 
@@ -1056,7 +1041,7 @@ export default function SettingsPage() {
         )}
 
         <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
-          <aside className="flex h-fit gap-1 overflow-x-auto lg:block rounded-3xl border border-white/10 bg-white/[0.03] p-2 shadow-[0_20px_70px_rgba(2,6,23,0.45)] lg:sticky lg:top-8">
+          <aside ref={tabsRef} className="flex h-fit gap-1 overflow-x-auto lg:block rounded-3xl border border-white/10 bg-white/[0.03] p-2 shadow-[0_20px_70px_rgba(2,6,23,0.45)] lg:sticky lg:top-8">
             {SETTINGS_TABS.map((tab) => (
               <button
                 key={tab.id}
@@ -1073,19 +1058,19 @@ export default function SettingsPage() {
                 className={`shrink-0 whitespace-nowrap rounded-2xl px-4 py-3 text-left transition-colors lg:w-full lg:whitespace-normal ${
                   activeTab === tab.id
                     ? "bg-white/10 text-white"
-                    : "text-white/60 hover:bg-white/5 hover:text-white/80"
+                    : "text-white/75 hover:bg-white/5 hover:text-white/90"
                 }`}
               >
                 <div className="text-sm font-medium">{tab.label}</div>
-                <div className="hidden text-xs text-white/40 lg:block">{tab.subtitle}</div>
+                <div className="hidden text-xs text-white/60 lg:block">{tab.subtitle}</div>
               </button>
             ))}
             <a
               href="/support"
-              className="block shrink-0 whitespace-nowrap rounded-2xl px-4 py-3 text-left transition-colors text-white/60 hover:bg-white/5 hover:text-white/80 lg:w-full lg:whitespace-normal"
+              className="block shrink-0 whitespace-nowrap rounded-2xl px-4 py-3 text-left transition-colors text-white/75 hover:bg-white/5 hover:text-white/90 lg:w-full lg:whitespace-normal"
             >
               <div className="text-sm font-medium">Support</div>
-              <div className="hidden text-xs text-white/40 lg:block">Help & tickets</div>
+              <div className="hidden text-xs text-white/60 lg:block">Help & tickets</div>
             </a>
           </aside>
 
@@ -1098,7 +1083,7 @@ export default function SettingsPage() {
             <div className="p-5">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-sm text-white/40">Email</div>
+                  <div className="text-sm text-white/60">Email</div>
                   <div className="mt-1 font-medium break-all">{sessionEmail || "—"}</div>
                 </div>
                 <button
@@ -1112,7 +1097,7 @@ export default function SettingsPage() {
             <div className="p-5">
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-sm text-white/40">Password</div>
+                  <div className="text-sm text-white/60">Password</div>
                   <div className="mt-1 text-white/60">••••••••••••</div>
                 </div>
                 <button
@@ -1137,7 +1122,7 @@ export default function SettingsPage() {
             <div className="p-5">
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-sm text-white/40">Member since</div>
+                  <div className="text-sm text-white/60">Member since</div>
                   <div className="mt-1 text-white/60">
                     {createdAt
                       ? new Date(createdAt).toLocaleDateString(undefined, {
@@ -1170,14 +1155,14 @@ export default function SettingsPage() {
                   <button
                     aria-pressed={billingPeriod === "monthly"}
                     onClick={() => setBillingPeriod("monthly")}
-                    className={`rounded-full px-4 py-1.5 font-medium transition-colors ${billingPeriod === "monthly" ? "bg-white text-black" : "text-white/50 hover:text-white/80"}`}
+                    className={`rounded-full px-4 py-1.5 font-medium transition-colors ${billingPeriod === "monthly" ? "bg-white text-black" : "text-white/60 hover:text-white/90"}`}
                   >
                     Monthly
                   </button>
                   <button
                     aria-pressed={billingPeriod === "annual"}
                     onClick={() => setBillingPeriod("annual")}
-                    className={`rounded-full px-4 py-1.5 font-medium transition-colors ${billingPeriod === "annual" ? "bg-white text-black" : "text-white/50 hover:text-white/80"}`}
+                    className={`rounded-full px-4 py-1.5 font-medium transition-colors ${billingPeriod === "annual" ? "bg-white text-black" : "text-white/60 hover:text-white/90"}`}
                   >
                     Annual <span className={`ml-1 text-xs font-semibold ${billingPeriod === "annual" ? "text-emerald-600" : "text-emerald-400"}`}>Save 17%</span>
                   </button>
@@ -1193,13 +1178,13 @@ export default function SettingsPage() {
                     {billingPeriod === "annual" ? (
                       <>
                         <span className="text-3xl font-bold">$8.17</span>
-                        <span className="text-white/40 text-sm ml-1">/month</span>
-                        <div className="text-xs text-white/40 mt-0.5">$98 billed annually</div>
+                        <span className="text-white/60 text-sm ml-1">/month</span>
+                        <div className="text-xs text-white/60 mt-0.5">$98 billed annually</div>
                       </>
                     ) : (
                       <>
                         <span className="text-3xl font-bold">$9.99</span>
-                        <span className="text-white/40 text-sm ml-1">/month</span>
+                        <span className="text-white/60 text-sm ml-1">/month</span>
                       </>
                     )}
                   </div>
@@ -1223,13 +1208,13 @@ export default function SettingsPage() {
                     {billingPeriod === "annual" ? (
                       <>
                         <span className="text-3xl font-bold">$16.58</span>
-                        <span className="text-white/40 text-sm ml-1">/month</span>
-                        <div className="text-xs text-white/40 mt-0.5">$199 billed annually</div>
+                        <span className="text-white/60 text-sm ml-1">/month</span>
+                        <div className="text-xs text-white/60 mt-0.5">$199 billed annually</div>
                       </>
                     ) : (
                       <>
                         <span className="text-3xl font-bold">$19.99</span>
-                        <span className="text-white/40 text-sm ml-1">/month</span>
+                        <span className="text-white/60 text-sm ml-1">/month</span>
                       </>
                     )}
                   </div>
@@ -1285,7 +1270,7 @@ export default function SettingsPage() {
                             {isTrialing ? "Trial" : "Active"}
                           </span>
                         </div>
-                        <div className="mt-0.5 text-sm text-white/40">
+                        <div className="mt-0.5 text-sm text-white/60">
                           {planPriceLabel}
                           {dateStr && (
                             <span className="ml-2 text-white/25">·</span>
@@ -1343,19 +1328,19 @@ export default function SettingsPage() {
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-4 py-3">
                     <p className="text-2xl font-semibold text-white">{postedCount}</p>
-                    <p className="mt-0.5 text-xs text-white/40">Posts published</p>
+                    <p className="mt-0.5 text-xs text-white/60">Posts published</p>
                   </div>
                   <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-4 py-3">
                     <p className="text-2xl font-semibold text-blue-300">{connectedCount}</p>
-                    <p className="mt-0.5 text-xs text-white/40">Platforms active</p>
+                    <p className="mt-0.5 text-xs text-white/60">Platforms active</p>
                   </div>
                   <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-4 py-3">
                     <p className="text-2xl font-semibold text-purple-300">{timeSavedHrs}h</p>
-                    <p className="mt-0.5 text-xs text-white/40">Est. time saved</p>
+                    <p className="mt-0.5 text-xs text-white/60">Est. time saved</p>
                   </div>
                   <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-4 py-3">
                     <p className="text-2xl font-semibold text-white/80">{planStorage}</p>
-                    <p className="mt-0.5 text-xs text-white/40">Storage included</p>
+                    <p className="mt-0.5 text-xs text-white/60">Storage included</p>
                   </div>
                 </div>
 
@@ -1363,7 +1348,7 @@ export default function SettingsPage() {
                 {postedCount > 0 && (
                   <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-4 py-3 flex items-start gap-3">
                     <ChartBar className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" weight="duotone" />
-                    <p className="text-sm text-white/50">
+                    <p className="text-sm text-white/60">
                       You&apos;ve published <span className="text-white/80 font-medium">{postedCount} post{postedCount !== 1 ? "s" : ""}</span> across <span className="text-white/80 font-medium">{connectedCount} platform{connectedCount !== 1 ? "s" : ""}</span> with Clip Dash — saving an estimated <span className="text-emerald-400 font-medium">{timeSavedHrs} hours</span> of manual work.
                     </p>
                   </div>
@@ -1382,7 +1367,7 @@ export default function SettingsPage() {
                   </div>
                   <div>
                     <div className="font-medium">Plan Canceled</div>
-                    <div className="text-sm text-white/40 mt-0.5">Subscribe to continue scheduling posts</div>
+                    <div className="text-sm text-white/60 mt-0.5">Subscribe to continue scheduling posts</div>
                   </div>
                 </div>
                 <button
@@ -1401,7 +1386,7 @@ export default function SettingsPage() {
         <section className="mt-0">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-sm font-medium text-white/60 uppercase tracking-wider">Connected Accounts</h2>
-            <button onClick={loadConnectedAccounts} className="text-xs text-white/40 hover:text-white/70 transition-colors">
+            <button onClick={loadConnectedAccounts} className="text-xs text-white/60 hover:text-white/90 transition-colors">
               {loading ? "Refreshing..." : "Refresh"}
             </button>
           </div>
@@ -1424,18 +1409,18 @@ export default function SettingsPage() {
               return (
                 <div key={platform.key} className={`rounded-2xl border transition-colors ${isConnected ? "border-white/[0.09] bg-white/[0.025]" : "border-white/[0.06] bg-white/[0.015]"}`}>
                   {/* Platform header row */}
-                  <div className="flex items-center justify-between px-4 py-3.5">
-                    <div className="flex items-center gap-3">
-                      <div className={`rounded-xl p-2 ${isConnected ? "bg-white/[0.08] text-white" : "bg-white/[0.04] text-white/35"}`}>
+                  <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className={`rounded-xl p-2 ${isConnected ? "bg-white/[0.08] text-white" : "bg-white/[0.04] text-white/60"}`}>
                         {platform.icon}
                       </div>
                       <div>
-                        <div className="flex items-center gap-2">
-                          <span className={`text-sm font-medium ${isConnected ? "text-white/90" : "text-white/50"}`}>{platform.name}</span>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className={`text-sm font-medium ${isConnected ? "text-white/90" : "text-white/60"}`}>{platform.name}</span>
                           <a
                             href={`/platforms/${platform.key}`}
                             title={`Learn more about ${platform.name}`}
-                            className="text-white/20 hover:text-white/60 transition-colors"
+                            className="text-white/60 hover:text-white/90 transition-colors"
                           >
                             <ArrowSquareOut className="w-3.5 h-3.5" weight="bold" />
                           </a>
@@ -1447,14 +1432,14 @@ export default function SettingsPage() {
                           <ComingSoonBadge provider={platform.key} />
                         </div>
                         {!isConnected && (
-                          <p className="text-xs text-white/30 mt-0.5">{platform.description}</p>
+                          <p className="text-xs text-white/60 mt-0.5">{platform.description}</p>
                         )}
                       </div>
                     </div>
                     {canManage && platform.key !== "bluesky" && connectFn && (
                       <button
                         onClick={connectFn}
-                        className="rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-white/55 hover:bg-white/[0.08] hover:text-white/80 transition-colors"
+                        className="shrink-0 whitespace-nowrap rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-white/55 hover:bg-white/[0.08] hover:text-white/80 transition-colors"
                       >
                         {isConnected ? "+ Add account" : "Connect"}
                       </button>
@@ -1463,7 +1448,7 @@ export default function SettingsPage() {
 
                   <ComingSoonNote provider={platform.key} className="mx-4 mb-3.5" />
                   {platform.key === "youtube" && canManage && (
-                    <p className="mx-4 mb-3.5 text-xs text-white/35">
+                    <p className="mx-4 mb-3.5 text-xs text-white/60">
                       By connecting YouTube you agree to the{" "}
                       <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer" className="text-white/55 underline underline-offset-2">YouTube Terms of Service</a>.
                     </p>
@@ -1477,7 +1462,7 @@ export default function SettingsPage() {
                           <div className="flex min-w-0 items-center gap-3">
                             {/* Avatar */}
                             <div className="relative w-8 h-8 shrink-0">
-                              <div className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-xs font-semibold text-white/50">
+                              <div className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-xs font-semibold text-white/60">
                                 {(acct.profileName || acct.label || "?")[0].toUpperCase()}
                               </div>
                               {proxiedAvatar(acct.avatarUrl) && (
@@ -1494,11 +1479,12 @@ export default function SettingsPage() {
                               <form onSubmit={(e) => { e.preventDefault(); saveAccountName(acct.id, editingName.value); }} className="flex items-center gap-2">
                                 <input
                                   autoFocus
+                                  aria-label="Display name"
                                   value={editingName.value}
                                   onChange={(e) => setEditingName({ id: acct.id, value: e.target.value })}
                                   onBlur={() => { if (editingName.value.trim()) saveAccountName(acct.id, editingName.value); else setEditingName(null); }}
                                   placeholder="Display name"
-                                  className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-sm text-white placeholder-white/30 outline-none focus:border-blue-400/40 w-40"
+                                  className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-sm text-white placeholder-white/50 outline-none focus:border-blue-400/40 w-40"
                                 />
                                 <button type="submit" className="text-xs text-blue-400 hover:text-blue-300 transition-colors">Save</button>
                               </form>
@@ -1506,9 +1492,9 @@ export default function SettingsPage() {
                               <button
                                 type="button"
                                 onClick={() => setEditingName({ id: acct.id, value: acct.label || acct.profileName || "" })}
-                                className="group flex min-w-0 items-center gap-1.5 break-all text-sm text-white/70 hover:text-white/90 transition-colors text-left"
+                                className="group flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere] text-sm text-white/70 hover:text-white/90 transition-colors text-left"
                               >
-                                {acct.label || acct.profileName || <span className="text-white/25 italic text-xs">Add display name</span>}
+                                {acct.label || acct.profileName || <span className="text-white/60 italic text-xs">Add display name</span>}
                                 <PencilSimple className="w-3 h-3 shrink-0 text-white/20 group-hover:text-white/40 transition-colors" weight="bold" />
                               </button>
                             )}
@@ -1531,14 +1517,14 @@ export default function SettingsPage() {
                               )}
                               <button
                                 onClick={() => disconnectAccount(platform.key, acct.id)}
-                                className="rounded-full border border-white/[0.08] bg-transparent px-3 py-1 text-xs text-white/35 hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-400 transition-colors"
+                                className="rounded-full border border-white/[0.08] bg-transparent px-3 py-1 text-xs text-white/60 hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-400 transition-colors"
                               >
                                 Disconnect
                               </button>
                             </div>
                           )}
                           {acct.needsReconnect && (
-                            <p className="w-full text-xs text-amber-200/70">
+                            <p className="w-full text-xs text-amber-200/80">
                               {canManage
                                 ? "Click Reconnect and sign in to the same account. Do not disconnect it first, or its scheduled posts will not publish."
                                 : "Ask the team owner or an admin to reconnect this account."}
@@ -1554,14 +1540,14 @@ export default function SettingsPage() {
                     <div className={`${isConnected ? "border-t border-white/[0.06]" : ""} px-4 py-3`}>
                       {isConnected ? (
                         <details className="group" open={blueskyFormOpen} onToggle={(e) => setBlueskyFormOpen(e.currentTarget.open)}>
-                          <summary className="cursor-pointer text-xs text-white/35 hover:text-white/60 transition-colors list-none flex items-center gap-1">
+                          <summary className="cursor-pointer text-xs text-white/60 hover:text-white/90 transition-colors list-none flex items-center gap-1">
                             <Plus className="w-3 h-3" weight="bold" />
                             Add or reconnect a Bluesky account
                           </summary>
                           <div className="mt-3 space-y-2">
                             <div className="flex flex-col sm:flex-row gap-2">
-                              <input type="text" aria-label="Bluesky handle" placeholder="you.bsky.social" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={blueskyHandle} onChange={(e) => setBlueskyHandle(e.target.value)} className="flex-1 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/30 focus:outline-none focus:border-white/20" />
-                              <input type="password" aria-label="Bluesky app password" placeholder="App password" value={blueskyPassword} onChange={(e) => setBlueskyPassword(e.target.value)} className="flex-1 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/30 focus:outline-none focus:border-white/20" />
+                              <input type="text" aria-label="Bluesky handle" placeholder="you.bsky.social" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={blueskyHandle} onChange={(e) => setBlueskyHandle(e.target.value)} className="flex-1 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/50 focus:outline-none focus:border-white/20" />
+                              <input type="password" aria-label="Bluesky app password" placeholder="App password" value={blueskyPassword} onChange={(e) => setBlueskyPassword(e.target.value)} className="flex-1 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/50 focus:outline-none focus:border-white/20" />
                               <button onClick={connectBluesky} disabled={blueskyConnecting} className="rounded-xl bg-white/10 px-4 py-2 text-sm text-white/80 hover:bg-white/15 transition-colors disabled:opacity-50 whitespace-nowrap">{blueskyConnecting ? "Connecting…" : "Connect"}</button>
                             </div>
                             {blueskyError && <p role="alert" className="text-xs text-red-400">{blueskyError}</p>}
@@ -1569,13 +1555,13 @@ export default function SettingsPage() {
                         </details>
                       ) : (
                         <div className="space-y-2">
-                          <p className="text-xs text-white/35">
+                          <p className="text-xs text-white/60">
                             Create an app password at{" "}
                             <a href="https://bsky.app/settings/app-passwords" target="_blank" rel="noopener noreferrer" className="text-white/55 underline underline-offset-2">bsky.app → Settings → App Passwords</a>
                           </p>
                           <div className="flex flex-col sm:flex-row gap-2">
-                            <input type="text" aria-label="Bluesky handle" placeholder="you.bsky.social" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={blueskyHandle} onChange={(e) => setBlueskyHandle(e.target.value)} className="flex-1 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/30 focus:outline-none focus:border-white/20" />
-                            <input type="password" aria-label="Bluesky app password" placeholder="App password" value={blueskyPassword} onChange={(e) => setBlueskyPassword(e.target.value)} className="flex-1 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/30 focus:outline-none focus:border-white/20" />
+                            <input type="text" aria-label="Bluesky handle" placeholder="you.bsky.social" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={blueskyHandle} onChange={(e) => setBlueskyHandle(e.target.value)} className="flex-1 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/50 focus:outline-none focus:border-white/20" />
+                            <input type="password" aria-label="Bluesky app password" placeholder="App password" value={blueskyPassword} onChange={(e) => setBlueskyPassword(e.target.value)} className="flex-1 rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-white/50 focus:outline-none focus:border-white/20" />
                             <button onClick={connectBluesky} disabled={blueskyConnecting} className="rounded-xl bg-white/10 px-4 py-2 text-sm text-white/80 hover:bg-white/15 transition-colors disabled:opacity-50 whitespace-nowrap">{blueskyConnecting ? "Connecting…" : "Connect"}</button>
                           </div>
                           {blueskyError && <p role="alert" className="text-xs text-red-400">{blueskyError}</p>}
@@ -1595,7 +1581,7 @@ export default function SettingsPage() {
           {/* Section header */}
           <div>
             <h2 className="text-sm font-medium text-white/60 uppercase tracking-wider">Team Members</h2>
-            <p className="text-xs text-white/30 mt-1">
+            <p className="text-xs text-white/60 mt-1">
               {teamMembers.length} member{teamMembers.length !== 1 ? "s" : ""}
               {teamInvites.length > 0 && ` · ${teamInvites.length} pending invite${teamInvites.length !== 1 ? "s" : ""}`}
               {plan === "team" ? " · Team plan (up to 5)" : ""}
@@ -1605,13 +1591,13 @@ export default function SettingsPage() {
           {/* Members */}
           <div className="space-y-2">
             {teamMembers.map((member) => (
-              <div key={member.userId} className="flex items-center gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.02] px-4 py-3">
+              <div key={member.userId} className="flex flex-wrap items-center gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.02] px-4 py-3">
                 <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-500/30 to-purple-500/30 border border-white/10 flex items-center justify-center text-sm font-semibold text-white/60 shrink-0">
                   {(member.email ?? "?")[0].toUpperCase()}
                 </div>
-                <div className="flex-1 min-w-0">
+                <div className="min-w-0 flex-1 basis-48">
                   <p className="text-sm font-medium text-white/85 truncate">{member.email ?? "Unknown"}</p>
-                  <p className="text-xs text-white/30 mt-0.5">
+                  <p className="text-xs text-white/60 mt-0.5">
                     Joined {new Date(member.joinedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
                   </p>
                 </div>
@@ -1620,7 +1606,7 @@ export default function SettingsPage() {
                     ? "border-white/20 bg-white/[0.07] text-white/60"
                     : member.role === "admin"
                     ? "border-blue-400/30 bg-blue-400/10 text-blue-300"
-                    : "border-white/10 bg-white/[0.04] text-white/35"
+                    : "border-white/10 bg-white/[0.04] text-white/60"
                 }`}>
                   {member.role === "owner" ? "Owner" : member.role === "admin" ? "Admin" : "Member"}
                 </span>
@@ -1628,13 +1614,13 @@ export default function SettingsPage() {
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       onClick={() => handleRoleToggle(member.userId, member.role)}
-                      className="text-xs text-white/40 hover:text-white/70 border border-white/10 bg-white/[0.04] hover:bg-white/10 rounded-full px-2.5 py-1 transition-colors"
+                      className="text-xs text-white/60 hover:text-white/90 border border-white/10 bg-white/[0.04] hover:bg-white/10 rounded-full px-2.5 py-1 transition-colors"
                     >
                       {member.role === "admin" ? "Demote" : "Promote"}
                     </button>
                     <button
                       onClick={() => handleRemoveMember(member.userId)}
-                      className="text-xs text-red-400/60 hover:text-red-400 border border-red-500/10 bg-red-500/[0.04] hover:bg-red-500/10 rounded-full px-2.5 py-1 transition-colors"
+                      className="text-xs text-red-400 hover:text-red-300 border border-red-500/10 bg-red-500/[0.04] hover:bg-red-500/10 rounded-full px-2.5 py-1 transition-colors"
                     >
                       Remove
                     </button>
@@ -1647,25 +1633,25 @@ export default function SettingsPage() {
           {/* Pending invites */}
           {teamInvites.length > 0 && (
             <div className="space-y-2">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-white/25 px-1">Pending Invites</p>
+              <p className="text-[11px] font-medium uppercase tracking-wider text-white/60 px-1">Pending Invites</p>
               {teamInvites.map((invite) => (
-                <div key={invite.id} className="flex items-center gap-3 rounded-2xl border border-amber-400/[0.12] bg-amber-400/[0.03] px-4 py-3">
+                <div key={invite.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-400/[0.12] bg-amber-400/[0.03] px-4 py-3">
                   <div className="w-8 h-8 rounded-full border border-dashed border-white/15 bg-white/[0.02] flex items-center justify-center shrink-0">
                     <CreditCard className="w-3.5 h-3.5 text-white/20" weight="duotone" />
                   </div>
-                  <div className="flex-1 min-w-0">
+                  <div className="min-w-0 flex-1 basis-48">
                     <p className="text-sm text-white/55 truncate">{invite.email}</p>
-                    <p className="text-xs text-amber-400/50 mt-0.5">
+                    <p className="text-xs text-amber-400/80 mt-0.5">
                       Waiting for them to accept · Sent {new Date(invite.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
                     </p>
                   </div>
-                  <span className="text-[11px] border border-amber-400/20 bg-amber-400/[0.08] text-amber-300/60 rounded-full px-2 py-0.5 shrink-0">
+                  <span className="text-[11px] border border-amber-400/20 bg-amber-400/[0.08] text-amber-300/80 rounded-full px-2 py-0.5 shrink-0">
                     Pending
                   </span>
                   {teamRole === "owner" && (
                     <button
                       onClick={() => handleCancelInvite(invite.id)}
-                      className="text-xs text-white/30 hover:text-white/55 border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.07] rounded-full px-2.5 py-1 transition-colors shrink-0"
+                      className="text-xs text-white/60 hover:text-white/90 border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.07] rounded-full px-2.5 py-1 transition-colors shrink-0"
                     >
                       Cancel
                     </button>
@@ -1677,7 +1663,7 @@ export default function SettingsPage() {
 
           {/* Leaving is done on the Invites page */}
           {(teamRole === "member" || teamRole === "admin") && (
-            <Link href="/invites" className="inline-block text-sm text-white/50 underline underline-offset-2 transition-colors hover:text-white/80">
+            <Link href="/invites" className="inline-block text-sm text-white/60 underline underline-offset-2 transition-colors hover:text-white/90">
               Leave team
             </Link>
           )}
@@ -1685,8 +1671,8 @@ export default function SettingsPage() {
           {/* Invite form (owner only) */}
           {teamRole === "owner" && (
             <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-4 py-4">
-              <p className="text-xs font-medium text-white/35 uppercase tracking-wider">Invite a teammate</p>
-              <p className="mt-1 mb-3 text-xs text-white/40">We email them a link. They join your team only when they accept the invite, so it stays pending until then.</p>
+              <p className="text-xs font-medium text-white/60 uppercase tracking-wider">Invite a teammate</p>
+              <p className="mt-1 mb-3 text-xs text-white/60">We email them a link. They join your team only when they accept the invite, so it stays pending until then.</p>
               <div className="flex items-center gap-2">
                 <input
                   type="email"
@@ -1698,7 +1684,7 @@ export default function SettingsPage() {
                   }}
                   placeholder="colleague@example.com"
                   aria-label="Teammate's email"
-                  className="min-w-0 flex-1 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white placeholder-white/25 outline-none focus:border-white/20 transition-colors"
+                  className="min-w-0 flex-1 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white placeholder-white/50 outline-none focus:border-white/20 transition-colors"
                   onKeyDown={(e) => e.key === "Enter" && handleInvite()}
                 />
                 <button
@@ -1724,7 +1710,7 @@ export default function SettingsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <div className="font-medium">Background hover spotlight</div>
-                  <div className="text-sm text-white/40 mt-0.5">Light up the dark background as your mouse moves</div>
+                  <div className="text-sm text-white/60 mt-0.5">Light up the dark background as your mouse moves</div>
                 </div>
                 <button
                   role="switch"
@@ -1741,7 +1727,7 @@ export default function SettingsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <div className="font-medium">Post uploaded successfully</div>
-                  <div className="text-sm text-white/40 mt-0.5">Get emailed when your post goes live</div>
+                  <div className="text-sm text-white/60 mt-0.5">Get emailed when your post goes live</div>
                 </div>
                 <button
                   role="switch"
@@ -1759,7 +1745,7 @@ export default function SettingsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <div className="font-medium">Post failed to upload</div>
-                  <div className="text-sm text-white/40 mt-0.5">Get emailed when an upload fails</div>
+                  <div className="text-sm text-white/60 mt-0.5">Get emailed when an upload fails</div>
                 </div>
                 <button
                   role="switch"
@@ -1777,7 +1763,7 @@ export default function SettingsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <div className="font-medium">Platform needs reconnection</div>
-                  <div className="text-sm text-white/40 mt-0.5">Get emailed when a platform account expires</div>
+                  <div className="text-sm text-white/60 mt-0.5">Get emailed when a platform account expires</div>
                 </div>
                 <button
                   role="switch"
@@ -1798,7 +1784,7 @@ export default function SettingsPage() {
         {activeTab === "defaults" && (
         <section className="mt-0">
           <h2 className="text-sm font-medium text-white/60 uppercase tracking-wider mb-4">Upload Defaults</h2>
-          <p className="text-sm text-white/40 mb-4">Set default settings per platform. These will auto-fill when you create a new upload.</p>
+          <p className="text-sm text-white/60 mb-4">Set default settings per platform. These will auto-fill when you create a new upload.</p>
 
           {/* Platform tabs */}
           <div className="flex gap-2 mb-4">
@@ -1810,7 +1796,7 @@ export default function SettingsPage() {
                 className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                   defaultsTab === p
                     ? "bg-white/10 border border-white/20 text-white"
-                    : "bg-white/[0.03] border border-white/10 text-white/50 hover:text-white/70"
+                    : "bg-white/[0.03] border border-white/10 text-white/60 hover:text-white/90"
                 }`}
               >
                 {p === "youtube" ? "YouTube" : p === "tiktok" ? "TikTok" : "Instagram"}
@@ -1879,9 +1865,9 @@ export default function SettingsPage() {
                     value={getDefault("youtube", "tags", "")}
                     onChange={(e) => setDefaultField("youtube", "tags", e.target.value)}
                     placeholder="Comma-separated, e.g. warzone, gaming highlights"
-                    className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/30 outline-none focus:border-white/20"
+                    className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/50 outline-none focus:border-white/20"
                   />
-                  <p className="mt-1 text-xs text-white/30">Filled in on every new YouTube post (Shorts too). YouTube Studio&apos;s own upload defaults don&apos;t apply to videos posted through Clip Dash, so set them here.</p>
+                  <p className="mt-1 text-xs text-white/60">Filled in on every new YouTube post (Shorts too). YouTube Studio&apos;s own upload defaults don&apos;t apply to videos posted through Clip Dash, so set them here.</p>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-sm">Notify subscribers</span>
@@ -1917,7 +1903,7 @@ export default function SettingsPage() {
             {defaultsTab === "tiktok" && (
               <div className="rounded-xl border border-white/10 bg-white/[0.02] px-4 py-5">
                 <p className="text-sm text-white/60">TikTok requires creators to manually choose privacy, comments, duet, stitch, and music usage settings on every upload. These cannot be saved as defaults per TikTok&apos;s platform policy.</p>
-                <p className="text-xs text-white/30 mt-2">All interaction settings default to off. You&apos;ll be prompted to configure each setting when you schedule a TikTok post.</p>
+                <p className="text-xs text-white/60 mt-2">All interaction settings default to off. You&apos;ll be prompted to configure each setting when you schedule a TikTok post.</p>
               </div>
             )}
 
@@ -1951,7 +1937,7 @@ export default function SettingsPage() {
                     value={getDefault("instagram", "firstComment", "")}
                     onChange={(e) => setDefaultField("instagram", "firstComment", e.target.value)}
                     placeholder="Added under your Reel after it publishes"
-                    className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-white/20 placeholder:text-white/30"
+                    className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-white/20 placeholder:text-white/50"
                   />
                 </div>
               </div>
@@ -1967,7 +1953,7 @@ export default function SettingsPage() {
                 {defaultsSaving ? "Saving..." : "Save defaults"}
               </button>
               {defaultsSaved && (
-                <span className="text-sm text-emerald-400">Saved!</span>
+                <span role="status" className="text-sm text-emerald-400">Saved!</span>
               )}
             </div>
           </div>
@@ -1983,21 +1969,21 @@ export default function SettingsPage() {
           </div>
         )}
         {activeTab === "queue" && !queueLoaded && !queueLoadFailed && (
-          <p className="text-sm text-white/40">Loading your queue...</p>
+          <p className="text-sm text-white/60">Loading your queue...</p>
         )}
         {activeTab === "queue" && queueLoaded && (
           <section className="mt-0 space-y-6">
             <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
               <div className="mb-1 text-base font-semibold text-white">Queue Schedule</div>
               {queueSchedule.slots.length > 0 ? (
-                <p className="mb-1 text-sm text-white/50">
+                <p className="mb-1 text-sm text-white/60">
                   You have{" "}<span className="font-medium text-white">{queueSchedule.slots.reduce((n, s) => n + s.days.filter(Boolean).length, 0)}</span>{" "}slots per week.
                 </p>
               ) : (
-                <p className="mb-1 text-sm text-white/50">No slots configured yet. Add a time below to get started.</p>
+                <p className="mb-1 text-sm text-white/60">No slots configured yet. Add a time below to get started.</p>
               )}
-              <p className="mb-4 text-xs text-white/30">Editing your schedule won&apos;t affect posts that are already scheduled.</p>
-              <label className="mb-5 flex flex-wrap items-center gap-2 text-xs text-white/40">
+              <p className="mb-4 text-xs text-white/60">Editing your schedule won&apos;t affect posts that are already scheduled.</p>
+              <label className="mb-5 flex flex-wrap items-center gap-2 text-xs text-white/60">
                 Time zone for these slots
                 <select
                   value={queueSchedule.timezone}
@@ -2016,27 +2002,27 @@ export default function SettingsPage() {
 
               {queueSchedule.slots.length > 0 && (
                 <div className="mb-5 overflow-x-auto">
-                  <table className="w-full min-w-[420px] text-sm sm:min-w-[520px]">
+                  <table className="w-full text-sm sm:min-w-[520px]">
                     <thead>
                       <tr>
-                        <th scope="col" className="w-24 pb-3 pr-2 text-left sm:w-32 sm:pr-6 text-xs font-medium text-white/40">Time</th>
+                        <th scope="col" className="pb-3 pr-1 text-left sm:w-32 sm:pr-6 text-xs font-medium text-white/60">Time</th>
                         {["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d => (
-                          <th key={d} scope="col" className="w-10 pb-3 text-center text-xs font-medium text-white/40">{d}</th>
+                          <th key={d} scope="col" className="pb-3 text-center text-[11px] sm:w-10 sm:text-xs font-medium text-white/60">{d}</th>
                         ))}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/5">
                       {queueSchedule.slots.map(slot => (
                         <tr key={slot.id}>
-                          <td className="py-3 pr-2 sm:pr-6">
-                            <div className="flex items-center gap-2">
-                              <button type="button" onClick={() => removeQueueSlot(slot.id)} className="flex h-5 w-5 items-center justify-center rounded-full text-lg leading-none text-white/20 transition-colors hover:bg-red-500/10 hover:text-red-400" title="Remove" aria-label={`Remove ${formatQueueTime(slot.time)}`}>×</button>
+                          <td className="py-3 pr-1 sm:pr-6">
+                            <div className="flex items-center gap-1 whitespace-nowrap sm:gap-2">
+                              <button type="button" onClick={() => removeQueueSlot(slot.id)} className="flex h-5 w-5 items-center justify-center rounded-full text-lg leading-none text-white/60 transition-colors hover:bg-red-500/10 hover:text-red-400" title="Remove" aria-label={`Remove ${formatQueueTime(slot.time)}`}>×</button>
                               <span className="tabular-nums font-medium text-white/80">{formatQueueTime(slot.time)}</span>
                             </div>
                           </td>
                           {slot.days.map((active, i) => (
                             <td key={i} className="py-3 text-center">
-                              <button type="button" onClick={() => toggleQueueDay(slot.id, i)} aria-pressed={active} aria-label={`${QUEUE_DAYS[i]} at ${formatQueueTime(slot.time)}`} className="inline-flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/5 transition-colors">
+                              <button type="button" onClick={() => toggleQueueDay(slot.id, i)} aria-pressed={active} aria-label={`${QUEUE_DAYS[i]} at ${formatQueueTime(slot.time)}`} className="inline-flex h-8 w-7 items-center justify-center rounded-full hover:bg-white/5 sm:w-8 transition-colors">
                                 {active ? (
                                   <CheckCircle className="h-6 w-6 text-emerald-400" weight="fill" />
                                 ) : (
@@ -2053,17 +2039,17 @@ export default function SettingsPage() {
               )}
 
               <div className="flex flex-wrap items-center gap-3">
-                <input type="time" aria-label="New posting time" value={newSlotTime} onChange={e => setNewSlotTime(e.target.value)} className="rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40" />
+                <input type="time" aria-label="New posting time" value={newSlotTime} onChange={e => setNewSlotTime(e.target.value)} className="[color-scheme:dark] rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40" />
                 <button type="button" onClick={addQueueSlot} className="flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-4 py-2 text-sm text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white">
                   <Plus className="h-4 w-4" weight="bold" />
                   Add time
                 </button>
-                {queueSaving && <span className="animate-pulse text-xs text-white/30">Saving…</span>}
+                {queueSaving && <span className="animate-pulse text-xs text-white/60">Saving…</span>}
               </div>
 
               {/* Suggested times */}
               <div className="mt-4 pt-4 border-t border-white/[0.06]">
-                <p className="mb-2.5 text-xs text-white/30">Suggested times — based on peak engagement across platforms</p>
+                <p className="mb-2.5 text-xs text-white/60">Suggested times — based on peak engagement across platforms</p>
                 <div className="flex flex-wrap gap-2">
                   {RECOMMENDED_TIMES.map(r => {
                     const alreadyAdded = queueSchedule.slots.some(s => s.time === r.time);
@@ -2077,7 +2063,7 @@ export default function SettingsPage() {
                           const updated: QueueScheduleConfig = { ...queueSchedule, slots: [...queueSchedule.slots, { id: crypto.randomUUID(), time: r.time, days: r.days }].sort((a, b) => a.time.localeCompare(b.time)) };
                           setQueueSchedule(updated); saveQueueSchedule(updated);
                         }}
-                        className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition-colors ${alreadyAdded ? "border-white/[0.06] bg-white/[0.02] text-white/20 cursor-default" : "border-white/10 bg-white/[0.03] text-white/50 hover:border-blue-400/30 hover:bg-blue-400/[0.06] hover:text-blue-300"}`}
+                        className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition-colors ${alreadyAdded ? "border-white/[0.06] bg-white/[0.02] text-white/60 cursor-default" : "border-white/10 bg-white/[0.03] text-white/60 hover:border-blue-400/30 hover:bg-blue-400/[0.06] hover:text-blue-300"}`}
                       >
                         {alreadyAdded ? (
                           <Check className="w-3 h-3 text-emerald-500/60" weight="bold" />
@@ -2085,7 +2071,7 @@ export default function SettingsPage() {
                           <Plus className="w-3 h-3" weight="bold" />
                         )}
                         <span className="font-medium">{r.label}</span>
-                        <span className="text-white/25">{r.note}</span>
+                        <span className="text-white/60">{r.note}</span>
                       </button>
                     );
                   })}
@@ -2097,9 +2083,9 @@ export default function SettingsPage() {
               <div className="flex items-center justify-between gap-6">
                 <div>
                   <div className="text-sm font-semibold text-white">Randomize posting time</div>
-                  <div className="mt-1 text-xs text-white/50">Vary each post by up to 10 minutes so they don&apos;t always go out at the exact same time.</div>
+                  <div className="mt-1 text-xs text-white/60">Vary each post by up to 10 minutes so they don&apos;t always go out at the exact same time.</div>
                 </div>
-                <button type="button" role="switch" aria-checked={queueSchedule.randomize} onClick={toggleQueueRandomize} className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${queueSchedule.randomize ? "bg-blue-500" : "bg-white/15"}`}>
+                <button type="button" role="switch" aria-label="Randomize posting time" aria-checked={queueSchedule.randomize} onClick={toggleQueueRandomize} className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${queueSchedule.randomize ? "bg-blue-500" : "bg-white/15"}`}>
                   <span className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${queueSchedule.randomize ? "translate-x-5" : "translate-x-0"}`} />
                 </button>
               </div>
@@ -2109,17 +2095,17 @@ export default function SettingsPage() {
 
         {activeTab === "danger" && (
         <section className="mt-0">
-          <h2 className="text-sm font-medium text-red-400/60 uppercase tracking-wider mb-4">Danger Zone</h2>
+          <h2 className="text-sm font-medium text-red-400 uppercase tracking-wider mb-4">Danger Zone</h2>
           <div className="rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] divide-y divide-white/5">
             <div className="p-5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-4">
                 <div>
                   <div className="font-medium">Sign out</div>
-                  <div className="text-sm text-white/40 mt-0.5">Sign out of your account on this device</div>
+                  <div className="text-sm text-white/60 mt-0.5">Sign out of your account on this device</div>
                 </div>
                 <button
-                  onClick={handleSignOut}
-                  className="rounded-full border border-white/10 bg-white/5 px-4 py-2 text-sm text-white/70 hover:bg-white/10 transition-colors"
+                  onClick={signOut}
+                  className="shrink-0 whitespace-nowrap rounded-full border border-white/10 bg-white/5 px-4 py-2 text-sm text-white/70 hover:bg-white/10 transition-colors"
                 >
                   Sign out
                 </button>
@@ -2129,7 +2115,7 @@ export default function SettingsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <div className="font-medium text-red-400">Delete account</div>
-                  <div className="text-sm text-white/40 mt-0.5">Permanently delete your account and all data</div>
+                  <div className="text-sm text-white/60 mt-0.5">Permanently delete your account and all data</div>
                 </div>
                 <button
                   onClick={() => { setDeleteConfirmText(""); setDeleteError(null); setShowDeleteModal(true); }}
@@ -2148,7 +2134,7 @@ export default function SettingsPage() {
 
         {/* Footer */}
         <div className="mt-16 pt-8 border-t border-white/5 text-center">
-          <p className="text-xs text-white/30">
+          <p className="text-xs text-white/60">
             Clip Dash v0.1.0
           </p>
         </div>
@@ -2164,7 +2150,7 @@ export default function SettingsPage() {
             </div>
 
             <h2 id="delete-account-title" className="text-lg font-semibold text-white text-center">Delete your account</h2>
-            <p className="mt-2 text-sm text-white/50 text-center">
+            <p className="mt-2 text-sm text-white/60 text-center">
               This will permanently delete your account, scheduled posts, uploaded videos and connected accounts. <span className="text-white/70 font-medium">This cannot be undone.</span>
             </p>
             {teamRole && (
@@ -2175,7 +2161,7 @@ export default function SettingsPage() {
               </p>
             )}
 
-            <div className="mt-5 rounded-xl border border-white/5 bg-white/[0.03] p-4 space-y-1 text-sm text-white/40">
+            <div className="mt-5 rounded-xl border border-white/5 bg-white/[0.03] p-4 space-y-1 text-sm text-white/60">
               <div className="flex items-center gap-2"><span className="text-red-400">✕</span> All scheduled and posted content</div>
               <div className="flex items-center gap-2"><span className="text-red-400">✕</span> All connected platform accounts</div>
               {/* For every role: a member of someone else's team can still own a team of their own. */}
@@ -2186,7 +2172,7 @@ export default function SettingsPage() {
             </div>
 
             <div className="mt-5">
-              <label htmlFor="delete-confirm" className="block text-sm text-white/50 mb-2">
+              <label htmlFor="delete-confirm" className="block text-sm text-white/60 mb-2">
                 Type <span className="font-mono font-semibold text-white/80">DELETE MY ACCOUNT</span> to confirm
               </label>
               <input
@@ -2195,7 +2181,7 @@ export default function SettingsPage() {
                 value={deleteConfirmText}
                 onChange={(e) => { setDeleteConfirmText(e.target.value); setDeleteError(null); }}
                 placeholder="DELETE MY ACCOUNT"
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white placeholder:text-white/20 outline-none focus:border-red-500/40 transition-colors font-mono"
+                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white placeholder:text-white/50 outline-none focus:border-red-500/40 transition-colors font-mono"
                 autoComplete="off"
                 spellCheck={false}
               />

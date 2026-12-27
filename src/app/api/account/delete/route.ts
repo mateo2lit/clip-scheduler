@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getSessionUser } from "@/lib/teamAuth";
 import { deleteAccount } from "@/lib/accountDeletion";
+import { createDeletionReceipt } from "@/lib/deletionReceipt";
 
 export const runtime = "nodejs";
 
@@ -53,7 +54,8 @@ function signatureMatches(sig: string, payload: string, secret: string | undefin
  * When someone removes Clip Dash in their Facebook or Instagram settings and asks for
  * their data to be deleted, Meta POSTs a form field `signed_request` here. We verify it
  * was signed with our Facebook or Instagram app secret, delete that person's connections
- * from that app, and reply with a status URL and confirmation code as Meta requires.
+ * from that app, and reply with a status URL and confirmation code as Meta requires. The status
+ * page says whether something was deleted or no matching connection was found.
  */
 export async function POST(req: Request) {
   try {
@@ -99,18 +101,18 @@ export async function POST(req: Request) {
 
     // Delete only the connections that came from the app that signed the request.
     // Instagram rows made before meta_user_id existed are matched by their Instagram ID.
-    const results: { error: { message?: string } | null }[] = [];
+    const results: { data: unknown[] | null; error: { message?: string } | null }[] = [];
     if (fromFacebook) {
       results.push(await supabaseAdmin.from("platform_accounts").delete()
-        .eq("provider", "facebook").eq("meta_user_id", metaUserId));
+        .eq("provider", "facebook").eq("meta_user_id", metaUserId).select("id"));
     }
     if (fromInstagram) {
       results.push(await supabaseAdmin.from("platform_accounts").delete()
-        .eq("provider", "instagram").eq("meta_user_id", metaUserId));
+        .eq("provider", "instagram").eq("meta_user_id", metaUserId).select("id"));
       results.push(await supabaseAdmin.from("platform_accounts").delete()
-        .eq("provider", "instagram").eq("ig_user_id", metaUserId));
+        .eq("provider", "instagram").eq("ig_user_id", metaUserId).select("id"));
     }
-    // A confirmation code says the data is gone, so a failed delete doesn't get one.
+    // A code says the request was handled, so a failed delete doesn't get one.
     const failed = results.find((r) => r.error);
     if (failed) throw new Error(failed.error?.message ?? "database error");
 
@@ -120,10 +122,13 @@ export async function POST(req: Request) {
       "https://clipdash.org";
 
     // Return the required response format for Meta
-    const confirmationCode = `del_${metaUserId}_${Date.now()}`;
+    const deleted = results.some((r) => (r.data ?? []).length > 0);
+    const confirmationCode = createDeletionReceipt({ app: fromFacebook ? "facebook" : "instagram", deleted, at: new Date() });
+    // Connections made before meta_user_id existed can't be matched, so someone may have to look.
+    if (!deleted) console.warn("[Meta data deletion] No connection matched. Code:", confirmationCode);
 
     return NextResponse.json({
-      url: `${siteUrl}/privacy?deletion=${confirmationCode}`,
+      url: `${siteUrl}/data-deletion/${confirmationCode}`,
       confirmation_code: confirmationCode,
     });
   } catch (e: any) {

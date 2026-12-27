@@ -7,6 +7,7 @@ import * as rules from "../src/lib/postingRules.ts";
 import { blueskyTextProblem, shortenForBluesky } from "../src/lib/blueskyCaption.ts";
 import { humanizePostError } from "../src/lib/postErrorMessages.ts";
 import { loadTs } from "./harness.mjs";
+import { fakeSupabase } from "./fakeSupabase.mjs";
 
 const NOW = Date.parse("2026-12-25T12:00:00Z");
 const ago = (min) => new Date(NOW - min * 60_000).toISOString();
@@ -54,8 +55,10 @@ test("slow processing rows take turns and never crowd out recent ones", () => {
   const seen = new Set();
   for (let minute = 0; minute <= 5; minute++) {
     const picked = rules.pickProcessingRows([...slow, ...fresh], NOW + minute * 60_000).map((r) => r.id);
-    assert.deepEqual(picked.slice(0, 5), ["f0", "f1", "f2", "f3", "f4"]);
-    assert.equal(picked.filter((id) => id.startsWith("s")).length, minute % 5 === 0 ? 5 : 0);
+    assert.deepEqual(picked.filter((id) => id.startsWith("f")), ["f0", "f1", "f2", "f3", "f4"]);
+    const slowPicked = picked.filter((id) => id.startsWith("s"));
+    assert.equal(slowPicked.length, minute % 5 === 0 ? 5 : 0);
+    assert.deepEqual(picked.slice(0, slowPicked.length), slowPicked, "first, so a busy queue can't use up their time");
     picked.forEach((id) => seen.add(id));
   }
   for (const s of slow) assert.ok(seen.has(s.id), s.id);
@@ -124,4 +127,90 @@ test("TikTok bio links use the public video id, and there is no link without one
   const acct = { profile_name: "My Display Name" };
   assert.equal(resolvePostPermalink("tiktok", "7441234567890123456", acct), "https://www.tiktok.com/@_/video/7441234567890123456");
   assert.equal(resolvePostPermalink("tiktok", "v_pub_url~v2-1.744", acct), null);
+});
+
+test("a brief error is a lost connection, an outage or a rate limit, never a refusal or a dead login", () => {
+  for (const m of ["fetch failed", "read ECONNRESET", "X media INIT failed: 503 x", "Failed to download video from storage: 502",
+    "Failed to fetch video from signed URL. status=503 Service Unavailable", "X token refresh failed: no answer within 20 seconds", "Instagram container creation failed: 429 {}"]) {
+    assert.equal(rules.isBriefError(m), true, m);
+  }
+  for (const m of ["X media INIT failed: 400 bad", "Video file is empty", "invalid_grant", "Upload row not found for upload_id=503", "TikTok upload init error: spam_risk - 429 tries", "X media INIT failed: 429 UsageCapExceeded", null]) {
+    assert.equal(rules.isBriefError(m), false, String(m));
+  }
+});
+
+test("the tries are counted on the post itself, and its message asks nobody to reconnect", () => {
+  assert.equal(rules.briefRetriesSoFar(null), 0);
+  assert.equal(rules.briefRetriesSoFar(rules.DAILY_LIMIT_MOVED_MESSAGE), 0);
+  assert.equal(rules.briefRetriesSoFar(rules.briefRetryMessage(2)), 2);
+  assert.equal(rules.isReconnectError(rules.briefRetryMessage(1)), false);
+  assert.equal(rules.isReconnectError(rules.PLAN_ENDED_MESSAGE), false);
+});
+
+test("an answer that was lost or can't be read leaves the outcome unknown; a refusal doesn't", () => {
+  for (const m of ["fetch failed", "Facebook video upload failed: 502 x", "Backend Error", "The service is currently unavailable.", "Premature close", "write EPIPE", "X tweet post did not return tweet id", "Unexpected token < in JSON at position 0"]) {
+    assert.equal(rules.outcomeUnknown(m), true, m);
+  }
+  for (const m of ["Facebook video upload failed: 400 x", "LinkedIn post creation failed: 422 duplicate"]) assert.equal(rules.outcomeUnknown(m), false, m);
+});
+
+test("a retry asks first only when it could publish a post that is already live", () => {
+  const ask = (provider, over = {}) => rules.retryNeedsConfirm({ provider, ig_container_id: null, last_error: rules.MAYBE_POSTED_MESSAGE, ...over });
+  for (const p of ["youtube", "tiktok", "facebook", "linkedin", "x", "pinterest", "bluesky"]) assert.equal(ask(p), true, p);
+  for (const p of ["x", "pinterest", "bluesky"]) assert.equal(ask(p, { ig_container_id: "m" }), true, `${p} can't say whether it went out`);
+  for (const p of ["youtube", "tiktok", "instagram"]) assert.equal(ask(p, { ig_container_id: "m" }), false, `${p} is only asked`);
+  assert.equal(ask("facebook", { last_error: rules.UPLOAD_STOPPED_MESSAGE }), true);
+  assert.equal(ask("facebook", { last_error: "Facebook video upload failed: 400" }), false);
+});
+
+test("a disconnected account sends people to look only where a post could be", () => {
+  for (const p of ["youtube", "tiktok", "instagram"]) assert.match(rules.accountRemovedWhileProcessing(p), /Check \w+ first/);
+  for (const p of ["x", "pinterest", "bluesky"]) {
+    assert.doesNotMatch(rules.accountRemovedWhileProcessing(p), /[Cc]heck/);
+    assert.equal(rules.isReconnectError(rules.accountRemovedWhileProcessing(p)), false);
+  }
+});
+
+test("X and Pinterest uploads are checked again on Retry until the platform is done with them", () => {
+  for (const provider of ["x", "pinterest"]) {
+    assert.equal(rules.processingTimedOut(provider, ago(59), NOW), false);
+    assert.equal(rules.processingTimedOut(provider, ago(61), NOW), true);
+    assert.equal(rules.retryMode({ provider, ig_container_id: "m", last_error: rules.stillProcessingMessage(provider) }), "recheck");
+  }
+  assert.equal(rules.retryMode({ provider: "x", ig_container_id: "m", last_error: "X couldn't process the video: bad" }), "resend");
+});
+
+test("one item that breaks doesn't stop the others", async () => {
+  const done = [];
+  const left = await rules.runLimited([1, 2, 3, 4], { limit: 2, keysOf: () => [], mayStart: () => true }, async (n) => {
+    if (n === 1) throw new Error("boom");
+    await new Promise((r) => setTimeout(r, 2));
+    done.push(n);
+  });
+  assert.deepEqual(done, [2, 3, 4]);
+  assert.deepEqual(left, []);
+});
+
+test("a file is removed only after the upload is marked and looked at again; otherwise the mark is taken back", async () => {
+  const run = async ({ needed = false, removeError = null, deleted = false } = {}) => {
+    const log = [];
+    const d = fakeSupabase({ uploads: [{ id: "up", storage_deleted: deleted }] });
+    const db = { from: d.client.from, storage: { from: () => ({ remove: async (paths) => {
+      log.push(`remove ${paths}, marked ${d.tables.uploads[0].storage_deleted}`);
+      if (removeError instanceof Error) throw removeError;
+      return { error: removeError };
+    } }) } };
+    const removed = await rules.removeUploadFile(db, { id: "up", bucket: "b", path: "x.mp4" }, async () => {
+      log.push(`look, marked ${d.tables.uploads[0].storage_deleted}`);
+      return !needed;
+    });
+    return { removed, log, marked: d.tables.uploads[0].storage_deleted };
+  };
+  assert.deepEqual(await run(), { removed: true, log: ["look, marked true", "remove x.mp4, marked true"], marked: true });
+  assert.deepEqual(await run({ needed: true }), { removed: false, log: ["look, marked true"], marked: false });
+  for (const removeError of [{ message: "down" }, new Error("fetch failed")]) {
+    const r = await run({ removeError });
+    assert.deepEqual([r.removed, r.marked], [false, false]);
+  }
+  assert.deepEqual(await run({ deleted: true }), { removed: false, log: [], marked: true }, "somebody else is deleting it");
 });

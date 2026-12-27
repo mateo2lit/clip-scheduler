@@ -6,7 +6,7 @@ import { ProviderIcon } from "./ProviderIcon";
 import { Panel } from "./Panel";
 import { X as XIcon } from "@phosphor-icons/react/dist/ssr";
 import { humanizePostError } from "@/lib/postErrorMessages";
-import { describeFailures, retryPosts, runPerPost, sendAction } from "@/lib/postActions";
+import { describeFailures, mayBeLiveQuestion, retryPosts, runPerPost, sendAction } from "@/lib/postActions";
 import { PAST_TIME_MESSAGE, isPastTime, toLocalInput } from "@/lib/calendarRange";
 
 type Props = {
@@ -83,7 +83,7 @@ export function PostPopover({ group, anchorRect, supabaseUrl, asSheet, accountNa
   async function handleRetry() {
     setBusy("retry");
     setError(null);
-    const { done, failed, statusOf } = await retryPosts(getToken, failedIds);
+    const { done, failed, statusOf } = await retryPosts(getToken, failedIds, id => confirm(mayBeLiveQuestion(nameOf(id))));
     setBusy(null);
     if (done.length > 0) onRetried(done, statusOf);
     if (failed.length > 0) {
@@ -91,6 +91,8 @@ export function PostPopover({ group, anchorRect, supabaseUrl, asSheet, accountNa
       onProblem();
       return;
     }
+    // Nothing was sent: the answer was "no" to sending a post that may already be live.
+    if (done.length === 0) return;
     onClose();
   }
 

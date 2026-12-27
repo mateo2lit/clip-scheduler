@@ -38,6 +38,9 @@ on:
         required: false
         default: ""
 
+permissions:
+  contents: read
+
 jobs:
   import:
     runs-on: ubuntu-latest
@@ -50,10 +53,12 @@ jobs:
     env:
       JOB_ID: ${{ inputs.job_id }}
     steps:
-      # Only the link guard; the rest of the repo isn't needed
+      # Only the link guard and the package list; the rest of the repo isn't needed
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/import_url_guard.py
+          sparse-checkout: |
+            scripts/import_url_guard.py
+            .github/requirements/curl-cffi.txt
           sparse-checkout-cone-mode: false
 
       - name: Install yt-dlp and ffmpeg
@@ -70,8 +75,12 @@ jobs:
             sudo apt-get install -y --no-install-recommends ffmpeg 2>&1 | tail -3 | tee -a /tmp/download_log.txt
             command -v ffmpeg | tee -a /tmp/download_log.txt
           fi
-          pip install --upgrade yt-dlp 2>&1 | tail -3 | tee -a /tmp/download_log.txt
-          pip install --upgrade curl_cffi 2>&1 | tail -3 | tee -a /tmp/download_log.txt || echo "curl_cffi optional install skipped" | tee -a /tmp/download_log.txt
+          # yt-dlp is always the newest version: an older one stops working when a site changes. It needs
+          # no other package (--no-deps keeps it that way) and never runs in a step that has a secret.
+          pip install --upgrade --no-deps yt-dlp 2>&1 | tail -3 | tee -a /tmp/download_log.txt
+          # Everything else is an exact version, checked by hash. See .github/requirements.
+          pip install --require-hashes -r .github/requirements/curl-cffi.txt >> /tmp/download_log.txt 2>&1 \
+            || echo "curl_cffi optional install skipped" | tee -a /tmp/download_log.txt
           echo "Install complete" | tee -a /tmp/download_log.txt
 
       # The job comes from its DB row, not from inputs (public). The link, title and Kick direct

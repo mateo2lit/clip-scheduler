@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { engagementRate, formatRate } from "@/lib/engagement";
+import { UNKNOWN, engagementRate, formatRate, knownTotal, knownViews } from "@/lib/engagement";
 import {
   AreaChart,
   Area,
@@ -18,8 +18,8 @@ type Metric = {
   platform: string;
   title: string;
   views: number | null;
-  likes: number;
-  comments: number;
+  likes: number | null;
+  comments: number | null;
   shares?: number;
   postedAt: string;
 };
@@ -37,7 +37,7 @@ function CustomTooltip({ active, payload, label }: any) {
   if (!active || !payload?.length) return null;
   return (
     <div className="rounded-xl border border-white/10 bg-[#0a0a0a]/95 backdrop-blur-sm px-4 py-3 shadow-xl">
-      <p className="text-xs text-white/50 mb-2 font-medium">{label}</p>
+      <p className="text-xs text-white/60 mb-2 font-medium">{label}</p>
       {payload.map((entry: any) => (
         <div key={entry.dataKey} className="flex items-center gap-2 text-sm">
           <span className="w-2 h-2 rounded-full" style={{ background: entry.color }} />
@@ -45,7 +45,7 @@ function CustomTooltip({ active, payload, label }: any) {
           <span className="font-semibold text-white tabular-nums">
             {entry.dataKey === "engagement"
               ? formatRate(entry.value ?? null, 2)
-              : entry.value.toLocaleString()}
+              : entry.value?.toLocaleString() ?? UNKNOWN}
           </span>
         </div>
       ))}
@@ -68,7 +68,7 @@ export default function EngagementChart({
     if (metrics.length === 0) return [];
 
     // Group by date bucket
-    const buckets = new Map<string, { views: number; likes: number; comments: number; posts: Metric[] }>();
+    const buckets = new Map<string, Metric[]>();
 
     const sorted = [...metrics].sort(
       (a, b) => new Date(a.postedAt).getTime() - new Date(b.postedAt).getTime()
@@ -86,20 +86,15 @@ export default function EngagementChart({
         key = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
       }
 
-      const existing = buckets.get(key) || { views: 0, likes: 0, comments: 0, posts: [] };
-      existing.views += m.views ?? 0;
-      existing.likes += m.likes;
-      existing.comments += m.comments;
-      existing.posts.push(m);
-      buckets.set(key, existing);
+      buckets.set(key, [...(buckets.get(key) ?? []), m]);
     }
 
-    return Array.from(buckets.entries()).map(([date, data]) => ({
+    return Array.from(buckets.entries()).map(([date, posts]) => ({
       date,
-      views: data.views,
-      likes: data.likes,
-      comments: data.comments,
-      engagement: engagementRate(data.posts),
+      views: knownViews(posts),
+      likes: knownTotal(posts.map((m) => m.likes)),
+      comments: knownTotal(posts.map((m) => m.comments)),
+      engagement: engagementRate(posts),
     }));
   }, [metrics, range]);
 
@@ -118,7 +113,7 @@ export default function EngagementChart({
   if (chartData.length === 0) {
     return (
       <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-8 text-center">
-        <p className="text-white/30 text-sm">No trend data available for this period</p>
+        <p className="text-white/60 text-sm">No trend data available for this period</p>
       </div>
     );
   }
@@ -137,7 +132,7 @@ export default function EngagementChart({
               className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all ${
                 activeMetrics.has(key)
                   ? "bg-white/10 text-white"
-                  : "text-white/25 hover:text-white/40"
+                  : "text-white/60 hover:text-white/90"
               }`}
             >
               <span
@@ -177,12 +172,12 @@ export default function EngagementChart({
             <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.04)" />
             <XAxis
               dataKey="date"
-              tick={{ fill: "rgba(255,255,255,0.3)", fontSize: 11 }}
+              tick={{ fill: "rgba(255,255,255,0.6)", fontSize: 11 }}
               axisLine={{ stroke: "rgba(255,255,255,0.06)" }}
               tickLine={false}
             />
             <YAxis
-              tick={{ fill: "rgba(255,255,255,0.3)", fontSize: 11 }}
+              tick={{ fill: "rgba(255,255,255,0.6)", fontSize: 11 }}
               axisLine={false}
               tickLine={false}
               tickFormatter={(v) =>
@@ -197,6 +192,7 @@ export default function EngagementChart({
                 name="Views"
                 stroke="#3b82f6"
                 fill="url(#viewsGrad)"
+                connectNulls
                 strokeWidth={2}
               />
             )}
@@ -207,6 +203,7 @@ export default function EngagementChart({
                 name="Likes"
                 stroke="#a855f7"
                 fill="url(#likesGrad)"
+                connectNulls
                 strokeWidth={2}
               />
             )}
@@ -217,6 +214,7 @@ export default function EngagementChart({
                 name="Comments"
                 stroke="#06b6d4"
                 fill="url(#commentsGrad)"
+                connectNulls
                 strokeWidth={2}
               />
             )}

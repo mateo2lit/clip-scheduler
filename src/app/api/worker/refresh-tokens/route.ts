@@ -10,11 +10,10 @@ import {
   resolveBlueskyPdsServiceUrl,
 } from "@/lib/blueskyUpload";
 import { refreshPinterestToken } from "@/lib/pinterest";
-import { sendReconnectEmail } from "@/lib/email";
-import { isReconnectError } from "@/lib/postingRules";
+import { maybeSendReconnectEmail } from "@/lib/reconnectNotice";
+import { alertNightlyJob } from "@/lib/nightlyJobAlert";
+import { isReconnectError, removeUploadFile } from "@/lib/postingRules";
 import { getWorkerSecret, getCronSecret } from "@/lib/workerSecret";
-
-const RECONNECT_EMAIL_THROTTLE_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 function isHardReconnectError(message: string): boolean {
   const m = (message || "").toLowerCase();
@@ -29,47 +28,6 @@ function isHardReconnectError(message: string): boolean {
     m.includes("no usable") ||
     m.includes("401")
   );
-}
-
-async function maybeSendReconnectEmail(acct: {
-  id: string;
-  provider: string;
-  team_id: string;
-  last_reconnect_email_at?: string | null;
-}) {
-  // Throttle: skip if we emailed for this account within the last 24h.
-  if (acct.last_reconnect_email_at) {
-    const since = Date.now() - new Date(acct.last_reconnect_email_at).getTime();
-    if (since < RECONNECT_EMAIL_THROTTLE_MS) return;
-  }
-
-  const { data: team } = await supabaseAdmin
-    .from("teams")
-    .select("owner_id")
-    .eq("id", acct.team_id)
-    .maybeSingle();
-
-  const ownerId = team?.owner_id;
-  if (!ownerId) return;
-
-  const { data: userRes } = await supabaseAdmin.auth.admin.getUserById(ownerId);
-  const email = userRes?.user?.email;
-  if (!email) return;
-
-  const { data: prefs } = await supabaseAdmin
-    .from("notification_preferences")
-    .select("notify_reconnect")
-    .eq("user_id", ownerId)
-    .maybeSingle();
-
-  if (prefs?.notify_reconnect === false) return; // explicitly opted out
-
-  await sendReconnectEmail(email, acct.provider);
-
-  await supabaseAdmin
-    .from("platform_accounts")
-    .update({ last_reconnect_email_at: new Date().toISOString() })
-    .eq("id", acct.id);
 }
 
 export const runtime = "nodejs";
@@ -165,6 +123,15 @@ async function runStorageCleanup(startedAt: number): Promise<StorageCleanupRepor
       return byUpload;
     };
 
+    // True when nothing can still need the file: at least one post, and every one finished...
+    const isDue = (posts: any[]) =>
+      posts.length > 0 &&
+      posts.every((p: any) => ["posted", "failed"].includes(p.status)) &&
+      // ...one of them scheduled more than 7 days ago...
+      posts.some((p: any) => p.scheduled_for && Date.parse(p.scheduled_for) < sevenDaysAgoMs) &&
+      // ...and none a failed post that could still be retried (no date counts as recent).
+      !posts.some((p: any) => p.status === "failed" && !(Date.parse(p.scheduled_for ?? "") < failedCutoffMs));
+
     let lastId: string | null = null;
     pages: for (;;) {
       if (timeUp()) break;
@@ -200,14 +167,7 @@ async function runStorageCleanup(startedAt: number): Promise<StorageCleanupRepor
 
         for (const upload of part) {
           const allPosts = byUpload.get(upload.id);
-          if (!allPosts || allPosts.length === 0) continue;
-          // Only delete if ALL posts for this upload are in terminal states
-          if (!allPosts.every((p: any) => ["posted", "failed"].includes(p.status))) continue;
-          // ...and one of them was scheduled more than 7 days ago.
-          if (!allPosts.some((p: any) => p.scheduled_for && Date.parse(p.scheduled_for) < sevenDaysAgoMs)) continue;
-
-          // ...and none is a failed post that could still be retried (no date counts as recent).
-          if (allPosts.some((p: any) => p.status === "failed" && !(Date.parse(p.scheduled_for ?? "") < failedCutoffMs))) continue;
+          if (!allPosts || !isDue(allPosts)) continue;
 
           const pathCol = ["file_path", "storage_path", "path", "object_path"].find(
             (k) => typeof upload[k] === "string" && upload[k].trim()
@@ -220,17 +180,15 @@ async function runStorageCleanup(startedAt: number): Promise<StorageCleanupRepor
           report.bytes_due += Number(upload.file_size) || 0;
           if (!deleteFiles) continue;
 
-          try {
-            const { error: removeErr } = await supabaseAdmin.storage.from(bucket).remove([storagePath]);
-            if (removeErr) {
-              report.errors += 1; // Still there: tried again tomorrow
-              continue;
-            }
-            await supabaseAdmin.from("uploads").update({ storage_deleted: true }).eq("id", upload.id);
-            report.files_deleted += 1;
-          } catch {
-            report.errors += 1; // Non-fatal
-          }
+          // A post can have been added since the list was read, so it is asked again before the file goes.
+          let needed = false;
+          const stillDue = async () => {
+            const now = (await postsOf([upload.id]))?.get(upload.id);
+            needed = !!now && !isDue(now);
+            return !!now && !needed;
+          };
+          if (await removeUploadFile(supabaseAdmin, { id: upload.id, bucket, path: storagePath }, stillDue)) report.files_deleted += 1;
+          else if (!needed) report.errors += 1; // Still there: tried again tomorrow
         }
       }
       if (page.length < CLEANUP_UPLOAD_PAGE) break;
@@ -277,8 +235,7 @@ async function runStorageCleanup(startedAt: number): Promise<StorageCleanupRepor
  * lasts ~90 days and is the only thing we can extend without a full reconnect).
  * Should run daily via GitHub Actions (.github/workflows/refresh-tokens.yml).
  */
-async function runRefresh(req: Request) {
-  requireWorkerAuth(req);
+async function runRefresh() {
   const startedAt = Date.now();
 
   // No account ids or raw platform answers here: the backup workflow prints this in its log.
@@ -295,6 +252,8 @@ async function runRefresh(req: Request) {
     .order("expiry", { ascending: true, nullsFirst: true });
 
   if (error) {
+    console.error("[nightly-job-problem] refresh-tokens: accounts not read:", error.message);
+    await alertNightlyJob({ job: "refresh-tokens", problem: "The connected accounts could not be read, so no login was renewed." });
     const storageCleanup = await runStorageCleanup(startedAt);
     return NextResponse.json({ ok: false, error: error.message, storage_cleanup: storageCleanup }, { status: 500 });
   }
@@ -468,6 +427,17 @@ async function runRefresh(req: Request) {
   if (jobBroken || storageCleanup.errors > 0) {
     console.error(`[nightly-job-problem] refresh-tokens: ${failed} of ${results.length} refreshes failed, ${storageCleanup.errors} cleanup errors`);
   }
+  if (jobBroken) {
+    const platforms = [...new Set(results.map((r) => r.provider as string))].map((provider) => {
+      const tried = results.filter((r) => r.provider === provider);
+      return { provider, tried: tried.length, failed: tried.filter((r) => !r.ok).length };
+    });
+    await alertNightlyJob({
+      job: "refresh-tokens",
+      problem: `${failed} of ${results.length} logins could not be renewed. Until this is fixed, connected accounts will stop working as their logins run out.`,
+      platforms,
+    });
+  }
 
   return NextResponse.json({
     ok: !jobBroken,
@@ -478,18 +448,20 @@ async function runRefresh(req: Request) {
   });
 }
 
-export async function POST(req: Request) {
+async function handle(req: Request) {
   try {
-    return await runRefresh(req);
+    requireWorkerAuth(req);
   } catch (e: any) {
+    return NextResponse.json({ ok: false, error: e?.message || "Unknown error" }, { status: 500 });
+  }
+  try {
+    return await runRefresh();
+  } catch (e: any) {
+    console.error("[nightly-job-problem] refresh-tokens stopped:", e?.message);
+    await alertNightlyJob({ job: "refresh-tokens", problem: "It stopped with an error before it finished." });
     return NextResponse.json({ ok: false, error: e?.message || "Unknown error" }, { status: 500 });
   }
 }
 
-export async function GET(req: Request) {
-  try {
-    return await runRefresh(req);
-  } catch (e: any) {
-    return NextResponse.json({ ok: false, error: e?.message || "Unknown error" }, { status: 500 });
-  }
-}
+export const POST = handle;
+export const GET = handle;

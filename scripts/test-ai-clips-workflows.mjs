@@ -207,6 +207,42 @@ test("an unusable answer is asked for again, then fails with a clear message ins
   assert.match(bad.userError, /no minutes were used/);
 });
 
+/** `count` chunks of 30 s, each overlapping the next by 5 s, of which `missing` failed. */
+const manyChunks = (count, missing) => Array.from({ length: count }, (_, i) => ({
+  chunk_index: i, start_sec: i * 25, end_sec: i * 25 + 30, status: missing.includes(i) ? "failed" : "done",
+  word_segments_json: missing.includes(i) ? null : Array.from({ length: 14 }, (_, k) => ({ start: k * 2, end: k * 2 + 1.5, word: `w${i}x${k}` })),
+}));
+
+test("one missing chunk of many leaves a gap that no clip covers, and the job goes on", needsPython, () => {
+  // Chunk 10 covers 250-280 s; its neighbours cover up to 255 and from 275
+  const r = runMerge({
+    chunks: manyChunks(40, [10]),
+    replies: ['[{"start": 200, "end": 300, "title": "over the gap", "score": 90}, {"start": 400, "end": 520, "title": "clear", "score": 70}]'],
+  });
+  assert.equal(r.out.status, 0, r.out.stderr);
+  assert.match(r.prompts[0], /\n\[255\.0s-275\.0s\] \[This part couldn't be transcribed/);
+  const done = r.patches.at(-1);
+  assert.equal(done.status, "done");
+  assert.deepEqual(done.result_moments_json.map((m) => m.title), ["clear"]);
+});
+
+test("under 90% of the audio, the job fails without using minutes", needsPython, () => {
+  const r = runMerge({ chunks: manyChunks(40, [3, 4, 5, 20, 21]), replies: [] });
+  assert.equal(r.out.status, 1);
+  assert.match(r.userError, /no minutes were used/);
+  assert.ok(!r.patches.some((p) => p.status === "done"));
+});
+
+test("the share that was transcribed is counted in seconds, not chunks", async () => {
+  const { chunkCoverage } = await import("../src/lib/aiClipsTranscriptMerge.ts");
+  const all = [[0, 30], [25, 55], [50, 80], [75, 100]].map(([start_sec, end_sec]) => ({ start_sec, end_sec }));
+  assert.deepEqual(chunkCoverage(all, all), { share: 1, gaps: [] });
+  assert.deepEqual(chunkCoverage(all, [all[0], all[2], all[3]]), { share: 0.8, gaps: [{ start: 30, end: 50 }] });
+  assert.deepEqual(chunkCoverage(all, []), { share: 0, gaps: [{ start: 0, end: 100 }] });
+  const { share, gaps } = chunkCoverage(all, all.slice(0, 3));
+  assert.deepEqual([share, gaps], [0.8, [{ start: 80, end: 100 }]]);
+});
+
 test("a chunk that failed to transcribe gives a plain message", needsPython, () => {
   const r = runMerge({ chunks: [CHUNKS[0], { ...CHUNKS[1], status: "failed" }], replies: [] });
   assert.equal(r.out.status, 1);
@@ -246,21 +282,27 @@ subprocess.run = lambda *a, **k: N(stdout="7200.0")
 
 const bash = spawnSync("bash", ["-c", "echo 1"], { encoding: "utf8" }).stdout?.trim() === "1";
 
-/** Runs the download step with the link guard and yt-dlp replaced by stubs that exit with these codes. */
-function acquire({ guard = 0, download = 0 }) {
+/**
+ * Runs the link step with the link guard and yt-dlp replaced by stubs that exit with these codes.
+ * `length` is what yt-dlp says the video lasts in seconds, `left` the team's minutes.
+ */
+function acquire({ guard = 0, download = 0, length = "NA", left = "300" }) {
   const dir = tmp();
-  const run = steps("ai-clips.yml", "generate").find((s) => s.name === "Acquire source video").run
-    .replaceAll("\r\n", "\n").replaceAll("/tmp/", `${dir}/`);
+  const run = steps("ai-clips.yml", "generate").find((s) => s.name === "Download the link").run
+    .replaceAll("\r\n", "\n").replaceAll("/tmp/", `${dir}/`).replaceAll("scripts/ai_clips_allowance.py", `${root.replaceAll("\\", "/")}/scripts/ai_clips_allowance.py`);
+  fs.writeFileSync(`${dir}/minutes_left.txt`, left);
   fs.writeFileSync(`${dir}/job_source_url.txt`, "https://www.twitch.tv/videos/1");
   const stubs = `
-python3() { case "$*" in *import_url_guard*) if [ ${guard} != 0 ]; then echo guard > "${dir}/user_error.txt"; fi; return ${guard};; *) echo 1;; esac; }
-timeout() { if [ ${download} = 0 ]; then echo video > "${dir}/source.mp4"; fi; return ${download}; }
+pip() { :; }
+yt-dlp() { echo test; }
+python3() { case "$*" in *ai_clips_allowance*) command ${python} "$@"; return;; *import_url_guard*) if [ ${guard} != 0 ]; then echo guard > "${dir}/user_error.txt"; fi; return ${guard};; *) echo 1;; esac; }
+timeout() { case "$*" in *"--print duration"*) echo "${length}"; return 0;; esac; if [ ${download} = 0 ]; then echo video > "${dir}/source.mp4"; fi; return ${download}; }
 curl() { :; }
 ffprobe() { echo 60; }
 `;
   // GitHub runs steps with bash -e
   const out = spawnSync("bash", ["-e", "-o", "pipefail"], { input: stubs + run, encoding: "utf8" });
-  return { status: out.status, stdout: out.stdout, has: (name) => fs.existsSync(`${dir}/${name}`) };
+  return { status: out.status, stdout: out.stdout, has: (name) => fs.existsSync(`${dir}/${name}`), read: (name) => fs.readFileSync(`${dir}/${name}`, "utf8") };
 }
 
 test("a link that can't be opened gets the message that offers a file upload; a blocked one keeps its own", { skip: !bash && "no bash here" }, () => {
@@ -281,6 +323,25 @@ test("a download that runs out of time is recorded as that", { skip: !bash && "n
   assert.notEqual(broken.status, 0);
   assert.ok(!broken.has("download_timed_out"));
   assert.equal(acquire({}).status, 0);
+});
+
+test("a link longer than the minutes left stops before the download, with the numbers", { skip: (!bash || !python) && "needs bash and Python" }, () => {
+  const long = acquire({ length: "18000", left: "120" });
+  assert.equal(long.status, 3);
+  assert.ok(!long.has("source.mp4"));
+  assert.match(long.read("user_error.txt"), /300 minutes long.*120 minutes of AI Clips left.*No minutes were used/);
+  for (const ok of [{ length: "7200", left: "120" }, { length: "NA", left: "5" }]) {
+    const r = acquire(ok);
+    assert.equal(r.status, 0, JSON.stringify(ok));
+    assert.ok(r.has("source.mp4"));
+  }
+});
+
+test("the real length is checked before the audio is transcribed", () => {
+  const names = steps("ai-clips.yml", "generate").map((s) => s.name);
+  const order = ["Work out the minutes left", "Download the link", "Acquire source video", "Extract audio and transcribe with word timestamps"].map((n) => names.indexOf(n));
+  assert.ok(order[0] > 0 && order.every((n, i) => i === 0 || n > order[i - 1]), String(order));
+  assert.match(steps("ai-clips.yml", "generate")[order[2]].run, /ai_clips_allowance\.py check \/tmp\/minutes_left\.txt \/tmp\/user_error\.txt "\$\{DURATION_SECS\}"/);
 });
 
 // ── Clip import ─────────────────────────────────────────────────────────────

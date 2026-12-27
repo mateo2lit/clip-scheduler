@@ -2,57 +2,69 @@ import { supabaseAdmin } from "./supabaseAdmin";
 import { getXAccessToken } from "./x";
 import { freshAccountToken } from "./freshAccountToken";
 import { ByteReader } from "./linkedinUpload";
+import { shortenForX } from "./captionText";
+import { isXUsageCap } from "./postingRules";
 
-type UploadToXArgs = {
+type XAccountArgs = {
   platformAccountId: string;
   refreshToken: string;
   accessToken?: string | null;
   expiresAt?: string | null;
+};
 
+type StartXVideoArgs = XAccountArgs & {
   bucket: string;
   storagePath: string;
-
-  tweetText: string;
-  /** Optional create-post fields from xExtras (reply settings, AI and paid-partnership labels). */
-  postFields?: Record<string, unknown>;
 };
 
 function assertOk(condition: any, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * A token that works now. X's refresh tokens work once, so a renewed pair is saved to the
+ * account's own row, whoever scheduled the post.
+ */
+function xToken(args: XAccountArgs): Promise<string> {
+  return freshAccountToken(
+    supabaseAdmin,
+    { id: args.platformAccountId, access_token: args.accessToken, refresh_token: args.refreshToken, expiry: args.expiresAt },
+    getXAccessToken
+  );
 }
 
 const CHUNK_SIZE = 4 * 1024 * 1024; // 4 MB chunks
 const MEDIA_UPLOAD_BASE = "https://api.x.com/2/media/upload";
 
-export async function uploadVideoToX(args: UploadToXArgs): Promise<{
-  tweetId: string;
-}> {
-  const {
-    platformAccountId,
-    refreshToken,
-    accessToken: existingAccessToken,
-    expiresAt: existingExpiresAt,
-    bucket,
-    storagePath,
-    tweetText,
-    postFields = {},
-  } = args;
+/** The state X reports for an uploaded video; nothing reported means there is nothing left to do. */
+type XProcessingInfo = { state?: string; error?: { message?: string } } | undefined;
+const readProcessingInfo = (body: any): XProcessingInfo => body?.data?.processing_info ?? body?.processing_info;
+const processingFailed = (info: XProcessingInfo) =>
+  `X couldn't process the video: ${info?.error?.message || "no reason given"}`;
+
+/** Longest wait for an answer that only tells how an upload is doing. No answer: the next run asks again. */
+const STATUS_TIMEOUT_MS = 15_000;
+
+/**
+ * Ends the saved media id of a video that X had nothing left to do for when the upload ended. X only
+ * answers status questions about videos it is processing, so such a video is never asked about.
+ */
+const NOTHING_TO_PROCESS = ":ready";
+
+/**
+ * Phase 1: uploads the video and returns X's media id, to be saved and passed on as it is. X then
+ * processes it, which can take minutes, so the post is made on a later run (checkXVideo, then
+ * createXVideoPost). Nothing is public yet. X keeps an unused video for 24 hours.
+ */
+export async function startXVideo(args: StartXVideoArgs): Promise<{ mediaId: string }> {
+  const { refreshToken, bucket, storagePath } = args;
 
   assertOk(refreshToken, "Missing refreshToken");
   assertOk(bucket, "Missing bucket");
   assertOk(storagePath, "Missing storagePath");
 
-  // 1) Get fresh access token. X's refresh tokens work once, so a renewed pair is saved to the
-  // account's own row, whoever scheduled the post.
-  const accessToken = await freshAccountToken(
-    supabaseAdmin,
-    { id: platformAccountId, access_token: existingAccessToken, refresh_token: refreshToken, expiry: existingExpiresAt },
-    getXAccessToken
-  );
+  // 1) Get fresh access token
+  const accessToken = await xToken(args);
 
   // 2) Download video bytes from Supabase storage
   const { data: signedData, error: signedErr } = await supabaseAdmin.storage
@@ -154,120 +166,67 @@ export async function uploadVideoToX(args: UploadToXArgs): Promise<{
     throw new Error(`X media FINALIZE failed: ${finalizeRes.status} ${text}`);
   }
 
-  const finalizeData = await finalizeRes.json();
+  // Finalized, so the video is X's now. A bad answer here is not a reason to upload it again.
+  const finalized = await finalizeRes.json().catch(() => null);
+  const info = readProcessingInfo(finalized);
+  if (info?.state === "failed") throw new Error(processingFailed(info));
 
-  // 6) Poll for processing completion if needed
-  const initialProcessingInfo = finalizeData.data?.processing_info ?? finalizeData.processing_info;
-  if (initialProcessingInfo) {
-    let processingInfo = initialProcessingInfo;
-    const startTime = Date.now();
-    const MAX_WAIT_MS = 5 * 60 * 1000; // 5 minutes
-
-    while (processingInfo.state !== "succeeded") {
-      if (processingInfo.state === "failed") {
-        const errMsg = processingInfo.error?.message || "Unknown processing error";
-        throw new Error(`X media processing failed: ${errMsg}`);
-      }
-
-      if (Date.now() - startTime > MAX_WAIT_MS) {
-        throw new Error("X media processing timed out after 5 minutes");
-      }
-
-      const waitSecs = processingInfo.check_after_secs ?? 5;
-      await sleep(waitSecs * 1000);
-
-      const statusRes = await fetch(
-        `${MEDIA_UPLOAD_BASE}?media_id=${mediaId}`,
-        {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        }
-      );
-
-      if (!statusRes.ok) {
-        const text = await statusRes.text();
-        throw new Error(`X media STATUS check failed: ${statusRes.status} ${text}`);
-      }
-
-      const statusData = await statusRes.json();
-      processingInfo = statusData.data?.processing_info ?? statusData.processing_info;
-
-      if (!processingInfo) {
-        // No processing_info in response means it's done
-        break;
-      }
-    }
-  }
-
-  // 7) Post the tweet
-  const tweetBody: any = {
-    ...postFields,
-    text: tweetText.slice(0, 280),
-    media: { media_ids: [mediaId] },
-  };
-
-  const tweetRes = await fetch("https://api.x.com/2/tweets", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(tweetBody),
-  });
-
-  if (!tweetRes.ok) {
-    const text = await tweetRes.text();
-    throw new Error(`X tweet post failed: ${tweetRes.status} ${text}`);
-  }
-
-  const tweetData = await tweetRes.json();
-  const tweetId: string = tweetData.data?.id;
-
-  if (!tweetId) {
-    throw new Error("X tweet post did not return tweet id");
-  }
-
-  return { tweetId };
+  const done = finalized !== null && (!info || info.state === "succeeded");
+  return { mediaId: done ? mediaId + NOTHING_TO_PROCESS : mediaId };
 }
 
-// ── Text-only tweet ────────────────────────────────────────────────────────
+/**
+ * Phase 2a: asks X whether an uploaded video is ready to post. `rejected`: it never will be.
+ * `unknown`: X has nothing to say about it, which its documentation doesn't explain. It can mean
+ * that there was nothing to process, so the post is tried once; if X refuses it, the video is gone.
+ */
+export async function checkXVideo(args: XAccountArgs & { mediaId: string }): Promise<
+  { status: "processing" } | { status: "ready"; unknown?: true } | { status: "failed"; error: string; rejected?: true }
+> {
+  if (args.mediaId.endsWith(NOTHING_TO_PROCESS)) return { status: "ready" };
+  const accessToken = await xToken(args);
+  const res = await fetch(`${MEDIA_UPLOAD_BASE}?media_id=${encodeURIComponent(args.mediaId)}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    // An outage or a rate limit says nothing about the video; the next run asks again.
+    if (res.status >= 500 || (res.status === 429 && !isXUsageCap(text))) return { status: "processing" };
+    if (res.status === 401) throw new Error("X refused this login. Please reconnect your X account.");
+    if (res.status === 400 || res.status === 404) {
+      console.error(`[X] no status for media ${args.mediaId}: ${res.status} ${text.slice(0, 300)}`);
+      return { status: "ready", unknown: true };
+    }
+    return { status: "failed", error: `X media STATUS check failed: ${res.status} ${text}` };
+  }
+  const info = readProcessingInfo(await res.json());
+  if (info?.state === "failed") return { status: "failed", rejected: true, error: processingFailed(info) };
+  // No processing_info in the answer means it's done.
+  return { status: !info || info.state === "succeeded" ? "ready" : "processing" };
+}
 
-type PostTextToXArgs = {
-  platformAccountId: string;
-  refreshToken: string;
-  accessToken?: string | null;
-  expiresAt?: string | null;
+type CreateXPostArgs = XAccountArgs & {
+  /** Longer texts are cut at X's limit, counted the way X counts. */
   text: string;
   /** Optional create-post fields from xExtras (reply settings, AI and paid-partnership labels). */
   postFields?: Record<string, unknown>;
+  /** Called right before the request that publishes; until then nothing can be public. */
+  onPublish?: () => void;
 };
 
-export async function postTextToX(args: PostTextToXArgs): Promise<{ tweetId: string }> {
-  const {
-    platformAccountId,
-    refreshToken,
-    accessToken: existingAccessToken,
-    expiresAt: existingExpiresAt,
-    text,
-    postFields = {},
-  } = args;
+/** The request that publishes, for posts with and without a video. Never repeated here. */
+async function createXPost(args: CreateXPostArgs, extraFields: Record<string, unknown>): Promise<{ tweetId: string }> {
+  const accessToken = await xToken(args);
 
-  assertOk(refreshToken, "Missing refreshToken");
-
-  const accessToken = await freshAccountToken(
-    supabaseAdmin,
-    { id: platformAccountId, access_token: existingAccessToken, refresh_token: refreshToken, expiry: existingExpiresAt },
-    getXAccessToken
-  );
-
-  const tweetBody: any = { ...postFields, text: text.slice(0, 280) };
-
+  args.onPublish?.();
   const tweetRes = await fetch("https://api.x.com/2/tweets", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(tweetBody),
+    body: JSON.stringify({ ...(args.postFields ?? {}), text: shortenForX(args.text), ...extraFields }),
   });
 
   if (!tweetRes.ok) {
@@ -282,4 +241,17 @@ export async function postTextToX(args: PostTextToXArgs): Promise<{ tweetId: str
   }
 
   return { tweetId };
+}
+
+/** Phase 2b: makes the post with a video that checkXVideo called ready. */
+export async function createXVideoPost(args: CreateXPostArgs & { mediaId: string }): Promise<{ tweetId: string }> {
+  assertOk(args.refreshToken, "Missing refreshToken");
+  return createXPost(args, { media: { media_ids: [args.mediaId.replace(NOTHING_TO_PROCESS, "")] } });
+}
+
+// ── Text-only tweet ────────────────────────────────────────────────────────
+
+export async function postTextToX(args: CreateXPostArgs): Promise<{ tweetId: string }> {
+  assertOk(args.refreshToken, "Missing refreshToken");
+  return createXPost(args, {});
 }

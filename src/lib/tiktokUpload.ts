@@ -20,6 +20,8 @@ type UploadToTikTokArgs = {
   brandContentToggle?: boolean;
   /** Optional post_info fields (is_aigc, video_cover_timestamp_ms) from postOptions.ts. */
   extraPostInfo?: Record<string, unknown>;
+  /** Called right before the request that publishes; until then nothing can be public. */
+  onPublish?: () => void;
 };
 
 function assertOk(condition: any, message: string): asserts condition {
@@ -46,6 +48,7 @@ export async function uploadSupabaseVideoToTikTok(args: UploadToTikTokArgs): Pro
     brandOrganicToggle = false,
     brandContentToggle = false,
     extraPostInfo = {},
+    onPublish,
   } = args;
 
   assertOk(refreshToken, "Missing refreshToken");
@@ -64,7 +67,8 @@ export async function uploadSupabaseVideoToTikTok(args: UploadToTikTokArgs): Pro
   //    The proxy streams the file from Supabase without buffering it in memory.
   const proxyUrl = `${APP_URL}/api/tiktok-video-proxy?path=${encodeURIComponent(storagePath)}&bucket=${encodeURIComponent(bucket)}&token=${encodeURIComponent(process.env.TIKTOK_PROXY_SECRET)}`;
 
-  // 3) Initialize TikTok PULL_FROM_URL publish
+  // 3) Initialize TikTok PULL_FROM_URL publish. TikTok publishes by itself after this.
+  onPublish?.();
   const initRes = await fetch(
     "https://open.tiktokapis.com/v2/post/publish/video/init/",
     {
@@ -114,6 +118,9 @@ export async function uploadSupabaseVideoToTikTok(args: UploadToTikTokArgs): Pro
   return { publishId };
 }
 
+/** Longest wait for an answer that only tells how an upload is doing. No answer: the next run asks again. */
+const STATUS_TIMEOUT_MS = 15_000;
+
 /**
  * Asks TikTok how a publish is going. An answer that says nothing about the post itself (an
  * outage, a rate limit, a login problem) reads as "processing": the video was already handed over.
@@ -135,6 +142,7 @@ export async function checkTikTokPublishStatus(
         "Content-Type": "application/json; charset=UTF-8",
       },
       body: JSON.stringify({ publish_id: publishId }),
+      signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
     }
   );
 

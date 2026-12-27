@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Modal } from "@/components/Modal";
+import { supabase } from "@/app/login/supabaseClient";
 import { X as XIcon, Check, Crop, DropboxLogo, GoogleDriveLogo } from "@phosphor-icons/react/dist/ssr";
 import type { CloudImportStarted } from "./CloudImportButtons";
 
@@ -147,6 +149,12 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
     if (cloudImport) startPolling(cloudImport.jobId);
   }, [cloudImport?.jobId]);
 
+  /** The current sign-in token: the one from page load expires after an hour. */
+  async function currentToken() {
+    const { data } = await supabase.auth.getSession();
+    return data.session?.access_token ?? token;
+  }
+
   function startPolling(jobId: string) {
     if (pollRef.current) clearInterval(pollRef.current);
     pollStartRef.current = Date.now();
@@ -160,7 +168,7 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
       }
       try {
         const pollRes = await fetch(`/api/imports/${jobId}`, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { Authorization: `Bearer ${await currentToken()}` },
         });
         const pollJson = await pollRes.json();
         if (pollJson.ok && pollJson.job) {
@@ -191,7 +199,7 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
       const res = await fetch("/api/imports", {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${await currentToken()}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ url: trimmedUrl }),
@@ -218,21 +226,15 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
   const isFailed = job?.status === "failed";
 
   return (
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4">
-      {/* Backdrop */}
-      <div
-        className="absolute inset-0 bg-black/70 backdrop-blur-sm"
-        onClick={() => { if (!isActive) onClose(); }}
-      />
-
-      <div className="relative w-full max-w-md rounded-3xl border border-white/10 bg-[#0a0a0f] shadow-[0_40px_120px_rgba(0,0,0,0.6)] p-6 z-10">
+    <Modal labelledBy="import-title" onClose={() => { if (!isActive) onClose(); }} className="max-w-md">
+      <div className="rounded-3xl border border-white/10 bg-[#0a0a0f] shadow-[0_40px_120px_rgba(0,0,0,0.6)] p-6">
         {/* Header */}
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h2 className="text-lg font-semibold text-white">
+            <h2 id="import-title" className="text-lg font-semibold text-white">
               {cloudImport ? `Import from ${SOURCE_LABELS[cloudImport.source]}` : "Import from URL"}
             </h2>
-            <p className="text-xs text-white/40 mt-0.5">
+            <p className="text-xs text-white/60 mt-0.5">
               {cloudImport ? "Copying your video into Clip Dash" : "Twitch, Kick, Reddit and Vimeo links"}
             </p>
           </div>
@@ -240,7 +242,7 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
             <button
               onClick={onClose}
               aria-label="Close"
-              className="w-8 h-8 rounded-full bg-white/5 flex items-center justify-center text-white/40 hover:text-white/70 hover:bg-white/10 transition-colors"
+              className="w-8 h-8 rounded-full bg-white/5 flex items-center justify-center text-white/60 hover:text-white/90 hover:bg-white/10 transition-colors"
             >
               <XIcon className="w-4 h-4" weight="bold" />
             </button>
@@ -256,12 +258,12 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && url.trim()) startImport(); }}
-              className="w-full rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-white placeholder-white/25 focus:outline-none focus:border-white/20 transition-colors"
+              className="w-full rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-white placeholder-white/50 focus:outline-none focus:border-white/20 transition-colors"
             />
             {submitError && (
               <p role="alert" className="text-xs text-red-400 px-1">{submitError}</p>
             )}
-            <div className="flex gap-2 text-[11px] text-white/30 px-1 flex-wrap">
+            <div className="flex gap-2 text-[11px] text-white/60 px-1 flex-wrap">
               <span>Twitch</span>
               <span>Kick</span>
               <span>Reddit</span>
@@ -277,14 +279,14 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-white">Convert to 9:16</p>
-                    <p className="mt-0.5 text-[11px] text-white/40">Reformat for TikTok, Reels, and Shorts.</p>
+                    <p className="mt-0.5 text-[11px] text-white/60">Reformat for TikTok, Reels, and Shorts.</p>
                   </div>
                 </div>
                 <Toggle checked={convertTo916} onChange={setConvertTo916} label="Convert to 9:16" />
               </div>
               {convertTo916 && (
                 <div className="mt-3 pt-3 border-t border-white/[0.06]">
-                  <p className="text-[10px] uppercase tracking-[0.08em] text-white/30 mb-2">Style</p>
+                  <p className="text-[10px] uppercase tracking-[0.08em] text-white/60 mb-2">Style</p>
                   <div className="grid grid-cols-2 gap-1.5">
                     {(["blur", "crop"] as const).map((s) => (
                       <button aria-pressed={convertStyle === s}
@@ -294,7 +296,7 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
                         className={`rounded-lg border px-3 py-2 text-xs transition-all ${
                           convertStyle === s
                             ? "border-white/30 bg-white/10 text-white"
-                            : "border-white/10 bg-white/[0.02] text-white/40 hover:text-white/70 hover:bg-white/[0.04]"
+                            : "border-white/10 bg-white/[0.02] text-white/60 hover:text-white/90 hover:bg-white/[0.04]"
                         }`}
                       >
                         {s === "blur" ? "Blur background" : "Crop center"}
@@ -321,13 +323,13 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
             {/* URL + platform badge */}
             <div className="flex items-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2.5">
               {job.source_platform && PLATFORM_ICONS[job.source_platform] && (
-                <span className="text-white/40 shrink-0">
+                <span className="text-white/60 shrink-0">
                   {PLATFORM_ICONS[job.source_platform]}
                 </span>
               )}
-              <span className="text-xs text-white/40 truncate flex-1">{url}</span>
+              <span className="text-xs text-white/60 truncate flex-1">{url}</span>
               {job.source_platform && job.source_platform !== "unknown" && (
-                <span className="shrink-0 rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-white/30 capitalize">
+                <span className="shrink-0 rounded-full border border-white/10 px-2 py-0.5 text-[10px] text-white/60 capitalize">
                   {SOURCE_LABELS[job.source_platform] ?? job.source_platform}
                 </span>
               )}
@@ -339,11 +341,18 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
                 <span className={`text-sm font-medium ${isDone ? "text-emerald-400" : isFailed ? "text-red-400" : "text-white"}`}>
                   {cfg.label}
                 </span>
-                <span className="text-xs text-white/30">{Math.round(progress)}%</span>
+                <span className="text-xs text-white/60">{Math.round(progress)}%</span>
               </div>
 
               {/* Track */}
-              <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden relative">
+              <div
+                role="progressbar"
+                aria-label="Import progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(progress)}
+                className="h-2 rounded-full bg-white/[0.06] overflow-hidden relative"
+              >
                 <div
                   className={`h-full rounded-full bg-gradient-to-r ${cfg.color} transition-all duration-700 ease-out relative overflow-hidden`}
                   style={{ width: `${progress}%` }}
@@ -355,7 +364,8 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
                 </div>
               </div>
 
-              <p role="status" className="text-xs text-white/35">
+              <p role="status" className="text-xs text-white/60">
+                <span className="sr-only">{cfg.label}. </span>
                 {isFailed ? (job.error || "Something went wrong.") : cfg.sublabel}
               </p>
             </div>
@@ -377,7 +387,7 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
                           ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-400"
                           : isCurrent
                           ? "border-blue-400/40 bg-blue-500/10 text-blue-300"
-                          : "border-white/[0.06] text-white/20"
+                          : "border-white/[0.06] text-white/60"
                       }`}
                     >
                       {isPast ? (
@@ -399,7 +409,7 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
               <div className="space-y-3 pt-1">
                 {job.title && (
                   <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2">
-                    <p className="text-[11px] text-white/30 mb-0.5">{cloudImport ? "Title" : "Clip title"}</p>
+                    <p className="text-[11px] text-white/60 mb-0.5">{cloudImport ? "Title" : "Clip title"}</p>
                     <p className="text-sm text-white/80 truncate">{job.title}</p>
                   </div>
                 )}
@@ -429,14 +439,13 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
 
             {/* Cancel while pending (before runner picks it up) */}
             {job.status === "pending" && (
-              <p className="text-center text-xs text-white/25">
+              <p className="text-center text-xs text-white/60">
                 Import worker starting up — this takes ~30–60 seconds
               </p>
             )}
           </div>
         )}
       </div>
-
-    </div>
+    </Modal>
   );
 }

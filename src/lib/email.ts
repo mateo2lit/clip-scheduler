@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { humanizePostError } from "./postErrorMessages";
 
 const resend = process.env.RESEND_API_KEY
   ? new Resend(process.env.RESEND_API_KEY)
@@ -243,7 +244,7 @@ export async function sendPostFailedEmail(
 
   const platformName = providerLabel(platform);
   const safeTitle = escapeHtml(postTitle || "Untitled");
-  const safeError = escapeHtml(truncate(error || "Unknown error", 600));
+  const safeError = escapeHtml(truncate(humanizePostError(platform, error), 600));
 
   try {
     const rendered = renderEmail({
@@ -299,7 +300,7 @@ export async function sendGroupSummaryEmail(
       const statusBg = r.ok ? "rgba(16,185,129,0.16)" : "rgba(248,113,113,0.16)";
       const statusBorder = r.ok ? "rgba(16,185,129,0.35)" : "rgba(248,113,113,0.35)";
       const statusText = r.ok ? "Published" : "Failed";
-      const details = r.ok ? "" : `<div style=\"margin-top:4px;color:#fecaca;font-size:12px;\">${escapeHtml(truncate(r.error || "Unknown error", 180))}</div>`;
+      const details = r.ok ? "" : `<div style=\"margin-top:4px;color:#fecaca;font-size:12px;\">${escapeHtml(truncate(humanizePostError(r.platform, r.error), 180))}</div>`;
 
       return `
         <tr>
@@ -519,6 +520,48 @@ export async function sendStuckPostsAlertEmail(stuckCount: number, oldestMinutes
     return await sendEmail(process.env.SUPPORT_EMAIL, `[Alert] ${posts} stuck, the post worker isn't running`, rendered);
   } catch (e) {
     console.error("Failed to send stuck posts alert email:", loggable(e));
+    return false;
+  }
+}
+
+export type NightlyJobReport = {
+  /** As in docs/supabase-cron.sql, e.g. "refresh-tokens". */
+  job: string;
+  /** One plain sentence. Never a raw error: those can carry tokens. */
+  problem: string;
+  /** Per platform: how many accounts were tried and how many failed. */
+  platforms?: Array<{ provider: string; tried: number; failed: number }>;
+};
+
+/** Tells the support inbox that a nightly job failed. Counts and platform names only. */
+export async function sendNightlyJobAlertEmail({ job, problem, platforms = [] }: NightlyJobReport): Promise<boolean> {
+  if (!process.env.SUPPORT_EMAIL) {
+    console.warn("SUPPORT_EMAIL is not set: support emails are not sent.");
+    return false;
+  }
+  if (!canSend()) return false;
+
+  const rows = platforms
+    .filter((p) => p.failed > 0)
+    .map((p) => `<li style="margin-bottom:6px;">${escapeHtml(providerLabel(p.provider))}: ${p.failed} of ${p.tried} failed</li>`)
+    .join("");
+
+  try {
+    const rendered = renderEmail({
+      preview: `The nightly job ${job} failed. ${problem}`,
+      theme: "warning",
+      heading: "A nightly job failed",
+      bodyHtml: `
+        <p style="margin:0 0 12px 0;">The nightly job <strong>${escapeHtml(job)}</strong> failed. ${escapeHtml(problem)}</p>
+        ${rows ? `<ul style="margin:0 0 12px 18px;padding:0;">${rows}</ul>` : ""}
+        <p style="margin:0;">Details are in the Vercel logs: search for <strong>${escapeHtml(job)}</strong>. You'll get this at most once a day for each job.</p>
+      `,
+      footerNote: `This alert was sent to the support inbox by /api/worker/${job}.`,
+    });
+
+    return await sendEmail(process.env.SUPPORT_EMAIL, `[Alert] The nightly job ${job} failed`, rendered);
+  } catch (e) {
+    console.error("Failed to send nightly job alert email:", loggable(e));
     return false;
   }
 }

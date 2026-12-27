@@ -93,7 +93,9 @@ function loadWorker(db, extraMocks = {}) {
     process: { env: { WORKER_SECRET: "s" } },
     console: { error: (...a) => logs.push(a.join(" ")), warn() {}, log() {} },
     // Retry delays run instantly; the requested lengths are recorded.
-    setTimeout: (fn, ms) => { delays.push(ms); fn(); return 0; },
+    // The long ones are time limits, which nothing here reaches.
+    setTimeout: (fn, ms) => { if (ms >= 10_000) return 0; delays.push(ms); fn(); return 0; },
+    clearTimeout: () => {},
     require(specifier) {
       if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
       if (specifier === "@/lib/groupSummary") return groupSummary;

@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import * as postErrorMessages from "../src/lib/postErrorMessages.ts";
 import ts from "typescript";
 import { splitByRound } from "../src/lib/groupSummary.ts";
 
@@ -75,6 +76,7 @@ function loadEmail() {
     console: { error() {}, warn() {}, log() {} },
     require(specifier) {
       if (specifier === "resend") return { Resend: class { emails = { send: async (m) => { sent.push(m); } }; } };
+      if (specifier === "./postErrorMessages") return postErrorMessages;
       throw new Error(`Unmocked import blocked: ${specifier}`);
     },
   });

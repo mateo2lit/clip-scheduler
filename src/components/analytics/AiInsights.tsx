@@ -2,14 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { Sparkle } from "@phosphor-icons/react/dist/ssr";
+import { compareKnown, knownTotal } from "@/lib/engagement";
 
 type Metric = {
   videoId: string;
   platform: string;
   title: string;
   views: number | null;
-  likes: number;
-  comments: number;
+  likes: number | null;
+  comments: number | null;
   shares?: number;
   postedAt: string;
 };
@@ -20,7 +21,7 @@ const CACHE_MS = 60 * 60 * 1000;
 // Outside the component, because switching range or tab removes it and every new run costs a model call.
 const cache = new Map<string, { insights: string[]; ts: number }>();
 
-const interactions = (m: Metric) => (m.views ?? 0) + m.likes + m.comments + (m.shares ?? 0);
+const interactions = (m: Metric) => knownTotal([m.views, m.likes, m.comments, m.shares]);
 
 export default function AiInsights({
   metrics,
@@ -68,7 +69,7 @@ export default function AiInsights({
       body: JSON.stringify({
         // Best posts first: the first ones are described to the model as the top posts.
         metrics: [...metrics]
-          .sort((a, b) => interactions(b) - interactions(a))
+          .sort((a, b) => compareKnown(interactions(a), interactions(b)))
           .slice(0, 500)
           .map(({ platform, title, views, likes, comments, postedAt }) => ({
             platform, title: title.slice(0, 120), views, likes, comments, postedAt,
@@ -110,7 +111,7 @@ export default function AiInsights({
         </div>
         <h3 className="text-sm font-semibold text-purple-300">AI Insights</h3>
         {loading && (
-          <span className="text-[10px] text-purple-400/50 animate-pulse ml-auto">Analyzing...</span>
+          <span className="text-[10px] text-purple-400 animate-pulse ml-auto">Analyzing...</span>
         )}
       </div>
 
@@ -121,7 +122,7 @@ export default function AiInsights({
           ))}
         </div>
       ) : error ? (
-        <p role="alert" className="text-xs text-white/50">{error}</p>
+        <p role="alert" className="text-xs text-white/60">{error}</p>
       ) : (
         <ul className="space-y-2">
           {insights.map((insight, i) => (

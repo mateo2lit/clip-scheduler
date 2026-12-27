@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
-import { ACCOUNT_REMOVED_MESSAGE, retryMode } from "@/lib/postingRules";
+import { ACCOUNT_REMOVED_MESSAGE, platformName, retryMode, retryNeedsConfirm } from "@/lib/postingRules";
 
 export const runtime = "nodejs";
 
@@ -11,8 +11,10 @@ const conflict = (error: string, code: string) => NextResponse.json({ ok: false,
  * PATCH /api/scheduled-posts/[id]/retry
  *
  * Sends a failed post again. When the platform already holds the upload (it was still processing,
- * or we lost touch with it), the post goes back to "processing" and is checked on instead, so it
- * can't be published twice; the answer then has `rechecking: true`.
+ * or we lost touch with it), the post goes back to "processing" and the video isn't uploaded again;
+ * the answer then has `rechecking: true`.
+ * A post that may already be live could go out twice, so it is only retried when the body says
+ * `{ "confirm": true }`; without that the answer is 409 with code "needs_confirm".
  */
 export async function PATCH(req: Request, { params }: { params: { id: string } }) {
   try {
@@ -43,6 +45,14 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       .maybeSingle();
     if (accountError) return NextResponse.json({ ok: false, error: "Something went wrong. Please try again." }, { status: 500 });
     if (!account) return conflict(ACCOUNT_REMOVED_MESSAGE, "account_removed");
+
+    const body = await req.json().catch(() => null);
+    if (retryNeedsConfirm(post) && body?.confirm !== true) {
+      return conflict(
+        `This post may already be on ${platformName(post.provider)}. Check there first: retrying could post it twice.`,
+        "needs_confirm"
+      );
+    }
 
     const recheck = retryMode(post) === "recheck";
 

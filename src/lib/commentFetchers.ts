@@ -41,6 +41,37 @@ const POSTS_AT_ONCE = 10;
 /** Pages read per post on Facebook and Instagram. */
 const PAGES_PER_POST = 3;
 
+/** After this long no more posts are started, so one account always fits in the route's time limit. */
+const READ_BUDGET_MS = 18_000;
+
+/** The platform refuses this and every following request, so the remaining posts aren't asked for. */
+class StopReading extends Error {}
+
+const rateLimited = () =>
+  new StopReading("comments can't be read this often. Some are missing for now; try again later.");
+
+/** Meta's rate limit codes. They come with HTTP 400 or 403, so the status alone doesn't tell. */
+const isMetaRateLimit = (status: number, code: unknown): boolean =>
+  status === 429 || (typeof code === "number" && ([4, 17, 32, 613].includes(code) || (code >= 80000 && code <= 80014)));
+
+/** Runs `read` for each post, a few at a time. `stopped` is true when not every post got its turn. */
+async function readPostByPost(posts: PostInfo[], read: (post: PostInfo) => Promise<UnifiedComment[]>) {
+  const startedAt = Date.now();
+  const results = await settleInBatches(posts, POSTS_AT_ONCE, read, (batch) =>
+    Date.now() - startedAt > READ_BUDGET_MS ||
+    batch.some((r) => r.status === "rejected" && r.reason instanceof StopReading) ||
+    batch.every((r) => r.status === "rejected")
+  );
+  const comments: UnifiedComment[] = [];
+  const errors: string[] = [];
+  for (const r of results) {
+    if (r.status === "fulfilled") comments.push(...r.value);
+    else if (r.reason instanceof StopReading) errors.unshift(r.reason.message);
+    else errors.push(r.reason?.message || "Unknown error");
+  }
+  return { comments, errors, stopped: results.length < posts.length };
+}
+
 const isBefore = (dateIso: string | null | undefined, sinceIso: string): boolean =>
   !!dateIso && new Date(dateIso).getTime() < new Date(sinceIso).getTime();
 
@@ -172,10 +203,9 @@ export async function fetchFacebookComments(
 ): Promise<FetchedComments> {
   try {
     let truncated = false;
-    const results = await settleInBatches(
+    const { comments, errors, stopped } = await readPostByPost(
       // No request for posts the listing already said have no comments.
       posts.filter((p) => p.lifetime_metrics?.comments !== 0),
-      POSTS_AT_ONCE,
       async (post) => {
         const postId = post.platform_post_id;
         if (!postId) return [];
@@ -193,6 +223,7 @@ export async function fetchFacebookComments(
           const res = await fetch(`${GRAPH_FACEBOOK}/${postId}/comments?${qs}`);
           if (!res.ok) {
             const errBody = await res.json().catch(() => ({}));
+            if (isMetaRateLimit(res.status, errBody?.error?.code)) throw rateLimited();
             throw new Error(errBody?.error?.message || `HTTP ${res.status}`);
           }
           return res.json();
@@ -227,16 +258,10 @@ export async function fetchFacebookComments(
       }
     );
 
-    const comments: UnifiedComment[] = [];
-    const perPostErrors: string[] = [];
-    for (const r of results) {
-      if (r.status === "fulfilled") comments.push(...r.value);
-      else perPostErrors.push(r.reason?.message || "Unknown post error");
-    }
     return {
       comments,
-      truncated,
-      error: perPostErrors.length > 0 ? `Facebook: ${perPostErrors[0]}` : undefined,
+      truncated: truncated || stopped,
+      error: errors.length > 0 ? `Facebook: ${errors[0]}` : undefined,
     };
   } catch (e: any) {
     return { comments: [], error: `Facebook: ${e?.message || "Unknown error"}` };
@@ -276,9 +301,8 @@ export async function fetchInstagramComments(
       }
     }
 
-    const results = await settleInBatches(
+    const { comments, errors, stopped } = await readPostByPost(
       posts.filter((p) => p.lifetime_metrics?.comments_count !== 0),
-      POSTS_AT_ONCE,
       async (post) => {
         let mediaId = post.platform_media_id;
 
@@ -305,11 +329,12 @@ export async function fetchInstagramComments(
           if (!res.ok) {
             const errBody = await res.json().catch(() => ({}));
             const code = errBody?.error?.code;
+            if (isMetaRateLimit(res.status, code)) throw rateLimited();
             // Permission error — user needs to reconnect
             if (code === 190 || code === 10 || res.status === 403) {
               throw new Error("reconnect_required");
             }
-            return null;
+            throw new Error(errBody?.error?.message || `HTTP ${res.status}`);
           }
           return res.json();
         });
@@ -334,20 +359,14 @@ export async function fetchInstagramComments(
       }
     );
 
-    let reconnectNeeded = false;
-    const comments: UnifiedComment[] = [];
-    for (const r of results) {
-      if (r.status === "fulfilled") {
-        comments.push(...r.value);
-      } else if (r.reason?.message === "reconnect_required") {
-        reconnectNeeded = true;
-      }
-    }
-
     return {
       comments,
-      truncated,
-      error: reconnectNeeded ? "Reconnect Instagram to see comments" : undefined,
+      truncated: truncated || stopped,
+      error: errors.includes("reconnect_required")
+        ? "Reconnect Instagram to see comments"
+        : errors.length > 0
+        ? `Instagram: ${errors[0]}`
+        : undefined,
     };
   } catch (e: any) {
     if (e?.message === "reconnect_required") {
@@ -366,9 +385,8 @@ export async function fetchBlueskyComments(
   sinceIso: string
 ): Promise<FetchedComments> {
   try {
-    const results = await settleInBatches(
+    const { comments, errors, stopped } = await readPostByPost(
       posts.filter((p) => p.lifetime_metrics?.replyCount !== 0),
-      POSTS_AT_ONCE,
       async (post) => {
         const uri = post.platform_post_id;
         if (!uri) return [];
@@ -376,7 +394,12 @@ export async function fetchBlueskyComments(
         const res = await fetch(
           `https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread?uri=${encodeURIComponent(uri)}&depth=1&parentHeight=0`
         );
-        if (!res.ok) return [];
+        if (res.status === 429) throw rateLimited();
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          if (res.status === 400 && errBody?.error === "NotFound") return []; // the post was deleted
+          throw new Error(errBody?.message || `HTTP ${res.status}`);
+        }
 
         const json = await res.json();
         const replies: any[] = json.thread?.replies ?? [];
@@ -414,14 +437,9 @@ export async function fetchBlueskyComments(
       }
     );
 
-    const comments: UnifiedComment[] = [];
-    const errors: string[] = [];
-    for (const r of results) {
-      if (r.status === "fulfilled") comments.push(...r.value);
-      else errors.push(r.reason?.message || "Unknown error");
-    }
     return {
       comments,
+      truncated: stopped,
       error: errors.length > 0 ? `Bluesky: ${errors[0]}` : undefined,
     };
   } catch (e: any) {
@@ -438,10 +456,9 @@ export async function fetchXComments(
   accountLabel: string
 ): Promise<FetchedComments> {
   try {
-    const results = await settleInBatches(
+    const { comments, errors } = await readPostByPost(
       // X charges for reads, so skip posts it already said have no replies.
       posts.filter((p) => p.lifetime_metrics?.reply_count !== 0),
-      POSTS_AT_ONCE,
       async (post) => {
         const tweetId = post.platform_post_id;
         if (!tweetId) return [];
@@ -456,6 +473,7 @@ export async function fetchXComments(
 
         if (!res.ok) {
           const errBody = await res.json().catch(() => ({}));
+          if (res.status === 429) throw rateLimited();
           throw new Error(errBody?.errors?.[0]?.message || errBody?.detail || `HTTP ${res.status}`);
         }
 
@@ -498,15 +516,9 @@ export async function fetchXComments(
       }
     );
 
-    const comments: UnifiedComment[] = [];
-    const fetchErrors: string[] = [];
-    for (const r of results) {
-      if (r.status === "fulfilled") comments.push(...r.value);
-      else fetchErrors.push(r.reason?.message || "Unknown error");
-    }
     return {
       comments,
-      error: fetchErrors.length > 0 ? `X: ${fetchErrors[0]}` : undefined,
+      error: errors.length > 0 ? `X: ${errors[0]}` : undefined,
     };
   } catch (e: any) {
     return { comments: [], error: `X: ${e?.message || "Unknown error"}` };

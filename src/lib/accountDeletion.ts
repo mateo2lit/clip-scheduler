@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getStripe } from "@/lib/stripe";
-import { revokeYouTubeAccounts } from "@/lib/googleRevoke";
+import { revokeAccounts } from "@/lib/platformRevoke";
 import { isOwnStoragePath } from "@/lib/ownership";
 import { getUploadsBucket } from "@/lib/uploadsBucket";
 import { ACCOUNT_REMOVED_MESSAGE } from "@/lib/postingRules";
@@ -297,8 +297,8 @@ async function deleteData(userId: string, email: string | null, ownedIds: string
     .map((p) => p.thumbnail_path));
   await deleteAll("scheduled_posts");
 
-  // Connected accounts next, revoking YouTube's Google tokens first (YouTube policy).
-  const accounts = await readAll("platform_accounts", "id, team_id, provider, platform_user_id, refresh_token, access_token");
+  // Connected accounts next, ending our access at the platforms first (YouTube's policy requires it).
+  const accounts = await readAll("platform_accounts", "id, team_id, user_id, provider, platform_user_id, refresh_token, access_token, expiry");
   // Teammates' posts still waiting on one of these accounts are stopped with the reason, as when an
   // account is disconnected. Afterwards nothing on the post says which account it was for.
   for (const ids of chunks(accounts.map((a) => a.id), IDS_PER_REQUEST)) {
@@ -311,7 +311,7 @@ async function deleteData(userId: string, email: string | null, ownedIds: string
       "stop teammates' posts"
     );
   }
-  await revokeYouTubeAccounts(accounts);
+  await revokeAccounts(accounts);
   await deleteAll("platform_accounts");
 
   // In a team they don't own, a teammate's post may use a video this user uploaded. That video

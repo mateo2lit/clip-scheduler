@@ -25,6 +25,7 @@ import { getXAccessToken } from "@/lib/x";
 import { getTikTokAccessToken } from "@/lib/tiktok";
 import { freshAccountToken, type TokenRefresher } from "@/lib/freshAccountToken";
 import { settleProviders } from "@/lib/settleProviders";
+import { X_METRICS_MAX_AGE_MS, cachedXRead } from "@/lib/xReadCache";
 import { withDeadline } from "@/lib/withDeadline";
 import type { AccountCoverage } from "@/lib/analyticsCoverage";
 
@@ -92,34 +93,54 @@ export async function GET(req: Request) {
     const sinceIso = new Date(now - windowMs).toISOString();
     const coverage: AccountCoverage[] = [];
 
-    /** Lists one account's posts, then reads their numbers, and records what was covered. */
-    async function readAccount(
-      a: any,
-      errors: string[],
-      list: (window: { maxResults: number; sinceIso: string }) => Promise<RecentPosts>,
-      read: (posts: RecentPosts["posts"]) => Promise<{ metrics: UnifiedMetric[]; error?: string }>
-    ): Promise<UnifiedMetric[]> {
-      const work = async () => {
-        const recent = await list({ maxResults: POST_CAP[a.provider] ?? 50, sinceIso });
-        const r = recent.posts.length > 0 ? await read(recent.posts) : { metrics: [] as UnifiedMetric[] };
-        return { recent, r };
+    type AccountRead = {
+      metrics: UnifiedMetric[];
+      errors: string[];
+      truncated: boolean;
+      oldest: string | null;
+      viewsRefused?: boolean;
+      checkedAt?: string;
+    };
+    type ReadNumbers = (posts: RecentPosts["posts"]) => Promise<{ metrics: UnifiedMetric[]; error?: string; viewsRefused?: boolean }>;
+    type ListPosts = (window: { maxResults: number; sinceIso: string }) => Promise<RecentPosts>;
+
+    /** Lists one account's posts, then reads their numbers. */
+    async function readNumbers(a: any, list: ListPosts, read: ReadNumbers): Promise<AccountRead> {
+      const recent = await list({ maxResults: POST_CAP[a.provider] ?? 50, sinceIso });
+      const r: Awaited<ReturnType<ReadNumbers>> = recent.posts.length > 0 ? await read(recent.posts) : { metrics: [] };
+      // Instagram's numbers are listed by media id, the others by post id.
+      const tags = new Map(recent.posts.map((p) => [p.platform_media_id ?? p.platform_post_id, p.hashtags]));
+      return {
+        metrics: r.metrics.map((m) => (tags.get(m.videoId)?.length ? { ...m, hashtags: tags.get(m.videoId) } : m)),
+        errors: [recent.error, r.error].filter((e): e is string => !!e),
+        truncated: recent.truncated === true,
+        oldest: recent.oldest ? new Date(recent.oldest).toISOString() : null,
+        ...(r.viewsRefused ? { viewsRefused: true } : {}),
       };
-      const { recent, r } = await withDeadline(
-        work(),
+    }
+
+    /** Waits for one account's numbers, up to the time limit, and records what was covered. */
+    async function finishAccount(a: any, errors: string[], work: Promise<AccountRead>): Promise<UnifiedMetric[]> {
+      const r = await withDeadline(
+        work,
         ACCOUNT_DEADLINE_MS,
         `${LABELS[a.provider]} took too long to answer. Try again in a few minutes.`
       );
-      if (recent.error) errors.push(recent.error);
-      if (r.error) errors.push(r.error);
+      errors.push(...r.errors);
       coverage.push({
         platform: a.provider,
         accountName: a.profile_name || a.label || "",
         posts: r.metrics.length,
-        truncated: recent.truncated === true,
-        oldest: recent.oldest ? new Date(recent.oldest).toISOString() : null,
+        truncated: r.truncated,
+        oldest: r.oldest,
+        ...(r.viewsRefused ? { viewsRefused: true } : {}),
+        ...(r.checkedAt ? { checkedAt: r.checkedAt } : {}),
       });
       return r.metrics;
     }
+
+    const readAccount = (a: any, errors: string[], list: ListPosts, read: ReadNumbers) =>
+      finishAccount(a, errors, readNumbers(a, list, read));
 
     /** The account's access token, renewed when it has expired. */
     async function freshToken(a: any, refresh: TokenRefresher): Promise<string> {
@@ -185,13 +206,16 @@ export async function GET(req: Request) {
         accounts: (acctsByProvider.get("x") ?? [])
           .filter((a) => a.refresh_token && a.platform_user_id),
         fetchError: "X fetch error",
-        run: async (a, errors) => {
-          // X access tokens last 2 hours, so the stored one is usually stale.
-          const accessToken = await freshToken(a, getXAccessToken);
-          return readAccount(a, errors,
-            (w) => fetchRecentXPosts({ accessToken, platformUserId: a.platform_user_id, ...w }),
-            (posts) => fetchXMetrics(posts, accessToken));
-        },
+        run: (a, errors) => finishAccount(a, errors, cachedXRead(
+          supabaseAdmin, a.id, `metrics:${windowMs / 86_400_000}d`, X_METRICS_MAX_AGE_MS,
+          async () => {
+            // X access tokens last 2 hours, so the stored one is usually stale.
+            const accessToken = await freshToken(a, getXAccessToken);
+            return readNumbers(a,
+              (w) => fetchRecentXPosts({ accessToken, platformUserId: a.platform_user_id, ...w }),
+              (posts) => fetchXMetrics(posts, accessToken));
+          }
+        )),
       },
       {
         accounts: (acctsByProvider.get("pinterest") ?? [])
@@ -210,8 +234,8 @@ export async function GET(req: Request) {
 
     const totals = {
       views: allMetrics.reduce((sum, m) => sum + (m.views ?? 0), 0),
-      likes: allMetrics.reduce((sum, m) => sum + m.likes, 0),
-      comments: allMetrics.reduce((sum, m) => sum + m.comments, 0),
+      likes: allMetrics.reduce((sum, m) => sum + (m.likes ?? 0), 0),
+      comments: allMetrics.reduce((sum, m) => sum + (m.comments ?? 0), 0),
       shares: allMetrics.reduce((sum, m) => sum + (m.shares ?? 0), 0),
     };
 

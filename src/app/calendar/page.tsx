@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { DndContext, DragStartEvent, DragEndEvent, MouseSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { supabase } from "@/app/login/supabaseClient";
 import { ScheduledPost, PostGroup, PostStatus, groupPosts } from "./types";
+import { AppNav } from "@/components/AppNav";
 import { CalendarHeader } from "./components/CalendarHeader";
 import { MonthView } from "./components/MonthView";
 import { WeekView } from "./components/WeekView";
@@ -193,6 +194,7 @@ export default function CalendarPage() {
   return (
     <main className="h-dvh flex flex-col overflow-hidden bg-[#050505] text-white relative">
       <div className="relative z-10 flex flex-col h-full">
+        <AppNav />
         <CalendarHeader
           view={view}
           onViewChange={setView}
@@ -216,7 +218,7 @@ export default function CalendarPage() {
         <div className="flex-1 min-h-0 overflow-hidden px-3 pb-3">
           {loading ? (
             <div className="flex items-center justify-center h-64">
-              <p className="text-white/50 text-sm">Loading…</p>
+              <p className="text-white/60 text-sm">Loading…</p>
             </div>
           ) : loadError && posts.length === 0 ? (
             <div role="alert" className="flex flex-col items-center justify-center h-64 text-center">

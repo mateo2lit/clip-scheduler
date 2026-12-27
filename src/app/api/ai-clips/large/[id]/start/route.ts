@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
+import { MONTHLY_MINUTES, TOLERANCE_MINUTES, minutesUsedThisMonth, tooLongMessage } from "@/lib/aiClipMinutes";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -20,7 +21,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
 
     const { data: job } = await supabaseAdmin
       .from("ai_clip_jobs")
-      .select("id, user_id, team_id, processing_path, status")
+      .select("id, user_id, team_id, processing_path, status, source_duration_minutes")
       .eq("id", jobId)
       .single();
 
@@ -37,7 +38,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     // Count actual chunks present
     const { data: chunks } = await supabaseAdmin
       .from("ai_clip_audio_chunks")
-      .select("chunk_index")
+      .select("chunk_index, end_sec")
       .eq("job_id", jobId);
 
     if (!chunks || chunks.length === 0) {
@@ -53,11 +54,30 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     }
     const chunksTotal = indices.length;
 
+    // The length was stated before the audio was read. Audio that turns out longer is checked against
+    // the month's allowance again, before any transcription, and counted at its own length.
+    const declaredMinutes = Number(job.source_duration_minutes) || 0;
+    const audioMinutes = Math.max(...chunks.map((c) => Number(c.end_sec) || 0)) / 60;
+    const isLonger = audioMinutes > declaredMinutes + TOLERANCE_MINUTES;
+    if (isLonger) {
+      const used = await minutesUsedThisMonth(supabaseAdmin, teamId, jobId);
+      const left = MONTHLY_MINUTES - (used ?? 0);
+      if (used !== null && audioMinutes > left + TOLERANCE_MINUTES) {
+        const message = tooLongMessage(audioMinutes, left);
+        await supabaseAdmin
+          .from("ai_clip_jobs")
+          .update({ status: "failed", error: message, updated_at: new Date().toISOString() })
+          .eq("id", jobId);
+        return NextResponse.json({ ok: false, error: message }, { status: 429 });
+      }
+    }
+
     // Commit job: set total + transcribing
     await supabaseAdmin
       .from("ai_clip_jobs")
       .update({
         audio_chunks_total: chunksTotal,
+        ...(isLonger ? { source_duration_minutes: Math.round(audioMinutes * 10) / 10 } : {}),
         status: "transcribing",
         updated_at: new Date().toISOString(),
       })

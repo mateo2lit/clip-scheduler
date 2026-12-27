@@ -74,7 +74,7 @@ export function cloudImportSizeError(size: number, usedBytes: number, limitBytes
   if (size > CLOUD_IMPORT_MAX_BYTES) return "That file is over 2 GB, the import limit.";
   if (usedBytes + size > limitBytes) {
     const limitGB = limitBytes / (1024 * 1024 * 1024);
-    return `Storage limit reached (${limitGB} GB). Delete drafts or wait for posted videos to be cleaned up.`;
+    return `Storage limit reached (${limitGB} GB). Some videos are removed from storage once every post using them is out. If you need space, email support@clipdash.org.`;
   }
   return null;
 }

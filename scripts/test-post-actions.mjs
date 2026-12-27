@@ -2,7 +2,9 @@
 // Cancel, reschedule, retry and edit report what the server answered, post by post.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadTs } from "./harness.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { loadTs, root } from "./harness.mjs";
 
 const answers = (reply) => loadTs("src/lib/postActions.ts", { fetch: async (url, options) => reply(url, options) });
 const token = async () => "t1";
@@ -55,4 +57,40 @@ test("a retry that only checks on the upload shows as processing, not as waiting
   assert.deepEqual([...result.done], ["a", "b"]);
   assert.equal(result.statusOf("a"), "scheduled");
   assert.equal(result.statusOf("b"), "ig_processing");
+});
+
+/** a goes through, b may be live and needs a yes, c is refused for another reason. */
+function retryServer() {
+  const sent = [];
+  const lib = answers((url, options) => {
+    const id = url.split("/")[3];
+    sent.push(options.body ? `${id} ${options.body}` : id);
+    if (id === "a" || options.body) return json(200, { ok: true });
+    return id === "c" ? json(409, { ok: false, error: "Only failed posts can be retried", code: "not_failed" })
+      : json(409, { ok: false, error: "This post may already be on X.", code: "needs_confirm" });
+  });
+  return { sent, retry: async (ids, ask) => { const r = await lib.retryPosts(token, ids, ask); return { done: [...r.done], failed: [...r.failed].map((f) => ({ ...f })) }; } };
+}
+
+test("a post that may already be live is a failure with the server's reason, unless the page asks about it", async () => {
+  const { sent, retry } = retryServer();
+  assert.deepEqual(await retry(["a", "b"]), { done: ["a"], failed: [{ id: "b", message: "This post may already be on X." }] });
+  assert.deepEqual(sent, ["a", "b"]);
+});
+
+test("a page that asks: the others are sent first, then each such post is asked about and only a yes sends it", async () => {
+  const { sent, retry } = retryServer();
+  const asked = [];
+  const r = await retry(["a", "b", "b2", "c"], (id) => { asked.push([id, sent.length]); return id === "b"; });
+  assert.deepEqual(asked, [["b", 4], ["b2", 5]]);
+  assert.deepEqual(sent, ["a", "b", "b2", "c", 'b {"confirm":true}']);
+  assert.deepEqual(r, { done: ["a", "b"], failed: [{ id: "c", message: "Only failed posts can be retried" }] });
+});
+
+test("every page that retries posts asks about the ones that may be live", () => {
+  assert.match(answers(() => null).mayBeLiveQuestion("X"), /already there.*posted twice/s);
+  const pages = fs.readdirSync(path.join(root, "src/app"), { recursive: true }).map((f) => path.join(root, "src/app", String(f)))
+    .filter((f) => f.endsWith(".tsx") && /\bretryPosts\(/.test(fs.readFileSync(f, "utf8")));
+  assert.equal(pages.length, 2);
+  for (const f of pages) assert.match(fs.readFileSync(f, "utf8"), /retryPosts\(getToken, \w+, .*confirm\(mayBeLiveQuestion\(nameOf\(id\)\)\)\)/, f);
 });

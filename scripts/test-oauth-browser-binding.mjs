@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { loadModule, fakeDb, eqArg, teamAuthAs, root } from "./harness.mjs";
+import { connectErrorMessage } from "../src/lib/connectMessages.ts";
 
 const require = createRequire(import.meta.url);
 const realNextServer = require("next/server");
@@ -202,8 +203,9 @@ test("on an address that can't finish the trip, Connect leads to Settings on the
 
 test("Settings has a message for each refusal", () => {
   const page = fs.readFileSync(path.join(root, "src/app/settings/page.tsx"), "utf8");
-  assert.match(page, /error === "other_browser"[^\n]*Finish connecting in the same browser you started in, at clipdash\.org\./);
-  assert.match(page, /error === "wrong_address"[^\n]*clipdash\.org/);
+  assert.match(page, /connectErrorMessage\(/);
+  assert.match(connectErrorMessage("other_browser"), /Finish connecting in the same browser you started in, at clipdash\.org\./);
+  assert.match(connectErrorMessage("wrong_address"), /clipdash\.org/);
 });
 
 test("apex and www share the cookie; the same host or unrelated hosts don't widen it", async () => {

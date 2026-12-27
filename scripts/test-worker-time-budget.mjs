@@ -1,5 +1,5 @@
 // Run: node --test scripts/test-worker-time-budget.mjs
-// The posting worker stops claiming new posts (and checking processing rows) 200 s into a run, so
+// The posting worker stops claiming new posts (and checking processing rows) 110 s into a run, so
 // Vercel's 300 s limit never kills a post mid-upload. A post already claimed always finishes.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -49,12 +49,12 @@ async function run(d, { query = "", uploadMs = 0, bskyCheckMs = 0 } = {}) {
 
 const statusOf = (d, id) => d.tables.scheduled_posts.find((r) => r.id === id).status;
 
-test("stops claiming once 200 s have passed; the rest stay scheduled for the next run", async () => {
+test("stops claiming once 110 s have passed; the rest stay scheduled for the next run", async () => {
   const d = db(["a", "b", "c", "d", "e"].map((id, i) => post(id, { scheduled_for: ago(10 - i) })));
-  // Each upload takes 60 s: claims at 0, 60, 120, 180 s; at 240 s the fifth is left alone.
-  const { published, body } = await run(d, { uploadMs: 60_000 });
+  // Each upload takes 30 s: claims at 0, 30, 60, 90 s; at 120 s the fifth is left alone.
+  const { published, body } = await run(d, { uploadMs: 30_000 });
   assert.equal(published.length, 4);
-  assert.deepEqual(["a", "b", "c", "d", "e"].map((id) => statusOf(d, id)), ["posted", "posted", "posted", "posted", "scheduled"]);
+  assert.deepEqual(["a", "b", "c", "d", "e"].map((id) => statusOf(d, id)), ["ig_processing", "ig_processing", "ig_processing", "ig_processing", "scheduled"]);
   assert.equal(statusOf(d, "e"), "scheduled");
   assert.equal(d.tables.scheduled_posts.find((r) => r.id === "e").ig_container_created_at, null);
   assert.equal(body.ok, true);
@@ -66,7 +66,7 @@ test("a post claimed before the deadline is finished even when its upload runs p
   const d = db([post("a"), post("b", { scheduled_for: ago(5) })]);
   const { published, body } = await run(d, { uploadMs: 250_000 });
   assert.equal(published.length, 1);
-  assert.equal(statusOf(d, "a"), "posted");
+  assert.equal(statusOf(d, "a"), "ig_processing", "uploaded; YouTube is processing it");
   assert.equal(statusOf(d, "b"), "scheduled");
   assert.equal(body.stopped_early, true);
 });
@@ -81,20 +81,28 @@ test("a run that stays inside the budget reports nothing extra", async () => {
 
 test("the retryFailed run stops claiming at the same deadline", async () => {
   const d = db([post("a", { status: "failed" }), post("b", { status: "failed", scheduled_for: ago(5) })]);
-  const { published, body } = await run(d, { query: "&retryFailed=1", uploadMs: 210_000 });
+  const { published, body } = await run(d, { query: "&retryFailed=1", uploadMs: 111_000 });
   assert.equal(published.length, 1);
   assert.equal(statusOf(d, "b"), "failed");
   assert.equal(body.stopped_early, true);
 });
 
-test("the processing pass stops checking rows at the deadline, and no new post is claimed after it", async () => {
+test("the processing pass starts no new check after 45 s, and the due posts still go out", async () => {
   const processing = (id, min) => post(id, { provider: "bluesky", status: "ig_processing", ig_container_id: `job-${id}`, ig_container_created_at: ago(min) });
   const d = db([processing("p1", 3), processing("p2", 2), processing("p3", 1), post("due")]);
-  // Each check takes 120 s: p1 at 0 s, p2 at 120 s, then 240 s: p3 and the due post wait.
+  // Each check takes 30 s: p1 at 0 s, p2 at 30 s; at 60 s p3 waits for the next run.
+  const { published, body } = await run(d, { bskyCheckMs: 30_000 });
+  assert.equal(published.length, 1);
+  assert.equal(statusOf(d, "due"), "ig_processing", "sent to YouTube");
+  assert.deepEqual(["p1", "p2", "p3"].map((id) => statusOf(d, id)), ["ig_processing", "ig_processing", "ig_processing"]);
+  assert.equal(body.stopped_early, true);
+  assert.equal(body.left, 1);
+});
+
+test("no post is claimed after the deadline, whatever used up the time", async () => {
+  const d = db([post("p1", { provider: "bluesky", status: "ig_processing", ig_container_id: "job", ig_container_created_at: ago(3) }), post("due")]);
   const { published, body } = await run(d, { bskyCheckMs: 120_000 });
   assert.equal(published.length, 0);
   assert.equal(statusOf(d, "due"), "scheduled");
-  assert.deepEqual(["p1", "p2", "p3"].map((id) => statusOf(d, id)), ["ig_processing", "ig_processing", "ig_processing"]);
-  assert.equal(body.stopped_early, true);
-  assert.equal(body.left, 2);
+  assert.equal(body.left, 1);
 });

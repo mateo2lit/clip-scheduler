@@ -52,14 +52,13 @@ export function DayCell({ date, groups, isToday, isPast, supabaseUrl, onCardClic
     <div
       ref={setNodeRef}
       className={`h-full min-h-[140px] border-b border-r border-white/[0.04] p-2 flex flex-col gap-1 transition-colors
-        ${isPast ? "opacity-50" : ""}
-        ${isOver ? "bg-blue-500/[0.08] ring-1 ring-inset ring-blue-400/30" : ""}`}
+        ${isOver ? "bg-blue-500/[0.08] ring-1 ring-inset ring-blue-400/30" : isPast ? "bg-black/50" : ""}`}
     >
       {/* Day number */}
       <div className={`text-xs leading-none shrink-0 mb-0.5 self-start ${
         isToday
           ? "inline-flex items-center justify-center w-5 h-5 rounded-full bg-blue-500 text-white font-semibold"
-          : "text-white/50"
+          : isPast ? "text-white/60" : "text-white/80"
       }`}>
         {date.getDate()}
       </div>
@@ -78,7 +77,7 @@ export function DayCell({ date, groups, isToday, isPast, supabaseUrl, onCardClic
             onOverflow(groups, rect);
           }}
           aria-label={`Show all ${groups.length} posts`}
-          className="text-[10px] text-white/50 hover:text-white/80 px-1 text-left transition-colors"
+          className="text-[10px] text-white/60 hover:text-white/90 px-1 text-left transition-colors"
         >
           +{overflow} more
         </button>

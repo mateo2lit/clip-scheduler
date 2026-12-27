@@ -55,6 +55,9 @@ function ConfettiCanvas() {
     let animId: number;
     let particles: Particle[] = [];
 
+    // No confetti for people who ask their device for less motion.
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
     function resize() {
       if (!canvas) return;
       canvas.width = window.innerWidth;
@@ -220,7 +223,7 @@ export default function WelcomePage() {
           <h1 className="text-3xl font-bold tracking-tight mb-2">
             {plan ? "You're in! 🎉" : "Almost there"}
           </h1>
-          <p className="text-white/50 text-base mb-6">
+          <p className="text-white/60 text-base mb-6">
             {plan ? (
               <>Your <span className="text-white font-medium">{planLabel}</span> plan is active.</>
             ) : (
@@ -233,7 +236,7 @@ export default function WelcomePage() {
 
           {/* Next steps */}
           <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 mb-6 text-left space-y-3">
-            <p className="text-xs font-medium text-white/40 uppercase tracking-widest mb-2">Next steps</p>
+            <p className="text-xs font-medium text-white/60 uppercase tracking-widest mb-2">Next steps</p>
             {[
               { icon: "🔗", text: "Add more social accounts", link: "/settings?tab=connected" },
               { icon: "📤", text: "Upload and schedule your first video", link: "/uploads" },
@@ -258,7 +261,7 @@ export default function WelcomePage() {
             Go to Dashboard →
           </button>
 
-          <p className="mt-4 text-xs text-white/25">
+          <p className="mt-4 text-xs text-white/60">
             {trialEnds ? "No charges until your trial ends. Cancel anytime." : "Cancel anytime in Settings."}
           </p>
         </div>

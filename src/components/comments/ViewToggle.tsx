@@ -37,7 +37,7 @@ export default function ViewToggle({
           className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-all ${
             viewMode === v.mode
               ? "bg-white/10 text-white shadow-sm"
-              : "text-white/35 hover:text-white/60"
+              : "text-white/60 hover:text-white/90"
           }`}
         >
           {v.icon}

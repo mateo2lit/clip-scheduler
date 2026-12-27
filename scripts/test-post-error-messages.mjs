@@ -7,6 +7,8 @@
 // message told them to.
 
 import { humanizePostError } from "../src/lib/postErrorMessages.ts";
+import * as rules from "../src/lib/postingRules.ts";
+import { RENDER_FAILED_MESSAGE } from "../src/lib/renderGate.ts";
 
 let failures = 0;
 function check(label, actual, expected) {
@@ -64,7 +66,7 @@ check(
 // --- Other status codes unaffected ----------------------------------------
 check("403 unchanged", humanizePostError("pinterest", "403 forbidden"), "Pinterest permission denied");
 check("404 unchanged", humanizePostError("pinterest", "404 not found"), "Pinterest resource not found");
-check("500 unchanged", humanizePostError("pinterest", "500 oops"), "Pinterest server error — will retry");
+check("500 unchanged", humanizePostError("pinterest", "500 oops"), "Pinterest had a server error — retry the post");
 check("empty error unchanged", humanizePostError("pinterest", ""), "Failed");
 
 // --- Pinterest Trial access ------------------------------------------------
@@ -143,6 +145,43 @@ check("the Page message is one short line", humanizePostError("facebook", PAGE_U
 const USER_MSG =`Facebook video upload failed: 400 {"error":{"message":"(#100) Invalid parameter","type":"OAuthException","code":100,` +
   `"error_user_title":"Video too short","error_user_msg":"Your video must be at least 1 second long."}}`;
 check("Meta's own message is shown when it gives one", humanizePostError("facebook", USER_MSG), "Facebook: Your video must be at least 1 second long.");
+
+// --- TikTok: each limit and refusal has its own message ---------------------
+const ttInit = (code) => `TikTok upload init failed: 403 {"error":{"code":"${code}","message":"","log_id":"2026429"}}`;
+check("TikTok's daily limit is not called spam", humanizePostError("tiktok", ttInit("spam_risk_too_many_posts")),
+  (s) => /daily posting limit/.test(s) && !/spam/i.test(s));
+check("TikTok's limit for the whole app has its own message", humanizePostError("tiktok", ttInit("reached_active_user_cap")), (s) => /daily limit/.test(s));
+check("a real TikTok spam flag still says so", humanizePostError("tiktok", ttInit("spam_risk")), "TikTok flagged the post as spam");
+check("a blocked TikTok account is named", humanizePostError("tiktok", ttInit("spam_risk_user_banned_from_posting")), (s) => /blocked this account/.test(s));
+check("a TikTok privacy mismatch is explained", humanizePostError("tiktok", ttInit("privacy_level_option_mismatch")), (s) => /privacy/.test(s));
+check("TikTok refusing our video address is our problem", humanizePostError("tiktok", ttInit("url_ownership_unverified")), (s) => /our side/.test(s) && /support/.test(s) && !/permission/.test(s));
+check("a TikTok fail reason is not cut off", humanizePostError("tiktok", "TikTok publish failed: duration_check_failed"), "TikTok rejected the video length");
+check("digits inside an id are not a rate limit", humanizePostError("tiktok", 'TikTok upload init failed: 403 {"log_id":"2026429111"}'), "TikTok permission denied");
+
+// --- YouTube: why it rejected a video ----------------------------------------
+check("YouTube length", humanizePostError("youtube", "YouTube processing failed: length"), (s) => /too long/.test(s));
+check("YouTube duplicate", humanizePostError("youtube", "YouTube processing failed: duplicate"), (s) => /duplicate/.test(s));
+check("YouTube codec", humanizePostError("youtube", "YouTube processing failed: codec"), (s) => /MP4/.test(s));
+check("an unknown YouTube reason stays short", humanizePostError("youtube", "YouTube processing failed: other"), "YouTube processing failed");
+
+// --- X -----------------------------------------------------------------------
+check("X credits are our side", humanizePostError("x", 'X tweet post failed: 402 {"title":"CreditsDepleted"}'), (s) => /our side/.test(s));
+check("X's cap on our allowance is not a rate limit", humanizePostError("x", 'X tweet post failed: 429 {"title":"UsageCapExceeded","type":"https://api.x.com/2/problems/usage-capped"}'), (s) => /our side/.test(s));
+check("an ordinary X 429 is a rate limit", humanizePostError("x", "X tweet post failed: 429 {}"), "X rate limit hit — try again later");
+check("X duplicate", humanizePostError("x", 'X tweet post failed: 403 {"detail":"You are not allowed to create a Tweet with duplicate content."}'), (s) => /repeat/.test(s));
+check("X video length", humanizePostError("x", 'X tweet post failed: 403 {"detail":"not allowed to post a video longer than 20 minutes"}'), (s) => /longer/.test(s));
+check("another X 403 is unchanged", humanizePostError("x", "X tweet post failed: 403 {}"), "X permission denied");
+
+check("Bluesky verified email", humanizePostError("bluesky", "Bluesky video upload failed: 401 unconfirmed_email"), (s) => /verif/.test(s) && !/reconnect/.test(s));
+
+// --- Clip Dash's own messages are shown whole --------------------------------
+for (const own of [
+  "This post may have been published, but Clip Dash couldn't save that. Check the platform before retrying, or it may post twice.",
+  "The upload stopped before it finished (it may have taken too long). Check the platform, then retry.",
+  rules.PLAN_ENDED_MESSAGE, rules.ACCOUNT_REMOVED_MESSAGE, rules.accountRemovedWhileProcessing("x"), rules.stillProcessingMessage("pinterest"),
+  rules.couldNotConfirmMessage("x"), rules.reconnectToConfirmMessage("tiktok"), rules.DAILY_LIMIT_MOVED_MESSAGE, rules.briefRetryMessage(1),
+  RENDER_FAILED_MESSAGE, "Couldn't load this post's video. Retry the post.",
+]) check(`whole: ${own.slice(0, 40)}`, humanizePostError("x", own), own);
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

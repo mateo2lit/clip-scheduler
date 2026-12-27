@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { engagementRate, formatRate } from "@/lib/engagement";
+import { UNKNOWN, compareKnown, engagementRate, formatRate, knownTotal } from "@/lib/engagement";
 import { CaretDown } from "@phosphor-icons/react/dist/ssr";
 
 type Metric = {
@@ -9,8 +9,8 @@ type Metric = {
   platform: string;
   title: string;
   views: number | null;
-  likes: number;
-  comments: number;
+  likes: number | null;
+  comments: number | null;
   shares?: number;
   impressions?: number;
   thumbnailUrl?: string | null;
@@ -39,7 +39,8 @@ const PLATFORM_COLORS: Record<string, string> = {
   pinterest: "bg-red-600/20 text-red-300",
 };
 
-function formatNum(n: number): string {
+function formatNum(n: number | null): string {
+  if (n === null) return UNKNOWN;
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M";
   if (n >= 10_000) return (n / 1_000).toFixed(0) + "K";
   if (n >= 1_000) return (n / 1_000).toFixed(1).replace(/\.0$/, "") + "K";
@@ -54,33 +55,25 @@ export default function TopPosts({ metrics }: { metrics: Metric[] }) {
   const sorted = useMemo(() => {
     const withEngagement = metrics.map((m) => ({
       ...m,
-      engagement: (m.views ?? 0) + m.likes + m.comments + (m.shares ?? 0),
+      engagement: knownTotal([m.views, m.likes, m.comments, m.shares]),
       engagementRate: engagementRate([m]),
     }));
 
     return withEngagement.sort((a, b) => {
-      let diff = 0;
       switch (sortBy) {
         case "views":
-          diff = (a.views ?? -1) - (b.views ?? -1);
-          break;
+          return compareKnown(a.views, b.views, sortAsc);
         case "likes":
-          diff = a.likes - b.likes;
-          break;
+          return compareKnown(a.likes, b.likes, sortAsc);
         case "comments":
-          diff = a.comments - b.comments;
-          break;
+          return compareKnown(a.comments, b.comments, sortAsc);
         case "engagement":
-          diff = a.engagement - b.engagement;
-          break;
+          return compareKnown(a.engagement, b.engagement, sortAsc);
         case "rate":
-          diff = (a.engagementRate ?? -1) - (b.engagementRate ?? -1);
-          break;
+          return compareKnown(a.engagementRate, b.engagementRate, sortAsc);
         case "date":
-          diff = new Date(a.postedAt).getTime() - new Date(b.postedAt).getTime();
-          break;
+          return compareKnown(new Date(a.postedAt).getTime(), new Date(b.postedAt).getTime(), sortAsc);
       }
-      return sortAsc ? diff : -diff;
     });
   }, [metrics, sortBy, sortAsc]);
 
@@ -107,7 +100,7 @@ export default function TopPosts({ metrics }: { metrics: Metric[] }) {
     <button
       onClick={() => handleSort(sortKey)}
       className={`flex items-center gap-1 text-[10px] uppercase tracking-wider font-semibold transition-colors ${
-        sortBy === sortKey ? "text-white/70" : "text-white/30 hover:text-white/50"
+        sortBy === sortKey ? "text-white/70" : "text-white/60 hover:text-white/90"
       } ${className}`}
     >
       {label}
@@ -128,7 +121,7 @@ export default function TopPosts({ metrics }: { metrics: Metric[] }) {
         <h3 className="text-sm font-semibold text-white/70 uppercase tracking-wider">
           Top Performing Posts
         </h3>
-        <span className="text-xs text-white/25">{metrics.length} posts</span>
+        <span className="text-xs text-white/60">{metrics.length} posts</span>
       </div>
 
       {/* Table header */}
@@ -138,7 +131,7 @@ export default function TopPosts({ metrics }: { metrics: Metric[] }) {
         <SortHeader label="Likes" sortKey="likes" className="justify-end" />
         <SortHeader label="Comments" sortKey="comments" className="hidden sm:flex justify-end" />
         <SortHeader label="Eng. Rate" sortKey="rate" className="hidden sm:flex justify-end" />
-        <span className="hidden sm:block text-[10px] text-white/25 uppercase tracking-wider text-right">
+        <span className="hidden sm:block text-[10px] text-white/60 uppercase tracking-wider text-right">
           Date
         </span>
       </div>
@@ -152,7 +145,7 @@ export default function TopPosts({ metrics }: { metrics: Metric[] }) {
           >
             {/* Post info */}
             <div className="flex items-center gap-3 min-w-0">
-              <span className="hidden sm:inline text-xs text-white/15 font-mono w-5 shrink-0 tabular-nums">
+              <span className="hidden sm:inline text-xs text-white/60 font-mono w-5 shrink-0 tabular-nums">
                 {idx + 1}
               </span>
               {m.thumbnailUrl ? (
@@ -168,13 +161,13 @@ export default function TopPosts({ metrics }: { metrics: Metric[] }) {
                 <p className="truncate text-sm text-white/80 font-medium">{m.title}</p>
                 <span
                   className={`inline-block mt-0.5 text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
-                    PLATFORM_COLORS[m.platform] || "bg-white/10 text-white/50"
+                    PLATFORM_COLORS[m.platform] || "bg-white/10 text-white/60"
                   }`}
                 >
                   {PLATFORM_LABELS[m.platform] || m.platform}
                 </span>
                 {m.impressions ? (
-                  <span className="ml-1.5 text-[10px] text-white/30 tabular-nums">
+                  <span className="ml-1.5 text-[10px] text-white/60 tabular-nums">
                     {formatNum(m.impressions)} impressions
                   </span>
                 ) : null}
@@ -183,7 +176,7 @@ export default function TopPosts({ metrics }: { metrics: Metric[] }) {
 
             {/* Metrics */}
             <p className="text-sm text-right text-white/70 font-medium tabular-nums">
-              {m.views === null ? "--" : formatNum(m.views)}
+              {formatNum(m.views)}
             </p>
             <p className="text-sm text-right text-white/70 font-medium tabular-nums">
               {formatNum(m.likes)}
@@ -197,10 +190,10 @@ export default function TopPosts({ metrics }: { metrics: Metric[] }) {
                   {formatRate(m.engagementRate)}
                 </span>
               ) : (
-                <span className="text-white/25">--</span>
+                <span className="text-white/60">--</span>
               )}
             </p>
-            <p className="hidden sm:block text-xs text-right text-white/30">
+            <p className="hidden sm:block text-xs text-right text-white/60">
               {new Date(m.postedAt).toLocaleDateString(undefined, {
                 month: "short",
                 day: "numeric",
@@ -214,7 +207,7 @@ export default function TopPosts({ metrics }: { metrics: Metric[] }) {
       {sorted.length > 10 && (
         <button
           onClick={() => setShowAll(!showAll)}
-          className="w-full mt-3 py-2 text-sm text-white/40 hover:text-white/60 transition-colors"
+          className="w-full mt-3 py-2 text-sm text-white/60 hover:text-white/90 transition-colors"
         >
           {showAll ? "Show less" : `Show all ${sorted.length} posts`}
         </button>

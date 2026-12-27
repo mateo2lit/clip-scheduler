@@ -122,17 +122,22 @@ export default function CommentCard({
           {comment.authorImageUrl ? (
             <img src={comment.authorImageUrl} alt="" className="h-9 w-9 rounded-full shrink-0 ring-1 ring-white/10" />
           ) : (
-            <div className="h-9 w-9 rounded-full bg-gradient-to-br from-white/[0.08] to-white/[0.03] flex items-center justify-center text-xs font-semibold text-white/40 shrink-0 ring-1 ring-white/10">
+            <div className="h-9 w-9 rounded-full bg-gradient-to-br from-white/[0.08] to-white/[0.03] flex items-center justify-center text-xs font-semibold text-white/60 shrink-0 ring-1 ring-white/10">
               {comment.authorName[0]?.toUpperCase() ?? "?"}
             </div>
           )}
 
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              {/* Sentiment dot */}
-              <span className={`h-1.5 w-1.5 rounded-full ${sentimentDotColor[comment.sentiment]}`} title={comment.sentiment} />
+            {/* Phone: name and read toggle, then the badges below. Wider: one row. */}
+            <div className="flex flex-wrap items-start gap-2 sm:flex-nowrap">
+            <div className="contents sm:flex sm:min-w-0 sm:flex-1 sm:flex-wrap sm:items-center sm:gap-2">
+              {/* Sentiment dot, kept on the first line of a long name */}
+              <span className="inline-flex min-w-0 flex-1 items-baseline gap-2 sm:flex-initial">
+                <span className={`h-1.5 w-1.5 shrink-0 -translate-y-0.5 rounded-full ${sentimentDotColor[comment.sentiment]}`} title={comment.sentiment} />
+                <span className="min-w-0 break-words text-sm font-medium text-white/90">{comment.authorName}</span>
+              </span>
 
-              <span className="text-sm font-medium text-white/90">{comment.authorName}</span>
+              <div className="order-last flex basis-full flex-wrap items-center gap-2 sm:contents">
 
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium border ${colors.badge}`}>
                 {platformLabels[comment.platform]}
@@ -145,19 +150,21 @@ export default function CommentCard({
                 </span>
               )}
 
-              <span className="rounded-full px-2 py-0.5 text-[10px] font-medium border border-white/[0.06] bg-white/[0.03] text-white/40 max-w-[140px] truncate" title={comment.accountLabel}>
+              <span className="rounded-full px-2 py-0.5 text-[10px] font-medium border border-white/[0.06] bg-white/[0.03] text-white/60 max-w-[140px] truncate" title={comment.accountLabel}>
                 {comment.accountLabel}
               </span>
 
-              <span className="text-xs text-white/25">{relativeTime(comment.publishedAt)}</span>
+              <span className="text-xs text-white/60">{relativeTime(comment.publishedAt)}</span>
+              </div>
+            </div>
 
               {/* Read toggle */}
               <button
                 onClick={(e) => { e.stopPropagation(); onToggleRead(); }}
-                className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all ${
+                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all ${
                   isRead
                     ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/15"
-                    : "border-white/10 bg-white/[0.03] text-white/40 hover:text-white/70 hover:bg-white/[0.06] pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-visible:opacity-100"
+                    : "border-white/10 bg-white/[0.03] text-white/60 hover:text-white/90 hover:bg-white/[0.06] pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-visible:opacity-100"
                 }`}
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${isRead ? "bg-emerald-300" : "bg-white/30"}`} />
@@ -180,7 +187,7 @@ export default function CommentCard({
                   className={`flex items-center gap-1 text-xs rounded-lg border px-3 py-1.5 font-medium transition-all ${
                     isLiked
                       ? "border-red-500/20 bg-red-500/10 text-red-400"
-                      : "border-white/[0.06] bg-white/[0.02] text-white/30 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/5"
+                      : "border-white/[0.06] bg-white/[0.02] text-white/60 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/5"
                   }`}
                   title={isLiked ? "Liked" : "Like this comment"}
                 >
@@ -188,7 +195,7 @@ export default function CommentCard({
                   {comment.likeCount > 0 && <span className="tabular-nums">{comment.likeCount + (isLiked ? 1 : 0)}</span>}
                 </button>
               ) : comment.likeCount > 0 ? (
-                <span className="flex items-center gap-1 px-1 py-1.5 text-xs text-white/30" title="Likes">
+                <span className="flex items-center gap-1 px-1 py-1.5 text-xs text-white/60" title="Likes">
                   <Heart className="w-3 h-3" weight="regular" />
                   <span className="tabular-nums">{comment.likeCount}</span>
                 </span>
@@ -200,7 +207,7 @@ export default function CommentCard({
                 className={`flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all ${
                   isStarred
                     ? "border-amber-500/20 bg-amber-500/10 text-amber-400"
-                    : "border-white/[0.06] bg-white/[0.02] text-white/30 hover:text-amber-400 hover:border-amber-500/20 hover:bg-amber-500/5"
+                    : "border-white/[0.06] bg-white/[0.02] text-white/60 hover:text-amber-400 hover:border-amber-500/20 hover:bg-amber-500/5"
                 }`}
                 title={isStarred ? "Unstar" : "Star (S)"}
               >
@@ -213,7 +220,7 @@ export default function CommentCard({
                 className={`flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all ${
                   isArchived
                     ? "border-white/20 bg-white/10 text-white/70"
-                    : "border-white/[0.06] bg-white/[0.02] text-white/30 hover:text-white/60 hover:bg-white/[0.05]"
+                    : "border-white/[0.06] bg-white/[0.02] text-white/60 hover:text-white/90 hover:bg-white/[0.05]"
                 }`}
                 title={isArchived ? "Unarchive" : "Archive (E)"}
               >
@@ -227,7 +234,7 @@ export default function CommentCard({
                   target="_blank"
                   rel="noreferrer"
                   onClick={(e) => e.stopPropagation()}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-1.5 text-xs font-medium text-white/50 hover:text-white/80 hover:bg-white/[0.06] hover:border-white/15 transition-all"
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-1.5 text-xs font-medium text-white/60 hover:text-white/90 hover:bg-white/[0.06] hover:border-white/15 transition-all"
                 >
                   <ArrowSquareOut className="w-3 h-3" weight="bold" />
                   View
@@ -236,7 +243,7 @@ export default function CommentCard({
               {REPLY_PLATFORMS.has(comment.platform) && (
                 <button
                   onClick={(e) => { e.stopPropagation(); setReplyOpen(!replyOpen); }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-1.5 text-xs font-medium text-white/50 hover:text-white/80 hover:bg-white/[0.06] hover:border-white/15 transition-all"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-1.5 text-xs font-medium text-white/60 hover:text-white/90 hover:bg-white/[0.06] hover:border-white/15 transition-all"
                 >
                   <ArrowBendUpLeft className="w-3 h-3" weight="bold" />
                   Reply
@@ -286,7 +293,7 @@ export default function CommentCard({
               ) : (
                 <div className="h-20 w-full rounded-lg border border-white/[0.06] bg-white/[0.03]" />
               )}
-              <p className="mt-2 text-[11px] leading-tight text-white/50 line-clamp-2">
+              <p className="mt-2 text-[11px] leading-tight text-white/60 line-clamp-2">
                 {comment.postTitle || "Untitled"}
               </p>
             </a>

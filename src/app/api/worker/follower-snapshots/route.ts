@@ -5,6 +5,8 @@ import { getXAccessToken } from "@/lib/x";
 import { getTikTokAccessToken } from "@/lib/tiktok";
 import { freshAccountToken, type TokenRefresher, type TokenRow } from "@/lib/freshAccountToken";
 import { getWorkerSecret, getCronSecret } from "@/lib/workerSecret";
+import { maybeSendReconnectEmail } from "@/lib/reconnectNotice";
+import { alertNightlyJob } from "@/lib/nightlyJobAlert";
 import { GRAPH_FACEBOOK, GRAPH_INSTAGRAM } from "@/lib/platformVersions";
 
 export const runtime = "nodejs";
@@ -19,7 +21,17 @@ function requireWorkerAuth(req: Request): boolean {
   return [getWorkerSecret(), getCronSecret()].some((secret) => secret !== "" && (token === secret || queryToken === secret));
 }
 
-async function fetchYouTubeFollowers(refreshToken: string): Promise<number | null> {
+/**
+ * This job already asks YouTube and TikTok about every login each night, so it is also where a dead
+ * one is noticed. Set only by the platform's own "this login is gone" answer; an outage, a rate
+ * limit or a mistake in our own settings never sets it.
+ */
+type LoginCheck = { dead: boolean; works: boolean };
+
+/** While an account stays disconnected, its owner is reminded this often. */
+const RECONNECT_REMINDER_DAYS = 7;
+
+async function fetchYouTubeFollowers(refreshToken: string, login: LoginCheck): Promise<number | null> {
   try {
     // Refresh access token
     const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
@@ -33,7 +45,11 @@ async function fetchYouTubeFollowers(refreshToken: string): Promise<number | nul
       }),
     });
     const tokenData = await tokenRes.json();
-    if (!tokenData.access_token) return null;
+    if (!tokenData.access_token) {
+      login.dead = tokenData.error === "invalid_grant";
+      return null;
+    }
+    login.works = true;
 
     const res = await fetch(
       "https://www.googleapis.com/youtube/v3/channels?part=statistics&mine=true",
@@ -47,12 +63,15 @@ async function fetchYouTubeFollowers(refreshToken: string): Promise<number | nul
   }
 }
 
-async function fetchTikTokFollowers(accessToken: string): Promise<number | null> {
+async function fetchTikTokFollowers(accessToken: string, login: LoginCheck): Promise<number | null> {
   try {
     const res = await fetch("https://open.tiktokapis.com/v2/user/info/?fields=follower_count", {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     const data = await res.json();
+    // A missing permission is refused with another code (scope_not_authorized).
+    login.dead = data?.error?.code === "access_token_invalid";
+    login.works = res.ok;
     if (!res.ok) {
       // TikTok only returns this count to apps with the user.info.stats permission.
       console.error("[follower-snapshots] TikTok follower count refused:", data?.error?.code ?? res.status);
@@ -116,12 +135,37 @@ async function fetchXFollowers(accessToken: string, platformUserId: string): Pro
 
 // X and TikTok access tokens are short-lived, so the stored one is usually stale by the time
 // this runs. Returns a usable token, or null when the login can't be renewed.
-async function freshToken(acct: TokenRow, refresh: TokenRefresher): Promise<string | null> {
+async function freshToken(acct: TokenRow, refresh: TokenRefresher, login?: LoginCheck): Promise<string | null> {
   try {
     return await freshAccountToken(supabaseAdmin, acct, refresh);
   } catch (e: any) {
     console.error(`[follower-snapshots] Login renewal failed for ${acct.id}:`, e?.message);
+    if (login) login.dead = /\binvalid_grant\b/.test(e?.message ?? "");
     return null;
+  }
+}
+
+/** Tells the owner about a login that is gone, and takes the notice back once it works again. Never throws. */
+async function noteLogin(acct: any, login: LoginCheck): Promise<void> {
+  try {
+    if (login.dead) {
+      // The answer was about the login as it was read at the start: skip one replaced since.
+      const { data: now, error } = await supabaseAdmin
+        .from("platform_accounts")
+        .select("id, provider, team_id, refresh_token, last_reconnect_email_at")
+        .eq("id", acct.id)
+        .maybeSingle();
+      if (error || !now || now.refresh_token !== acct.refresh_token) return;
+      await maybeSendReconnectEmail(now, { everyDays: RECONNECT_REMINDER_DAYS });
+    } else if (login.works) {
+      await supabaseAdmin
+        .from("platform_accounts")
+        .update({ last_reconnect_email_at: null })
+        .eq("id", acct.id)
+        .not("last_reconnect_email_at", "is", null);
+    }
+  } catch (e: any) {
+    console.error(`[follower-snapshots] reconnect notice for ${acct.id}:`, e?.message);
   }
 }
 
@@ -159,6 +203,7 @@ export async function POST(req: Request) {
 
     if (acctErr || !accounts) {
       console.error("[follower-snapshots] Could not read accounts:", acctErr?.message);
+      await alertNightlyJob({ job: "follower-snapshots", problem: "The connected accounts could not be read, so no follower counts were saved." });
       return NextResponse.json({ ok: false, error: "Could not read accounts" });
     }
 
@@ -169,14 +214,17 @@ export async function POST(req: Request) {
 
     for (const acct of accounts) {
       let followers: number | null = null;
+      const login: LoginCheck = { dead: false, works: false };
 
       switch (acct.provider) {
         case "youtube":
-          if (acct.refresh_token) followers = await fetchYouTubeFollowers(acct.refresh_token);
+          if (acct.refresh_token) followers = await fetchYouTubeFollowers(acct.refresh_token, login);
+          await noteLogin(acct, login);
           break;
         case "tiktok": {
-          const ttToken = await freshToken(acct, getTikTokAccessToken);
-          if (ttToken) followers = await fetchTikTokFollowers(ttToken);
+          const ttToken = await freshToken(acct, getTikTokAccessToken, login);
+          if (ttToken) followers = await fetchTikTokFollowers(ttToken, login);
+          await noteLogin(acct, login);
           break;
         }
         case "instagram":
@@ -266,6 +314,7 @@ export async function POST(req: Request) {
     });
   } catch (e: any) {
     console.error("[follower-snapshots] Job failed:", e?.message);
+    await alertNightlyJob({ job: "follower-snapshots", problem: "It stopped with an error before it finished." });
     return NextResponse.json({ ok: false, error: "Follower snapshot job failed" }, { status: 500 });
   }
 }

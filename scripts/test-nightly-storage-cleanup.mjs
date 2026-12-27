@@ -13,7 +13,7 @@ const uuid = (n) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}
 const upload = (id, over = {}) => ({ id, team_id: "t", bucket: "clips", file_path: `t/${id}.mp4`, file_size: 10, storage_deleted: false, ...over });
 const post = (id, uploadId, status, days, over = {}) => ({ id, upload_id: uploadId, team_id: "t", status, scheduled_for: ago(days), ...over });
 
-async function nightly({ uploads, posts, maxRows = 1000, Date: DateImpl, cleanup = "on" }) {
+async function nightly({ uploads, posts, maxRows = 1000, Date: DateImpl, cleanup = "on", onMark, removeError }) {
   const d = fakeSupabase({
     uploads,
     scheduled_posts: posts,
@@ -21,10 +21,16 @@ async function nightly({ uploads, posts, maxRows = 1000, Date: DateImpl, cleanup
     platform_accounts: [{ id: "fb", provider: "facebook", team_id: "t", user_id: "u", access_token: "a", expiry: "2099-01-01T00:00:00Z" }],
     ai_clip_audio_chunks: [],
   }, { maxRows, columns: { uploads: UPLOAD_COLUMNS } });
+  const client = { ...d.client, from: (table) => {
+    const q = d.client.from(table);
+    if (table !== "uploads" || !onMark) return q;
+    return new Proxy(q, { get: (t, p) => (p === "update" ? (v) => { if (v.storage_deleted) onMark(d.tables); return t.update(v); } : t[p]) });
+  } };
+  if (removeError) client.storage = { from: () => ({ remove: async () => ({ data: null, error: removeError }) }) };
   const route = loadModule("src/app/api/worker/refresh-tokens/route.ts", {
-    "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: d.client },
+    "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: client },
     "@/lib/facebook": {}, "@/lib/instagram": {}, "@/lib/x": {}, "@/lib/linkedin": {}, "@/lib/blueskyUpload": {},
-    "@/lib/pinterest": {}, "@/lib/email": { sendReconnectEmail: async () => {} },
+    "@/lib/pinterest": {}, "@/lib/reconnectNotice": { maybeSendReconnectEmail: async () => {} }, "@/lib/nightlyJobAlert": { alertNightlyJob: async () => false },
   }, { env: { WORKER_SECRET: "s", NIGHTLY_FILE_CLEANUP: cleanup }, Date: DateImpl });
   const res = await route.exports.GET(new Request("https://clipdash.test/api/worker/refresh-tokens?token=s"));
   return { d, body: await res.json() };
@@ -142,4 +148,17 @@ test("stops starting new pages once the run's time is up, and says so", async ()
   const { d, body } = await nightly({ uploads, posts, Date: Clock });
   assert.equal(body.storage_cleanup.stopped_early, true);
   assert.ok(d.storage.removed.length < 600);
+});
+
+test("a post scheduled while the cleanup runs keeps its video, and the upload is usable again", async () => {
+  const { d, body } = await nightly({ uploads: [upload("up1")], posts: [post("a", "up1", "posted", 10)],
+    onMark: (tables) => tables.scheduled_posts.push(post("new", "up1", "scheduled", -1)) });
+  assert.deepEqual([d.storage.removed, deletedFlag(d, "up1")], [[], false]);
+  assert.deepEqual([body.storage_cleanup.files_deleted, body.storage_cleanup.errors], [0, 0]);
+});
+
+test("a file Storage won't delete is unmarked and counted as an error", async () => {
+  const { d, body } = await nightly({ uploads: [upload("up1")], posts: [post("a", "up1", "posted", 10)], removeError: { message: "down" } });
+  assert.equal(deletedFlag(d, "up1"), false);
+  assert.deepEqual([body.storage_cleanup.files_deleted, body.storage_cleanup.errors], [0, 1]);
 });

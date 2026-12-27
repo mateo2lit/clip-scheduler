@@ -73,7 +73,7 @@ export default function StatsBar({
               </div>
               <div>
                 <p className="text-xl font-bold tabular-nums text-white/90">{comments.length}</p>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-white/35">Total</p>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-white/60">Total</p>
               </div>
             </div>
 
@@ -86,7 +86,7 @@ export default function StatsBar({
               </div>
               <div>
                 <p className="text-xl font-bold tabular-nums text-blue-400">{unreadCount}</p>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-white/35">Unread</p>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-white/60">Unread</p>
               </div>
             </div>
 
@@ -99,7 +99,7 @@ export default function StatsBar({
               </div>
               <div>
                 <p className="text-xl font-bold tabular-nums text-amber-400">{questionCount}</p>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-white/35">Questions</p>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-white/60">Questions</p>
               </div>
             </div>
 
@@ -112,7 +112,7 @@ export default function StatsBar({
               </div>
               <div>
                 <p className="text-xl font-bold tabular-nums text-red-400">{avgLikes}</p>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-white/35">Avg Likes</p>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-white/60">Avg Likes</p>
               </div>
             </div>
           </div>
@@ -120,7 +120,7 @@ export default function StatsBar({
           {/* Refresh controls */}
           <div className="flex items-center gap-2">
             {lastFetchedAt && (
-              <span className="text-[11px] text-white/25">Updated {relativeTime(lastFetchedAt)}</span>
+              <span className="text-[11px] text-white/60">Updated {relativeTime(lastFetchedAt)}</span>
             )}
 
             {/* Auto-refresh toggle */}
@@ -129,7 +129,7 @@ export default function StatsBar({
               className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-all ${
                 autoRefresh
                   ? "border-emerald-500/20 bg-emerald-500/5 text-emerald-400"
-                  : "border-white/10 bg-white/[0.03] text-white/30 hover:text-white/50"
+                  : "border-white/10 bg-white/[0.03] text-white/60 hover:text-white/90"
               }`}
               title={autoRefresh ? "Auto-refresh on" : "Auto-refresh off"}
             >
@@ -140,7 +140,7 @@ export default function StatsBar({
             <button
               onClick={onRefresh}
               disabled={isRefreshing}
-              className="h-8 w-8 rounded-lg border border-white/10 bg-white/[0.03] flex items-center justify-center text-white/40 hover:text-white/70 hover:bg-white/[0.06] transition-all disabled:opacity-40"
+              className="h-8 w-8 rounded-lg border border-white/10 bg-white/[0.03] flex items-center justify-center text-white/60 hover:text-white/90 hover:bg-white/[0.06] transition-all disabled:opacity-40"
               title="Refresh comments"
             >
               <ArrowsClockwise
@@ -156,7 +156,7 @@ export default function StatsBar({
       <div className={`${showDetails ? "grid" : "hidden"} grid-cols-1 sm:grid sm:grid-cols-3 gap-3`}>
         {/* Sentiment distribution */}
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-          <p className="text-[10px] font-semibold tracking-widest text-white/30 uppercase">Sentiment</p>
+          <p className="text-[10px] font-semibold tracking-widest text-white/60 uppercase">Sentiment</p>
           <div className="mt-3 space-y-2">
             <div className="flex items-center gap-2">
               <div className="flex-1 h-2 rounded-full bg-white/[0.06] overflow-hidden flex">
@@ -171,7 +171,7 @@ export default function StatsBar({
                 )}
               </div>
             </div>
-            <div className="flex items-center justify-between text-[10px] text-white/40">
+            <div className="flex items-center justify-between text-[10px] text-white/60">
               <span className="flex items-center gap-1">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 {positivePercent}%
@@ -190,7 +190,7 @@ export default function StatsBar({
 
         {/* Platform breakdown */}
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-          <p className="text-[10px] font-semibold tracking-widest text-white/30 uppercase">Platforms</p>
+          <p className="text-[10px] font-semibold tracking-widest text-white/60 uppercase">Platforms</p>
           <div className="mt-3 space-y-1.5">
             {platforms.slice(0, 4).map(([platform, count]) => {
               const pct = Math.round((count / comments.length) * 100);
@@ -204,11 +204,11 @@ export default function StatsBar({
               };
               return (
                 <div key={platform} className="flex items-center gap-2">
-                  <span className="text-[11px] text-white/50 w-16 truncate">{platformLabels[platform] || platform}</span>
+                  <span className="text-[11px] text-white/60 w-16 truncate">{platformLabels[platform] || platform}</span>
                   <div className="flex-1 h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
                     <div className={`h-full rounded-full ${barColors[platform] || "bg-white/30"}`} style={{ width: `${pct}%` }} />
                   </div>
-                  <span className="text-[10px] text-white/30 tabular-nums w-6 text-right">{count}</span>
+                  <span className="text-[10px] text-white/60 tabular-nums w-6 text-right">{count}</span>
                 </div>
               );
             })}
@@ -217,18 +217,18 @@ export default function StatsBar({
 
         {/* Top commenters */}
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-          <p className="text-[10px] font-semibold tracking-widest text-white/30 uppercase">Top Commenters</p>
+          <p className="text-[10px] font-semibold tracking-widest text-white/60 uppercase">Top Commenters</p>
           <div className="mt-3 space-y-2">
             {topCommenters.length === 0 ? (
-              <p className="text-[11px] text-white/20">No data</p>
+              <p className="text-[11px] text-white/60">No data</p>
             ) : (
               topCommenters.map(([name, count], i) => (
                 <div key={name} className="flex items-center gap-2">
-                  <span className={`text-[10px] font-bold tabular-nums w-4 ${i === 0 ? "text-amber-400" : "text-white/25"}`}>
+                  <span className={`text-[10px] font-bold tabular-nums w-4 ${i === 0 ? "text-amber-400" : "text-white/60"}`}>
                     {i + 1}
                   </span>
                   <span className="text-[11px] text-white/60 truncate flex-1">{name}</span>
-                  <span className="text-[10px] text-white/30 tabular-nums">{count}</span>
+                  <span className="text-[10px] text-white/60 tabular-nums">{count}</span>
                 </div>
               ))
             )}

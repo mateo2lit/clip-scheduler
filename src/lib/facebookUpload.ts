@@ -15,6 +15,8 @@ type UploadToFacebookArgs = {
 
   thumbnailBucket?: string;
   thumbnailPath?: string;
+  /** Called right before the request that publishes; until then nothing can be public. */
+  onPublish?: () => void;
 };
 
 function assertOk(condition: any, message: string): asserts condition {
@@ -66,6 +68,7 @@ export async function uploadSupabaseVideoToFacebook(args: UploadToFacebookArgs):
     description,
     thumbnailBucket,
     thumbnailPath,
+    onPublish,
   } = args;
 
   assertOk(pageId, "Missing pageId");
@@ -96,6 +99,7 @@ export async function uploadSupabaseVideoToFacebook(args: UploadToFacebookArgs):
     }
   }
 
+  onPublish?.();
   const res = await fetch(
     `${GRAPH_FACEBOOK}/${pageId}/videos`,
     {
@@ -130,6 +134,8 @@ type PostTextToFacebookArgs = {
   pageAccessToken: string;
   message: string; // max 63206 chars
   linkUrl?: string; // Facebook auto-generates link preview server-side
+  /** Called right before the request that publishes; until then nothing can be public. */
+  onPublish?: () => void;
 };
 
 /**
@@ -154,6 +160,7 @@ export async function postTextToFacebook(args: PostTextToFacebookArgs): Promise<
     params.link = linkUrl;
   }
 
+  args.onPublish?.();
   const res = await fetch(`${GRAPH_FACEBOOK}/${pageId}/feed`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },

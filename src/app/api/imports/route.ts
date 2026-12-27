@@ -97,7 +97,7 @@ export async function POST(req: Request) {
     const limitBytes = storageLimitBytes(team.plan);
     if (usedBytes > limitBytes * 0.85) {
       return NextResponse.json(
-        { ok: false, error: "Storage nearly full. Delete old uploads before importing." },
+        { ok: false, error: "Storage nearly full. Some videos are removed from storage once every post using them is out. If you need space, email support@clipdash.org." },
         { status: 403 }
       );
     }

@@ -2,9 +2,10 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext, requireOwnerOrAdmin } from "@/lib/teamAuth";
-import { revokeYouTubeAccounts } from "@/lib/googleRevoke";
+import { revokeAccounts } from "@/lib/platformRevoke";
 import { ACCOUNT_REMOVED_MESSAGE } from "@/lib/postingRules";
 import { needsReconnect } from "@/lib/needsReconnect";
+import { inConnectionOrder } from "@/lib/pinterestBoards";
 
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ ok: false, error: message }, { status });
@@ -30,7 +31,8 @@ export async function GET(req: Request) {
     // - Facebook: stable public Graph API picture URL (no signed tokens)
     // - Instagram/TikTok/LinkedIn/Bluesky: live endpoint that re-fetches with credentials server-side
     const now = Date.now();
-    const accounts = (data ?? []).map((row: any) => {
+    // The same order the Pinterest boards route uses, so both mean the same "first account".
+    const accounts = inConnectionOrder((data ?? []) as any[]).map((row: any) => {
       const page_id = row.page_id;
       // Only these fields leave the server: the row also holds the access tokens.
       const acct = {
@@ -75,7 +77,7 @@ export async function DELETE(req: Request) {
 
     let tokenQuery = supabaseAdmin
       .from("platform_accounts")
-      .select("id, provider, team_id, platform_user_id, refresh_token, access_token")
+      .select("id, provider, team_id, user_id, platform_user_id, refresh_token, access_token, expiry")
       .eq("team_id", teamId);
     tokenQuery = accountId ? tokenQuery.eq("id", accountId) : tokenQuery.eq("provider", provider!.toLowerCase());
     const { data: disconnecting, error: lookupError } = await tokenQuery;
@@ -113,8 +115,8 @@ export async function DELETE(req: Request) {
       if (holdError) return jsonError(holdError.message, 500);
     }
 
-    // YouTube policy: revoke the Google token when the user disconnects. Never blocks the disconnect.
-    await revokeYouTubeAccounts(disconnecting ?? []);
+    // End our access at the platform too (YouTube's policy requires it). Never blocks the disconnect.
+    await revokeAccounts(disconnecting ?? []);
 
     let deleteQuery = supabaseAdmin
       .from("platform_accounts")

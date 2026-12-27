@@ -51,6 +51,6 @@ test("week view opens the other posts of an hour", () => {
 });
 
 test("icon-only links and buttons on these pages have a name", () => {
-  for (const file of ["src/app/calendar/components/CalendarHeader.tsx", ...pages.slice(1)]) assert.match(read(file), /aria-label="Back to dashboard"/, file);
+  assert.match(read("src/app/calendar/components/CalendarHeader.tsx"), /aria-label=\{view === "month" \? "Previous month" : "Previous week"\}/);
   for (const file of ["PostPopover", "DayOverflowPanel"]) assert.match(read(`src/app/calendar/components/${file}.tsx`), /aria-label="Close"/, file);
 });

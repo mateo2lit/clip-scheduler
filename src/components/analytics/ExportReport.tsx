@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { FileText, DownloadSimple } from "@phosphor-icons/react/dist/ssr";
-import { engagementRate, formatRate, knownViews } from "@/lib/engagement";
+import { UNKNOWN, compareKnown, engagementRate, formatRate, knownTotal, knownViews } from "@/lib/engagement";
 import { analyticsCsv, pdfText, reportFilename } from "@/lib/analyticsReport";
 
 type Metric = {
@@ -10,18 +10,16 @@ type Metric = {
   platform: string;
   title: string;
   views: number | null;
-  likes: number;
-  comments: number;
+  likes: number | null;
+  comments: number | null;
   shares?: number;
   impressions?: number;
   clicks?: number;
   postedAt: string;
 };
 
-type Totals = { views: number; likes: number; comments: number; shares: number };
-
 function formatNum(n: number | null): string {
-  if (n === null) return "-";
+  if (n === null) return UNKNOWN;
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M";
   if (n >= 1_000) return (n / 1_000).toFixed(1).replace(/\.0$/, "") + "K";
   return String(n);
@@ -39,14 +37,12 @@ const PLATFORM_LABELS: Record<string, string> = {
 
 export default function ExportReport({
   metrics,
-  totals,
   range,
   platform,
   warnings,
   notes,
 }: {
   metrics: Metric[];
-  totals: Totals;
   range: string;
   /** The platform filter the numbers were made with, or "all". */
   platform: string;
@@ -86,8 +82,8 @@ export default function ExportReport({
         ...(warnings.length > 0 ? ["Some platforms could not be loaded, so these numbers are incomplete."] : []),
         ...notes,
         ...(platform === "all" ? ["LinkedIn posts are not included in ClipDash analytics."] : []),
-        ...(metrics.some((m) => m.views === null)
-          ? ["A dash means the platform does not report views. The engagement rate leaves those posts out."]
+        ...(metrics.some((m) => m.views === null || m.likes === null || m.comments === null)
+          ? [`"${UNKNOWN}" means the platform does not report that number. The engagement rate leaves those posts out.`]
           : []),
       ];
       doc.setFontSize(8);
@@ -110,9 +106,9 @@ export default function ExportReport({
       const rate = engagementRate(metrics);
       const kpis = [
         { label: "Total Views", value: formatNum(knownViews(metrics)) },
-        { label: "Total Likes", value: formatNum(totals.likes) },
-        { label: "Total Comments", value: formatNum(totals.comments) },
-        { label: "Engagement Rate", value: rate === null ? "-" : formatRate(rate, 2) },
+        { label: "Total Likes", value: formatNum(knownTotal(metrics.map((m) => m.likes))) },
+        { label: "Total Comments", value: formatNum(knownTotal(metrics.map((m) => m.comments))) },
+        { label: "Engagement Rate", value: formatRate(rate, 2) },
       ];
 
       doc.setFontSize(10);
@@ -134,13 +130,13 @@ export default function ExportReport({
       y += 35;
 
       // Platform breakdown
-      const byPlatform = new Map<string, { posts: number; views: number | null; likes: number; comments: number }>();
+      const byPlatform = new Map<string, { posts: number; views: number | null; likes: number | null; comments: number | null }>();
       for (const m of metrics) {
-        const existing = byPlatform.get(m.platform) || { posts: 0, views: null, likes: 0, comments: 0 };
+        const existing = byPlatform.get(m.platform) || { posts: 0, views: null, likes: null, comments: null };
         existing.posts++;
-        if (m.views !== null) existing.views = (existing.views ?? 0) + m.views;
-        existing.likes += m.likes;
-        existing.comments += m.comments;
+        existing.views = knownTotal([existing.views, m.views]);
+        existing.likes = knownTotal([existing.likes, m.likes]);
+        existing.comments = knownTotal([existing.comments, m.comments]);
         byPlatform.set(m.platform, existing);
       }
 
@@ -184,7 +180,7 @@ export default function ExportReport({
       y += 8;
 
       const topPosts = [...metrics]
-        .sort((a, b) => ((b.views ?? 0) + b.likes + b.comments) - ((a.views ?? 0) + a.likes + a.comments))
+        .sort((a, b) => compareKnown(knownTotal([a.views, a.likes, a.comments]), knownTotal([b.views, b.likes, b.comments])))
         .slice(0, 15);
 
       // Table header
@@ -250,7 +246,7 @@ export default function ExportReport({
       <button
         onClick={exportPDF}
         disabled={exporting || metrics.length === 0}
-        className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-white/50 transition-colors hover:bg-white/[0.06] hover:text-white/70 disabled:opacity-40"
+        className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-white/60 transition-colors hover:bg-white/[0.06] hover:text-white/90 disabled:opacity-40"
       >
         <FileText className="w-3.5 h-3.5" weight="duotone" />
         {exporting ? "Exporting..." : "PDF Report"}
@@ -258,7 +254,7 @@ export default function ExportReport({
       <button
         onClick={exportCSV}
         disabled={metrics.length === 0}
-        className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-white/50 transition-colors hover:bg-white/[0.06] hover:text-white/70 disabled:opacity-40"
+        className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-white/60 transition-colors hover:bg-white/[0.06] hover:text-white/90 disabled:opacity-40"
       >
         <DownloadSimple className="w-3.5 h-3.5" weight="bold" />
         CSV

@@ -96,7 +96,7 @@ export function VideoOverlayPreview({
           <div style={{
             position: "absolute", inset: 0,
             display: "flex", alignItems: "center", justifyContent: "center",
-            color: "rgba(255,255,255,0.15)", fontSize: 11,
+            color: "rgba(255,255,255,0.6)", fontSize: 11,
           }}>
             video preview
           </div>
@@ -128,7 +128,7 @@ export function VideoOverlayPreview({
           <CaptionSamplePreview style={config.captions.style} scale={scale} playResX={playResX} playResY={playResY} />
         )}
       </div>
-      <p style={{ marginTop: 6, fontSize: 10, color: "rgba(255,255,255,0.3)", textAlign: "center" }}>
+      <p style={{ marginTop: 6, fontSize: 10, color: "rgba(255,255,255,0.6)", textAlign: "center" }}>
         Live preview — captions show sample text
         {onLayerUpdate && " · drag text & images to reposition"}
       </p>

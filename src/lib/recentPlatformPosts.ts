@@ -10,7 +10,14 @@ export type RecentPost = {
   thumbnail_url?: string | null;
   /** Lifetime counters the listing call already returned, keyed by the platform's own names. */
   lifetime_metrics?: Record<string, number> | null;
+  /** From the full caption or description, because `title` is shortened. Lowercase, each one once. */
+  hashtags?: string[];
 };
+
+function hashtagsIn(...texts: (string | null | undefined)[]): string[] {
+  const tags = texts.join("\n").match(/#[\p{L}\p{N}_]+/gu) ?? [];
+  return [...new Set(tags.map((t) => t.toLowerCase()))];
+}
 
 export type RecentPosts = {
   posts: RecentPost[];
@@ -149,6 +156,7 @@ export async function fetchRecentYouTubePosts(
                       item.snippet?.thumbnails?.high?.url ||
                       item.snippet?.thumbnails?.default?.url ||
                       null,
+                    hashtags: hashtagsIn(item.snippet?.title, item.snippet?.description),
                   }
                 : null,
             };
@@ -210,6 +218,7 @@ export async function fetchRecentFacebookPosts(
           platform_post_id: item.id ?? null,
           posted_at: item.created_time ?? null,
           thumbnail_url: item.full_picture ?? null,
+          hashtags: hashtagsIn(item.message),
           lifetime_metrics:
             item.reactions?.summary && item.comments?.summary
               ? {
@@ -254,10 +263,14 @@ export async function fetchRecentInstagramPosts(
           platform_media_id: item.id ?? null,
           posted_at: item.timestamp ?? null,
           thumbnail_url: item.thumbnail_url || item.media_url || null,
+          hashtags: hashtagsIn(item.caption),
           // like_count is left out when the owner hides likes.
           lifetime_metrics:
             typeof item.comments_count === "number"
-              ? { like_count: item.like_count ?? 0, comments_count: item.comments_count }
+              ? {
+                  ...(typeof item.like_count === "number" ? { like_count: item.like_count } : {}),
+                  comments_count: item.comments_count,
+                }
               : null,
         },
       })),
@@ -305,6 +318,7 @@ export async function fetchRecentTikTokPosts(
             platform_post_id: item.id ?? null,
             posted_at: postedAt,
             thumbnail_url: item.cover_image_url ?? null,
+            hashtags: hashtagsIn(item.title),
             lifetime_metrics:
               typeof item.view_count === "number"
                 ? {
@@ -352,6 +366,7 @@ export async function fetchRecentBlueskyPosts(
               platform_post_id: post.uri,
               posted_at: postedAt,
               thumbnail_url: null,
+              hashtags: hashtagsIn(post.record?.text),
               lifetime_metrics:
                 typeof post.likeCount === "number"
                   ? { likeCount: post.likeCount, replyCount: post.replyCount ?? 0 }
@@ -409,6 +424,7 @@ export async function fetchRecentXPosts(
                   platform_post_id: tweet.id,
                   posted_at: postedAt,
                   thumbnail_url: null,
+                  hashtags: hashtagsIn(tweet.text),
                   lifetime_metrics: tweet.public_metrics ?? null,
                 }
               : null,
@@ -459,6 +475,7 @@ export async function fetchRecentPinterestPosts(
                   platform_post_id: item.id ?? null,
                   posted_at: postedAt,
                   thumbnail_url: item.media?.cover_image_url ?? item.media?.images?.["150x150"]?.url ?? null,
+                  hashtags: hashtagsIn(item.title, item.description),
                   lifetime_metrics: item.pin_metrics?.lifetime_metrics ?? null,
                 }
               : null,

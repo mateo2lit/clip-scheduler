@@ -79,14 +79,107 @@ test("a very busy post is reported as cut short", async () => {
   assert.equal(r.truncated, true);
 });
 
-test("the page says which posts were read", () => {
-  assert.deepEqual(commentCoverage(["youtube", "facebook", "bluesky", "x"], new Set(["facebook"]), 25), [
-    "YouTube: all your videos.",
-    "Facebook and Bluesky: your latest 25 posts.",
-    "X: replies from the last 7 days to your recent video posts.",
-    "Some older comments on busy Facebook posts are not shown.",
+// ── More than one page of posts ──
+
+const igPosts = (n) => Array.from({ length: n }, (_, i) => ({ id: `${i}`, title: "t", platform_post_id: `p${i}`, platform_media_id: `${i}`, lifetime_metrics: { comments_count: 1 } }));
+const readIg = async (posts, network) => {
+  const { exports, requests } = loadFetchers({ network });
+  return { ...(await exports.fetchInstagramComments(posts, "tok", "ig", "a", "A", ago(7))), requests };
+};
+const oneComment = { body: { data: [{ id: "c", timestamp: ago(1), text: "m" }] } };
+
+test("a platform's rate limit stops the reading, keeps what was read and says so", async () => {
+  const limited = { status: 403, body: { error: { code: 4, message: "Application request limit reached" } } };
+  const r = await readIg(igPosts(30), [...Array(10).fill(oneComment), oneComment, ...Array(9).fill(limited)]);
+  assert.equal(r.requests.length, 20, "the last 10 posts are not asked for");
+  assert.equal(r.comments.length, 11);
+  assert.equal(r.truncated, true);
+  assert.match(r.error, /Instagram: comments can't be read this often.*try again later/);
+});
+
+test("a login that may not read comments isn't asked for every post", async () => {
+  const r = await readIg(igPosts(30), Array(10).fill({ status: 400, body: { error: { code: 10 } } }));
+  assert.equal(r.requests.length, 10);
+  assert.equal(r.error, "Reconnect Instagram to see comments");
+});
+
+test("reading stops in time for the page when a platform is slow", async () => {
+  let clock = NOW;
+  class SlowDate extends Date { static now() { return (clock += 7_000); } }
+  const { exports, requests } = loadModule("src/lib/commentFetchers.ts", {
+    "@/lib/platformVersions": platformVersions, "@/lib/settleInBatches": batches, "@/lib/youtube": {},
+  }, { network: Array(60).fill(oneComment), Date: SlowDate });
+  const r = await exports.fetchInstagramComments(igPosts(60), "tok", "ig", "a", "A", "2020-01-01");
+  assert.equal(requests.length, 30);
+  assert.equal(r.comments.length, 30, "what was read is kept");
+  assert.equal(r.truncated, true);
+});
+
+test("a failed read is reported, not shown as a post without comments", async () => {
+  const ig = await readIg(igPosts(2), [{ status: 500, body: { error: { message: "An unknown error occurred" } } }, oneComment]);
+  assert.equal(ig.error, "Instagram: An unknown error occurred");
+  assert.equal(ig.comments.length, 1);
+  const bluesky = async (answer) => {
+    const { exports } = loadFetchers({ network: [answer] });
+    return exports.fetchBlueskyComments([{ id: "1", title: "t", platform_post_id: "at://x" }], "a", "A", ago(7));
+  };
+  assert.equal((await bluesky({ status: 502 })).error, "Bluesky: HTTP 502");
+  assert.equal((await bluesky({ status: 400, body: { error: "InvalidRequest", message: "Bad uri" } })).error, "Bluesky: Bad uri");
+  assert.equal((await bluesky({ status: 400, body: { error: "NotFound", message: "Post not found" } })).error, undefined, "a deleted post has no comments");
+});
+
+test("Bluesky says when it limits reading", async () => {
+  const { exports } = loadFetchers({ network: [{ status: 429 }] });
+  const r = await exports.fetchBlueskyComments([{ id: "1", title: "t", platform_post_id: "at://x" }], "a", "A", ago(7));
+  assert.match(r.error, /Bluesky: comments can't be read this often/);
+});
+
+test("the inbox looks at the latest 100 posts per account and says how far back that goes", async () => {
+  const asked = [];
+  const accounts = ["facebook", "instagram", "bluesky"].map((provider) => ({ id: provider, team_id: "t1", provider, page_id: "p", page_access_token: "t", ig_user_id: "i", access_token: "t", platform_user_id: "d" }));
+  const list = (name, answer) => async (p) => (asked.push([name, p.maxResults, p.sinceIso]), answer);
+  const { exports } = loadModule("src/app/api/comments/route.ts", {
+    "next/server": nextServer,
+    "@/lib/supabaseAdmin": { supabaseAdmin: fakeSupabase({ platform_accounts: accounts }).client },
+    "@/lib/teamAuth": teamAuthAs({ userId: "u", teamId: "t1", role: "owner" }),
+    "@/lib/commentFetchers": {
+      fetchFacebookComments: async () => ({ comments: [] }),
+      fetchInstagramComments: async () => ({ comments: [], truncated: true }),
+      fetchBlueskyComments: async () => ({ comments: [] }),
+    },
+    "@/lib/recentPlatformPosts": {
+      fetchRecentFacebookPosts: list("facebook", { posts: Array(100).fill({}), truncated: true, oldest: "2026-03-02T10:00:00+0000" }),
+      fetchRecentInstagramPosts: list("instagram", { posts: Array(12).fill({}), truncated: false, oldest: "2026-01-01T00:00:00Z" }),
+      fetchRecentBlueskyPosts: list("bluesky", { posts: [], error: "Bluesky recent posts: HTTP 500" }),
+    },
+    "@/lib/x": {},
+    "@/lib/xReadCache": {},
+    "@/lib/freshAccountToken": tokenModule,
+    "@/lib/settleProviders": await import("../src/lib/settleProviders.ts"),
+    "@/lib/withDeadline": await import("../src/lib/withDeadline.ts"),
+    "@/lib/commentCoverage": { commentCoverage },
+  });
+  const body = await (await exports.GET(new Request("https://clipdash.test/api/comments?range=7d"))).json();
+  assert.deepEqual(asked, [["facebook", 100, undefined], ["instagram", 100, undefined], ["bluesky", 100, undefined]]);
+  assert.deepEqual(body.coverage, [
+    "Facebook: your latest 100 posts, back to Mar 2, 2026.",
+    "Instagram: all your posts.",
+    "Some comments on Instagram are not shown, because there were too many to read at once.",
   ]);
-  assert.deepEqual(commentCoverage([], new Set(), 25), []);
+  assert.deepEqual(body.errors, ["Bluesky recent posts: HTTP 500"]);
+});
+
+test("the page says which posts were read", () => {
+  const read = (platform, posts, oldest, allPosts = false) => ({ platform, posts, oldest, allPosts });
+  assert.deepEqual(commentCoverage(["youtube", "facebook", "bluesky", "x"], [read("facebook", 3, null, true), read("bluesky", 5, null, true)], new Set(["youtube"]), 100), [
+    "YouTube: all your videos, newest comments only. Older ones in this period are not shown.",
+    "Facebook and Bluesky: all your posts.",
+    "X: replies from the last 7 days to your recent video posts.",
+  ]);
+  assert.deepEqual(commentCoverage(["facebook"], [read("facebook", 100, "2026-02-01"), read("facebook", 100, "2026-05-01"), read("facebook", 2, "2026-05-01", true)], new Set(), 100),
+    ["Facebook: your latest 100 posts per account, back to May 1, 2026."]);
+  assert.deepEqual(commentCoverage(["facebook"], [read("facebook", 40, "2026-02-01")], new Set(), 100), ["Facebook: your latest posts, back to Feb 1, 2026."]);
+  assert.deepEqual(commentCoverage([], [], new Set(), 100), []);
 });
 
 // ── Replying and liking ──

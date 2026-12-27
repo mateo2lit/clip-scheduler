@@ -11,6 +11,9 @@ on:
         description: "Total number of audio chunks to transcribe"
         required: true
 
+permissions:
+  contents: read
+
 # The repo is public, so run logs are public. Inputs and secrets reach the scripts only
 # through env (never ${{ }} inside run:), so a crafted value can't inject shell and the
 # scripts printed in the logs contain no values.
@@ -34,6 +37,13 @@ jobs:
           # json.dumps prints one line, so nothing extra can reach GITHUB_OUTPUT
           BATCHES=$(python3 -c "import json, sys; n = int(sys.argv[1]); size = max(10, -(-n // 100)); print(json.dumps([{'first': i, 'last': min(i + size, n) - 1} for i in range(0, n, size)]))" "$N")
           echo "batches=$BATCHES" >> $GITHUB_OUTPUT
+
+      # Only the package list
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          sparse-checkout: .github/requirements/whisper.txt
+          sparse-checkout-cone-mode: false
 
       # The language is decided once for the whole video, from up to five chunks spread across it, so
       # it can't change halfway on music or silence. These steps are best effort: with no answer the
@@ -65,8 +75,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         run: |
-          # PyAV 19 removed av.open(metadata_errors=...), which faster-whisper 1.2.x still passes
-          pip install -q faster-whisper "av<19"
+          pip install -q --require-hashes -r .github/requirements/whisper.txt
           python3 - <<'PYEOF'
           import glob, os, re
           from faster_whisper import WhisperModel
@@ -111,10 +120,13 @@ jobs:
       # Not LANGUAGE: that is the system's own locale setting
       AUDIO_LANGUAGE: ${{ needs.build-matrix.outputs.language }}
     steps:
-      # Only the word cleanup module (GTA spelled "G -T -A" etc.); the rest of the repo isn't needed
+      # Only the word cleanup module (GTA spelled "G -T -A" etc.) and the package list; the rest of the
+      # repo isn't needed
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/ai_clips_words.py
+          sparse-checkout: |
+            scripts/ai_clips_words.py
+            .github/requirements/whisper.txt
           sparse-checkout-cone-mode: false
 
       - name: Install dependencies
@@ -123,9 +135,9 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
-          # PyAV 19 removed av.open(metadata_errors=...), which faster-whisper 1.2.x still passes
+          # Exact versions, checked by hash: later steps hold the database key. See .github/requirements.
           for ATTEMPT in 1 2 3; do
-            if pip install -q faster-whisper "av<19"; then exit 0; fi
+            if pip install -q --require-hashes -r .github/requirements/whisper.txt; then exit 0; fi
             sleep $((ATTEMPT * 10))
           done
           exit 1
@@ -252,6 +264,8 @@ jobs:
     needs: transcribe
     runs-on: ubuntu-latest
     if: always()
+    permissions:
+      actions: write
     env:
       JOB_ID: ${{ inputs.job_id }}
     steps:

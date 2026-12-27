@@ -71,3 +71,30 @@ test("the support email never carries the admin secret", async () => {
   assert.doesNotMatch(sent[0].html + sent[0].text, /top-secret/);
   assert.match(sent[0].html, /\/admin\/support"/);
 });
+
+test("failure emails give the plain reason, not the platform's raw answer", async () => {
+  const { email, sent } = mailer([]);
+  const raw = 'TikTok upload init failed: 403 {"error":{"code":"spam_risk_too_many_posts","log_id":"2026"}}';
+  await email.sendPostFailedEmail("user@example.test", "T", "tiktok", raw);
+  await email.sendGroupSummaryEmail("user@example.test", "T", [{ platform: "tiktok", ok: false, error: raw }, { platform: "x", ok: true }]);
+  for (const { html } of sent) {
+    assert.match(html, /daily posting limit for this account was reached/);
+    assert.doesNotMatch(html, /spam_risk|log_id|403/);
+  }
+});
+
+test("a failure email keeps Clip Dash's own warning whole", async () => {
+  const { email, sent } = mailer([]);
+  const own = "This post may have been published, but Clip Dash couldn't save that. Check the platform before retrying, or it may post twice.";
+  await email.sendPostFailedEmail("user@example.test", "T", "x", own);
+  assert.match(sent[0].html, /Check the platform before retrying, or it may post twice\./);
+});
+
+test("the nightly job alert goes to the support inbox with counts and platform names", async () => {
+  const { email, sent } = mailer([]);
+  assert.equal(await email.sendNightlyJobAlertEmail({ job: "refresh-tokens", problem: "Most accounts could not be renewed.",
+    platforms: [{ provider: "x", tried: 4, failed: 3 }, { provider: "bluesky", tried: 2, failed: 0 }] }), true);
+  assert.equal(sent[0].to, "help@clipdash.test");
+  assert.match(sent[0].html, /X: 3 of 4 failed/);
+  assert.doesNotMatch(sent[0].html, /Bluesky/);
+});

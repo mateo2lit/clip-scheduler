@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
-import { storageLimitBytes } from "@/lib/storageLimits";
+import { activeStorageBytes, planRefusal, removeRefusedUpload, spaceRefusal, type Refusal } from "@/lib/uploadAllowance";
 import { getUploadsBucket } from "@/lib/uploadsBucket";
 import { isOwnStoragePath, FOREIGN_PATH_MESSAGE } from "@/lib/ownership";
 
@@ -14,19 +14,15 @@ export async function POST(req: Request) {
 
     const { userId, teamId } = result.ctx;
 
-    // Check plan status — block uploads without active plan
-    const { data: team } = await supabaseAdmin
+    const { data: team, error: teamError } = await supabaseAdmin
       .from("teams")
       .select("plan_status, plan")
       .eq("id", teamId)
       .single();
-
-    const status = team?.plan_status;
-    if (status !== "trialing" && status !== "active") {
-      return NextResponse.json(
-        { ok: false, error: "Subscribe to upload videos" },
-        { status: 403 }
-      );
+    // Not knowing the plan is not the same as having none: the uploaded file is kept.
+    if (teamError) {
+      console.error("[uploads/create] could not read the plan:", teamError.message);
+      return NextResponse.json({ ok: false, error: "Couldn't check your plan. Please try again." }, { status: 500 });
     }
 
     const body = await req.json().catch(() => ({}));
@@ -52,24 +48,17 @@ export async function POST(req: Request) {
       );
     }
 
-    // Check active storage usage against plan limit
-    const planLimit = storageLimitBytes(team?.plan);
+    // The file is already stored by now. One that isn't accepted is removed again.
+    const refuse = async (refusal: Refusal) => {
+      await removeRefusedUpload(supabaseAdmin, { bucket, path: file_path, teamId, createdAt: info.createdAt });
+      return NextResponse.json({ ok: false, error: refusal.error }, { status: refusal.status });
+    };
+    const noPlan = planRefusal(team);
+    if (noPlan) return refuse(noPlan);
 
-    const { data: usageRows } = await supabaseAdmin
-      .from("uploads")
-      .select("file_size")
-      .eq("team_id", teamId)
-      .eq("storage_deleted", false)
-      .not("file_size", "is", null);
-
-    const activeBytes = (usageRows ?? []).reduce((sum: number, row: any) => sum + (row.file_size ?? 0), 0);
-    if (activeBytes + file_size > planLimit) {
-      const limitGB = planLimit / (1024 * 1024 * 1024);
-      return NextResponse.json(
-        { ok: false, error: `Storage limit reached (${limitGB} GB). Delete drafts or wait for posted videos to be cleaned up.` },
-        { status: 403 }
-      );
-    }
+    // Space that can't be read is no reason to turn an upload away.
+    const noSpace = spaceRefusal(file_size, (await activeStorageBytes(supabaseAdmin, teamId)) ?? 0, team?.plan);
+    if (noSpace) return refuse(noSpace);
 
     // Insert with service role (bypasses RLS)
     const { data, error } = await supabaseAdmin

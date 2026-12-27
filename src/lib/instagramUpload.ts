@@ -155,6 +155,9 @@ function isTemporary(status: number, text: string): boolean {
   return error.is_transient === true || [1, 2, 4, 17, 32, 613, 9007].includes(Number(error.code));
 }
 
+/** Longest wait for an answer that only tells how an upload is doing. No answer: the next run asks again. */
+const STATUS_TIMEOUT_MS = 15_000;
+
 /**
  * Step 2: Check container status and publish if ready.
  * Completes in 2-3 seconds — safe for Vercel Hobby 10s timeout.
@@ -172,7 +175,8 @@ export async function checkAndPublishInstagramContainer(args: CheckAndPublishArg
 
   // Check container status
   const statusRes = await fetch(
-    `${GRAPH_INSTAGRAM}/${containerId}?fields=status_code,status&access_token=${encodeURIComponent(accessToken)}`
+    `${GRAPH_INSTAGRAM}/${containerId}?fields=status_code,status&access_token=${encodeURIComponent(accessToken)}`,
+    { signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) }
   );
 
   if (!statusRes.ok) {
@@ -259,7 +263,8 @@ export async function checkAndPublishInstagramContainer(args: CheckAndPublishArg
   let permalink: string | undefined;
   try {
     const plRes = await fetch(
-      `${GRAPH_INSTAGRAM}/${instagramMediaId}?fields=permalink&access_token=${encodeURIComponent(accessToken)}`
+      `${GRAPH_INSTAGRAM}/${instagramMediaId}?fields=permalink&access_token=${encodeURIComponent(accessToken)}`,
+      { signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) }
     );
     if (plRes.ok) {
       const plData = await plRes.json();
@@ -290,6 +295,7 @@ export async function postInstagramFirstComment(args: {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ message: args.text.slice(0, COMMENT_MAX), access_token: args.accessToken }),
+      signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
     });
     const text = await res.text();
     if (res.ok && !JSON.parse(text)?.error) return true;

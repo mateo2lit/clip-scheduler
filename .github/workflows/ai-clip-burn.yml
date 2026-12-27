@@ -36,6 +36,9 @@ on:
         required: false
         default: ""
 
+permissions:
+  contents: read
+
 jobs:
   burn:
     runs-on: ubuntu-latest
@@ -64,10 +67,12 @@ jobs:
               print("::add-mask::" + value, flush=True)
           PYEOF
 
-      # Only the font installer; the rest of the repo isn't needed
+      # Only the font installer and the package list; the rest of the repo isn't needed
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/install_burn_fonts.py
+          sparse-checkout: |
+            scripts/install_burn_fonts.py
+            .github/requirements/opencv.txt
           sparse-checkout-cone-mode: false
 
       # A pinned static ffmpeg, cached between runs, instead of apt-installing it every time (~25 s).
@@ -315,7 +320,7 @@ jobs:
         if: steps.fetch.outputs.mode == 'portrait_auto'
         continue-on-error: true
         run: |
-          pip install --quiet --disable-pip-version-check opencv-python-headless || true
+          pip install --quiet --disable-pip-version-check --require-hashes -r .github/requirements/opencv.txt || true
           python3 - <<'PYEOF'
           import json
 

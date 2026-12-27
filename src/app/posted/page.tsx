@@ -4,10 +4,12 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
 import { getPostUrl } from "@/lib/postLinks";
-import { CaretLeft, Check, ArrowSquareOut, FilmSlate } from "@phosphor-icons/react/dist/ssr";
+import { Check, ArrowSquareOut, FilmSlate } from "@phosphor-icons/react/dist/ssr";
 import { PlatformIcon } from "@/components/PlatformIcon";
-import { LogoLink } from "@/components/LogoLink";
-import { postedHasMore, postedPageRange, summarizePosted } from "@/lib/postedPaging";
+import { AppNav, PostsTabs } from "@/components/AppNav";
+import { postedHasMore, postedPageRange, summarizePosted, type PostedSummaryRow } from "@/lib/postedPaging";
+import { postedDayLabel } from "@/lib/postedDay";
+import { readAllRows } from "@/lib/postCounts";
 
 const POSTED_COLUMNS = "id, title, description, provider, scheduled_for, posted_at, platform_post_id, status, group_id, thumbnail_path, privacy_status, platform_account_id, youtube_settings";
 
@@ -51,20 +53,6 @@ type PostGroup = {
   posts: PostedPost[];
 };
 
-function formatRelativeDate(iso: string | null) {
-  if (!iso) return "Unknown";
-  try {
-    const d = new Date(iso);
-    const now = new Date();
-    const diffMs = now.getTime() - d.getTime();
-    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-    if (diffDays === 0) return "Today";
-    if (diffDays === 1) return "Yesterday";
-    if (diffDays < 7) return `${diffDays} days ago`;
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: diffDays > 365 ? "numeric" : undefined });
-  } catch { return iso; }
-}
-
 function formatTime(iso: string | null) {
   if (!iso) return "";
   try {
@@ -99,7 +87,7 @@ function ProviderIcon({ provider, className = "w-4 h-4" }: { provider: string | 
   if (p === "bluesky") return <svg className={`${className} text-sky-400`} viewBox="0 0 600 530" fill="currentColor"><path d="m135.72 44.03c66.496 49.921 138.02 151.14 164.28 205.46 26.262-54.316 97.782-155.54 164.28-205.46 47.98-36.021 125.72-63.892 125.72 24.795 0 17.712-10.155 148.79-16.111 170.07-20.703 73.984-96.144 92.854-163.25 81.433 117.3 19.964 147.14 86.092 82.697 152.22-122.39 125.59-175.91-31.511-189.63-71.766-2.514-7.3797-3.6904-10.832-3.7077-7.8964-0.0174-2.9357-1.1937 0.51669-3.7077 7.8964-13.714 40.255-67.233 197.36-189.63 71.766-64.444-66.128-34.605-132.26 82.697-152.22-67.106 11.421-142.55-7.4491-163.25-81.433-5.9562-21.282-16.111-152.36-16.111-170.07 0-88.687 77.742-60.816 125.72-24.795z" /></svg>;
   if (p === "x") return <PlatformIcon provider="x" className={`${className} text-white/80`} />;
   if (p === "pinterest") return <PlatformIcon provider="pinterest" className={`${className} text-red-500`} />;
-  return <span className="text-[10px] text-white/40">{providerLabel(provider)}</span>;
+  return <span className="text-[10px] text-white/60">{providerLabel(provider)}</span>;
 }
 
 
@@ -157,7 +145,7 @@ function PostThumbnail({ group }: { group: PostGroup }) {
 
   if (!src) {
     if (hasPrivateYouTube) {
-      return <div className={`${placeholder} bg-white/[0.04]`}><span className="text-[9px] font-semibold tracking-widest text-white/30">PRIVATE</span></div>;
+      return <div className={`${placeholder} bg-white/[0.04]`}><span className="text-[9px] font-semibold tracking-widest text-white/60">PRIVATE</span></div>;
     }
     const iconMap: Record<string, JSX.Element> = {
       youtube: <svg className="w-6 h-6 text-red-400/50" viewBox="0 0 24 24" fill="currentColor"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814ZM9.545 15.568V8.432L15.818 12l-6.273 3.568Z" /></svg>,
@@ -186,7 +174,6 @@ function PostThumbnail({ group }: { group: PostGroup }) {
 export default function PostedPage() {
   const [posts, setPosts] = useState<PostedPost[]>([]);
   const [loading, setLoading] = useState(true);
-  const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [accountMap, setAccountMap] = useState<Map<string, AccountInfo>>(new Map());
   const [teamId, setTeamId] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
@@ -200,7 +187,6 @@ export default function PostedPage() {
     async function load() {
       const { data: auth } = await supabase.auth.getSession();
       if (!auth.session) { window.location.href = "/login"; return; }
-      setSessionEmail(auth.session.user.email ?? null);
 
       const token = auth.session.access_token;
       let teamId: string | null = null;
@@ -213,20 +199,24 @@ export default function PostedPage() {
       if (!teamId) { setLoadError(true); setLoading(false); return; }
 
       // The list loads a page at a time; the header numbers need only a few columns of every row.
-      const [firstPage, summaryRes] = await Promise.all([
+      const [firstPage, summaryRows] = await Promise.all([
         fetchPostedPage(teamId, 0),
-        supabase
-          .from("scheduled_posts")
-          .select("id, group_id, provider, posted_at")
-          .eq("team_id", teamId)
-          .eq("status", "posted")
-          .order("posted_at", { ascending: false }),
+        readAllRows<PostedSummaryRow>((from, to) =>
+          supabase
+            .from("scheduled_posts")
+            .select("id, group_id, provider, posted_at")
+            .eq("team_id", teamId)
+            .eq("status", "posted")
+            .order("posted_at", { ascending: false })
+            .order("id", { ascending: true })
+            .range(from, to)
+        ),
       ]);
 
       setTeamId(teamId);
       setPosts(firstPage);
       setHasMore(postedHasMore(firstPage.length));
-      if (summaryRes.data) setSummary(summarizePosted(summaryRes.data, new Date()));
+      if (summaryRows) setSummary(summarizePosted(summaryRows, new Date()));
 
       // Load account avatars/names for pfp pills
       try {
@@ -282,38 +272,15 @@ export default function PostedPage() {
 
   return (
     <main className="relative min-h-screen overflow-hidden bg-[#050505] text-white">
-      {/* Ambient glows */}
-
-      {/* Nav */}
-      <nav className="relative z-10 border-b border-white/[0.06]">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-6">
-          <LogoLink className="flex items-center" />
-          <div className="flex items-center gap-3">
-            <Link href="/settings" className="text-sm text-white/35 transition-colors hover:text-white/65">Settings</Link>
-            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-purple-500 text-[11px] font-semibold">
-              {sessionEmail ? sessionEmail[0].toUpperCase() : "?"}
-            </div>
-          </div>
-        </div>
-      </nav>
+      <AppNav />
 
       <div className="relative z-10 mx-auto max-w-5xl px-4 pb-20 pt-6 sm:px-6 sm:pt-10">
 
         {/* Page header — matches scheduled page style */}
         <section className="mb-8 rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-8">
-          <div className="mb-5 flex flex-wrap items-center gap-2 text-xs">
-            <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 font-medium text-emerald-300">Published</span>
-            <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 font-medium text-white/60">History</span>
-          </div>
+          <PostsTabs />
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="flex items-start gap-3">
-              <Link
-                href="/dashboard"
-                aria-label="Back to dashboard"
-                className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/40 transition-all hover:bg-white/10 hover:text-white/70"
-              >
-                <CaretLeft className="h-4 w-4" weight="bold" />
-              </Link>
               <div>
                 <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">Posted Content</h1>
                 <p className="mt-2 text-sm text-white/70 sm:text-base">
@@ -332,15 +299,15 @@ export default function PostedPage() {
           </div>
           <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-              <p className="text-xs uppercase tracking-wider text-white/40">All Time</p>
+              <p className="text-xs uppercase tracking-wider text-white/60">All Time</p>
               <p className="mt-1 text-2xl font-semibold text-white">{loading ? "..." : uploadCount}</p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-              <p className="text-xs uppercase tracking-wider text-white/40">This Month</p>
+              <p className="text-xs uppercase tracking-wider text-white/60">This Month</p>
               <p className="mt-1 text-2xl font-semibold text-blue-300">{loading ? "..." : thisMonthCount}</p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-              <p className="text-xs uppercase tracking-wider text-white/40">Platforms</p>
+              <p className="text-xs uppercase tracking-wider text-white/60">Platforms</p>
               <p className="mt-1 text-2xl font-semibold text-emerald-300">{loading ? "..." : platformCount}</p>
             </div>
           </div>
@@ -381,7 +348,7 @@ export default function PostedPage() {
               <Check className="h-5 w-5 text-emerald-400" weight="bold" />
             </div>
             <p className="font-semibold text-white">Nothing posted yet</p>
-            <p className="mt-1.5 max-w-xs text-sm text-white/40">Once your scheduled posts go live they'll appear here with platform links.</p>
+            <p className="mt-1.5 max-w-xs text-sm text-white/60">Once your scheduled posts go live they'll appear here with platform links.</p>
             <Link href="/scheduled" className="mt-6 rounded-full border border-white/10 bg-white/[0.04] px-5 py-2.5 text-sm font-medium text-white/60 transition-colors hover:bg-white/[0.08] hover:text-white/80">
               View scheduled posts
             </Link>
@@ -392,9 +359,9 @@ export default function PostedPage() {
               <div key={label}>
                 {/* Month header */}
                 <div className="mb-3 flex items-center gap-3">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.15em] text-white/30">{label}</span>
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.15em] text-white/60">{label}</span>
                   <div className="h-px flex-1 bg-white/[0.06]" />
-                  <span className="text-[11px] text-white/20">{monthGroups.length}</span>
+                  <span className="text-[11px] text-white/60">{monthGroups.length}</span>
                 </div>
 
                 {/* Cards */}
@@ -414,12 +381,12 @@ export default function PostedPage() {
                               {group.title || "Untitled"}
                             </p>
                             {group.description && (
-                              <p className="mt-0.5 line-clamp-1 text-xs text-white/35">{group.description}</p>
+                              <p className="mt-0.5 line-clamp-1 text-xs text-white/60">{group.description}</p>
                             )}
                           </div>
                           <div className="flex items-baseline gap-2 sm:block sm:shrink-0 sm:text-right">
-                            <p className="text-xs font-medium text-white/50">{formatRelativeDate(group.posted_at)}</p>
-                            <p className="text-[11px] text-white/50 sm:mt-0.5">{formatTime(group.posted_at)}</p>
+                            <p className="text-xs font-medium text-white/60">{postedDayLabel(group.posted_at, new Date())}</p>
+                            <p className="text-[11px] text-white/60 sm:mt-0.5">{formatTime(group.posted_at)}</p>
                           </div>
                         </div>
 
@@ -460,7 +427,7 @@ export default function PostedPage() {
                             ) : (
                               <span
                                 key={post.id}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.06] px-3 py-2.5 sm:px-2.5 sm:py-1 text-[11px] text-white/50"
+                                className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.06] px-3 py-2.5 sm:px-2.5 sm:py-1 text-[11px] text-white/60"
                               >
                                 {pillContent}
                               </span>

@@ -5,9 +5,13 @@ import { useRouter } from "next/navigation";
 import { supabase } from "../login/supabaseClient";
 import { Check } from "@phosphor-icons/react/dist/ssr";
 import { comingSoonNotice } from "@/lib/platformAvailability";
+import { ONBOARDING_COOKIE, connectErrorMessage } from "@/lib/connectMessages";
 import { PlatformIcon } from "@/components/PlatformIcon";
 
 const TOTAL_STEPS = 3;
+
+/** The platform being connected, kept while the browser is away on that platform's site. */
+const CONNECTING_KEY = "onboarding_connecting";
 
 type Role = "creator" | "business" | "agency" | "brand";
 
@@ -118,6 +122,9 @@ export default function OnboardingPage() {
   const [blueskyConnecting, setBlueskyConnecting] = useState(false);
   const [blueskyError, setBlueskyError] = useState<string | null>(null);
   const [justConnected, setJustConnected] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState<string | null>(null);
+  // platform is null when the browser no longer knows which one it was
+  const [connectError, setConnectError] = useState<{ platform: string | null; message: string } | null>(null);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [billingPeriod, setBillingPeriod] = useState<"monthly" | "annual">("monthly");
 
@@ -158,11 +165,26 @@ export default function OnboardingPage() {
         setJustConnected(connectedParam);
         window.history.replaceState({}, "", "/onboarding");
       }
+      const failed = connectErrorMessage(params.get("error"));
+      if (failed) {
+        let platform: string | null = null;
+        try { platform = sessionStorage.getItem(CONNECTING_KEY); } catch {}
+        setStep(2);
+        setConnectError({ platform: PLATFORMS.some((p) => p.key === platform) ? platform : null, message: failed });
+        window.history.replaceState({}, "", "/onboarding");
+      }
 
       await fetchConnectedAccounts(data.session.access_token);
       setLoading(false);
     })();
   }, [router, fetchConnectedAccounts]);
+
+  // Coming back with the browser's Back button restores the page as it was left: mid-connect.
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => { if (e.persisted) setConnecting(null); };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
 
   useEffect(() => {
     if (!justConnected) return;
@@ -187,17 +209,27 @@ export default function OnboardingPage() {
       return;
     }
 
-    document.cookie = "clip-onboarding=1; path=/; max-age=1800; SameSite=Lax";
-    const { data } = await supabase.auth.getSession();
-    if (!data.session) return;
+    setConnecting(platform);
+    setConnectError(null);
+    document.cookie = `${ONBOARDING_COOKIE}=1; path=/; max-age=1800; SameSite=Lax`;
+    try { sessionStorage.setItem(CONNECTING_KEY, platform); } catch {}
+
+    let message = "We couldn't start the connection. Check your internet and try again.";
     try {
+      const { data } = await supabase.auth.getSession();
+      if (!data.session) { window.location.href = "/login?redirect=/onboarding"; return; }
       const res = await fetch(`/api/auth/${platform}/start`, {
         method: "POST",
         headers: { Authorization: `Bearer ${data.session.access_token}` },
       });
-      const json = await res.json();
-      if (json.url) window.location.href = json.url;
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.url) { window.location.href = json.url; return; }
+      message = res.status === 403 && json?.error
+        ? json.error
+        : "Something went wrong on our side. Try again, or skip this one and connect it later in Settings.";
     } catch {}
+    setConnectError({ platform, message });
+    setConnecting(null);
   }
 
   async function connectBluesky() {
@@ -288,22 +320,22 @@ export default function OnboardingPage() {
   return (
     <div className="relative min-h-screen overflow-hidden bg-[#050505] text-white flex flex-col">
       {/* Header */}
-      <header className="grid grid-cols-[1fr_auto_1fr] items-center px-6 py-5 border-b border-white/[0.06]">
+      <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 px-4 py-5 border-b sm:px-6 border-white/[0.06]">
         <div className="flex justify-start">
-          <img src="/logo.svg" alt="Clip Dash" className="h-10 w-auto" />
+          <img src="/logo.svg" alt="Clip Dash" className="h-auto max-h-10 w-auto" />
         </div>
 
         {/* Step progress */}
-        <div className="flex items-center justify-center gap-2">
+        <div className="flex items-center justify-center gap-1.5 sm:gap-2">
           {Array.from({ length: TOTAL_STEPS }).map((_, i) => (
-            <div key={i} className="flex items-center gap-2">
+            <div key={i} className="flex items-center gap-1.5 sm:gap-2">
               <div
                 className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold transition-all duration-300 ${
                   i + 1 < step
                     ? "bg-gradient-to-br from-blue-400 to-purple-500 text-black"
                     : i + 1 === step
                     ? "bg-white text-black"
-                    : "bg-white/10 text-white/30"
+                    : "bg-white/10 text-white/60"
                 }`}
               >
                 {i + 1 < step ? (
@@ -313,7 +345,7 @@ export default function OnboardingPage() {
                 )}
               </div>
               {i < TOTAL_STEPS - 1 && (
-                <div className="w-10 h-px bg-white/10 relative overflow-hidden">
+                <div className="w-5 sm:w-10 h-px bg-white/10 relative overflow-hidden">
                   <div
                     className="absolute inset-y-0 left-0 bg-gradient-to-r from-blue-400 to-purple-500 transition-all duration-500"
                     style={{ width: i + 1 < step ? "100%" : "0%" }}
@@ -325,7 +357,7 @@ export default function OnboardingPage() {
         </div>
 
         <div className="flex justify-end">
-          <button onClick={finish} className="text-xs text-white/30 hover:text-white/60 transition-colors">
+          <button onClick={finish} className="text-xs text-white/60 hover:text-white/90 transition-colors">
             Skip →
           </button>
         </div>
@@ -344,7 +376,7 @@ export default function OnboardingPage() {
               <h1 className="text-3xl sm:text-4xl font-bold text-center tracking-tight mb-2">
                 Welcome! What best describes you?
               </h1>
-              <p className="text-center text-white/40 mb-10">
+              <p className="text-center text-white/60 mb-10">
                 We&apos;ll personalize your experience based on how you use Clip Dash.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -362,7 +394,7 @@ export default function OnboardingPage() {
                     <span className="text-2xl shrink-0">{r.emoji}</span>
                     <div>
                       <div className="font-semibold text-white">{r.label}</div>
-                      <div className="text-sm text-white/40 mt-0.5">{r.sub}</div>
+                      <div className="text-sm text-white/60 mt-0.5">{r.sub}</div>
                     </div>
                     {role === r.key && (
                       <div className="absolute top-3 right-3 w-5 h-5 rounded-full bg-gradient-to-br from-blue-400 to-purple-500 flex items-center justify-center">
@@ -373,7 +405,7 @@ export default function OnboardingPage() {
                 ))}
               </div>
               {role && (
-                <p className="mt-4 text-center text-sm text-blue-400/70">
+                <p className="mt-4 text-center text-sm text-blue-400">
                   {ROLE_WELCOME[role]}
                 </p>
               )}
@@ -398,9 +430,14 @@ export default function OnboardingPage() {
               <h1 className="text-3xl sm:text-4xl font-bold text-center tracking-tight mb-2">
                 Connect your platforms
               </h1>
-              <p className="text-center text-white/40 mb-10">
+              <p className="text-center text-white/60 mb-10">
                 Connect at least one account to start publishing. Add more later in Settings.
               </p>
+              {connectError && !connectError.platform && (
+                <p role="alert" className="mb-4 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+                  Your account didn&apos;t connect. {connectError.message}
+                </p>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {PLATFORMS.map((p) => {
                   const isConnected = connectedAccounts.includes(p.key);
@@ -416,7 +453,7 @@ export default function OnboardingPage() {
                         }`}
                       >
                         <div className="flex items-center gap-3">
-                          <div className={isConnected ? "text-white" : "text-white/50"}>
+                          <div className={isConnected ? "text-white" : "text-white/60"}>
                             {p.icon}
                           </div>
                           <span className={`text-sm font-medium ${isConnected ? "text-white" : "text-white/60"}`}>
@@ -440,22 +477,29 @@ export default function OnboardingPage() {
                         ) : (
                           <button
                             onClick={() => connectPlatform(p.key)}
-                            className="rounded-full border border-white/10 bg-white/5 px-4 py-1.5 text-xs font-medium text-white/70 hover:bg-white/10 hover:border-white/20 transition-all shrink-0"
+                            disabled={connecting !== null}
+                            aria-label={`${connectError?.platform === p.key ? "Try again to connect" : "Connect"} ${p.label}`}
+                            className="rounded-full border border-white/10 bg-white/5 px-4 py-1.5 text-xs font-medium text-white/70 hover:bg-white/10 hover:border-white/20 transition-all shrink-0 disabled:opacity-50"
                           >
-                            Connect
+                            {connecting === p.key ? "Connecting…" : connectError?.platform === p.key ? "Try again" : "Connect"}
                           </button>
                         )}
                       </div>
+                      {connectError?.platform === p.key && !isConnected && (
+                        <p role="alert" className="mt-2 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+                          {p.label} didn&apos;t connect. {connectError.message}
+                        </p>
+                      )}
                       {/* Bluesky inline form */}
                       {isBluesky && showBlueskyForm && !isConnected && (
                         <div className="mt-2 rounded-2xl border border-white/10 bg-white/[0.03] p-4 space-y-3">
-                          <p className="text-xs text-white/40">
+                          <p className="text-xs text-white/60">
                             Use an{" "}
                             <a
                               href="https://bsky.app/settings/app-passwords"
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="underline hover:text-white/60"
+                              className="underline hover:text-white/90"
                             >
                               App Password
                             </a>{" "}
@@ -464,19 +508,23 @@ export default function OnboardingPage() {
                           <input
                             type="text"
                             placeholder="Handle (e.g. you.bsky.social)"
+                            aria-label="Bluesky handle"
+                            autoComplete="off"
                             value={blueskyHandle}
                             onChange={(e) => setBlueskyHandle(e.target.value)}
-                            className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/30 focus:outline-none focus:border-white/20"
+                            className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/50 focus:outline-none focus:border-white/20"
                           />
                           <input
                             type="password"
                             placeholder="App Password"
+                            aria-label="Bluesky app password"
+                            autoComplete="off"
                             value={blueskyPassword}
                             onChange={(e) => setBlueskyPassword(e.target.value)}
-                            className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/30 focus:outline-none focus:border-white/20"
+                            className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/50 focus:outline-none focus:border-white/20"
                           />
                           {blueskyError && (
-                            <p className="text-xs text-red-400">{blueskyError}</p>
+                            <p role="alert" className="text-xs text-red-400">{blueskyError}</p>
                           )}
                           <button
                             onClick={connectBluesky}
@@ -492,14 +540,14 @@ export default function OnboardingPage() {
                 })}
               </div>
               {connectedAccounts.length === 0 && (
-                <p className="mt-6 text-center text-xs text-white/30">
+                <p className="mt-6 text-center text-xs text-white/60">
                   Connect at least one platform to be ready to post the moment your trial starts.
                 </p>
               )}
               <div className="mt-4 flex items-center justify-between">
                 <button
                   onClick={() => goTo(1, "back")}
-                  className="rounded-full border border-white/10 px-6 py-3 text-sm text-white/50 hover:text-white/80 hover:border-white/20 transition-all"
+                  className="rounded-full border border-white/10 px-6 py-3 text-sm text-white/60 hover:text-white/90 hover:border-white/20 transition-all"
                 >
                   ← Back
                 </button>
@@ -507,7 +555,7 @@ export default function OnboardingPage() {
                   {connectedAccounts.length === 0 && (
                     <button
                       onClick={() => goTo(3, "forward")}
-                      className="text-xs text-white/20 hover:text-white/40 transition-colors"
+                      className="text-xs text-white/60 hover:text-white/90 transition-colors"
                     >
                       Skip
                     </button>
@@ -532,7 +580,7 @@ export default function OnboardingPage() {
               <h1 className="mb-3 text-center text-4xl font-bold tracking-tight sm:text-5xl">
                 Choose your plan
               </h1>
-              <p className="mx-auto mb-8 max-w-2xl text-center text-base text-white/45">
+              <p className="mx-auto mb-8 max-w-2xl text-center text-base text-white/60">
                 7-day free trial. No charge until trial ends. Cancel anytime.
               </p>
               {/* Billing period toggle */}
@@ -553,7 +601,7 @@ export default function OnboardingPage() {
                 </div>
               </div>
               {(role === "agency" || role === "brand") ? (
-                <p className="mb-8 text-center text-sm text-blue-300/75">
+                <p className="mb-8 text-center text-sm text-blue-300">
                   Agencies and brands typically get the most from the Team plan — shared workspace and multi-member access.
                 </p>
               ) : (
@@ -566,21 +614,21 @@ export default function OnboardingPage() {
                     Most Popular
                   </div>
                   <h3 className="mt-3 text-2xl font-semibold">Creator</h3>
-                  <div className="mt-2 text-sm leading-6 text-white/45">
+                  <div className="mt-2 text-sm leading-6 text-white/60">
                     Everything you need to upload, schedule, and track content across all platforms.
                   </div>
                   <div className="mt-6 mb-5 rounded-3xl border border-white/8 bg-white/[0.03] p-5">
                     {billingPeriod === "annual" ? (
                       <>
                         <span className="text-5xl font-bold tracking-tight">$8.17</span>
-                        <span className="ml-1 text-sm text-white/40">/month</span>
-                        <div className="mt-1 text-sm text-white/50">$98 billed annually</div>
+                        <span className="ml-1 text-sm text-white/60">/month</span>
+                        <div className="mt-1 text-sm text-white/60">$98 billed annually</div>
                       </>
                     ) : (
                       <>
                         <span className="text-5xl font-bold tracking-tight">$9.99</span>
-                        <span className="ml-1 text-sm text-white/40">/month</span>
-                        <div className="mt-1 text-sm text-white/40">Billed monthly</div>
+                        <span className="ml-1 text-sm text-white/60">/month</span>
+                        <div className="mt-1 text-sm text-white/60">Billed monthly</div>
                       </>
                     )}
                   </div>
@@ -606,7 +654,7 @@ export default function OnboardingPage() {
                   >
                     {checkoutLoading ? "Loading…" : "Start free trial"}
                   </button>
-                  <p className="text-center text-xs text-white/40 mt-2">$0.00 due today, cancel anytime</p>
+                  <p className="text-center text-xs text-white/60 mt-2">$0.00 due today, cancel anytime</p>
                 </div>
 
                 {/* Team */}
@@ -620,21 +668,21 @@ export default function OnboardingPage() {
                     </span>
                   </div>
                   <h3 className="text-2xl font-semibold">Team</h3>
-                  <div className="mt-2 text-sm leading-6 text-white/45">
+                  <div className="mt-2 text-sm leading-6 text-white/60">
                     Built for teams that need shared scheduling, shared assets, and role-based access.
                   </div>
                   <div className="mt-6 mb-5 rounded-3xl border border-white/8 bg-white/[0.03] p-5">
                     {billingPeriod === "annual" ? (
                       <>
                         <span className="text-5xl font-bold tracking-tight">$16.58</span>
-                        <span className="ml-1 text-sm text-white/40">/month</span>
-                        <div className="mt-1 text-sm text-white/50">$199 billed annually</div>
+                        <span className="ml-1 text-sm text-white/60">/month</span>
+                        <div className="mt-1 text-sm text-white/60">$199 billed annually</div>
                       </>
                     ) : (
                       <>
                         <span className="text-5xl font-bold tracking-tight">$19.99</span>
-                        <span className="ml-1 text-sm text-white/40">/month</span>
-                        <div className="mt-1 text-sm text-white/40">Billed monthly</div>
+                        <span className="ml-1 text-sm text-white/60">/month</span>
+                        <div className="mt-1 text-sm text-white/60">Billed monthly</div>
                       </>
                     )}
                   </div>
@@ -660,13 +708,13 @@ export default function OnboardingPage() {
                   >
                     {checkoutLoading ? "Loading…" : "Start free trial"}
                   </button>
-                  <p className="text-center text-xs text-white/40 mt-2">$0.00 due today, cancel anytime</p>
+                  <p className="text-center text-xs text-white/60 mt-2">$0.00 due today, cancel anytime</p>
                 </div>
               </div>
               <div className="mt-8">
                 <button
                   onClick={() => goTo(2, "back")}
-                  className="rounded-full border border-white/10 px-6 py-3 text-sm text-white/50 hover:text-white/80 hover:border-white/20 transition-all"
+                  className="rounded-full border border-white/10 px-6 py-3 text-sm text-white/60 hover:text-white/90 hover:border-white/20 transition-all"
                 >
                   ← Back
                 </button>
@@ -678,7 +726,7 @@ export default function OnboardingPage() {
       </div>
 
       {/* Footer */}
-      <footer className="py-4 text-center text-xs text-white/20">
+      <footer className="py-4 text-center text-xs text-white/60">
         You can change any of this later in settings.
       </footer>
     </div>

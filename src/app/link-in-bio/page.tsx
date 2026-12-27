@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
-import { ArrowDown, ArrowUp, CaretLeft, Camera, Plus, X as XIcon } from "@phosphor-icons/react/dist/ssr";
-import { LogoLink } from "@/components/LogoLink";
+import { ArrowDown, ArrowUp, Camera, Plus, X as XIcon } from "@phosphor-icons/react/dist/ssr";
+import { AppNav } from "@/components/AppNav";
 
 type BioLink = {
   /** Set for links that are already saved, so saving again keeps their click count. */
@@ -189,20 +188,10 @@ export default function LinkInBioSettingsPage() {
 
   return (
     <main className="min-h-screen bg-[#050505] text-white relative overflow-x-clip">
-      <nav className="relative z-10 border-b border-white/5">
-        <div className="mx-auto max-w-4xl px-6 py-4 flex items-center justify-between">
-          <LogoLink className="flex items-center" />
-          <Link href="/dashboard" className="text-sm text-white/40 hover:text-white/70 transition-colors">
-            Dashboard
-          </Link>
-        </div>
-      </nav>
+      <AppNav />
 
       <div className="relative z-10 mx-auto max-w-4xl px-6 pt-10 pb-16">
         <div className="flex items-center gap-3 mb-8">
-          <Link href="/dashboard" aria-label="Back to dashboard" className="text-white/30 hover:text-white/60 transition-colors">
-            <CaretLeft className="w-5 h-5" weight="bold" />
-          </Link>
           <h1 className="text-2xl font-bold">Link in Bio</h1>
         </div>
 
@@ -211,15 +200,16 @@ export default function LinkInBioSettingsPage() {
           <div className="space-y-6">
             {/* URL */}
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-              <label className="block text-xs text-white/50 mb-2">Your Bio URL</label>
+              <label htmlFor="bio-slug" className="block text-xs text-white/60 mb-2">Your Bio URL</label>
               <div className="flex items-center gap-0 rounded-xl border border-white/10 bg-white/5 overflow-hidden">
-                <span className="px-3 text-sm text-white/30 shrink-0">{siteUrl}/bio/</span>
+                <span className="px-3 text-sm text-white/60 shrink-0">{siteUrl}/bio/</span>
                 <input
+                  id="bio-slug"
                   type="text"
                   value={slug}
                   onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ""))}
                   placeholder="username"
-                  className="flex-1 bg-transparent px-1 py-2.5 text-sm text-white outline-none"
+                  className="min-w-0 flex-1 bg-transparent px-1 py-2.5 text-sm text-white outline-none"
                 />
               </div>
               {existingSlug && slug && slug !== existingSlug && (
@@ -236,6 +226,7 @@ export default function LinkInBioSettingsPage() {
                 <label className="relative cursor-pointer group shrink-0">
                   <input
                     type="file"
+                    aria-label="Upload a profile photo"
                     accept="image/jpeg,image/png,image/webp,image/gif"
                     className="sr-only"
                     onChange={handleAvatarUpload}
@@ -259,11 +250,11 @@ export default function LinkInBioSettingsPage() {
                 </label>
                 <div>
                   <p className="text-sm font-medium text-white/80">Profile Photo</p>
-                  <p className="text-xs text-white/35 mt-0.5">JPG, PNG, WebP · max 5 MB</p>
+                  <p className="text-xs text-white/60 mt-0.5">JPG, PNG, WebP · max 5 MB</p>
                   {avatarUrl && (
                     <button
                       onClick={() => setAvatarUrl(null)}
-                      className="text-xs text-red-400/60 hover:text-red-400 mt-1 transition-colors"
+                      className="text-xs text-red-400 hover:text-red-300 mt-1 transition-colors"
                     >
                       Remove
                     </button>
@@ -272,65 +263,73 @@ export default function LinkInBioSettingsPage() {
               </div>
               <div className="border-t border-white/[0.06]" />
               <div>
-                <label className="block text-xs text-white/50 mb-1.5">Display Name</label>
+                <label htmlFor="bio-name" className="block text-xs text-white/60 mb-1.5">Display Name</label>
                 <input
+                  id="bio-name"
                   type="text"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="Your name or brand"
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/30 outline-none focus:border-blue-300/40"
+                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/50 outline-none focus:border-blue-300/40"
                 />
               </div>
               <div>
-                <label className="block text-xs text-white/50 mb-1.5">Bio</label>
+                <label htmlFor="bio-text" className="block text-xs text-white/60 mb-1.5">Bio</label>
                 <textarea
+                  id="bio-text"
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
                   placeholder="A short description..."
                   rows={2}
-                  className="w-full resize-none rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/30 outline-none focus:border-blue-300/40"
+                  className="w-full resize-none rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/50 outline-none focus:border-blue-300/40"
                 />
               </div>
             </div>
 
             {/* Theme */}
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-              <label className="block text-xs text-white/50 mb-3">Theme</label>
+              <p className="text-xs text-white/60 mb-3">Theme</p>
               <div className="flex gap-3">
                 <button
                   onClick={() => setTheme("dark")}
+                  aria-pressed={theme === "dark"}
                   className={`flex-1 rounded-xl py-3 text-sm font-medium transition-all border ${
                     theme === "dark"
                       ? "bg-white/10 text-white border-white/20"
-                      : "bg-white/[0.02] text-white/40 border-white/[0.06] hover:border-white/10"
+                      : "bg-white/[0.02] text-white/60 border-white/[0.06] hover:border-white/10"
                   }`}
                 >
                   Dark
                 </button>
                 <button
                   onClick={() => setTheme("light")}
+                  aria-pressed={theme === "light"}
                   className={`flex-1 rounded-xl py-3 text-sm font-medium transition-all border ${
                     theme === "light"
                       ? "bg-white/10 text-white border-white/20"
-                      : "bg-white/[0.02] text-white/40 border-white/[0.06] hover:border-white/10"
+                      : "bg-white/[0.02] text-white/60 border-white/[0.06] hover:border-white/10"
                   }`}
                 >
                   Light
                 </button>
               </div>
               <div className="mt-4">
-                <label className="block text-xs text-white/50 mb-1.5">Accent Color</label>
+                <label htmlFor="bio-accent" className="block text-xs text-white/60 mb-1.5">Accent Color</label>
                 <div className="flex items-center gap-3">
                   <input
+                    id="bio-accent"
                     type="color"
                     value={accentColor}
                     onChange={(e) => setAccentColor(e.target.value)}
                     className="w-10 h-10 rounded-lg border border-white/10 cursor-pointer bg-transparent"
                   />
                   <div className="flex gap-2">
-                    {["#8b5cf6", "#3b82f6", "#ec4899", "#10b981", "#f59e0b", "#ef4444"].map((c) => (
+                    {[["#8b5cf6", "Purple"], ["#3b82f6", "Blue"], ["#ec4899", "Pink"], ["#10b981", "Green"], ["#f59e0b", "Amber"], ["#ef4444", "Red"]].map(([c, name]) => (
                       <button
                         key={c}
+                        type="button"
+                        aria-label={name}
+                        aria-pressed={accentColor === c}
                         onClick={() => setAccentColor(c)}
                         className={`w-7 h-7 rounded-full transition-transform ${
                           accentColor === c ? "scale-110 ring-2 ring-white/30" : "hover:scale-105"
@@ -359,7 +358,7 @@ export default function LinkInBioSettingsPage() {
             {/* Links */}
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
               <div className="flex items-center justify-between mb-4">
-                <label className="text-xs text-white/50">Custom Links</label>
+                <label className="text-xs text-white/60">Custom Links</label>
                 <button
                   onClick={addLink}
                   className="flex items-center gap-1 text-xs text-blue-300 hover:text-blue-200 transition-colors"
@@ -378,7 +377,7 @@ export default function LinkInBioSettingsPage() {
                         onChange={(e) => updateLink(idx, "title", e.target.value)}
                         placeholder="Link title"
                         aria-label={`Link ${idx + 1} title`}
-                        className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-white placeholder-white/30 outline-none focus:border-blue-300/40"
+                        className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-white placeholder-white/50 outline-none focus:border-blue-300/40"
                       />
                       <input
                         type="url"
@@ -386,10 +385,10 @@ export default function LinkInBioSettingsPage() {
                         onChange={(e) => updateLink(idx, "url", e.target.value)}
                         placeholder="https://..."
                         aria-label={`Link ${idx + 1} address`}
-                        className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-white placeholder-white/30 outline-none focus:border-blue-300/40"
+                        className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-white placeholder-white/50 outline-none focus:border-blue-300/40"
                       />
                       {link.id && (
-                        <p className="text-[11px] text-white/35 tabular-nums">
+                        <p className="text-[11px] text-white/60 tabular-nums">
                           {link.clicks ?? 0} {link.clicks === 1 ? "click" : "clicks"}
                         </p>
                       )}
@@ -398,7 +397,7 @@ export default function LinkInBioSettingsPage() {
                       <button
                         onClick={() => removeLink(idx)}
                         aria-label={`Remove link ${link.title || idx + 1}`}
-                        className="p-1.5 rounded-lg text-white/30 hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                        className="p-1.5 rounded-lg text-white/60 hover:text-red-400 hover:bg-red-500/10 transition-colors"
                       >
                         <XIcon className="w-4 h-4" weight="bold" />
                       </button>
@@ -406,7 +405,7 @@ export default function LinkInBioSettingsPage() {
                         onClick={() => moveLink(idx, -1)}
                         disabled={idx === 0}
                         aria-label={`Move link ${link.title || idx + 1} up`}
-                        className="p-1.5 rounded-lg text-white/30 hover:text-white/70 hover:bg-white/5 transition-colors disabled:opacity-30"
+                        className="p-1.5 rounded-lg text-white/60 hover:text-white/90 hover:bg-white/5 transition-colors disabled:opacity-30"
                       >
                         <ArrowUp className="w-4 h-4" weight="bold" />
                       </button>
@@ -414,7 +413,7 @@ export default function LinkInBioSettingsPage() {
                         onClick={() => moveLink(idx, 1)}
                         disabled={idx === links.length - 1}
                         aria-label={`Move link ${link.title || idx + 1} down`}
-                        className="p-1.5 rounded-lg text-white/30 hover:text-white/70 hover:bg-white/5 transition-colors disabled:opacity-30"
+                        className="p-1.5 rounded-lg text-white/60 hover:text-white/90 hover:bg-white/5 transition-colors disabled:opacity-30"
                       >
                         <ArrowDown className="w-4 h-4" weight="bold" />
                       </button>
@@ -422,7 +421,7 @@ export default function LinkInBioSettingsPage() {
                   </div>
                 ))}
                 {links.length === 0 && (
-                  <p className="text-xs text-white/25">No links yet. Click "Add Link" to add your first link.</p>
+                  <p className="text-xs text-white/60">No links yet. Click "Add Link" to add your first link.</p>
                 )}
               </div>
             </div>
@@ -448,7 +447,7 @@ export default function LinkInBioSettingsPage() {
                     <span className="w-2.5 h-2.5 rounded-full bg-yellow-500/60" />
                     <span className="w-2.5 h-2.5 rounded-full bg-green-500/60" />
                   </div>
-                  <span className="flex-1 text-center text-[10px] text-white/25">
+                  <span className="flex-1 text-center text-[10px] text-white/60">
                     {siteUrl}/bio/{slug || "username"}
                   </span>
                 </div>
@@ -478,7 +477,7 @@ export default function LinkInBioSettingsPage() {
                   </p>
                   {bio && (
                     <p
-                      className={`text-xs mt-1 ${theme === "dark" ? "text-white/40" : "text-gray-500"}`}
+                      className={`text-xs mt-1 ${theme === "dark" ? "text-white/60" : "text-gray-500"}`}
                     >
                       {bio}
                     </p>
@@ -503,7 +502,7 @@ export default function LinkInBioSettingsPage() {
 
                 {showRecentPosts && (
                   <div className="mt-6">
-                    <p className={`text-[10px] uppercase tracking-wider font-semibold mb-2 ${theme === "dark" ? "text-white/30" : "text-gray-400"}`}>
+                    <p className={`text-[10px] uppercase tracking-wider font-semibold mb-2 ${theme === "dark" ? "text-white/60" : "text-gray-600"}`}>
                       Recent Content
                     </p>
                     <div className="grid grid-cols-3 gap-1.5">

@@ -19,9 +19,15 @@ import {
   Question,
   Warning,
 } from "@phosphor-icons/react/dist/ssr";
-import { LogoLink } from "@/components/LogoLink";
+import { AppNav } from "@/components/AppNav";
 import { PastDueBanner } from "@/components/PastDueBanner";
+import { PLATFORM_LABELS, PlatformIcon } from "@/components/PlatformIcon";
+import { thumbnailUrl } from "@/app/calendar/types";
 import { countPostGroups, FAILED_NOTICE_DAYS } from "@/lib/failedPosts";
+import { WAITING_STATUSES, countWaitingPosts, readAllRows } from "@/lib/postCounts";
+import { accountsToReconnect, nextPosts, whenLabel, type UpcomingPost } from "@/lib/dashboardSummary";
+
+const UPCOMING_SHOWN = 4;
 
 // null = could not be loaded, shown as a dash rather than a wrong 0
 type PostCounts = {
@@ -42,7 +48,6 @@ function formatStat(n: number): string {
 }
 
 export default function DashboardPage() {
-  const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [counts, setCounts] = useState<PostCounts>({ scheduled: null, posted: null, drafts: null });
   const [loading, setLoading] = useState(true);
   const [totals, setTotals] = useState<AnalyticsTotals | null>(null);
@@ -50,6 +55,9 @@ export default function DashboardPage() {
   const [failedCount, setFailedCount] = useState(0);
   const [pastDue, setPastDue] = useState(false);
   const [isOwner, setIsOwner] = useState(false);
+  const [canManageAccounts, setCanManageAccounts] = useState(false);
+  const [toReconnect, setToReconnect] = useState<string[]>([]);
+  const [upcoming, setUpcoming] = useState<UpcomingPost[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -64,7 +72,6 @@ export default function DashboardPage() {
       }
 
       if (cancelled) return;
-      setSessionEmail(auth.session.user.email ?? null);
 
       const token = auth.session.access_token;
 
@@ -88,6 +95,7 @@ export default function DashboardPage() {
         if (json.ok) {
           teamId = json.teamId;
           setIsOwner(json.role === "owner");
+          setCanManageAccounts(json.role === "owner" || json.role === "admin");
         }
       } catch {}
 
@@ -105,40 +113,55 @@ export default function DashboardPage() {
         })
         .catch(() => {});
 
-      // Post counts — fast
+      // Accounts whose sign-in has run out: posts to them fail until someone reconnects
+      fetch("/api/platform-accounts", { headers: { Authorization: `Bearer ${token}` } })
+        .then((res) => res.json())
+        .then((json) => {
+          if (!cancelled && json.ok) setToReconnect(accountsToReconnect(json.data, (p) => PLATFORM_LABELS[p] ?? p));
+        })
+        .catch(() => {});
+
+      // Post counts, one per upload like the Scheduled, Posted and Drafts pages: several rows when it goes to several accounts
+      const rowsWith = (statuses: string[]) =>
+        readAllRows<{ id: string; group_id: string | null; status: string }>((from, to) =>
+          supabase
+            .from("scheduled_posts")
+            .select("id, group_id, status")
+            .eq("team_id", teamId)
+            .in("status", statuses)
+            .order("id", { ascending: true })
+            .range(from, to)
+        );
       const failedSince = new Date(Date.now() - FAILED_NOTICE_DAYS * 24 * 60 * 60 * 1000).toISOString();
-      const [scheduledRes, postedRes, draftsRes, failedRes] = await Promise.all([
-        supabase
-          .from("scheduled_posts")
-          .select("id", { count: "exact", head: true })
-          .eq("team_id", teamId)
-          .eq("status", "scheduled"),
-        supabase
-          .from("scheduled_posts")
-          .select("id", { count: "exact", head: true })
-          .eq("team_id", teamId)
-          .eq("status", "posted"),
-        supabase
-          .from("scheduled_posts")
-          .select("id", { count: "exact", head: true })
-          .eq("team_id", teamId)
-          .eq("status", "draft"),
+      const [waitingRows, postedRows, draftRows, failedRes, upcomingRes] = await Promise.all([
+        rowsWith(WAITING_STATUSES),
+        rowsWith(["posted"]),
+        rowsWith(["draft"]),
         supabase
           .from("scheduled_posts")
           .select("id, group_id")
           .eq("team_id", teamId)
           .eq("status", "failed")
           .gte("scheduled_for", failedSince),
+        supabase
+          .from("scheduled_posts")
+          .select("id, group_id, title, provider, scheduled_for, thumbnail_path")
+          .eq("team_id", teamId)
+          .eq("status", "scheduled")
+          .gte("scheduled_for", new Date().toISOString())
+          .order("scheduled_for", { ascending: true })
+          .limit(60), // rows, one per account: enough to fill the list
       ]);
 
       if (cancelled) return;
 
       setCounts({
-        scheduled: scheduledRes.error ? null : scheduledRes.count ?? 0,
-        posted: postedRes.error ? null : postedRes.count ?? 0,
-        drafts: draftsRes.error ? null : draftsRes.count ?? 0,
+        scheduled: waitingRows && countWaitingPosts(waitingRows),
+        posted: postedRows && countPostGroups(postedRows),
+        drafts: draftRows && countPostGroups(draftRows),
       });
       setFailedCount(countPostGroups(failedRes.data));
+      setUpcoming(nextPosts(upcomingRes.data, UPCOMING_SHOWN));
       setLoading(false);
 
       // Analytics totals — slow (external API calls), loads separately
@@ -193,23 +216,7 @@ export default function DashboardPage() {
 
   return (
     <main className="min-h-screen bg-[#050505] text-white relative overflow-hidden">
-      {/* Nav */}
-      <nav className="relative z-10 border-b border-white/5">
-        <div className="mx-auto max-w-6xl px-6 py-4 flex items-center justify-between">
-          <LogoLink className="flex items-center" />
-          <div className="flex items-center gap-3">
-            <Link href="/ai-clips" className="whitespace-nowrap text-sm text-white/40 hover:text-white/70 transition-colors" title="Included in the Team plan">
-              AI Clips
-            </Link>
-            <Link href="/settings" className="text-sm text-white/40 hover:text-white/70 transition-colors">
-              Settings
-            </Link>
-            <div className="h-7 w-7 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-[11px] font-semibold">
-              {sessionEmail ? sessionEmail[0].toUpperCase() : "?"}
-            </div>
-          </div>
-        </div>
-      </nav>
+      <AppNav />
 
       <div className="relative z-10 mx-auto max-w-6xl px-6 pt-10 pb-16">
         {pastDue && <PastDueBanner isOwner={isOwner} className="mb-4" />}
@@ -227,11 +234,34 @@ export default function DashboardPage() {
           </Link>
         )}
 
+        {toReconnect.length > 0 && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+            <p className="flex min-w-0 flex-1 basis-60 items-start gap-2">
+              <Warning className="mt-0.5 h-4 w-4 shrink-0" weight="fill" />
+              <span className="min-w-0 break-words">
+                <span className="font-semibold">
+                  {toReconnect.length === 1 ? "1 account needs" : `${toReconnect.length} accounts need`} reconnecting:
+                </span>{" "}
+                {toReconnect.join(", ")}. Posts to {toReconnect.length === 1 ? "it" : "them"} may fail until then.
+                {!canManageAccounts && " Ask your team's owner or an admin to reconnect."}
+              </span>
+            </p>
+            {canManageAccounts && (
+              <Link
+                href="/settings?tab=connected"
+                className="shrink-0 rounded-full bg-amber-400 px-4 py-2 text-xs font-semibold text-black transition-colors hover:bg-amber-300"
+              >
+                Reconnect
+              </Link>
+            )}
+          </div>
+        )}
+
         {/* Stats row */}
         <div className="grid grid-cols-3 gap-2 sm:gap-4">
           {/* Total Views */}
           <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
-            <p className="text-[10px] sm:text-xs text-white/40 uppercase tracking-normal sm:tracking-wider">Views <span className="normal-case tracking-normal text-white/20">· 30d</span></p>
+            <p className="text-[10px] sm:text-xs text-white/60 uppercase tracking-normal sm:tracking-wider">Views <span className="normal-case tracking-normal text-white/60">· 30d</span></p>
             <div className="flex flex-wrap items-end gap-x-2 mt-1.5">
               <p className="text-xl sm:text-3xl font-bold tabular-nums text-white">
                 {totalsLoading ? (
@@ -239,7 +269,7 @@ export default function DashboardPage() {
                 ) : totals ? (
                   formatStat(totals.views)
                 ) : (
-                  <span className="text-white/20 text-2xl">—</span>
+                  <span className="text-white/60 text-2xl">—</span>
                 )}
               </p>
               {!totalsLoading && totals && totals.prevViews > 0 && (
@@ -257,24 +287,24 @@ export default function DashboardPage() {
 
           {/* Posted */}
           <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
-            <p className="text-[10px] sm:text-xs text-white/40 uppercase tracking-normal sm:tracking-wider">Posted</p>
+            <p className="text-[10px] sm:text-xs text-white/60 uppercase tracking-normal sm:tracking-wider">Posted</p>
             <p className="text-xl sm:text-3xl font-bold mt-1.5 tabular-nums text-emerald-400">
               {loading ? (
                 <span className="inline-block w-8 h-8 rounded bg-white/[0.06] animate-pulse" />
               ) : (
-                counts.posted ?? <span className="text-white/20 text-2xl">—</span>
+                counts.posted ?? <span className="text-white/60 text-2xl">—</span>
               )}
             </p>
           </div>
 
           {/* Scheduled */}
           <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
-            <p className="text-[10px] sm:text-xs text-white/40 uppercase tracking-normal sm:tracking-wider">Scheduled</p>
+            <p className="text-[10px] sm:text-xs text-white/60 uppercase tracking-normal sm:tracking-wider">Scheduled</p>
             <p className="text-xl sm:text-3xl font-bold mt-1.5 tabular-nums text-blue-400">
               {loading ? (
                 <span className="inline-block w-8 h-8 rounded bg-white/[0.06] animate-pulse" />
               ) : (
-                counts.scheduled ?? <span className="text-white/20 text-2xl">—</span>
+                counts.scheduled ?? <span className="text-white/60 text-2xl">—</span>
               )}
             </p>
           </div>
@@ -284,39 +314,81 @@ export default function DashboardPage() {
         <div className="mt-6">
           <Link
             href="/uploads"
-            className="group flex items-center justify-between rounded-3xl border border-violet-500/20 bg-gradient-to-r from-violet-500/[0.06] to-fuchsia-500/[0.03] shadow-[0_0_50px_rgba(139,92,246,0.07)] p-6 hover:border-violet-400/30 hover:from-violet-500/[0.09] hover:to-fuchsia-500/[0.06] transition-all"
+            className="group flex items-center justify-between gap-4 rounded-3xl border border-violet-500/20 bg-gradient-to-r from-violet-500/[0.06] to-fuchsia-500/[0.03] shadow-[0_0_50px_rgba(139,92,246,0.07)] p-6 hover:border-violet-400/30 hover:from-violet-500/[0.09] hover:to-fuchsia-500/[0.06] transition-all"
           >
             <div className="flex items-center gap-4">
-              <div className="h-11 w-11 rounded-xl bg-gradient-to-br from-violet-500/20 to-fuchsia-500/20 flex items-center justify-center group-hover:from-violet-500/30 group-hover:to-fuchsia-500/30 transition-all">
+              <div className="h-11 w-11 shrink-0 rounded-xl bg-gradient-to-br from-violet-500/20 to-fuchsia-500/20 flex items-center justify-center group-hover:from-violet-500/30 group-hover:to-fuchsia-500/30 transition-all">
                 <Plus className="w-5 h-5 text-violet-400" weight="bold" />
               </div>
               <div>
                 <p className="font-semibold text-white/90">Upload a new video</p>
-                <p className="text-sm text-white/40 mt-0.5">Schedule across all your platforms in one go</p>
+                <p className="text-sm text-white/60 mt-0.5">Schedule across all your platforms in one go</p>
               </div>
             </div>
-            <CaretRight className="w-5 h-5 text-white/20 group-hover:text-violet-400/60 group-hover:translate-x-0.5 transition-all" weight="bold" />
+            <CaretRight className="w-5 h-5 shrink-0 text-white/20 group-hover:text-violet-400/60 group-hover:translate-x-0.5 transition-all" weight="bold" />
           </Link>
         </div>
 
-        {/* Calendar link */}
+        {/* The next posts, or the way to the calendar while there are none */}
+        {upcoming.length > 0 ? (
+          <section
+            aria-labelledby="upcoming-title"
+            className="mt-4 rounded-3xl border border-white/10 bg-white/[0.03] p-4 shadow-[0_20px_70px_rgba(2,6,23,0.45)] sm:p-5"
+          >
+            <div className="flex items-center justify-between gap-3 px-1">
+              <h2 id="upcoming-title" className="font-semibold text-white/90">Coming up</h2>
+              <Link href="/calendar" className="flex min-h-[40px] items-center gap-1 text-sm text-white/60 transition-colors hover:text-white/90">
+                Open calendar
+                <CaretRight className="h-4 w-4" weight="bold" />
+              </Link>
+            </div>
+            <ul className="mt-1 divide-y divide-white/[0.06]">
+              {upcoming.map((post) => (
+                <li key={post.id} className="flex items-center gap-3 px-1 py-3">
+                  {post.thumbnailPath ? (
+                    <img
+                      src={thumbnailUrl(post.thumbnailPath, process.env.NEXT_PUBLIC_SUPABASE_URL!) ?? undefined}
+                      alt=""
+                      className="h-10 w-[71px] shrink-0 rounded-lg border border-white/[0.08] object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-10 w-[71px] shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03]">
+                      <CalendarBlank className="h-4 w-4 text-white/40" weight="duotone" />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-white/90">{post.title || "Untitled"}</p>
+                    <p className="mt-0.5 text-xs text-white/60 tabular-nums">{whenLabel(post.scheduledFor, new Date())}</p>
+                  </div>
+                  <div className="flex max-w-[76px] sm:max-w-[45%] shrink-0 flex-wrap items-center justify-end gap-1.5">
+                    <span className="sr-only">{post.providers.map((p) => PLATFORM_LABELS[p] ?? p).join(", ")}</span>
+                    {post.providers.map((p) => (
+                      <PlatformIcon key={p} provider={p} className="h-3.5 w-3.5 text-white/70" />
+                    ))}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : (
         <div className="mt-4">
           <Link
             href="/calendar"
-            className="group flex items-center justify-between rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] p-5 hover:bg-white/[0.04] hover:border-white/20 transition-all"
+            className="group flex items-center justify-between gap-4 rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] p-6 hover:bg-white/[0.04] hover:border-white/20 transition-all"
           >
             <div className="flex items-center gap-4">
-              <div className="h-11 w-11 rounded-xl bg-purple-500/10 flex items-center justify-center group-hover:bg-purple-500/15 transition-colors">
+              <div className="h-11 w-11 shrink-0 rounded-xl bg-purple-500/10 flex items-center justify-center group-hover:bg-purple-500/15 transition-colors">
                 <CalendarBlank className="w-5 h-5 text-purple-400" weight="duotone" />
               </div>
               <div>
                 <p className="font-semibold text-white/90">Content Calendar</p>
-                <p className="text-sm text-white/40 mt-0.5">See all your posts on a monthly calendar</p>
+                <p className="text-sm text-white/60 mt-0.5">See all your posts on a monthly calendar</p>
               </div>
             </div>
-            <CaretRight className="w-5 h-5 text-white/20 group-hover:text-white/40 group-hover:translate-x-0.5 transition-all" weight="bold" />
+            <CaretRight className="w-5 h-5 shrink-0 text-white/20 group-hover:text-white/40 group-hover:translate-x-0.5 transition-all" weight="bold" />
           </Link>
         </div>
+        )}
 
         {/* Quick access row */}
         <div className="mt-4 grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -356,14 +428,14 @@ export default function DashboardPage() {
             </div>
             <span>
               <span className="block text-sm font-medium text-white/70 group-hover:text-white/90 transition-colors">AI Clips</span>
-              <span className="block text-xs text-white/40">Team plan</span>
+              <span className="block text-xs text-white/60">Team plan</span>
             </span>
           </Link>
         </div>
 
         {/* Section label */}
         <div className="mt-10 mb-4">
-          <h2 className="text-xs font-semibold text-white/30 uppercase tracking-widest">Overview</h2>
+          <h2 className="text-xs font-semibold text-white/60 uppercase tracking-widest">Overview</h2>
         </div>
 
         {/* Navigation Cards */}
@@ -435,10 +507,10 @@ export default function DashboardPage() {
               </div>
               <div className="mt-5">
                 <h3 className="font-semibold text-white/90">{card.label}</h3>
-                <p className="text-sm text-white/40 mt-0.5">{card.desc}</p>
+                <p className="text-sm text-white/60 mt-0.5">{card.desc}</p>
               </div>
               <div
-                className={`mt-5 pt-4 border-t border-white/5 flex items-center text-sm text-white/30 transition-colors ${
+                className={`mt-5 pt-4 border-t border-white/5 flex items-center text-sm text-white/60 transition-colors ${
                   card.color === "blue"
                     ? "group-hover:text-blue-400/70"
                     : card.color === "emerald"
@@ -457,7 +529,7 @@ export default function DashboardPage() {
       {/* Floating help button */}
       <a
         href="/support"
-        className="fixed bottom-6 right-6 z-50 flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/[0.06] text-white/50 shadow-lg backdrop-blur-sm transition-all hover:border-white/20 hover:bg-white/[0.12] hover:text-white/80"
+        className="fixed bottom-6 right-6 z-30 flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/[0.06] text-white/60 shadow-lg backdrop-blur-sm transition-all hover:border-white/20 hover:bg-white/[0.12] hover:text-white/90"
         title="Help & Support"
         aria-label="Help and support"
       >

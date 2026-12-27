@@ -270,8 +270,8 @@ function YouTubePreview({ title, thumbnailPreview, videoPreviewUrl, profileName,
         <Avatar name={profileName} avatarUrl={avatarUrl} size="md" />
         <div className="min-w-0">
           <p className="text-sm font-medium leading-snug text-white line-clamp-2">{displayTitle}</p>
-          <p className="mt-1 text-xs text-white/50">{channel}</p>
-          <p className="text-xs text-white/35">0 views · Just now</p>
+          <p className="mt-1 text-xs text-white/60">{channel}</p>
+          <p className="text-xs text-white/60">0 views · Just now</p>
         </div>
       </div>
     </div>
@@ -361,7 +361,7 @@ function FacebookPreview({ title, description, thumbnailPreview, videoPreviewUrl
         <Avatar name={profileName} avatarUrl={avatarUrl} size="md" />
         <div className="flex-1 min-w-0">
           <p className="text-sm font-semibold text-white">{name}</p>
-          <div className="flex items-center gap-1 text-xs text-white/40">
+          <div className="flex items-center gap-1 text-xs text-white/60">
             <span>Just now ·</span>
             <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 24 24">
               <path d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2zm0 18c-4.418 0-8-3.582-8-8s3.582-8 8-8 8 3.582 8 8-3.582 8-8 8z" />
@@ -381,9 +381,9 @@ function FacebookPreview({ title, description, thumbnailPreview, videoPreviewUrl
                 onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />
             )}
             <div className="bg-white/[0.03] px-3 py-2">
-              <p className="text-[10px] uppercase tracking-wide text-white/30">{linkPreview.domain}</p>
+              <p className="text-[10px] uppercase tracking-wide text-white/60">{linkPreview.domain}</p>
               <p className="text-xs font-medium text-white/80 truncate">{linkPreview.title}</p>
-              {linkPreview.description && <p className="mt-0.5 text-[11px] text-white/40 line-clamp-2">{linkPreview.description}</p>}
+              {linkPreview.description && <p className="mt-0.5 text-[11px] text-white/60 line-clamp-2">{linkPreview.description}</p>}
             </div>
           </div>
         ) : null
@@ -407,7 +407,7 @@ function FacebookPreview({ title, description, thumbnailPreview, videoPreviewUrl
       )}
       <div className="flex border-t border-white/5">
         {["Like", "Comment", "Share"].map((label) => (
-          <button key={label} className="flex flex-1 items-center justify-center gap-1.5 py-2.5 text-xs text-white/40 transition-colors hover:bg-white/5">
+          <button key={label} className="flex flex-1 items-center justify-center gap-1.5 py-2.5 text-xs text-white/60 transition-colors hover:bg-white/5">
             {label}
           </button>
         ))}
@@ -436,8 +436,8 @@ function LinkedInPreview({ title, description, thumbnailPreview, videoPreviewUrl
             <p className="text-sm font-semibold text-white leading-tight">{name}</p>
             <span className="text-xs text-blue-400">· 1st</span>
           </div>
-          <p className="text-xs text-white/40 leading-tight">Content Creator</p>
-          <p className="text-xs text-white/35">Just now · 🌐</p>
+          <p className="text-xs text-white/60 leading-tight">Content Creator</p>
+          <p className="text-xs text-white/60">Just now · 🌐</p>
         </div>
         <button className="shrink-0 rounded-full border border-blue-500/50 px-3 py-1 text-xs font-semibold text-blue-400">
           + Follow
@@ -452,9 +452,9 @@ function LinkedInPreview({ title, description, thumbnailPreview, videoPreviewUrl
                 onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />
             )}
             <div className="bg-white/[0.03] px-3 py-2.5">
-              <p className="text-[10px] uppercase tracking-wide text-white/30">{linkPreview.domain}</p>
+              <p className="text-[10px] uppercase tracking-wide text-white/60">{linkPreview.domain}</p>
               <p className="text-sm font-semibold text-white/85 truncate">{linkPreview.title}</p>
-              {linkPreview.description && <p className="mt-0.5 text-xs text-white/45 line-clamp-2">{linkPreview.description}</p>}
+              {linkPreview.description && <p className="mt-0.5 text-xs text-white/60 line-clamp-2">{linkPreview.description}</p>}
             </div>
           </div>
         ) : null
@@ -478,7 +478,7 @@ function LinkedInPreview({ title, description, thumbnailPreview, videoPreviewUrl
       )}
       <div className="flex border-t border-white/5 px-1">
         {["Like", "Comment", "Repost", "Send"].map((label) => (
-          <button key={label} className="flex flex-1 flex-col items-center gap-0.5 py-2.5 text-[10px] text-white/35 transition-colors hover:bg-white/5">
+          <button key={label} className="flex flex-1 flex-col items-center gap-0.5 py-2.5 text-[10px] text-white/60 transition-colors hover:bg-white/5">
             {label}
           </button>
         ))}
@@ -507,8 +507,8 @@ function BlueskyPreview({ title, description, hashtags, videoPreviewUrl, thumbna
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="text-sm font-bold text-white leading-tight">{displayName}</span>
-            <span className="text-xs text-white/40">{handle}</span>
-            <span className="text-xs text-white/25">· now</span>
+            <span className="text-xs text-white/60">{handle}</span>
+            <span className="text-xs text-white/60">· now</span>
           </div>
           {caption && <p className="mt-1 text-sm text-white/80 line-clamp-4 leading-snug">{caption}</p>}
           {tags && <p className="mt-0.5 text-xs text-[#0085ff]">{tags}</p>}
@@ -537,28 +537,28 @@ function BlueskyPreview({ title, description, hashtags, videoPreviewUrl, thumbna
                 <img src={linkPreview.image} alt="" className="h-28 w-full object-cover" />
               )}
               <div className="px-3 py-2">
-                <p className="text-xs text-white/35 uppercase tracking-wide">{linkPreview.domain}</p>
+                <p className="text-xs text-white/60 uppercase tracking-wide">{linkPreview.domain}</p>
                 <p className="mt-0.5 text-sm font-medium text-white/85 line-clamp-2 leading-snug">{linkPreview.title}</p>
                 {linkPreview.description && (
-                  <p className="mt-0.5 text-xs text-white/45 line-clamp-2">{linkPreview.description}</p>
+                  <p className="mt-0.5 text-xs text-white/60 line-clamp-2">{linkPreview.description}</p>
                 )}
               </div>
             </div>
           )}
           <div className="mt-2.5 flex items-center gap-5">
-            <div className="flex items-center gap-1.5 text-white/35">
+            <div className="flex items-center gap-1.5 text-white/60">
               <svg className="h-4.5 w-4.5" style={{ width: 18, height: 18 }} fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 0 1 .865-.501 48.172 48.172 0 0 0 3.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z" />
               </svg>
               <span className="text-xs">0</span>
             </div>
-            <div className="flex items-center gap-1.5 text-white/35">
+            <div className="flex items-center gap-1.5 text-white/60">
               <svg style={{ width: 18, height: 18 }} fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 12c0-1.232-.046-2.453-.138-3.662a4.006 4.006 0 0 0-3.7-3.7 48.678 48.678 0 0 0-7.324 0 4.006 4.006 0 0 0-3.7 3.7c-.017.22-.032.441-.046.662M19.5 12l3-3m-3 3-3-3m-12 3c0 1.232.046 2.453.138 3.662a4.006 4.006 0 0 0 3.7 3.7 48.656 48.656 0 0 0 7.324 0 4.006 4.006 0 0 0 3.7-3.7c.017-.22.032-.441.046-.662M4.5 12l3 3m-3-3-3 3" />
               </svg>
               <span className="text-xs">0</span>
             </div>
-            <div className="flex items-center gap-1.5 text-white/35">
+            <div className="flex items-center gap-1.5 text-white/60">
               <svg style={{ width: 18, height: 18 }} fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 4.875 9 11.25 9 11.25s9-6.375 9-11.25z" />
               </svg>
@@ -592,8 +592,8 @@ function XPreview({ title, description, hashtags, videoPreviewUrl, thumbnailPrev
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="text-sm font-bold text-white leading-tight">{displayName}</span>
-            <span className="text-xs text-white/40">{handle}</span>
-            <span className="text-xs text-white/25">· now</span>
+            <span className="text-xs text-white/60">{handle}</span>
+            <span className="text-xs text-white/60">· now</span>
           </div>
           {caption && <p className="mt-1 text-sm text-white/85 line-clamp-4 leading-snug">{caption}</p>}
           {tags && <p className="mt-0.5 text-xs text-[#1d9bf0]">{tags}</p>}
@@ -618,34 +618,34 @@ function XPreview({ title, description, hashtags, videoPreviewUrl, thumbnailPrev
           )}
           <div className="mt-2.5 flex items-center justify-between max-w-[280px]">
             {/* Reply */}
-            <div className="flex items-center gap-1 text-white/35">
+            <div className="flex items-center gap-1 text-white/60">
               <svg style={{ width: 17, height: 17 }} fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 0 1 .865-.501 48.172 48.172 0 0 0 3.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z" />
               </svg>
               <span className="text-xs">0</span>
             </div>
             {/* Repost */}
-            <div className="flex items-center gap-1 text-white/35">
+            <div className="flex items-center gap-1 text-white/60">
               <svg style={{ width: 17, height: 17 }} fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 12c0-1.232-.046-2.453-.138-3.662a4.006 4.006 0 0 0-3.7-3.7 48.678 48.678 0 0 0-7.324 0 4.006 4.006 0 0 0-3.7 3.7c-.017.22-.032.441-.046.662M19.5 12l3-3m-3 3-3-3m-12 3c0 1.232.046 2.453.138 3.662a4.006 4.006 0 0 0 3.7 3.7 48.656 48.656 0 0 0 7.324 0 4.006 4.006 0 0 0 3.7-3.7c.017-.22.032-.441.046-.662M4.5 12l3 3m-3-3-3 3" />
               </svg>
               <span className="text-xs">0</span>
             </div>
             {/* Like */}
-            <div className="flex items-center gap-1 text-white/35">
+            <div className="flex items-center gap-1 text-white/60">
               <svg style={{ width: 17, height: 17 }} fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 4.875 9 11.25 9 11.25s9-6.375 9-11.25z" />
               </svg>
               <span className="text-xs">0</span>
             </div>
             {/* Bookmark */}
-            <div className="flex items-center gap-1 text-white/35">
+            <div className="flex items-center gap-1 text-white/60">
               <svg style={{ width: 17, height: 17 }} fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M17.593 3.322c1.1.128 1.907 1.077 1.907 2.185V21L12 17.25 4.5 21V5.507c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0 1 11.186 0z" />
               </svg>
             </div>
             {/* Share */}
-            <div className="flex items-center gap-1 text-white/35">
+            <div className="flex items-center gap-1 text-white/60">
               <svg style={{ width: 17, height: 17 }} fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M7.217 10.907a2.25 2.25 0 1 0 0 2.186m0-2.186c.18.324.283.696.283 1.093s-.103.77-.283 1.093m0-2.186 9.566-5.314m-9.566 7.5 9.566 5.314m0 0a2.25 2.25 0 1 0 3.935 2.186 2.25 2.25 0 0 0-3.935-2.186zm0-12.814a2.25 2.25 0 1 0 3.933-2.185 2.25 2.25 0 0 0-3.933 2.185z" />
               </svg>
@@ -654,7 +654,7 @@ function XPreview({ title, description, hashtags, videoPreviewUrl, thumbnailPrev
         </div>
       </div>
       <div className="border-t border-white/5 px-3 py-2">
-        <span className="text-xs text-white/20">0 views</span>
+        <span className="text-xs text-white/60">0 views</span>
       </div>
     </div>
   );
@@ -742,7 +742,7 @@ export default function PostPreviewPanel({
       <div className="mb-4 flex items-start justify-between">
         <div>
           <h3 className="text-sm font-semibold text-white">Post Preview</h3>
-          <p className="mt-0.5 text-xs text-white/40">How your post will appear on each platform</p>
+          <p className="mt-0.5 text-xs text-white/60">How your post will appear on each platform</p>
         </div>
         <div className="flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1">
           <div className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
@@ -758,7 +758,7 @@ export default function PostPreviewPanel({
               <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z" />
             </svg>
           </div>
-          <p className="text-sm text-white/35">Select a platform above to preview your post</p>
+          <p className="text-sm text-white/60">Select a platform above to preview your post</p>
         </div>
       ) : (
         <>
@@ -771,7 +771,7 @@ export default function PostPreviewPanel({
                 className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-all ${
                   activePlatform === p
                     ? "border-white/25 bg-white/15 text-white shadow-sm"
-                    : "border-white/10 bg-white/5 text-white/45 hover:border-white/20 hover:bg-white/10 hover:text-white/70"
+                    : "border-white/10 bg-white/5 text-white/60 hover:border-white/20 hover:bg-white/10 hover:text-white/90"
                 }`}
               >
                 <PlatformIcon platform={p} className="h-3.5 w-3.5" />
@@ -853,7 +853,7 @@ export default function PostPreviewPanel({
             )}
           </div>
 
-          <p className="mt-3 text-center text-[10px] text-white/20">
+          <p className="mt-3 text-center text-[10px] text-white/60">
             Preview is approximate · Actual appearance may vary
           </p>
         </>

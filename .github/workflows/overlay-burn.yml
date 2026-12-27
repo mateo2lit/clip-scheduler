@@ -14,6 +14,9 @@ on:
         description: "User ID"
         required: true
 
+permissions:
+  contents: read
+
 jobs:
   burn:
     runs-on: ubuntu-latest
@@ -36,10 +39,12 @@ jobs:
               print("::add-mask::" + value, flush=True)
           PYEOF
 
-      # Only the font installer; the rest of the repo isn't needed
+      # Only the font installer and the package list; the rest of the repo isn't needed
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/install_burn_fonts.py
+          sparse-checkout: |
+            scripts/install_burn_fonts.py
+            .github/requirements/whisper.txt
           sparse-checkout-cone-mode: false
 
       - name: Check ffmpeg
@@ -65,7 +70,12 @@ jobs:
           sudo chown "$(id -u)" /usr/local/share/fonts/clip-dash
           python3 -I scripts/install_burn_fonts.py /usr/local/share/fonts/clip-dash ~/clip-fonts
           fc-cache -f /usr/local/share/fonts/clip-dash 2>/dev/null || true
-          pip install faster-whisper "av<19" 2>&1 | tail -3
+          # Exact versions, checked by hash: later steps hold the database key. See .github/requirements.
+          for ATTEMPT in 1 2 3; do
+            if pip install -q --require-hashes -r .github/requirements/whisper.txt; then exit 0; fi
+            sleep $((ATTEMPT * 10))
+          done
+          exit 1
 
       # The Whisper model is the same every run; restore it instead of downloading it each time.
       - name: Restore Whisper model

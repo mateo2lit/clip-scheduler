@@ -271,6 +271,24 @@ test("leaving a team by deleting the account doesn't end a Google login the team
   assert.deepEqual(idsOf(s, "platform_accounts"), ["a3", "zoes"]);
 });
 
+test("deleting a team doesn't end the Google login a member still uses in another team", async () => {
+  const channel = (id, team_id) => ({ id, user_id: "mike", team_id, provider: "youtube", platform_user_id: `UC-${id}`, refresh_token: `token-${id}`, access_token: "x" });
+  const seed = world();
+  seed.platform_accounts.push(channel("mikes-here", "t-olga"), channel("mikes-own", "t-mike"));
+  const ended = [];
+  const s = setup({
+    seed,
+    revoke: (list, client) => loadTs("src/lib/googleRevoke.ts", {
+      mocks: { "./supabaseAdmin": { supabaseAdmin: client } },
+      fetch: async (_url, { body }) => { ended.push(new URLSearchParams(body).get("token")); return new Response(""); },
+    }).revokeYouTubeAccounts(list),
+  });
+  assert.equal((await s.del()).status, 200);
+  assert.ok(!ended.includes("token-mikes-here"), ended.join());
+  assert.ok(ended.includes("r1"), "the owner's own login still ends");
+  assert.deepEqual(idsOf(s, "platform_accounts"), ["a3", "mikes-own"]);
+});
+
 test("only files inside the user's or their team's folders are removed", async () => {
   const s = setup();
   await s.del();

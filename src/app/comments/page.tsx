@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
-import { CaretLeft, Warning, DownloadSimple, ChatCircleDots } from "@phosphor-icons/react/dist/ssr";
+import { Warning, DownloadSimple, ChatCircleDots } from "@phosphor-icons/react/dist/ssr";
 import type {
   Comment,
   EnrichedComment,
@@ -25,7 +25,7 @@ import StatsBar from "@/components/comments/StatsBar";
 import SearchBar from "@/components/comments/SearchBar";
 import ViewToggle from "@/components/comments/ViewToggle";
 import KeyboardShortcutsHelp from "@/components/comments/KeyboardShortcutsHelp";
-import { LogoLink } from "@/components/LogoLink";
+import { AppNav } from "@/components/AppNav";
 import { CSV_BOM, csvText } from "@/lib/csv";
 
 /** Platforms limit how often comments may be read, so the inbox refreshes itself every 5 minutes. */
@@ -89,6 +89,7 @@ export default function CommentsPage() {
   const [secondsUntilRefresh, setSecondsUntilRefresh] = useState(REFRESH_SECONDS);
   const [showFilters, setShowFilters] = useState(false);
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
+  const [shortcutsOn, setShortcutsOn] = useState(true);
   const [likedCommentIds, setLikedCommentIds] = useState<Record<string, true>>({});
 
   const autoRefreshRef = useRef(autoRefresh);
@@ -316,6 +317,21 @@ export default function CommentsPage() {
     } catch {}
   }, [sessionEmail, likedCommentIds]);
 
+  // Single-letter shortcuts can be switched off, for voice control and accidental key presses.
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem("clipdash:comment-shortcuts") === "off") setShortcutsOn(false);
+    } catch {}
+  }, []);
+
+  function toggleShortcuts() {
+    const next = !shortcutsOn;
+    setShortcutsOn(next);
+    try {
+      window.localStorage.setItem("clipdash:comment-shortcuts", next ? "on" : "off");
+    } catch {}
+  }
+
   const addSavedReply = useCallback((label: string, text: string) => {
     setSavedReplies((prev) => [
       ...prev,
@@ -509,17 +525,20 @@ export default function CommentsPage() {
   // Keyboard shortcuts
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setShowShortcutsHelp(false);
+        return;
+      }
+
+      // Ctrl+S, Cmd+K and the like belong to the browser.
+      if (!shortcutsOn || e.ctrlKey || e.metaKey || e.altKey) return;
+
       const target = e.target as HTMLElement;
       const isInput = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable;
 
       if (e.key === "?" && !isInput) {
         e.preventDefault();
         setShowShortcutsHelp((v) => !v);
-        return;
-      }
-
-      if (e.key === "Escape") {
-        setShowShortcutsHelp(false);
         return;
       }
 
@@ -553,7 +572,7 @@ export default function CommentsPage() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [filtered, focusedIndex, toggleRead, toggleStar, toggleArchive]);
+  }, [filtered, focusedIndex, toggleRead, toggleStar, toggleArchive, shortcutsOn]);
 
   // Scroll focused comment into view
   useEffect(() => {
@@ -576,47 +595,32 @@ export default function CommentsPage() {
     <main className="min-h-screen bg-[#050505] text-white relative overflow-hidden">
       {showShortcutsHelp && <KeyboardShortcutsHelp onClose={() => setShowShortcutsHelp(false)} />}
 
-      {/* Nav */}
-      <nav className="relative z-10 border-b border-white/5">
-        <div className="mx-auto max-w-6xl px-6 py-4 flex items-center justify-between">
-          <LogoLink className="flex items-center" />
-          <div className="flex items-center gap-3">
-            <Link href="/settings" className="text-sm text-white/40 hover:text-white/70 transition-colors">
-              Settings
-            </Link>
-            <div className="h-7 w-7 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-[11px] font-semibold">
-              {sessionEmail ? sessionEmail[0].toUpperCase() : "?"}
-            </div>
-          </div>
-        </div>
-      </nav>
+      <AppNav />
 
       <div className="relative z-10 mx-auto max-w-6xl px-6 pt-10 pb-16">
         {/* Header */}
         <div className="flex items-center justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/dashboard"
-              aria-label="Back to dashboard"
-              className="h-8 w-8 rounded-full border border-white/10 bg-white/5 flex items-center justify-center text-white/40 hover:text-white/70 hover:bg-white/10 transition-all"
-            >
-              <CaretLeft className="w-4 h-4" weight="bold" />
-            </Link>
-            <div>
-              <h1 className="text-lg font-semibold tracking-tight">Comments</h1>
-              <p className="text-sm text-white/40">
-                {loading ? "Loading..." : `${filtered.length} comment${filtered.length === 1 ? "" : "s"}`}
-              </p>
-            </div>
+          <div>
+            <h1 className="text-lg font-semibold tracking-tight">Comments</h1>
+            <p className="text-sm text-white/60">
+              {loading ? "Loading..." : `${filtered.length} comment${filtered.length === 1 ? "" : "s"}`}
+            </p>
           </div>
 
           <div className="flex items-center gap-3">
             <ViewToggle viewMode={viewMode} setViewMode={setViewMode} />
 
+            <button
+              onClick={toggleShortcuts}
+              className="hidden sm:block rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-1.5 text-xs font-medium text-white/60 hover:text-white/90 hover:bg-white/[0.05] transition-all"
+            >
+              Keyboard shortcuts {shortcutsOn ? "on" : "off"}
+            </button>
+
             {/* Keyboard shortcuts hint */}
             <button
               onClick={() => setShowShortcutsHelp(true)}
-              className="h-8 w-8 rounded-lg border border-white/[0.06] bg-white/[0.02] flex items-center justify-center text-white/25 hover:text-white/50 hover:bg-white/[0.05] transition-all"
+              className="h-8 w-8 rounded-lg border border-white/[0.06] bg-white/[0.02] flex items-center justify-center text-white/60 hover:text-white/90 hover:bg-white/[0.05] transition-all"
               title="Keyboard shortcuts (?)"
               aria-label="Keyboard shortcuts"
             >
@@ -642,7 +646,7 @@ export default function CommentsPage() {
 
         {/* What was read, and anything that failed */}
         {!loading && coverage.length > 0 && (
-          <p className="mt-3 text-xs text-white/40">
+          <p className="mt-3 text-xs text-white/60">
             Comments from the last {parseInt(dateRange, 10)} days. {coverage.join(" ")}
           </p>
         )}
@@ -667,7 +671,7 @@ export default function CommentsPage() {
               <span className="text-sm text-amber-300">{err}</span>
             </div>
             <Link
-              href="/settings"
+              href="/settings?tab=connected"
               className="shrink-0 rounded-full border border-amber-500/20 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/20 transition-colors"
             >
               Go to Settings
@@ -738,7 +742,7 @@ export default function CommentsPage() {
                 </select>
 
                 <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-semibold tracking-widest text-white/30 uppercase">Sort</span>
+                  <span className="text-[10px] font-semibold tracking-widest text-white/60 uppercase">Sort</span>
                   <select
                     value={sortMode}
                     onChange={(e) => setSortMode(e.target.value as SortMode)}
@@ -756,7 +760,7 @@ export default function CommentsPage() {
                   className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-all ${
                     bulkMode
                       ? "border-blue-500/30 bg-blue-500/10 text-blue-300"
-                      : "border-white/[0.06] bg-white/[0.02] text-white/40 hover:text-white/70 hover:bg-white/[0.05]"
+                      : "border-white/[0.06] bg-white/[0.02] text-white/60 hover:text-white/90 hover:bg-white/[0.05]"
                   }`}
                 >
                   {bulkMode ? "Cancel" : "Select"}
@@ -766,7 +770,7 @@ export default function CommentsPage() {
                 {!loading && filtered.length > 0 && (
                   <button
                     onClick={() => exportCSV(filtered, readCommentIds)}
-                    className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-1.5 text-xs font-medium text-white/40 hover:text-white/70 hover:bg-white/[0.05] transition-all flex items-center gap-1.5"
+                    className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-1.5 text-xs font-medium text-white/60 hover:text-white/90 hover:bg-white/[0.05] transition-all flex items-center gap-1.5"
                     title="Export filtered comments as CSV"
                   >
                     <DownloadSimple className="w-3 h-3" weight="bold" />
@@ -778,17 +782,17 @@ export default function CommentsPage() {
               {/* Bulk action bar */}
               {bulkMode && selectedIds.size > 0 && (
                 <div className="mt-3 pt-3 border-t border-white/[0.06] flex items-center gap-2 flex-wrap">
-                  <span className="text-xs text-white/40">{selectedIds.size} selected</span>
+                  <span className="text-xs text-white/60">{selectedIds.size} selected</span>
                   <button onClick={bulkMarkRead} className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/15 transition-colors">
                     Mark read
                   </button>
-                  <button onClick={bulkMarkUnread} className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1 text-xs font-medium text-white/50 hover:text-white/80 hover:bg-white/[0.06] transition-colors">
+                  <button onClick={bulkMarkUnread} className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1 text-xs font-medium text-white/60 hover:text-white/90 hover:bg-white/[0.06] transition-colors">
                     Mark unread
                   </button>
                   <button onClick={bulkStar} className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/15 transition-colors">
                     Star
                   </button>
-                  <button onClick={bulkArchive} className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1 text-xs font-medium text-white/50 hover:text-white/80 hover:bg-white/[0.06] transition-colors">
+                  <button onClick={bulkArchive} className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1 text-xs font-medium text-white/60 hover:text-white/90 hover:bg-white/[0.06] transition-colors">
                     Archive
                   </button>
                 </div>
@@ -816,7 +820,7 @@ export default function CommentsPage() {
                   <ChatCircleDots className="w-6 h-6" weight="duotone" />
                 </div>
                 <p className="font-semibold text-white/90 mt-4">No comments found</p>
-                <p className="text-sm text-white/40 mt-1">
+                <p className="text-sm text-white/60 mt-1">
                   {searchQuery
                     ? "Try a different search term."
                     : archiveFilter === "archived"
@@ -864,7 +868,7 @@ export default function CommentsPage() {
                       )}
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-white/80 truncate">{group[0].postTitle || "Untitled"}</p>
-                        <p className="text-[11px] text-white/30">{group.length} comment{group.length === 1 ? "" : "s"}</p>
+                        <p className="text-[11px] text-white/60">{group.length} comment{group.length === 1 ? "" : "s"}</p>
                       </div>
                     </div>
                     <div className="divide-y divide-white/[0.04]">
@@ -906,13 +910,13 @@ export default function CommentsPage() {
                       {group[0].authorImageUrl ? (
                         <img src={group[0].authorImageUrl} alt="" className="h-9 w-9 rounded-full ring-1 ring-white/10" />
                       ) : (
-                        <div className="h-9 w-9 rounded-full bg-gradient-to-br from-white/[0.08] to-white/[0.03] flex items-center justify-center text-xs font-semibold text-white/40 ring-1 ring-white/10">
+                        <div className="h-9 w-9 rounded-full bg-gradient-to-br from-white/[0.08] to-white/[0.03] flex items-center justify-center text-xs font-semibold text-white/60 ring-1 ring-white/10">
                           {author[0]?.toUpperCase() ?? "?"}
                         </div>
                       )}
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-white/80">{author}</p>
-                        <p className="text-[11px] text-white/30">{group.length} comment{group.length === 1 ? "" : "s"}</p>
+                        <p className="text-[11px] text-white/60">{group.length} comment{group.length === 1 ? "" : "s"}</p>
                       </div>
                     </div>
                     <div className="divide-y divide-white/[0.04]">

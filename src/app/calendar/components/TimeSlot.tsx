@@ -56,8 +56,7 @@ export function TimeSlot({ date, hour, groups, supabaseUrl, onCardClick, onOverf
     <div
       ref={setNodeRef}
       className={`relative border-b border-white/[0.04] h-[30px] overflow-hidden px-0.5 py-[3px] flex items-center gap-0.5 transition-colors
-        ${isPast ? "opacity-40" : ""}
-        ${isOver ? "bg-blue-500/[0.08]" : ""}`}
+        ${isOver ? "bg-blue-500/[0.08]" : isPast ? "bg-black/40" : ""}`}
     >
       {visible.map(group => (
         <DraggableWeekCard key={group.groupId} group={group} supabaseUrl={supabaseUrl} onCardClick={onCardClick} />

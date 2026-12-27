@@ -64,6 +64,12 @@ function load(relative, db, network, extraMocks = {}) {
   };
   const helper = sandbox({ "./supabaseAdmin": { supabaseAdmin: db } });
   new vm.Script(compile("src/lib/googleRevoke.ts")).runInContext(helper.context, { timeout: 30000 });
+  // TikTok and X are covered by test-platform-revoke.mjs
+  const revoke = sandbox({
+    "@/lib/supabaseAdmin": { supabaseAdmin: db }, "@/lib/googleRevoke": helper.exports, "@/lib/withDeadline": { withDeadline: (work) => work },
+    "@/lib/tiktok": { getTikTokAccessToken: async () => { throw new Error("not here"); } }, "@/lib/x": {},
+  });
+  new vm.Script(compile("src/lib/platformRevoke.ts")).runInContext(revoke.context, { timeout: 30000 });
   const route = sandbox({
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "@/lib/supabaseAdmin": { supabaseAdmin: db },
@@ -71,9 +77,10 @@ function load(relative, db, network, extraMocks = {}) {
       getTeamContext: async () => ({ ok: true, ctx: { userId: "u1", teamId: "t1", role: "owner" } }),
       requireOwnerOrAdmin: () => null,
     },
-    "@/lib/googleRevoke": helper.exports,
+    "@/lib/platformRevoke": revoke.exports,
     "@/lib/postingRules": postingRules,
     "@/lib/needsReconnect": needsReconnectModule,
+    "@/lib/pinterestBoards": {},
     "@/lib/stripe": { getStripe: () => ({}) },
     ...extraMocks,
   });

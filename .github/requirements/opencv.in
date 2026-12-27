@@ -1,0 +1,3 @@
+# The face finder for auto-reframe (cv2.CascadeClassifier) is no longer in OpenCV 5.
+# 4.13.0.92 was the newest version until 5.0 came out on 2026-07-02.
+opencv-python-headless==4.13.0.92

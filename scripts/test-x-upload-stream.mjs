@@ -11,9 +11,10 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import * as platformVersions from "../src/lib/platformVersions.ts";
-import { plainModules } from "./harness.mjs";
+import { loadTs, plainModules } from "./harness.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const captionText = loadTs("src/lib/captionText.ts");
 const MB = 1024 * 1024;
 const BASE = "https://api.x.com/2/media/upload";
 
@@ -36,7 +37,7 @@ function load(fetchImpl, dbCalls = []) {
     storage: { from: () => ({ createSignedUrl: async (p) => ({ data: { signedUrl: `https://storage.test/${p}` }, error: null }) }) },
   };
   const base = {
-    Response, Headers, ReadableStream, Uint8Array, ArrayBuffer, Buffer, Blob, FormData, Promise, JSON, Number, Math, Error, Object, Array, String, Date,
+    AbortSignal, Response, Headers, ReadableStream, Uint8Array, ArrayBuffer, Buffer, Blob, FormData, Promise, JSON, Number, Math, Error, Object, Array, String, Date,
     setTimeout: (fn) => setTimeout(fn, 0),
     console: { error() {}, warn() {}, log() {} },
     fetch: (...args) => fetchImpl(...args),
@@ -51,7 +52,8 @@ function load(fetchImpl, dbCalls = []) {
       if (s === "./supabaseAdmin") return { supabaseAdmin };
       if (s === "./x") return { getXAccessToken: async () => ({ accessToken: "at", refreshToken: "rt", expiresAt: new Date(0) }) };
       if (s === "./linkedinUpload") return linkedin;
-      if (s === "./freshAccountToken") return plainModules[s];
+      if (s === "./captionText") return captionText;
+      if (s === "./freshAccountToken" || s === "./postingRules") return plainModules[s];
       throw new Error(`Unmocked import blocked: ${s}`);
     },
   });
@@ -101,15 +103,15 @@ function fakeX(fileBytes, opts = {}) {
   return { impl, calls, segments, progress };
 }
 
-const args = { userId: "u", platformAccountId: "a", refreshToken: "r", bucket: "clips", storagePath: "team/v.mp4", tweetText: "hello" };
+const args = { userId: "u", platformAccountId: "a", refreshToken: "r", bucket: "clips", storagePath: "team/v.mp4" };
 
 test("a multi-segment video is sent in 4 MB segments, in order, with the right bytes, read as a stream", async () => {
   const size = 9 * MB + 12345;
   const fileBytes = new Uint8Array(size).map((_, i) => (i * 7) % 251);
   const net = fakeX(fileBytes);
   const x = load(net.impl);
-  const out = await x.uploadVideoToX(args);
-  assert.equal(out.tweetId, "t1");
+  const out = await x.startXVideo(args);
+  assert.equal(out.mediaId, "m1:ready", "X had nothing left to process");
 
   // Same requests, same order as before.
   assert.deepEqual(net.calls.map((c) => `${c.method} ${c.url}`), [
@@ -117,8 +119,7 @@ test("a multi-segment video is sent in 4 MB segments, in order, with the right b
     `POST ${BASE}/initialize`,
     `POST ${BASE}/m1/append`, `POST ${BASE}/m1/append`, `POST ${BASE}/m1/append`,
     `POST ${BASE}/m1/finalize`,
-    "POST https://api.x.com/2/tweets",
-  ]);
+  ], "it doesn't wait for X's processing, and posts nothing");
   const init = JSON.parse(net.calls[1].init.body);
   assert.deepEqual(init, { total_bytes: size, media_type: "video/mp4", media_category: "tweet_video" });
 
@@ -134,31 +135,85 @@ test("a multi-segment video is sent in 4 MB segments, in order, with the right b
 
   // Never more than one segment (plus one network chunk) read ahead of what was sent.
   assert.ok(net.progress.maxAhead <= 64 * 1024, `read ahead ${net.progress.maxAhead} bytes`);
+});
 
-  const tweet = JSON.parse(net.calls.at(-1).init.body);
-  assert.deepEqual(tweet, { text: "hello", media: { media_ids: ["m1"] } });
+test("a video X refuses while finalizing is a failure; an unreadable answer is not", async () => {
+  const answer = (body) => (url, init) => (String(url).endsWith("/finalize") ? body() : fakeX(new Uint8Array(10)).impl(url, init));
+  await assert.rejects(load(answer(() => Response.json({ data: { processing_info: { state: "failed", error: { message: "bad codec" } } } }))).startXVideo(args), /X couldn't process the video: bad codec/);
+  assert.equal((await load(answer(() => new Response("<html>"))).startXVideo(args)).mediaId, "m1");
+});
+
+const login = { platformAccountId: "a", refreshToken: "r" };
+
+test("what X says about an uploaded video", async () => {
+  const check = (answer) => load(async (url) => { assert.equal(url, `${BASE}?media_id=m1`); return answer(); }).checkXVideo({ ...login, mediaId: "m1" });
+  const info = (processing_info) => () => Response.json({ data: { processing_info } });
+  assert.equal((await check(info({ state: "succeeded" }))).status, "ready");
+  assert.equal((await check(info(undefined))).status, "ready", "nothing left to process");
+  assert.equal((await check(() => new Response('{"title":"UsageCapExceeded"}', { status: 429 }))).status, "failed", "our allowance, not a pause");
+  for (const busy of [info({ state: "pending" }), info({ state: "in_progress" }), () => new Response("", { status: 503 }), () => new Response("", { status: 429 })]) {
+    assert.equal((await check(busy)).status, "processing");
+  }
+  assert.equal((await check(info({ state: "failed" }))).rejected, true);
+  for (const status of [400, 404]) {
+    assert.deepEqual({ ...(await check(() => new Response("", { status }))) }, { status: "ready", unknown: true }, "worth one try");
+  }
+  assert.equal((await check(() => new Response("credits", { status: 402 }))).rejected, undefined, "the video is still there");
+  await assert.rejects(check(() => new Response("", { status: 401 })), /reconnect/);
+});
+
+test("the post is made with the uploaded video in one request, announced first", async () => {
+  const log = [];
+  const x = load(async (url, init) => { log.push([String(url), JSON.parse(init.body)]); return Response.json({ data: { id: "t1" } }); });
+  const out = await x.createXVideoPost({ ...login, mediaId: "m1", text: "hello", postFields: { made_with_ai: true }, onPublish: () => log.push("announced") });
+  assert.equal(out.tweetId, "t1");
+  assert.deepEqual(log, ["announced", ["https://api.x.com/2/tweets", { made_with_ai: true, text: "hello", media: { media_ids: ["m1"] } }]]);
 });
 
 test("a file of exactly one segment is one APPEND", async () => {
   const net = fakeX(new Uint8Array(4 * MB).fill(3));
-  await load(net.impl).uploadVideoToX(args);
+  await load(net.impl).startXVideo(args);
   assert.deepEqual(net.segments.map((s) => [s.index, s.bytes.byteLength]), [["0", 4 * MB]]);
 });
 
 test("a video that ends before its declared size fails and is never finalized or posted", async () => {
   const net = fakeX(new Uint8Array(5 * MB), { contentLength: 6 * MB });
-  await assert.rejects(load(net.impl).uploadVideoToX(args), /Video ended early/);
+  await assert.rejects(load(net.impl).startXVideo(args), /Video ended early/);
   assert.ok(!net.calls.some((c) => c.url.endsWith("/finalize") || c.url.endsWith("/tweets")));
 });
 
 test("an empty file is refused before X is contacted", async () => {
   const net = fakeX(new Uint8Array(0));
-  await assert.rejects(load(net.impl).uploadVideoToX(args), /Video file is empty/);
+  await assert.rejects(load(net.impl).startXVideo(args), /Video file is empty/);
   assert.equal(net.calls.length, 1);
 });
 
 test("a failed download keeps its error", async () => {
   const net = fakeX(new Uint8Array(10), { storage: () => new Response("nope", { status: 404 }) });
-  await assert.rejects(load(net.impl).uploadVideoToX(args), /Failed to download video from storage: 404/);
+  await assert.rejects(load(net.impl).startXVideo(args), /Failed to download video from storage: 404/);
   assert.equal(net.calls.length, 1);
+});
+
+test("a text over X's limit is cut the way X counts, never through a link", async () => {
+  const texts = [];
+  const x = load(async (_, init) => { texts.push(JSON.parse(init.body).text); return Response.json({ data: { id: "t1" } }); });
+  await x.postTextToX({ ...login, text: "\u65e5".repeat(200) });
+  await x.postTextToX({ ...login, text: `${"a".repeat(270)} https://example.test/page` });
+  assert.deepEqual(texts, ["\u65e5".repeat(140), "a".repeat(270)]);
+});
+
+test("a video X had nothing to process for is never asked about, and is posted under its real id", async () => {
+  const x = load(async (url, init) => {
+    assert.equal(String(url), "https://api.x.com/2/tweets");
+    assert.deepEqual(JSON.parse(init.body).media, { media_ids: ["m1"] });
+    return Response.json({ data: { id: "t1" } });
+  });
+  assert.equal((await x.checkXVideo({ ...login, mediaId: "m1:ready" })).status, "ready");
+  assert.equal((await x.createXVideoPost({ ...login, mediaId: "m1:ready", text: "hello" })).tweetId, "t1");
+});
+
+test("a video X still processes keeps its plain id", async () => {
+  const net = fakeX(new Uint8Array(10));
+  const x = load((url, init) => String(url).endsWith("/finalize") ? Response.json({ data: { processing_info: { state: "pending" } } }) : net.impl(url, init));
+  assert.equal((await x.startXVideo(args)).mediaId, "m1");
 });

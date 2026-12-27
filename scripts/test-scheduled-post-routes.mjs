@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadTs, callRoute, nextServer, teamAuthAs } from "./harness.mjs";
 import { fakeSupabase } from "./fakeSupabase.mjs";
-import { ACCOUNT_REMOVED_MESSAGE } from "../src/lib/postingRules.ts";
+import { ACCOUNT_REMOVED_MESSAGE, MAYBE_POSTED_MESSAGE } from "../src/lib/postingRules.ts";
 
 const NOW = Date.parse("2026-12-25T12:00:00Z");
 const at = (min) => new Date(NOW + min * 60_000).toISOString();
@@ -162,7 +162,7 @@ test("edit and remove: a post being published is left alone; a failed one can be
 
 async function retry(over, opts = {}) {
   const s = setup({ posts: [row({ status: "failed", last_error: "x", ...over })], ...opts });
-  const res = await callRoute(s.route("scheduled-posts/[id]/retry").PATCH, { method: "PATCH", params: { id: "p1" } });
+  const res = await callRoute(s.route("scheduled-posts/[id]/retry").PATCH, { method: "PATCH", params: { id: "p1" }, body: opts.body });
   return { ...res, saved: s.post() };
 }
 
@@ -172,6 +172,22 @@ test("retry: sends the post again, or checks on it when the platform already has
   const check = await retry({ ig_container_id: "pub", last_error: "Still processing at TikTok." });
   assert.deepEqual([check.body, check.saved.status, check.saved.ig_container_created_at], [{ ok: true, rechecking: true }, "ig_processing", at(0)]);
   assert.equal((await retry({ ig_container_id: "pub", last_error: "TikTok publish failed: spam_risk" })).saved.status, "scheduled");
+});
+
+test("retry: a post that may be live needs a yes; without it nothing changes", async () => {
+  for (const over of [{ provider: "facebook" }, { provider: "x", ig_container_id: "m1" }]) {
+    const unasked = await retry({ ...over, last_error: MAYBE_POSTED_MESSAGE });
+    assert.equal(unasked.status, 409);
+    assert.equal(unasked.body.code, "needs_confirm");
+    assert.match(unasked.body.error, /could post it twice/);
+    assert.equal(unasked.saved.status, "failed");
+    assert.equal(unasked.saved.last_error, MAYBE_POSTED_MESSAGE);
+    assert.equal((await retry({ ...over, last_error: MAYBE_POSTED_MESSAGE }, { body: { confirm: "yes" } })).status, 409, "only true counts");
+    const confirmed = await retry({ ...over, last_error: MAYBE_POSTED_MESSAGE }, { body: { confirm: true } });
+    assert.equal(confirmed.status, 200);
+    assert.equal(confirmed.saved.status, over.ig_container_id ? "ig_processing" : "scheduled");
+  }
+  assert.equal((await retry({ ig_container_id: "pub", last_error: MAYBE_POSTED_MESSAGE })).body.rechecking, true, "TikTok is only asked");
 });
 
 test("retry: refused when the post's account is gone, even if the team has another", async () => {

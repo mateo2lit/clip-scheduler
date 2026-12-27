@@ -48,7 +48,7 @@ export default function Sidebar({
     <aside className="space-y-3 h-fit">
       {/* View: Active / Starred / Archived */}
       <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:p-4">
-        <p className="text-[10px] font-semibold tracking-widest text-white/30 uppercase px-1">View</p>
+        <p className="text-[10px] font-semibold tracking-widest text-white/60 uppercase px-1">View</p>
         <div className="mt-3 flex lg:flex-col flex-wrap gap-1.5">
           {([
             { key: "active" as ArchiveFilter, label: "Inbox", icon: "inbox", count: readCounts.all },
@@ -61,7 +61,7 @@ export default function Sidebar({
               className={`rounded-full lg:rounded-lg px-3 py-1.5 lg:py-2 text-sm font-medium border transition-all text-left flex items-center justify-between gap-2 ${
                 archiveFilter === key
                   ? "bg-white/10 border-white/20 text-white"
-                  : "bg-white/[0.02] border-white/[0.06] text-white/40 hover:text-white/70 hover:bg-white/[0.05]"
+                  : "bg-white/[0.02] border-white/[0.06] text-white/60 hover:text-white/90 hover:bg-white/[0.05]"
               }`}
             >
               <span className="flex items-center gap-2">
@@ -71,7 +71,7 @@ export default function Sidebar({
                 {label}
               </span>
               <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
-                archiveFilter === key ? "bg-white/15 text-white/70" : "bg-white/[0.06] text-white/30"
+                archiveFilter === key ? "bg-white/15 text-white/70" : "bg-white/[0.06] text-white/60"
               }`}>
                 {count}
               </span>
@@ -82,7 +82,7 @@ export default function Sidebar({
 
       {/* Platform Filters */}
       <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:p-4">
-        <p className="text-[10px] font-semibold tracking-widest text-white/30 uppercase px-1">Platforms</p>
+        <p className="text-[10px] font-semibold tracking-widest text-white/60 uppercase px-1">Platforms</p>
         <div className="mt-3 flex lg:flex-col flex-wrap gap-1.5">
           {(["all", "youtube", "facebook", "instagram", "bluesky", "x"] as PlatformFilter[]).map((p) => (
             <button
@@ -91,12 +91,12 @@ export default function Sidebar({
               className={`rounded-full lg:rounded-lg px-3 py-1.5 lg:py-2 text-sm font-medium border transition-all text-left flex items-center justify-between gap-2 ${
                 filter === p
                   ? "bg-white/10 border-white/20 text-white"
-                  : "bg-white/[0.02] border-white/[0.06] text-white/40 hover:text-white/70 hover:bg-white/[0.05]"
+                  : "bg-white/[0.02] border-white/[0.06] text-white/60 hover:text-white/90 hover:bg-white/[0.05]"
               }`}
             >
               <span>{p === "all" ? "All" : platformLabels[p]}</span>
               <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
-                filter === p ? "bg-white/15 text-white/70" : "bg-white/[0.06] text-white/30"
+                filter === p ? "bg-white/15 text-white/70" : "bg-white/[0.06] text-white/60"
               }`}>
                 {p === "all" ? comments.length : platformCounts[p] || 0}
               </span>
@@ -107,7 +107,7 @@ export default function Sidebar({
 
       {/* Read Status */}
       <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:p-4">
-        <p className="text-[10px] font-semibold tracking-widest text-white/30 uppercase px-1">Status</p>
+        <p className="text-[10px] font-semibold tracking-widest text-white/60 uppercase px-1">Status</p>
         <div className="mt-3 flex lg:flex-col flex-wrap gap-1.5">
           {(["all", "unread", "read"] as ReadFilter[]).map((mode) => (
             <button
@@ -116,7 +116,7 @@ export default function Sidebar({
               className={`rounded-full lg:rounded-lg px-3 py-1.5 lg:py-2 text-sm font-medium border transition-all text-left flex items-center justify-between gap-2 ${
                 readFilter === mode
                   ? "bg-white/10 border-white/20 text-white"
-                  : "bg-white/[0.02] border-white/[0.06] text-white/40 hover:text-white/70 hover:bg-white/[0.05]"
+                  : "bg-white/[0.02] border-white/[0.06] text-white/60 hover:text-white/90 hover:bg-white/[0.05]"
               }`}
             >
               <span className="flex items-center gap-2">
@@ -126,7 +126,7 @@ export default function Sidebar({
                 {mode === "unread" ? "Unread" : mode === "read" ? "Read" : "All"}
               </span>
               <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
-                readFilter === mode ? "bg-white/15 text-white/70" : "bg-white/[0.06] text-white/30"
+                readFilter === mode ? "bg-white/15 text-white/70" : "bg-white/[0.06] text-white/60"
               }`}>
                 {mode === "unread" ? readCounts.unread : mode === "read" ? readCounts.read : readCounts.all}
               </span>
@@ -137,7 +137,7 @@ export default function Sidebar({
 
       {/* Sentiment Filter */}
       <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:p-4">
-        <p className="text-[10px] font-semibold tracking-widest text-white/30 uppercase px-1">Sentiment</p>
+        <p className="text-[10px] font-semibold tracking-widest text-white/60 uppercase px-1">Sentiment</p>
         <div className="mt-3 flex lg:flex-col flex-wrap gap-1.5">
           {(["all", "positive", "negative", "neutral"] as SentimentFilter[]).map((s) => (
             <button
@@ -146,7 +146,7 @@ export default function Sidebar({
               className={`rounded-full lg:rounded-lg px-3 py-1.5 lg:py-2 text-sm font-medium border transition-all text-left flex items-center justify-between gap-2 ${
                 sentimentFilter === s
                   ? "bg-white/10 border-white/20 text-white"
-                  : "bg-white/[0.02] border-white/[0.06] text-white/40 hover:text-white/70 hover:bg-white/[0.05]"
+                  : "bg-white/[0.02] border-white/[0.06] text-white/60 hover:text-white/90 hover:bg-white/[0.05]"
               }`}
             >
               <span className="flex items-center gap-2">
@@ -158,7 +158,7 @@ export default function Sidebar({
               </span>
               {s !== "all" && (
                 <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
-                  sentimentFilter === s ? "bg-white/15 text-white/70" : "bg-white/[0.06] text-white/30"
+                  sentimentFilter === s ? "bg-white/15 text-white/70" : "bg-white/[0.06] text-white/60"
                 }`}>
                   {sentimentCounts[s]}
                 </span>
@@ -170,7 +170,7 @@ export default function Sidebar({
 
       {/* Comment Type Filter */}
       <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:p-4">
-        <p className="text-[10px] font-semibold tracking-widest text-white/30 uppercase px-1">Type</p>
+        <p className="text-[10px] font-semibold tracking-widest text-white/60 uppercase px-1">Type</p>
         <div className="mt-3 flex lg:flex-col flex-wrap gap-1.5">
           {(["all", "question", "content-request", "feedback", "praise"] as (CommentType | "all")[]).map((t) => {
             const labels: Record<string, string> = {
@@ -193,7 +193,7 @@ export default function Sidebar({
                 className={`rounded-full lg:rounded-lg px-3 py-1.5 lg:py-2 text-sm font-medium border transition-all text-left flex items-center justify-between gap-2 ${
                   commentTypeFilter === t
                     ? "bg-white/10 border-white/20 text-white"
-                    : "bg-white/[0.02] border-white/[0.06] text-white/40 hover:text-white/70 hover:bg-white/[0.05]"
+                    : "bg-white/[0.02] border-white/[0.06] text-white/60 hover:text-white/90 hover:bg-white/[0.05]"
                 }`}
               >
                 <span className="flex items-center gap-2">
@@ -203,7 +203,7 @@ export default function Sidebar({
                 </span>
                 {t !== "all" && (
                   <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
-                    commentTypeFilter === t ? "bg-white/15 text-white/70" : "bg-white/[0.06] text-white/30"
+                    commentTypeFilter === t ? "bg-white/15 text-white/70" : "bg-white/[0.06] text-white/60"
                   }`}>
                     {typeCounts[t] || 0}
                   </span>

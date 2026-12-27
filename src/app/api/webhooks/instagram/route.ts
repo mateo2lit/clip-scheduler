@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isSignedByMeta } from "@/lib/metaSignature";
 
 export const runtime = "nodejs";
 
@@ -21,16 +22,13 @@ export async function GET(req: Request) {
 }
 
 /**
- * POST — Receive webhook events from Instagram
- * For now, just log and acknowledge. Build out processing later for analytics.
+ * POST: webhook events from Instagram. Nothing uses them yet, so a signed one is only acknowledged.
+ * Bodies can hold people's names and comments, so they are never logged.
  */
 export async function POST(req: Request) {
-  try {
-    const body = await req.json();
-    // TODO: Process webhook events for analytics (comments, mentions, insights, etc.)
-    console.log("[Instagram Webhook]", JSON.stringify(body));
-    return NextResponse.json({ ok: true });
-  } catch {
-    return NextResponse.json({ ok: true });
+  const body = await req.text();
+  if (!isSignedByMeta(body, req.headers.get("x-hub-signature-256"), [process.env.FACEBOOK_APP_SECRET, process.env.INSTAGRAM_APP_SECRET])) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
+  return NextResponse.json({ ok: true });
 }
