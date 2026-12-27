@@ -12,7 +12,7 @@ export const getWorkspaceTool = defineTool({
   name: "get_workspace",
   title: "Get workspace",
   description:
-    "Returns the Clip Dash workspace this API key belongs to: the workspace name, the key's name, mode, allowed accounts and expiry, storage used, reserved and available, and the key's limits: requests and writes per minute, upload tickets per hour, posts per day, the largest upload, how long upload links last and how many days a post waits for approval.",
+    "Returns the Clip Dash workspace this connection belongs to: the workspace name, the name, mode, allowed accounts and expiry of the API key or signed-in app, storage used, reserved and available, and its limits: requests and writes per minute, upload tickets per hour, posts per day, the largest upload, how long upload links last and how many days a post waits for approval.",
   annotations: READ_ONLY,
   write: false,
   input: z.strictObject({}),
@@ -27,7 +27,7 @@ export const getWorkspaceTool = defineTool({
     return {
       data: ws,
       text:
-        `Workspace "${ws.team.name}". Key "${ws.key.name}" in ${ws.key.mode} mode, ${reach}${expiry}. ` +
+        `Workspace "${ws.team.name}". ${actor.kind === "oauth" ? "Connected app" : "Key"} "${ws.key.name}" in ${ws.key.mode} mode, ${reach}${expiry}. ` +
         `Storage: ${gb(used_bytes)} GB used and ${gb(reserved_bytes)} GB reserved of ${gb(limit_bytes)} GB.`,
     };
   },
@@ -37,7 +37,7 @@ export const listAccountsTool = defineTool({
   name: "list_accounts",
   title: "List accounts",
   description:
-    "Lists the social media accounts this API key can post to: each account's id, platform, display name, whether new posts wait for approval or publish automatically, whether the account needs reconnecting, and how many more posts it can take in the next 24 hours. unavailable_platforms names each connected platform that cannot be posted to here now, with the reason. Pinterest and LinkedIn accounts have a neutral name, such as Pinterest account 1, unless the person gave them a label on Clip Dash. Only accounts connected by the key's own user are included.",
+    "Lists the social media accounts this connection can post to: each account's id, platform, display name, whether new posts wait for approval or publish automatically, whether the account needs reconnecting, and how many more posts it can take in the next 24 hours. unavailable_platforms names each connected platform that cannot be posted to here now, with the reason. Pinterest and LinkedIn accounts have a neutral name, such as Pinterest account 1, unless the person gave them a label on Clip Dash. Only accounts that this connection's own user connected are included.",
   annotations: READ_ONLY,
   write: false,
   input: z.strictObject({}),
@@ -50,7 +50,7 @@ export const listAccountsTool = defineTool({
     if (accounts.length === 0) {
       return {
         data,
-        text: `No accounts are available to this key. Accounts are connected on the Clip Dash website, and a key reaches only accounts its own user connected.${off}`,
+        text: `No accounts are available to this connection. Accounts are connected on the Clip Dash website, and only accounts its own user connected can be used.${off}`,
       };
     }
     const lines = accounts.map((a) =>
@@ -59,7 +59,7 @@ export const listAccountsTool = defineTool({
       `${a.needs_reconnect ? " · needs reconnecting on the Clip Dash website" : ""}`,
     );
     // The reasons come first, so the text cap never drops them.
-    return { data, text: listText(`${off.trimStart()}${off ? "\n" : ""}${count(accounts.length, "account")} available to this key:`, lines, "accounts") };
+    return { data, text: listText(`${off.trimStart()}${off ? "\n" : ""}${count(accounts.length, "account")} available to this connection:`, lines, "accounts") };
   },
 });
 

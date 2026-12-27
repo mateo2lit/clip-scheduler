@@ -74,7 +74,7 @@ test("validate_post: read keys may check; nothing is written; problems are insid
   assert.deepEqual([v.valid, v.approval_required, v.key_posts_remaining_today, v.targets[1].needs_choices, v.targets[1].posts_remaining], [false, true, 200, [], 50]);
   assert.ok(v.targets[1].warnings.includes("This key can check posts but cannot create them."));
   assert.equal(v.targets[1].published_text.will_fail, null);
-  assert.match(out.content[0].text, /^Not valid yet\. The posts would wait for approval before publishing\. This key can create 200 more posts today \(UTC\)\./);
+  assert.match(out.content[0].text, /^Not valid yet\. The posts would wait for approval before publishing\. This connection can create 200 more posts today \(UTC\)\./);
   assert.match(out.content[0].text, /This key can check posts but cannot create them\./);
   assert.equal(db.tables.scheduled_posts.length, 0);
   assert.equal(db.calls.some((c) => c.table === "rpc:api_rate_hit" && c.args[0][1].p_bucket === "posts"), false); // the allowance is read, not spent

@@ -6,6 +6,7 @@ import { CreatePostBody, ListPostsQuery, PLATFORM_LABELS, type Platform } from "
 import { PLATFORM_SETTINGS, YOUTUBE_TRANSLATION_KEYS } from "@/lib/apiV1/platformSettings";
 import { PostGroupViewSchema, PostValidationSchema, PostViewSchema, type PostGroupView, type PostView } from "@/lib/apiV1/responses";
 import { fitResult } from "../result";
+import { issuesFor } from "../connectionErrors";
 import { defineTool, type AnyMcpTool } from "../types";
 import { GROUP_STATUS_WORDS, PostSummarySchema, count, listText, postLine, postStatusWords, toPostSummary } from "../views";
 
@@ -47,7 +48,7 @@ export const listPostsTool = defineTool({
   name: "list_posts",
   title: "List posts",
   description:
-    "Lists posts on this key's accounts, newest first, with status, scheduled time, published link and any error. Filters: status, platform and created since. Captions are shortened to 140 characters here; get_post returns full details. Paginated with next_cursor.",
+    "Lists posts on this connection's accounts, newest first, with status, scheduled time, published link and any error. Filters: status, platform and created since. Captions are shortened to 140 characters here; get_post returns full details. Paginated with next_cursor.",
   annotations: READ_ONLY,
   write: false,
   input: z.strictObject({ ...ListPostsQuery.shape, limit: z.number().int().min(1).max(25).default(10) }),
@@ -114,7 +115,7 @@ export const validatePostTool = defineTool({
   name: "validate_post",
   title: "Check a post",
   description:
-    "Checks a post without creating it: whether every target account and setting is accepted, caption length per platform, how many more posts each account takes within 24 hours of the chosen time, how many more posts this key may create today, the exact text each platform will receive, what the approval page will ask for, and whether the post will wait for approval. Nothing is saved. A read-only key may check posts; valid then means the content would be accepted.",
+    "Checks a post without creating it: whether every target account and setting is accepted, caption length per platform, how many more posts each account takes within 24 hours of the chosen time, how many more posts this connection may create today, the exact text each platform will receive, what the approval page will ask for, and whether the post will wait for approval. Nothing is saved. A read-only connection may check posts; valid then means the content would be accepted.",
   annotations: READ_ONLY,
   write: false,
   input: CreatePostBody,
@@ -122,10 +123,11 @@ export const validatePostTool = defineTool({
   fieldDocs: POST_FIELD_DOCS,
   errors: [],
   run: async (actor, input) => {
-    const v = await validatePost(actor, input);
+    const checked = await validatePost(actor, input);
+    const v = { ...checked, errors: issuesFor(actor, checked.errors), targets: checked.targets.map((t) => ({ ...t, errors: issuesFor(actor, t.errors) })) };
     const lines = [
       `${v.valid ? "Valid." : "Not valid yet."} ${v.approval_required ? "The posts would wait for approval before publishing." : "No approval would be needed."}` +
-        `${v.key_posts_remaining_today !== null ? ` This key can create ${v.key_posts_remaining_today} more posts today (UTC).` : ""}`,
+        `${v.key_posts_remaining_today !== null ? ` This connection can create ${v.key_posts_remaining_today} more posts today (UTC).` : ""}`,
     ];
     if (v.errors.length > 0) lines.push(`Problems with the whole post: ${v.errors.map((e) => `${e.path}: ${e.message}`).join("; ")}`);
     for (const t of v.targets) {

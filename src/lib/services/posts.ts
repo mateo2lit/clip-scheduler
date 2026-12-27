@@ -361,7 +361,8 @@ async function planTarget(
 }
 
 const LOW_REMAINING = 5;
-const READ_KEY_WARNING = "This key can check posts but cannot create them.";
+/** What a caller holds, in words: an API key, or the connection of an AI app that signed in. */
+const holding = (actor: Actor) => (actor.kind === "oauth" ? "connection" : "key");
 
 /** Plain-language notes for one target: why it waits for approval, what is left to choose, what was not checked. */
 function targetWarnings(
@@ -373,12 +374,12 @@ function targetWarnings(
   if (!account) return [];
   const label = PLATFORM_LABELS[account.provider];
   const out: string[] = [];
-  if (actor.mode === "read") out.push(READ_KEY_WARNING);
+  if (actor.mode === "read") out.push(`This ${holding(actor)} can check posts but cannot create them.`);
   if (!ctx.autoEligible) {
     if (publishModeFor(account.provider, actor.teamId) !== "auto") {
       out.push(`${label} posts made through the API wait until the person who connected the account approves them in Clip Dash.`);
     } else if (actor.mode === "prepare") {
-      out.push(`This key's mode is "${actor.mode}", so its posts wait until the person who connected the account approves them in Clip Dash.`);
+      out.push(`This ${holding(actor)}'s mode is "${actor.mode}", so its posts wait until the person who connected the account approves them in Clip Dash.`);
     }
     if (tp.needsChoices.includes("tiktok")) {
       out.push("TikTok's privacy, interaction and branded-content choices are made by the person on the approval page.");
@@ -628,6 +629,18 @@ function checkEditedText(row: PostRow, account: AccountRow, text: { title: strin
 /** True for a post or draft made on the website (source "web", or none on a legacy row). */
 const madeOnWebsite = (row: PostRow): boolean => row.source !== "api" && row.source !== "mcp";
 
+/**
+ * Whoever changed the text of a post that goes out without approval answers for it from now on: the
+ * worker asks at claim time whether that key or app may still publish by itself (claimApproval.ts), so
+ * disconnecting the editor stops the post. created_by_connection_id came with a later script: it is
+ * named only for a connected app, or when the row (read with every column) shows that it exists.
+ */
+const answersFor = (actor: Actor, row: PostRow): Record<string, unknown> => ({
+  created_by_key_id: actor.keyId ?? null,
+  created_by_client_id: actor.clientId ?? null,
+  ...(actor.connectionId || "created_by_connection_id" in row ? { created_by_connection_id: actor.connectionId ?? null } : {}),
+});
+
 type EditPlan = { values: Record<string, unknown>; changed: string[]; backToPending: boolean };
 
 /** What an edit writes, or null when it changes nothing. Throws for a status, platform, text or time it may not take. */
@@ -676,7 +689,7 @@ async function planEdit(actor: Actor, row: PostRow, account: AccountRow, input: 
   } else if (changed.includes("text") || actor.mode !== "auto" || NEVER_AUTO_PLATFORMS.includes(account.provider)) {
     const needs = rowNeedsChoices(row);
     if (!madeOnWebsite(row) && isAutoEligible(actor, account, needs)) {
-      Object.assign(values, { approved_at: null, approved_by: null });
+      Object.assign(values, { approved_at: null, approved_by: null, ...answersFor(actor, row) });
     } else {
       backToPending = true;
       Object.assign(values, pendingAgain(row, nowIso, needs));

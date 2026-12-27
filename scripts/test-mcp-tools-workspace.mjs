@@ -23,7 +23,7 @@ test("list_accounts: exactly what accountList returns, with why a platform is of
   assert.ok(!out.structuredContent.accounts.some((a) => a.id === A.mateBsky || a.id === A.foreignBsky));
   // Accounts on platforms that are off for the team (YouTube and LinkedIn outside preview) are not listed; the reason is.
   assert.ok(!out.structuredContent.accounts.some((a) => ["youtube", "linkedin"].includes(a.platform)));
-  assert.match(out.content[0].text, /^YouTube posting through AI apps and the API is not open yet: .+\nLinkedIn posting .+\n\d+ accounts available to this key:/);
+  assert.match(out.content[0].text, /^YouTube posting through AI apps and the API is not open yet: .+\nLinkedIn posting .+\n\d+ accounts available to this connection:/);
 });
 
 test("two accounts on one platform: each has its own id and name in the text", async () => {
@@ -38,7 +38,7 @@ test("two accounts on one platform: each has its own id and name in the text", a
 test("no accounts: the text says where accounts come from", async () => {
   const out = await tools(mcpDb())("list_accounts", {}, mcpActor({ allowedAccountIds: ["00000000-0000-4000-8000-000000009999"] }));
   assert.deepEqual(out.structuredContent.accounts, []);
-  assert.match(out.content[0].text, /^No accounts are available to this key\./);
+  assert.match(out.content[0].text, /^No accounts are available to this connection\./);
 });
 
 // ── Final fix wave (tasks 5-8 review) ──

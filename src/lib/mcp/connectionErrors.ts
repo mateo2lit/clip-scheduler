@@ -1,6 +1,7 @@
 // Tool errors for an AI app that signed in. Same codes and details as for an API key; only the words
 // change, because "create a new key" is no help to someone who has none.
 import { isApiError, type ApiErrorCode } from "@/lib/apiV1/errors";
+import type { Actor } from "@/lib/auth/actor";
 import { toolError } from "./errors";
 import { capText } from "./result";
 import type { ToolCallResult } from "./types";
@@ -16,6 +17,10 @@ const WORDS: Partial<Record<ApiErrorCode, { message?: (d: Record<string, unknown
 
 const reword = (text: string) =>
   text.replace(/\b([Tt])his key('s)?\b/g, "$1his connection$2").replace(/\ba key with mode\b/g, "a connection with mode").replace(/\bAPI access for\b/g, "Access for");
+
+/** The same for problems that are part of a normal answer (validate_post, box_submit). */
+export const issuesFor = <T extends { message: string }>(actor: Actor, issues: T[]): T[] =>
+  actor.kind === "oauth" ? issues.map((i) => ({ ...i, message: reword(i.message) })) : issues;
 
 export function connectionToolError(err: unknown, requestId: string): ToolCallResult {
   const base = toolError(err, requestId);

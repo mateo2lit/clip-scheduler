@@ -16,7 +16,7 @@ export const createPostTool = defineTool({
   name: "create_post",
   title: "Create post",
   description:
-    "Creates one post group: the same uploaded video on one or more of this key's accounts, published now or at a set time. On most platforms the posts wait in pending_approval until the person who connected the accounts approves them at the returned approval_url; nothing is published before that. Each post's warnings say why it waits or what the approval page will ask. A repeated call with the same idempotency_key returns the first result instead of creating another post group.",
+    "Creates one post group: the same uploaded video on one or more of this connection's accounts, published now or at a set time. On most platforms the posts wait in pending_approval until the person who connected the accounts approves them at the returned approval_url; nothing is published before that. Each post's warnings say why it waits or what the approval page will ask. A repeated call with the same idempotency_key returns the first result instead of creating another post group.",
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   write: true,
   input: CreatePostBody.safeExtend({ idempotency_key: z.string().trim().min(8).max(255) }),
@@ -59,7 +59,7 @@ export const updatePostTool = defineTool({
   name: "update_post",
   title: "Edit post",
   description:
-    "Changes the caption (also accepted as description), title or scheduled time of a post that is pending approval or scheduled. A change to a post that waits for approval restarts its 7-day window. With a key in mode prepare, any change to a scheduled post sends it back to pending approval, the time included. With mode auto, a time change keeps the status except on TikTok, YouTube, LinkedIn and Pinterest, and a text change needs approval again unless the post could skip it now. The video and per-platform settings cannot be changed.",
+    "Changes the caption (also accepted as description), title or scheduled time of a post that is pending approval or scheduled. A change to a post that waits for approval restarts its 7-day window. With a connection in mode prepare, any change to a scheduled post sends it back to pending approval, the time included. With mode auto, a time change keeps the status except on TikTok, YouTube, LinkedIn and Pinterest, and a text change needs approval again unless the post could skip it now. The video and per-platform settings cannot be changed.",
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   write: true,
   input: UpdatePostBody.safeExtend({ post_id: z.uuid() }),
@@ -88,7 +88,7 @@ export const cancelPostTool = defineTool({
   name: "cancel_post",
   title: "Cancel post",
   description:
-    "Cancels and deletes a post that is pending approval or scheduled. Posts and drafts made on the Clip Dash website can be cancelled only with a key in mode auto. Posts that are publishing, published or failed cannot be cancelled.",
+    "Cancels and deletes a post that is pending approval or scheduled. Posts and drafts made on the Clip Dash website can be cancelled only with a connection in mode auto. Posts that are publishing, published or failed cannot be cancelled.",
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   write: true,
   input: z.strictObject({ post_id: z.uuid() }),
@@ -104,7 +104,7 @@ export const retryPostTool = defineTool({
   name: "retry_post",
   title: "Retry failed post",
   description:
-    "Retries a failed post now, using one of this key's posts for the day, if its video is still stored and the account's 24-hour limit allows it. With a key in mode prepare it goes to pending_approval, even if a person approved it before. With mode auto it goes back to scheduled, except on TikTok, YouTube, LinkedIn and Pinterest, or when it could not skip approval now. When the platform already has the video, Clip Dash checks on it again and does not send it twice; when the post may already be live, or is a text-only post from the website, the retry is refused and a person decides there.",
+    "Retries a failed post now, using one of this connection's daily posts, if its video is still stored and the account's 24-hour limit allows it. With a connection in mode prepare it goes to pending_approval, even if a person approved it before. With mode auto it goes back to scheduled, except on TikTok, YouTube, LinkedIn and Pinterest, or when it could not skip approval now. When the platform already has the video, Clip Dash checks on it again and does not send it twice; when the post may already be live, or is a text-only post from the website, the retry is refused and a person decides there.",
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   write: true,
   input: z.strictObject({ post_id: z.uuid() }),
