@@ -526,7 +526,7 @@ export default function DashboardPage() {
               <Link
                 key={card.href}
                 href={card.href}
-                className={`group rounded-3xl border motion-safe:transition-colors focus-visible:outline-2 focus-visible:outline-blue-300 ${compact ? "flex items-center self-start gap-4 p-4" : "p-5 sm:p-6"} ${
+                className={`group rounded-3xl border motion-safe:transition-colors focus-visible:outline-2 focus-visible:outline-blue-300 ${compact ? "flex items-center gap-4 p-4" : "p-5 sm:p-6"} ${
                   card.color === "blue"
                     ? "border-blue-500/[0.12] bg-blue-500/[0.02] shadow-[0_0_40px_rgba(59,130,246,0.04)] hover:bg-blue-500/[0.04] hover:border-blue-400/20"
                     : card.color === "emerald"

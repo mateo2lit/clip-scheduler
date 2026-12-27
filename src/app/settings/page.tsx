@@ -26,7 +26,7 @@ import { track } from "@/lib/funnel";
 import { trialAvailable, type BillingPeriod, type PlanKey } from "@/lib/plans";
 import { ONBOARDING_COOKIE, connectErrorMessage, onboardingReturnPath } from "@/lib/connectMessages";
 import { signOut } from "@/lib/signOut";
-import { settingsTabFor, type SettingsTab } from "@/lib/settingsTabs";
+import { clearPostConnection, connectionFromPost, settingsTabFor, type SettingsTab } from "@/lib/settingsTabs";
 import { cleanBlueskyHandle } from "@/lib/blueskyHandle";
 
 type ProviderKey = "youtube" | "tiktok" | "instagram" | "facebook" | "linkedin" | "bluesky" | "x" | "pinterest";
@@ -179,10 +179,12 @@ function SettingsTabs({ activeTab, setActiveTab }: {
   setActiveTab: (tab: SettingsTab) => void;
 }) {
   const tabsRef = useRef<HTMLElement>(null);
-  const [fade, setFade] = useState(false);
+  const [fadeLeft, setFadeLeft] = useState(false);
+  const [fadeRight, setFadeRight] = useState(false);
 
   function updateFade(row: HTMLElement) {
-    setFade(row.scrollWidth - row.clientWidth - row.scrollLeft > 1);
+    setFadeLeft(row.scrollLeft > 1);
+    setFadeRight(row.scrollWidth - row.clientWidth - row.scrollLeft > 1);
   }
 
   useLayoutEffect(() => {
@@ -206,7 +208,9 @@ function SettingsTabs({ activeTab, setActiveTab }: {
       ref={tabsRef}
       onScroll={(event) => updateFade(event.currentTarget)}
       className={`flex h-fit gap-1 overflow-x-auto rounded-3xl border border-white/10 bg-white/[0.03] p-2 shadow-[0_20px_70px_rgba(2,6,23,0.45)] lg:sticky lg:top-8 lg:block ${
-        fade ? "max-lg:[mask-image:linear-gradient(to_right,black_calc(100%_-_24px),transparent)]" : ""
+        fadeLeft && fadeRight ? "max-lg:[mask-image:linear-gradient(to_right,transparent,black_24px,black_calc(100%_-_24px),transparent)]"
+          : fadeLeft ? "max-lg:[mask-image:linear-gradient(to_right,transparent,black_24px)]"
+          : fadeRight ? "max-lg:[mask-image:linear-gradient(to_left,transparent,black_24px)]" : ""
       }`}
     >
       {SETTINGS_TABS.map((tab) => (
@@ -277,7 +281,8 @@ export default function SettingsPage() {
   const [trial, setTrial] = useState<boolean | null>(null);
 
   type AccountInfo = { id: string; profileName?: string; avatarUrl?: string; label?: string; needsReconnect?: boolean; updatedAt?: string };
-  const [connection, setConnection] = useState<{ provider: ProviderKey; id: string; hasUpload: boolean } | null>(null);
+  const [connection, setConnection] = useState<{ provider: ProviderKey; id: string; hasUpload: boolean; fromPost: boolean } | null>(null);
+  const fromPost = useRef(false);
   const [accounts, setAccounts] = useState<Record<ProviderKey, AccountInfo[]>>({
     youtube: [],
     tiktok: [],
@@ -354,6 +359,7 @@ export default function SettingsPage() {
       window.location.replace(back); // that page records it
       return;
     }
+    fromPost.current = connectionFromPost(params, window);
     setActiveTab(settingsTabFor(params, window.location.hash) ?? "account");
     setQuery(params);
     if (params.get("connected")) track("connect_done", { platform: params.get("connected")! });
@@ -409,7 +415,7 @@ export default function SettingsPage() {
       const uploads = await fetch("/api/uploads", { headers: { Authorization: `Bearer ${token}` } });
       const list = await uploads.json();
       if (uploads.ok && list.ok && typeof list.has_any === "boolean") {
-        setConnection({ provider, id: account.id, hasUpload: list.has_any });
+        setConnection({ provider, id: account.id, hasUpload: list.has_any, fromPost: fromPost.current });
       }
     } catch (e) {
       console.error(e);
@@ -1009,6 +1015,12 @@ export default function SettingsPage() {
 
   const justConnected = connection && accounts[connection.provider].find((a) => a.id === connection.id && !a.needsReconnect);
   const connectedName = justConnected && (justConnected.profileName || justConnected.label);
+  useEffect(() => {
+    if (activeTab === "connected" && connectedName && connection?.fromPost) {
+      fromPost.current = false;
+      clearPostConnection(window);
+    }
+  }, [activeTab, connectedName, connection]);
   const connectedCount = Object.values(accounts).filter((arr) => arr.length > 0).length;
 
   async function saveAccountName(acctId: string, name: string) {
@@ -1278,7 +1290,7 @@ export default function SettingsPage() {
             </button>
           </div>
           {connection && justConnected && connectedName && (
-            <ConnectedNotice name={connectedName} avatar={proxiedAvatar(justConnected.avatarUrl)} hasUpload={connection.hasUpload} />
+            <ConnectedNotice name={connectedName} avatar={proxiedAvatar(justConnected.avatarUrl)} hasUpload={connection.hasUpload} fromPost={connection.fromPost} />
           )}
           <div className="space-y-2">
             {visiblePlatforms.map((platform) => {
@@ -1400,7 +1412,7 @@ export default function SettingsPage() {
                                 <button
                                   type="button"
                                   onClick={() => (platform.key === "bluesky" ? setBlueskyFormOpen(true) : connectFn?.())}
-                                  className="rounded-full bg-amber-400 px-3 py-1 text-xs font-semibold text-black transition-colors hover:bg-amber-300"
+                                  className="rounded-full bg-amber-400 px-3 py-1 text-xs font-semibold text-black transition-colors hover:bg-amber-300 max-sm:min-h-11"
                                 >
                                   Reconnect
                                 </button>

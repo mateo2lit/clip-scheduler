@@ -296,7 +296,7 @@ test("Settings waits for mount, then keeps the callback message and opens the ma
   assert.match(await fb.settle(), /Facebook connected, but My Page wasn&#x27;t selected/);
 });
 
-test("the selected Settings tab scrolls into view and the right edge clears at the end", async () => {
+test("the selected Settings tab scrolls into view, and only edges with hidden tabs fade", async () => {
   const tabStrip = {
     scrollLeft: 0, clientWidth: 340, scrollWidth: 1100,
     getBoundingClientRect: () => ({ left: 16 }),
@@ -307,10 +307,13 @@ test("the selected Settings tab scrolls into view and the right edge clears at t
   const page = settings({ search: "?tab=notifications", tabStrip });
   await page.settle();
   assert.equal(tabStrip.scrollLeft, 380);
-  assert.match(page.render(), /mask-image:linear-gradient/);
+  assert.match(page.render(), /to_right,transparent,black_24px,black_calc/, "tabs hidden on both sides");
   tabStrip.scrollLeft = tabStrip.scrollWidth - tabStrip.clientWidth;
   tabStrip.onScroll({ currentTarget: tabStrip });
-  assert.doesNotMatch(page.render(), /mask-image:linear-gradient/);
+  assert.match(page.render(), /to_right,transparent,black_24px\)/, "only on the left at the end");
+  tabStrip.scrollLeft = 0;
+  tabStrip.onScroll({ currentTarget: tabStrip });
+  assert.match(page.render(), /to_left,transparent,black_24px\)/, "only on the right at the start");
 });
 
 test("Settings shares the plan cards but keeps checkout in Settings", async () => {

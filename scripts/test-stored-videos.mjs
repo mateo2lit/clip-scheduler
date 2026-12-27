@@ -83,6 +83,15 @@ const render = (over) => require("react-dom/server").renderToStaticMarkup(React.
   onReload() {}, onShowAll() {}, onAsk() {}, onCancel() {}, onDelete() {}, ...over,
 }));
 
+test("Drafts uses the upload size and precision, including at 100 MB", () => {
+  const mb = 1048576;
+  for (const [size, label] of [[1025, "2 KB"], [mb, "1.0 MB"], [5_000_000, "4.8 MB"], [99.5 * mb, "99.5 MB"],
+    [100 * mb, "100 MB"], [100.75 * mb, "101 MB"], [1024 * mb, "1024 MB"]]) {
+    assert.ok(render({ videos: [item({ size })] }).includes(label.replace(" ", "\u00a0")), label);
+  }
+  assert.doesNotMatch(render({ videos: [item({ size: null })] }), /[KM]B/);
+});
+
 test("each video can be posted or deleted, by name", () => {
   const html = render();
   assert.match(html, /These videos are saved. Choose one to start a post.*Create post/);

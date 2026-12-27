@@ -22,10 +22,11 @@ export function latestConnection(accounts: Destination[]) {
   return latest && !latest.needsReconnect && (latest.profileName || latest.label) ? latest : null;
 }
 
-export function ConnectedNotice({ name, avatar, hasUpload }: {
+export function ConnectedNotice({ name, avatar, hasUpload, fromPost }: {
   name: string;
   avatar?: string | null;
   hasUpload: boolean;
+  fromPost: boolean;
 }) {
   return (
     <div className="mb-6 flex flex-col gap-4 rounded-3xl border border-white/10 bg-white/[0.03] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
@@ -37,11 +38,14 @@ export function ConnectedNotice({ name, avatar, hasUpload }: {
         </div>
         <p className="min-w-0 text-[15px] text-white/80 [overflow-wrap:anywhere] sm:text-base">
           You&apos;re connected to <strong className="font-semibold text-white">{name}</strong>
+          {fromPost && <span className="mt-1 block text-sm text-white/75">Go back to your post in the other tab.</span>}
         </p>
       </div>
-      <Link href={hasUpload ? "/drafts" : "/uploads"} className={primary}>
-        {hasUpload ? "Continue your post" : "Upload a video"}
-      </Link>
+      {!fromPost && (
+        <Link href={hasUpload ? "/drafts" : "/uploads"} className={primary}>
+          {hasUpload ? "Continue your post" : "Upload a video"}
+        </Link>
+      )}
     </div>
   );
 }

@@ -18,6 +18,13 @@ export type StoredVideo = {
 
 type Db = { from(table: string): any };
 
+export function videoSize(bytes: number | null | undefined): string | null {
+  if (bytes == null) return null;
+  if (bytes < 1048576) return `${Math.ceil(bytes / 1024)}\u00a0KB`;
+  const mb = bytes / 1048576;
+  return `${mb.toFixed(mb < 100 ? 1 : 0)}\u00a0MB`;
+}
+
 /** A readable name for a stored file. Uploads are kept as "<time>-<name>", the rest under a job's id. */
 export function videoName(filePath: string | null | undefined): string {
   const file = (filePath ?? "").split("/").pop() ?? "";

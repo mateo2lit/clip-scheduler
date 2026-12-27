@@ -46,7 +46,8 @@ import {
   YT_VISIBILITY_KEY, accountChoices, isFirstPost, nextPostAction, postAccounts, postError, readPastPosts, startSelection,
   startVisibility, uploadAccounts, uploadTitle, videoLength, visibilityProblem, type UploadAccounts,
 } from "@/lib/uploadDefaults";
-import { videoName } from "@/lib/uploadList";
+import { videoName, videoSize } from "@/lib/uploadList";
+import { postSettingsHref } from "@/lib/settingsTabs";
 import { TRIAL_DAYS, trialAvailable } from "@/lib/plans";
 import { platformName } from "@/lib/postingRules";
 import { track } from "@/lib/funnel";
@@ -749,12 +750,8 @@ export default function UploadsPage() {
 
   // Playlists belong to one channel, so "Add to playlist" is only offered when
   // exactly one YouTube account will receive the post.
-  const ytSingleAccountId: string | null =
-    (selectedAccountIds.youtube || []).length === 1
-      ? selectedAccountIds.youtube[0]
-      : (selectedAccountIds.youtube || []).length === 0 && (platformAccountsList.youtube?.length ?? 0) === 1
-      ? platformAccountsList.youtube[0].id
-      : null;
+  const ytChannels = (selectedAccountIds.youtube ?? []).filter((id) => platformAccountsList.youtube?.some((a) => a.id === id));
+  const ytSingleAccountId = ytChannels.length === 1 ? ytChannels[0] : null;
 
   useEffect(() => {
     if (!ytSingleAccountId || postMode !== "video" || !selectedPlatforms.includes("youtube")) return;
@@ -2874,7 +2871,7 @@ export default function UploadsPage() {
 
   function settingsLink(tab: "subscription" | "connected") {
     return {
-      href: `/settings?tab=${tab}`,
+      href: postSettingsHref(tab),
       target: "_blank",
       rel: "noopener noreferrer",
       onClick: () => { returningFromSettings.current = true; },
@@ -2926,13 +2923,11 @@ export default function UploadsPage() {
     />
   );
   const videoStill = thumbnailPreview ?? autoThumbUrl;
-  const videoBytes = uploadFileSize ?? file?.size;
+  const videoIsVertical = sourceVertical || Boolean(verticalEnabled && verticalUploadId);
   const videoInfo = [
     durationLabel,
     videoWidth && videoHeight ? `${videoWidth}×${videoHeight}` : null,
-    videoBytes == null ? null : videoBytes < 1048576
-      ? `${Math.ceil(videoBytes / 1024)}\u00a0KB`
-      : `${(videoBytes / 1048576).toFixed(1)}\u00a0MB`,
+    videoSize(uploadFileSize ?? file?.size),
   ].filter(Boolean).join(" · ");
 
   return (
@@ -3362,8 +3357,8 @@ export default function UploadsPage() {
                         <div key={p} id={`accounts-${p}`} className="rounded-xl border border-white/10 bg-white/[0.02] px-4 py-3">
                           <div className="mb-2 flex flex-wrap items-center gap-2">
                             <span className="text-white/50">{platform?.icon}</span>
-                            <span className="text-xs font-medium text-white/60">{platform?.name}</span>
-                            <span className="text-[13px] text-white/60">{oneOnly ? "Choose one account" : "Choose accounts to post to"}</span>
+                            <span className="text-[13px] font-medium text-white/60">{platform?.name}</span>
+                            <span className="text-[13px] text-white/60 max-sm:order-last max-sm:basis-full">{oneOnly ? "Choose one account" : "Choose accounts to post to"}</span>
                             {oneOnly ? (
                               <div className="ml-auto">
                                 <InfoTip label={`Why only one ${platform?.name} account`} align="right">
@@ -3399,7 +3394,7 @@ export default function UploadsPage() {
                             })}
                           </div>
                           {selectedIds.length === 0 && (
-                            <p className="mt-2 text-xs text-amber-400/70">
+                            <p className="mt-2 text-[13px] text-amber-200">
                               {oneOnly ? `Choose the ${platform?.name} account to post to` : `Select at least one account to post to ${platform?.name}`}
                             </p>
                           )}
@@ -4019,7 +4014,9 @@ export default function UploadsPage() {
                   </div>
                   <div>
                     <p className="text-sm text-white">Thumbnail</p>
-                    <p className="mt-0.5 text-xs text-white/40">1280x720 recommended</p>
+                    {!videoIsVertical && videoWidth != null && videoHeight != null && videoWidth >= videoHeight && (
+                      <p className="mt-0.5 text-[13px] text-white/60">1280x720 recommended</p>
+                    )}
                     <label className="mt-2 inline-flex cursor-pointer rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-white/70 transition-colors hover:bg-white/10">
                       {thumbnail ? "Change" : "Upload"}
                       <input type="file" accept="image/*" onChange={handleThumbnailChange} className="hidden" />
@@ -4252,18 +4249,20 @@ export default function UploadsPage() {
             {/* YouTube Settings */}
             {postMode === "video" && selectedPlatforms.includes("youtube") && (
               <div className="overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] backdrop-blur-xl">
-                <div className="flex items-center gap-3 border-b border-white/10 bg-white/[0.02] p-5 sm:p-6">
-                  <div className="text-red-500">{PLATFORMS.find(p => p.key === "youtube")?.icon}</div>
-                  <h2 className="text-lg font-semibold sm:text-xl">YouTube Settings</h2>
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-white/10 bg-white/[0.02] p-5 sm:p-6">
+                  <h2 className="flex items-center gap-3 whitespace-nowrap text-lg font-semibold sm:text-xl">
+                    <span className="text-red-500">{PLATFORMS.find(p => p.key === "youtube")?.icon}</span>
+                    YouTube Settings
+                  </h2>
                   {(platformAccountsList.youtube?.length ?? 0) > 1 ? (
-                    <div className="ml-auto flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
-                      <span className="text-[13px] text-white/60">Posting to:</span>
-                      <span className="text-xs text-white/70">
-                        {(selectedAccountIds.youtube || []).map((id) => platformAccountsList.youtube?.find((a) => a.id === id)?.profileName || "Account").join(", ") || <span className="text-amber-400/70">none selected</span>}
+                    <div className="flex min-w-0 items-baseline gap-1.5 text-[13px] [overflow-wrap:anywhere]">
+                      <span className="shrink-0 text-white/60">Posting to:</span>
+                      <span className="text-white/70">
+                        {(selectedAccountIds.youtube || []).map((id) => platformAccountsList.youtube?.find((a) => a.id === id)?.profileName || "Account").join(", ") || <span className="text-amber-200">none selected</span>}
                       </span>
                     </div>
                   ) : platformAccounts.youtube?.profileName ? (
-                    <div className="ml-auto flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
+                    <div className="flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
                       {platformAccounts.youtube.avatarUrl && (
                         <img src={proxiedAvatar(platformAccounts.youtube.avatarUrl) ?? ""} alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} className="h-5 w-5 rounded-full object-cover ring-1 ring-white/10" />
                       )}
@@ -4340,9 +4339,9 @@ export default function UploadsPage() {
                       <div className="mb-1.5 flex items-center gap-1.5">
                         <label htmlFor="yt-tags" className="text-[13px] text-white/75">Tags</label>
                         <InfoTip label="How YouTube tags work">
-                          <p>Tags work on Shorts and regular videos alike. Clip Dash sends them to YouTube as real tags, not as text in your description.</p>
+                          <p>Tags work on Shorts and regular videos alike. ClipDash sends them to YouTube as real tags, not as text in your description.</p>
                           <p className="mt-2">Viewers don&apos;t see tags, and YouTube says they play a minimal role in discovery. Your title, description and hashtags matter more, especially for Shorts.</p>
-                          <p className="mt-2 text-white/60">YouTube Studio&apos;s upload defaults only apply to uploads made on youtube.com, not to videos posted through apps like Clip Dash. To reuse tags, save them in a template or in Settings → Upload Defaults.</p>
+                          <p className="mt-2 text-white/60">YouTube Studio&apos;s upload defaults only apply to uploads made on youtube.com, not to videos posted through apps like ClipDash. To reuse tags, save them in a template or in Settings → Upload Defaults.</p>
                         </InfoTip>
                       </div>
                       <input id="yt-tags" type="text" value={ytTags} onChange={(e) => setYtTags(e.target.value)} placeholder="Comma-separated, e.g. warzone, gaming highlights" className="min-h-11 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/50 outline-none focus:border-blue-300/40" />
@@ -4373,7 +4372,9 @@ export default function UploadsPage() {
                           )}
                         </>
                       ) : (
-                        <p className="text-[13px] text-white/75">Select a single YouTube channel to add this video to a playlist.</p>
+                        <p className="text-[13px] text-white/75">
+                          {ytChannels.length === 0 ? "Choose a channel first." : "Select a single YouTube channel to add this video to a playlist."}
+                        </p>
                       )}
                     </div>
                   </div>
@@ -4511,18 +4512,20 @@ export default function UploadsPage() {
             {/* TikTok Settings */}
             {postMode === "video" && selectedPlatforms.includes("tiktok") && (
               <div className="rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] backdrop-blur-xl">
-                <div className="flex items-center gap-3 border-b border-white/10 bg-white/[0.02] p-5 sm:p-6">
-                  <div className="text-white">{PLATFORMS.find(p => p.key === "tiktok")?.icon}</div>
-                  <h2 className="text-lg font-semibold sm:text-xl">TikTok Settings</h2>
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-white/10 bg-white/[0.02] p-5 sm:p-6">
+                  <h2 className="flex items-center gap-3 whitespace-nowrap text-lg font-semibold sm:text-xl">
+                    <span className="text-white">{PLATFORMS.find(p => p.key === "tiktok")?.icon}</span>
+                    TikTok Settings
+                  </h2>
                   {(platformAccountsList.tiktok?.length ?? 0) > 1 ? (
-                    <div className="ml-auto flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
-                      <span className="text-[13px] text-white/60">Posting to:</span>
-                      <span className="text-xs text-white/70">
-                        {(selectedAccountIds.tiktok || []).map((id) => platformAccountsList.tiktok?.find((a) => a.id === id)?.profileName || "Account").join(", ") || <span className="text-amber-400/70">none selected</span>}
+                    <div className="flex min-w-0 items-baseline gap-1.5 text-[13px] [overflow-wrap:anywhere]">
+                      <span className="shrink-0 text-white/60">Posting to:</span>
+                      <span className="text-white/70">
+                        {(selectedAccountIds.tiktok || []).map((id) => platformAccountsList.tiktok?.find((a) => a.id === id)?.profileName || "Account").join(", ") || <span className="text-amber-200">none selected</span>}
                       </span>
                     </div>
                   ) : (ttAggregate?.nicknames[0] || platformAccounts.tiktok?.profileName) ? (
-                    <div className="ml-auto flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
+                    <div className="flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
                       {platformAccounts.tiktok?.avatarUrl && (
                         <img src={proxiedAvatar(platformAccounts.tiktok.avatarUrl) ?? ""} alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} className="h-5 w-5 rounded-full object-cover ring-1 ring-white/10" />
                       )}
@@ -5339,7 +5342,7 @@ export default function UploadsPage() {
                 <EnhanceVideoPanel
                   uploadId={workingUploadId({ uploadId: lastUploadId, verticalEnabled, verticalUploadId })}
                   videoKey={lastUploadId}
-                  sourceIsVertical={Boolean(verticalEnabled && verticalUploadId) || sourceVertical}
+                  sourceIsVertical={videoIsVertical}
                   converting={conversionRunning(verticalEnabled, conversionStatus)}
                   teamId={teamId ?? ""}
                   videoWidth={videoWidth}
@@ -5378,7 +5381,7 @@ export default function UploadsPage() {
                   : "bg-gradient-to-r from-blue-400 to-purple-400 text-black hover:from-blue-300 hover:to-purple-300"
               }`;
               return (
-                <div ref={actionBarRef} className={`sticky bottom-0 z-20 rounded-t-2xl border border-white/10 bg-neutral-950 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_28px_rgba(0,0,0,0.32)] sm:bottom-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:pb-0 ${showJobDetails ? "" : "lg:grid lg:grid-cols-[minmax(0,1fr)_auto]"}`}>
+                <div ref={actionBarRef} className={`sticky bottom-0 z-20 rounded-t-2xl border border-white/10 bg-neutral-950 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_28px_rgba(0,0,0,0.32)] sm:rounded-2xl ${showJobDetails ? "" : "lg:grid lg:grid-cols-[minmax(0,1fr)_auto]"}`}>
                   <div className="flex min-w-0 items-center justify-between gap-1 border-b border-white/10 px-2 sm:gap-2 sm:px-3 lg:border-0">
                     <button
                       type="button"

@@ -8,6 +8,7 @@ import ts from "typescript";
 import { createRequire } from "node:module";
 import { callRoute, loadTs, nextServer, root, teamAuthAs, UPLOAD_COLUMNS } from "./harness.mjs";
 import { fakeSupabase } from "./fakeSupabase.mjs";
+import { postSettingsHref } from "../src/lib/settingsTabs.ts";
 
 const require = createRequire(import.meta.url);
 const lib = loadTs("src/lib/uploadDefaults.ts");
@@ -184,6 +185,10 @@ test("a stored upload gets the same title as a new file", () => {
   assert.doesNotMatch(page, /"Uploaded video"/);
 });
 
+test("new and stored uploads use the Drafts size formatter", () => {
+  assert.match(page, /videoSize\(uploadFileSize \?\? file\?\.size\)/);
+});
+
 test("a regular YouTube preview shows a real duration or no badge", () => {
   const React = require("react");
   const { default: Panel } = loadTs("src/app/uploads/PostPreviewPanel.tsx", { mocks: {
@@ -225,6 +230,28 @@ function section(start, end, scope) {
   return require("react-dom/server").renderToStaticMarkup(sectionView(start, end, scope));
 }
 
+test("the thumbnail size hint waits for dimensions and stays off vertical videos", () => {
+  const hint = (videoWidth, videoHeight, videoIsVertical = false) => section(
+    '<p className="text-sm text-white">Thumbnail</p>', '<label className="mt-2 inline-flex',
+    { videoWidth, videoHeight, videoIsVertical }
+  );
+  assert.match(hint(1920, 1080), /1280x720 recommended/);
+  assert.doesNotMatch(hint(null, null), /recommended/);
+  assert.doesNotMatch(hint(1080, 1920), /recommended/);
+  assert.doesNotMatch(hint(1920, 1080, true), /recommended/);
+});
+
+test("the playlist field distinguishes no channel from multiple channels", () => {
+  const playlist = (...ytChannels) => section("{ytSingleAccountId ? (", "\n                    </div>", {
+    ytChannels, ytSingleAccountId: ytChannels.length === 1 ? ytChannels[0] : null,
+    ytPlaylists: [], ytPlaylistsFor: "a", ytPlaylistId: "",
+  });
+  assert.match(playlist(), /Choose a channel first\./);
+  assert.doesNotMatch(playlist(), /single YouTube channel|<select/);
+  assert.match(playlist("a"), /<select id="yt-playlist"/);
+  assert.match(playlist("a", "b"), /Select a single YouTube channel to add this video to a playlist\./);
+});
+
 test("the main action resolves plan, connections, account choices and both audiences in order", () => {
   const state = {
     planBlocked: true, checkingPlan: false, teamLoading: false, role: "owner", planPastDue: false, canStartTrial: true,
@@ -264,7 +291,7 @@ test("the bottom bar guides the user without publishing or repeating the visibil
       verticalEnabled: false, conversionStatus: "idle", burnJobId: null, burnStatus: "idle", scheduleType: "now",
       ttProblem: null, ttValidationError: null, ytVisibilityProblem: "Choose a YouTube audience", captionProblem: null,
       pinBoardProblem: null, scheduleTimePassed: false, Clock: icon, CaretDown: icon, Eye: icon, Warning: icon, Lock: icon,
-      settingsLink: (tab) => ({ href: `/settings?tab=${tab}`, target: "_blank" }),
+      settingsLink: (tab) => ({ href: postSettingsHref(tab), target: "_blank" }),
       focusPostField: (id) => clicks.push(id), handleSchedule: (draft) => clicks.push(draft), ...over,
     });
     const html = require("react-dom/server").renderToStaticMarkup(view);
@@ -279,7 +306,8 @@ test("the bottom bar guides the user without publishing or repeating the visibil
   };
   const connect = render({ disconnected: ["youtube"], accountProblem: "Connect YouTube" });
   assert.match(connect.html, /Connect YouTube/);
-  assert.equal(connect.main.href, "/settings?tab=connected");
+  assert.equal(connect.main.href, "/settings?tab=connected&from=post");
+  assert.match(page, /href: postSettingsHref\(tab\)/);
   assert.equal(connect.main.target, "_blank");
   const yt = render({ captionProblem: "Too long" });
   assert.equal(yt.main.disabled, false);

@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { loadTs } from "./harness.mjs";
+import { clearPostConnection, connectionFromPost, postSettingsHref } from "../src/lib/settingsTabs.ts";
 
 const require = createRequire(import.meta.url);
 const React = require("react");
@@ -28,9 +29,39 @@ test("the latest connection can be an older account that was reconnected", () =>
 });
 
 test("the success panel points to the saved video when there is one", () => {
-  const panel = (hasUpload) => render(ConnectedNotice, { name: "My studio", hasUpload });
+  const panel = (hasUpload) => render(ConnectedNotice, { name: "My studio", hasUpload, fromPost: false });
   assert.match(panel(true), /You&#x27;re connected to .*My studio.*href="\/drafts">Continue your post/);
   assert.match(panel(false), /href="\/uploads">Upload a video/);
+});
+
+test("the open post reminder survives sign-in and a retry, only in the tab that opened Settings", () => {
+  const makeTab = () => {
+    const data = new Map();
+    return { sessionStorage: {
+      getItem: (key) => data.get(key) ?? null,
+      setItem: (key, value) => data.set(key, value),
+      removeItem: (key) => data.delete(key),
+    } };
+  };
+  const tab = makeTab();
+  const start = new URL(postSettingsHref("connected"), "https://clipdash.test").searchParams;
+  const callback = new URLSearchParams("connected=youtube");
+  assert.equal(postSettingsHref("subscription"), "/settings?tab=subscription");
+  assert.equal(connectionFromPost(start, tab), true);
+  assert.equal(connectionFromPost(callback, makeTab()), false);
+  connectionFromPost(new URLSearchParams("error=expired"), tab);
+  const fromPost = connectionFromPost(callback, tab);
+  for (const hasUpload of [true, false]) {
+    const html = render(ConnectedNotice, { name: "My studio", hasUpload, fromPost });
+    assert.match(html, /My studio.*Go back to your post in the other tab/);
+    assert.doesNotMatch(html, /href=|<button/);
+  }
+  clearPostConnection(tab);
+  assert.equal(connectionFromPost(callback, tab), false);
+  connectionFromPost(start, tab);
+  connectionFromPost(new URLSearchParams("tab=connected&from=elsewhere"), tab);
+  assert.equal(connectionFromPost(callback, tab), false);
+  assert.equal(connectionFromPost(callback, { get sessionStorage() { throw new Error("blocked"); } }), false);
 });
 
 test("trial dates and the real charge come before the owner controls", () => {

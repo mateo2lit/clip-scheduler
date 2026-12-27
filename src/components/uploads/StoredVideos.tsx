@@ -7,7 +7,7 @@ import { supabase } from "@/app/login/supabaseClient";
 import { PostThumbnail } from "@/components/PostThumbnail";
 import { Modal } from "@/components/Modal";
 import { sendAction } from "@/lib/postActions";
-import type { StoredVideo } from "@/lib/uploadList";
+import { videoSize, type StoredVideo } from "@/lib/uploadList";
 
 const getToken = async () => (await supabase.auth.getSession()).data.session?.access_token ?? null;
 
@@ -17,7 +17,7 @@ function details(video: StoredVideo): string {
   const added = video.created_at
     ? `Added ${new Date(video.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`
     : null;
-  const size = video.size ? (video.size >= 1e9 ? `${(video.size / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(video.size / 1e6))} MB`) : null;
+  const size = videoSize(video.size);
   const failed = video.failed_posts > 0 ? `${video.failed_posts} failed ${video.failed_posts === 1 ? "post" : "posts"} used it` : null;
   return [added, size, failed].filter(Boolean).join(" · ");
 }
@@ -174,7 +174,7 @@ export function StoredVideosView({ videos, loadFailed, showAll, deletedName, ask
           <div className="rounded-2xl border border-white/10 bg-[#0e1118] p-6">
             <h2 id="delete-video-title" className="text-lg font-semibold text-white">{refused ? "This video wasn't deleted" : "Delete this video?"}</h2>
             <p className="mt-2 break-all text-sm font-medium text-white/90">{asking.name}</p>
-            {!refused && <p className="mt-1 text-sm text-white/70">It will be deleted from Clip Dash for good. This can&apos;t be undone.</p>}
+            {!refused && <p className="mt-1 text-sm text-white/70">It will be deleted from ClipDash for good. This can&apos;t be undone.</p>}
             <div role="alert">
               {refusal && <p className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">{refusal.message}</p>}
             </div>
