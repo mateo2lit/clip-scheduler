@@ -97,7 +97,7 @@ test("in Settings the connected apps come first, and only there is the switch fo
   const apps = read("src/components/settings/ConnectedApps.tsx");
   assert.match(apps, /c\.chat_approval_possible && state\.list\.can_change && <ChatApprovalSwitch/);
   assert.match(apps, /role="switch" aria-checked=\{on\}/);
-  assert.match(apps, /Clip Dash can&apos;t tell who presses it, so \{c\.app_name\} could press Approve itself\./);
+  assert.match(apps, /ClipDash can&apos;t tell who presses it, so \{c\.app_name\} could press Approve itself\./);
 });
 
 test("Google Analytics is not loaded where someone connects an AI app, nor where the address still holds the request's id", async () => {

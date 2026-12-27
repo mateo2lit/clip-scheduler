@@ -65,7 +65,7 @@ test("list_accounts text: label and needs reconnecting", async () => {
   assert.deepEqual([acct.label, acct.needs_reconnect], ["Brand", true]);
   const line = out.content[0].text.split("\n").find((l) => l.includes(`id ${A.ig}`));
   assert.match(line, /^- Instagram · .* \(Brand\) · id /);
-  assert.match(line, / · needs reconnecting on the Clip Dash website$/);
+  assert.match(line, / · needs reconnecting on the ClipDash website$/);
 });
 
 test("get_workspace text: the key's expiry and 'limited to N accounts'", async () => {

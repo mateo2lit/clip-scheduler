@@ -1,7 +1,7 @@
 // "Add this address and sign in", per AI app, for Settings → AI & API. Import-free: a client component uses it.
 export type SignInSteps = { id: string; label: string; steps: string[]; code?: { label: string; text: string }; note?: string };
 
-const ALLOW = "A Clip Dash page opens in your browser. Sign in, choose the accounts and what the app may do, and press Allow.";
+const ALLOW = "A ClipDash page opens in your browser. Sign in, choose the accounts and what the app may do, and press Allow.";
 
 export function signInSteps(siteUrl: string): SignInSteps[] {
   const url = `${siteUrl.replace(/\/+$/, "")}/api/mcp`;
@@ -9,7 +9,7 @@ export function signInSteps(siteUrl: string): SignInSteps[] {
     {
       id: "claude",
       label: "Claude",
-      steps: ["In Claude, open Settings → Connectors → Add custom connector.", `Name: Clip Dash. URL: ${url}`, "Press Add, then Connect.", ALLOW],
+      steps: ["In Claude, open Settings → Connectors → Add custom connector.", `Name: ClipDash. URL: ${url}`, "Press Add, then Connect.", ALLOW],
       note: "If it doesn't finish in the Claude desktop app, connect it once on claude.ai. It then works in the desktop and phone apps too.",
     },
     {
@@ -17,7 +17,7 @@ export function signInSteps(siteUrl: string): SignInSteps[] {
       label: "ChatGPT",
       steps: [
         "On chatgpt.com, open Settings → Connectors. To add your own connector, ChatGPT may ask you to turn on developer mode first.",
-        `Create a connector. Name: Clip Dash. MCP server URL: ${url}. Authentication: OAuth.`,
+        `Create a connector. Name: ClipDash. MCP server URL: ${url}. Authentication: OAuth.`,
         "Press Connect.",
         ALLOW,
       ],
@@ -44,12 +44,12 @@ export function signInSteps(siteUrl: string): SignInSteps[] {
     {
       id: "vscode",
       label: "VS Code",
-      steps: ["Open the Command Palette and run “MCP: Add Server”.", `Choose HTTP and enter the URL: ${url}. Name it clipdash.`, "When VS Code asks to sign in to Clip Dash, press Allow.", ALLOW],
+      steps: ["Open the Command Palette and run “MCP: Add Server”.", `Choose HTTP and enter the URL: ${url}. Name it clipdash.`, "When VS Code asks to sign in to ClipDash, press Allow.", ALLOW],
     },
     {
       id: "grok",
       label: "Grok",
-      steps: ["In Grok, open Settings → Connectors → Add custom connector.", `Name: Clip Dash. URL: ${url}`, "Press Connect.", ALLOW],
+      steps: ["In Grok, open Settings → Connectors → Add custom connector.", `Name: ClipDash. URL: ${url}`, "Press Connect.", ALLOW],
     },
   ];
 }

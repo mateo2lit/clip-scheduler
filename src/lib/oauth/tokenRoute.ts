@@ -23,7 +23,7 @@ async function refused(req: Request, error: string, description: string, status 
   if (!limit.allowed) return oauthError("temporarily_unavailable", "Too many failed tries. Try again later.", 429, { "Retry-After": String(limit.retryAfter) });
   return oauthError(error, description, status);
 }
-const badGrant = (req: Request) => refused(req, "invalid_grant", "This sign-in is no longer valid. Connect Clip Dash again.");
+const badGrant = (req: Request) => refused(req, "invalid_grant", "This sign-in is no longer valid. Connect ClipDash again.");
 
 async function call<T>(name: string, params: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabaseAdmin.rpc(name, params);

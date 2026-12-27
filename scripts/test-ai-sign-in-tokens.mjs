@@ -1,5 +1,5 @@
 // Run: node --test scripts/test-ai-sign-in-tokens.mjs
-// "Sign in with Clip Dash", the app's half: codes, tokens, refresh, disconnecting itself, and registering.
+// "Sign in with ClipDash", the app's half: codes, tokens, refresh, disconnecting itself, and registering.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { A, HOUR, plain } from "./apiFixtures.mjs";
@@ -204,7 +204,7 @@ const GROK = "https://grok.com/connectors-oauth-exchange-code/";
 
 test("an app that registers itself can sign people in, under our name for it", async () => {
   const s = signIn();
-  const reg = await s.register([GROK], { extra: { client_name: "Clip Dash Support <b>", token_endpoint_auth_method: "client_secret_basic", scope: "admin", logo_uri: "https://evil.example/x.png" } });
+  const reg = await s.register([GROK], { extra: { client_name: "ClipDash Support <b>", token_endpoint_auth_method: "client_secret_basic", scope: "admin", logo_uri: "https://evil.example/x.png" } });
   assert.equal(reg.status, 201);
   assert.deepEqual([reg.body.client_name, reg.body.redirect_uris, reg.body.token_endpoint_auth_method, "client_secret" in reg.body], ["Grok", [GROK], "none", false]);
   assert.match(reg.body.client_id, /^cd_client_[A-Za-z0-9_-]{22}$/);

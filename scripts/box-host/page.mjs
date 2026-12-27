@@ -1,4 +1,4 @@
-// The browser side of scripts/box-host/server.mjs: a small stand-in for a chat app that draws the Clip Dash
+// The browser side of scripts/box-host/server.mjs: a small stand-in for a chat app that draws the ClipDash
 // box the way MCP Apps hosts do (AppBridge from ext-apps, a sandboxed iframe, the resource's own CSP).
 import { AppBridge, PostMessageTransport } from "@modelcontextprotocol/ext-apps/app-bridge";
 
@@ -68,7 +68,7 @@ async function draw(args, result) {
   const resource = (await rpc("resources/read", { uri })).contents[0];
   const frame = document.createElement("iframe");
   frame.sandbox = "allow-scripts allow-forms";
-  frame.title = "Clip Dash box";
+  frame.title = "ClipDash box";
   frame.style.width = `${opts.width}px`;
   $("chat").append(frame);
   const context = () => ({

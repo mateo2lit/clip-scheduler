@@ -1,4 +1,4 @@
-// src/app/api/mcp/route.ts — the Clip Dash MCP server (stateless Streamable HTTP).
+// src/app/api/mcp/route.ts — the ClipDash MCP server (stateless Streamable HTTP).
 import { checkMcpDoor, checkOrigin, mcpEndpointEnabled, MCP_MAX_BODY_BYTES } from "@/lib/mcp/auth";
 import { handleMcpPost } from "@/lib/mcp/adapter";
 import { jsonRpcErrorResponse } from "@/lib/mcp/errors";

@@ -1,5 +1,5 @@
 // The stand-in behind scripts/box-host/server.mjs: the real routes and services of this repo on an
-// in-memory database, with made-up accounts and videos. Nothing here talks to a platform or to Clip Dash.
+// in-memory database, with made-up accounts and videos. Nothing here talks to a platform or to ClipDash.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";

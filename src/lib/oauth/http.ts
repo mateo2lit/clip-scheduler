@@ -86,7 +86,7 @@ export function pageRoute<P extends Record<string, string> = Record<string, neve
     if (!signInEnabled()) return notFound();
     try {
       let body: Record<string, unknown> = {};
-      if (req.method !== "GET" && !isOwnOrigin(req)) throw new PageError("wrong_origin", "This request did not come from Clip Dash.", 403);
+      if (req.method !== "GET" && !isOwnOrigin(req)) throw new PageError("wrong_origin", "This request did not come from ClipDash.", 403);
       if (req.method === "POST" || req.method === "PATCH") {
         const text = isJson(req) ? await readTextCapped(req, MAX_PAGE_BODY) : null;
         let parsed: unknown = null;

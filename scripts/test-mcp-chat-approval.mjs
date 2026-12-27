@@ -220,7 +220,7 @@ test("nothing gives out a ticket again: not a second submit, a reload, the statu
 test("TikTok is never approved in the chat, nor a post that still needs a choice; the others go through and those wait", async () => {
   const r = await ready({ targets: [{ account_id: A.bsky }, { account_id: A.tt }, { account_id: A.pin }, { account_id: A.yt, settings: { privacy_status: "unlisted", made_for_kids: false } }], post: { title: "My title" } });
   const why = Object.fromEntries(r.approval.posts.map((p) => [p.platform, p.finish_on_site]));
-  assert.deepEqual(why, { bluesky: null, tiktok: "Finish TikTok on Clip Dash", pinterest: "Choose the board on Clip Dash", youtube: null });
+  assert.deepEqual(why, { bluesky: null, tiktok: "Finish TikTok on ClipDash", pinterest: "Choose the board on ClipDash", youtube: null });
   const yt = r.approval.posts.find((p) => p.platform === "youtube");
   assert.deepEqual([yt.title, yt.caption, yt.settings.slice(0, 2)], ["My title", "Hello", [{ label: "Who can watch", value: "Unlisted" }, { label: "Made for kids", value: "No" }]]);
   const out = await press(r);
@@ -332,6 +332,21 @@ test("approving on the website is as it was: now means now, and the log says the
   assert.equal(posts(r.s)[0].scheduled_for, iso(NOW));
   const log = r.s.rows("api_audit_log").find((a) => a.action === "group_approved");
   assert.deepEqual([log.actor_kind, log.channel, log.detail], ["web", null, "1 post approved, 1 to post now"]);
+});
+
+test("an app that may publish by itself cannot cut the 5 minutes short", async () => {
+  for (const mode of ["auto", "prepare"]) {
+    const r = await ready({ mode, targets: [{ account_id: A.ig }] });
+    assert.equal((await press(r)).structuredContent.approved, 1);
+    const [p] = posts(r.s);
+    const move = async (at) => { const out = await call(r.s, r.c.access, "update_post", { post_id: p.id, scheduled_for: iso(at) }); assert.notEqual(out.isError, true, readable(out)); };
+    if (mode === "auto") {
+      await move(NOW + 60 * MINUTE);
+      assert.equal(posts(r.s)[0].status, "scheduled");
+    }
+    await move(NOW + 2 * MINUTE);
+    assert.deepEqual([posts(r.s)[0].status, posts(r.s)[0].approved_at], ["pending_approval", null], mode);
+  }
 });
 
 // ---- Who answers for an edited automatic post ----

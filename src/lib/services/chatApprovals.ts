@@ -50,17 +50,17 @@ const personOf = (actor: Actor): WebActor => ({
   kind: "web", userId: actor.userId, teamId: actor.teamId, role: actor.role, ip: actor.ip, userAgent: actor.userAgent, requestId: actor.requestId, channel: actor.channel,
 });
 
-const LOOK_ON_SITE = "This one needs a look on Clip Dash";
+const LOOK_ON_SITE = "This one needs a look on ClipDash";
 
 /** Anything the approval page would still ask, or could not approve, goes there. TikTok always does: its rules want its own screen. */
 function whyOnSite(row: ApprovalRowView, actor: Actor): string | null {
-  if (row.platform === "tiktok") return "Finish TikTok on Clip Dash";
+  if (row.platform === "tiktok") return "Finish TikTok on ClipDash";
   if (!row.upload_id || row.unavailable_reason || row.published_text.will_fail) return LOOK_ON_SITE;
   // The box can't show a cover image, so it was not part of what the person saw.
   if (row.cover_url || row.cover_unavailable) return LOOK_ON_SITE;
-  if (row.needs.includes("privacy_status") && row.suggested.privacy_status === undefined) return "Choose who can watch it on Clip Dash";
-  if (row.needs.includes("made_for_kids") && row.suggested.made_for_kids === undefined) return "Say on Clip Dash whether it is made for kids";
-  if (row.needs.includes("board_id") && !row.suggested.board) return "Choose the board on Clip Dash";
+  if (row.needs.includes("privacy_status") && row.suggested.privacy_status === undefined) return "Choose who can watch it on ClipDash";
+  if (row.needs.includes("made_for_kids") && row.suggested.made_for_kids === undefined) return "Say on ClipDash whether it is made for kids";
+  if (row.needs.includes("board_id") && !row.suggested.board) return "Choose the board on ClipDash";
   // Taken off this connection in Settings since the post was made.
   if (actor.allowedAccountIds !== null && !actor.allowedAccountIds.includes(row.account.id)) return LOOK_ON_SITE;
   return null;

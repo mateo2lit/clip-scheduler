@@ -60,7 +60,7 @@ export function initialForm(draft: PostDraft, accounts: readonly BoxAccount[], o
     const mine = accounts.filter((a) => a.platform === platform);
     if (mine.length === 1) chosen.push(mine[0]);
     else if (mine.length > 1) notes.push(`You have ${mine.length} ${PLATFORM_LABELS[platform]} accounts. Pick where this goes.`);
-    else if (!off.some((o) => o.platform === platform)) notes.push(`No ${PLATFORM_LABELS[platform]} account is connected. You can connect one on Clip Dash.`);
+    else if (!off.some((o) => o.platform === platform)) notes.push(`No ${PLATFORM_LABELS[platform]} account is connected. You can connect one on ClipDash.`);
   }
   const accountIds = chosen.reduce<string[]>((ids, a) => withAccount(ids, a, accounts), []);
   if (chosen.length > accountIds.length) notes.push(ONE_ACCOUNT_PER_POST.x);
@@ -258,8 +258,8 @@ export function buildPost(form: BoxForm, ctx: BoxContext): CreatePostInput {
 
 /** Options the approval page still asks for, so the person knows before they go there. */
 export function leftForApproval(platform: Platform, ctx: Pick<BoxContext, "boardsInBox">): string | null {
-  if (platform === "tiktok") return "You'll finish TikTok on Clip Dash. TikTok wants its privacy and content questions answered there.";
-  if (platform === "pinterest" && !ctx.boardsInBox) return "You'll pick the board on Clip Dash. Pinterest doesn't let board names be shared with AI apps.";
+  if (platform === "tiktok") return "You'll finish TikTok on ClipDash. TikTok wants its privacy and content questions answered there.";
+  if (platform === "pinterest" && !ctx.boardsInBox) return "You'll pick the board on ClipDash. Pinterest doesn't let board names be shared with AI apps.";
   return null;
 }
 
@@ -272,7 +272,7 @@ const SERVER_WORDS: Readonly<Record<string, string>> = {
   upload_not_found: "This video is no longer there. Choose another one.",
   upload_deleted: "This video is no longer there. Choose another one.",
   upload_not_ready: "This video is still being processed. Try again in a minute.",
-  rate_limited: "You've made as many posts as this connection allows for today. Try again tomorrow, or post from the Clip Dash website.",
+  rate_limited: "You've made as many posts as this connection allows for today. Try again tomorrow, or post from the ClipDash website.",
 };
 
 /** The server's problems with a submitted request, in the box's words and next to the account they belong to. */
@@ -283,7 +283,7 @@ export function serverProblems(issues: readonly Issue[], sent: CreatePostInput, 
     const account = m ? accounts.find((a) => a.id === sent.targets[Number(m[1])]?.account_id) : undefined;
     const platform = account?.platform ?? null;
     let message = SERVER_WORDS[issue.code] ?? forPeople(issue.message);
-    if (issue.code === "platform_disabled") message = issue.message.replace(/ Pick an account on another platform.*$/, " Leave it out, or post it from the Clip Dash website.");
+    if (issue.code === "platform_disabled") message = issue.message.replace(/ Pick an account on another platform.*$/, " Leave it out, or post it from the ClipDash website.");
     if (issue.code === "cap_reached" && platform && !/Pacific time/.test(issue.message)) message = `This account already has as many posts as it can take within 24 hours of that time. Choose another time.`;
     if (issue.path === "schedule.at") message = "That time doesn't work. Pick a time in the future, within a year.";
     const field = (m?.[2] ?? issue.path ?? "").replace(/^settings\./, "") || "other";

@@ -1,4 +1,4 @@
-// What the Clip Dash box in a chat does on the server (tools: src/lib/mcp/tools/postBox.ts).
+// What the ClipDash box in a chat does on the server (tools: src/lib/mcp/tools/postBox.ts).
 //
 // The box only ever prepares posts: submitBox makes them wait for approval, whatever the key's mode
 // and the platforms allow. Approving them in the chat is a separate step with its own rules

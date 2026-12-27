@@ -140,7 +140,7 @@ test("cancel_post deletes; a second cancel finds nothing; what was made on the w
   const draft = mcpDb({ scheduled_posts: [stored({ status: "draft", source: "web", approved_at: null, approved_by: null })] });
   const refused = await tools(draft)("cancel_post", { post_id: P });
   assert.equal(refused.structuredContent.error.code, "post_not_editable");
-  assert.match(refused.content[0].text, /made on the Clip Dash website.*Nothing was deleted/);
+  assert.match(refused.content[0].text, /made on the ClipDash website.*Nothing was deleted/);
   assert.equal(draft.tables.scheduled_posts.length, 1);
   assert.deepEqual((await tools(draft)("cancel_post", { post_id: P }, mcpActor({ mode: "auto" }))).structuredContent, { id: P, deleted: true });
   assert.equal(draft.tables.scheduled_posts.length, 0);
@@ -232,5 +232,5 @@ test("a text-only post from the website: update_post and retry_post send the per
   const edit = await tools(mcpDb({ scheduled_posts: [stored(text)] }))("update_post", { post_id: P, caption: "new" }, mcpActor({ mode: "auto" }));
   const retry = await tools(mcpDb({ scheduled_posts: [stored({ ...text, status: "failed", last_error: "boom" })] }))("retry_post", { post_id: P });
   assert.deepEqual([edit.structuredContent.error.code, retry.structuredContent.error.code], ["post_not_editable", "post_not_retryable"]);
-  for (const out of [edit, retry]) assert.match(out.content[0].text, /text-only post made on the Clip Dash website.*on the Scheduled page of the website/);
+  for (const out of [edit, retry]) assert.match(out.content[0].text, /text-only post made on the ClipDash website.*on the Scheduled page of the website/);
 });

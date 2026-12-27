@@ -721,7 +721,7 @@ async function tiktokChoiceSettings(web: WebActor, row: ApprovalRow, account: Ap
     if (result.ok) info = result.info;
     else creatorError = result.error;
   } catch {
-    creatorError = "Clip Dash couldn't load this TikTok account's settings from TikTok. Try again in a minute; if it keeps failing, reconnect the account in Settings.";
+    creatorError = "ClipDash couldn't load this TikTok account's settings from TikTok. Try again in a minute; if it keeps failing, reconnect the account in Settings.";
   }
   const choices: TikTokChoices = {
     privacyLevel: c.privacy_level,

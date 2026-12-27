@@ -52,6 +52,6 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 
 ## The box in AI chats
 
-Claude, ChatGPT and other apps draw a Clip Dash box in the chat to choose a post's options (`open_post_box`).
+Claude, ChatGPT and other apps draw a ClipDash box in the chat to choose a post's options (`open_post_box`).
 Its source is `src/mcp-box`; `npm run box` builds it into one file, and build, dev, test and typecheck do that by themselves.
 `npm run box:host` shows it in a small local chat with made-up accounts: http://127.0.0.1:8790/. Options are at the top of `scripts/box-host/server.mjs` and `page.mjs`.

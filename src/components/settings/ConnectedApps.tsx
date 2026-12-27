@@ -1,6 +1,6 @@
 "use client";
 
-// Settings → AI & API → Connected apps: every AI app that signed in with Clip Dash, what it may do, and
+// Settings → AI & API → Connected apps: every AI app that signed in with ClipDash, what it may do, and
 // Disconnect. While signing in is switched off the server answers 404 and nothing of this is shown.
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/app/login/supabaseClient";
@@ -130,9 +130,9 @@ function ChatApprovalSwitch({ connection: c, onSaved }: { connection: Connection
       <div className="min-w-0">
         <p id={`chat-${c.id}`} className="text-sm font-medium text-white/90">Let me approve in chat</p>
         <p id={`chat-${c.id}-about`} className="mt-0.5 text-xs leading-relaxed text-white/60">
-          Adds an Approve button to the Clip Dash box in your {c.app_name} chats. Clip Dash can&apos;t tell who presses it, so {c.app_name} could press Approve itself.
+          Adds an Approve button to the ClipDash box in your {c.app_name} chats. ClipDash can&apos;t tell who presses it, so {c.app_name} could press Approve itself.
         </p>
-        <p className="mt-1 text-xs leading-relaxed text-white/60">You get an email each time, and at least 5 minutes to stop the posts. TikTok posts are always approved on Clip Dash.</p>
+        <p className="mt-1 text-xs leading-relaxed text-white/60">You get an email each time, and at least 5 minutes to stop the posts. TikTok posts are always approved on ClipDash.</p>
         {error && <p className="mt-1 text-xs text-red-300" role="alert">{error}</p>}
       </div>
       <button
@@ -172,7 +172,7 @@ export function ConnectedApps({ state, reload, emails = {} }: { state: Connected
   return (
     <div>
       <h2 className={HEADING}>Connected apps</h2>
-      <p className="mb-4 mt-1 text-xs text-white/60">AI apps that signed in with Clip Dash. Changes and disconnecting work at once.</p>
+      <p className="mb-4 mt-1 text-xs text-white/60">AI apps that signed in with ClipDash. Changes and disconnecting work at once.</p>
       <div className={`${CARD} divide-y divide-white/5`}>
         {state.status === "error" ? (
           <div className="space-y-3 p-5">

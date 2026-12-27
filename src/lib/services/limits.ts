@@ -134,7 +134,7 @@ export async function postsRemainingToday(account: { id: string; provider: Platf
   return Math.min(left, Math.max(YOUTUBE_DAILY_LIMITS.connector_team - used.filter(fromConnector).length, 0));
 }
 
-// ---- YouTube's daily uploads (one allowance for all of Clip Dash) ----
+// ---- YouTube's daily uploads (one allowance for all of ClipDash) ----
 
 /**
  * Google gives the whole project 100 uploads (videos.insert calls) a day, from midnight to midnight

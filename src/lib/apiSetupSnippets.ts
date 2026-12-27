@@ -79,7 +79,7 @@ export function curlSnippet(siteUrl: string, key?: string | null): string {
 
 export function agentSnippet(siteUrl: string, key?: string | null): string {
   return [
-    "You can post my videos through the Clip Dash API.",
+    "You can post my videos through the ClipDash API.",
     `Base URL: ${origin(siteUrl)}/api/v1. Send the header "Authorization: Bearer ${keyOrPlaceholder(key)}" on every request.`,
     "1. GET /accounts lists the accounts you may use. Always pass an explicit account_id; never guess between accounts.",
     `2. To upload a video file: POST /uploads with filename, size_bytes and content_type. PUT the file to put.url with the headers given, then POST complete_url. If you can't send files, give me browser_upload_url and I will drop the file there; then poll GET /uploads/{id} until status is "completed".`,
@@ -115,7 +115,7 @@ export function mcpClientSnippets(siteUrl: string, key?: string | null): McpClie
       text: [
         "Claude (claude.ai or the desktop app):",
         "1. Settings → Connectors → Add custom connector.",
-        `2. Name: Clip Dash. URL: ${mcp}`,
+        `2. Name: ClipDash. URL: ${mcp}`,
         `3. Add a request header: Authorization = Bearer ${k}`,
         "4. Save, then turn the connector on in a chat.",
       ].join("\n"),
@@ -149,7 +149,7 @@ export function mcpClientSnippets(siteUrl: string, key?: string | null): McpClie
       label: "Grok",
       text: [
         "Grok → Settings → Connectors → Add custom connector:",
-        "Name: Clip Dash",
+        "Name: ClipDash",
         `URL: ${mcp}`,
         `Authentication: API key (Bearer) = ${k}`,
       ].join("\n"),
@@ -185,7 +185,7 @@ export function mcpClientSnippets(siteUrl: string, key?: string | null): McpClie
     {
       id: "chatgpt",
       label: "ChatGPT",
-      text: "ChatGPT connects to tools only through sign-in, not with an API key. Clip Dash does not offer that sign-in yet.",
+      text: "ChatGPT connects to tools only through sign-in, not with an API key. ClipDash does not offer that sign-in yet.",
     },
   ];
 }
@@ -193,8 +193,8 @@ export function mcpClientSnippets(siteUrl: string, key?: string | null): McpClie
 /** Text the person pastes into their assistant's instructions (the server never sends it). */
 export function mcpAgentInstructions(): string {
   return [
-    "You can post my videos with the Clip Dash tools.",
-    "- When I want to post, call open_post_box with what I told you: it shows me a Clip Dash box where I choose the rest. If this app can't show it, or I say to skip it, use create_post as below.",
+    "You can post my videos with the ClipDash tools.",
+    "- When I want to post, call open_post_box with what I told you: it shows me a ClipDash box where I choose the rest. If this app can't show it, or I say to skip it, use create_post as below.",
     "- Call list_accounts first and use only account_id values from it. If I have two accounts on one platform and didn't say which, ask me; never guess.",
     `- To get a video in, call create_upload. If you can run commands on the computer that has the file, PUT the file to put.url with the headers given (the curl field has a ready command), then call complete_upload. If you can't, give me browser_upload_url; I'll drop the file there within 2 hours. Then call get_upload until its status is "completed" and usable is true.`,
     "- Call validate_post before create_post and fix what it reports, including each target's warnings and published_text.will_fail.",
@@ -231,7 +231,7 @@ export function modeOptions(publishModes: Record<string, string>): Array<{ value
   const auto =
     autoNames.length === 0
       ? "Like Prepare posts, for platforms that allow publishing without approval. No platform allows this yet, so every post still waits for your approval."
-      : `Like Prepare posts, but ${joinNames(autoNames)} ${autoNames.length === 1 ? "publishes" : "publish"} without your approval. Every other platform needs your approval or isn't available through the API yet.`;
+      : `Like Prepare posts, but ${joinNames(autoNames)} ${autoNames.length === 1 ? "publishes" : "publish"} without your approval. Every other platform needs your approval or isn't available through the API yet. A post you approved or made yourself waits for you again if it is moved earlier.`;
   return [
     { value: "read", label: MODE_LABELS.read, description: "Can look at your accounts, uploads and posts. Can't create or change anything." },
     { value: "prepare", label: MODE_LABELS.prepare, description: "Can upload videos and prepare posts. Nothing is published until you approve it, and a post it edits, moves or retries waits for you again. It can't cancel posts you made on the website." },

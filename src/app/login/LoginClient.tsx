@@ -228,7 +228,7 @@ export default function LoginClient() {
                 <div className="mt-6 rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white/70">
                   {mode === "signup"
                     ? "You're connecting an AI app. After you confirm your email, go back to the app and press Connect again."
-                    : "Sign in to connect your AI app to Clip Dash."}
+                    : "Sign in to connect your AI app to ClipDash."}
                 </div>
               )}
 

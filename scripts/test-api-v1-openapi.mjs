@@ -126,7 +126,7 @@ test("target settings are documented per platform", () => {
 
 test("descriptions say posts wait for approval and that TikTok's choices are made by a person", () => {
   const info = doc().info.description;
-  assert.match(info, /wait for the account owner's approval in Clip Dash unless the response says otherwise/);
+  assert.match(info, /wait for the account owner's approval in ClipDash unless the response says otherwise/);
   assert.match(info, /TikTok's privacy, comment, duet, stitch and branded-content choices are made by a person on the approval page/);
   assert.match(doc().paths["/posts"].post.description, /approval/);
 });

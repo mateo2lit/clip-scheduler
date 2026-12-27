@@ -34,12 +34,12 @@ export function Review({ review, timeZone, locale, busy, onApprove, onSite, onOp
       <div class="tight">
         <div class="actions">
           <button type="button" class="button" onClick={onApprove} disabled={busy || !settled} aria-busy={busy}>{busy ? "Approving…" : label}</button>
-          <button type="button" class="plain" onClick={onSite} disabled={busy}>Approve on Clip Dash</button>
+          <button type="button" class="plain" onClick={onSite} disabled={busy}>Approve on ClipDash</button>
         </div>
         {here.some((p) => p.platform === "youtube") && <YouTubeNotice label={label} onOpen={onOpen} />}
         <p class="small soft">
           Nothing goes out in the first {review.hold_minutes} minutes, and we email you a link to stop {here.length === 1 ? "it" : "them"}.
-          {rest > 0 && ` ${rest === 1 ? "1 post stays" : `${rest} posts stay`} waiting for you on Clip Dash.`}
+          {rest > 0 && ` ${rest === 1 ? "1 post stays" : `${rest} posts stay`} waiting for you on ClipDash.`}
         </p>
       </div>
     </div>

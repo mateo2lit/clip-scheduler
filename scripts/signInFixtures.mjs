@@ -1,5 +1,5 @@
 // Shared by scripts/test-ai-sign-in-*.mjs (not a test itself): the real route handlers of "Sign in with
-// Clip Dash" on an in-memory database, and an AI app and a browser that use them.
+// ClipDash" on an in-memory database, and an AI app and a browser that use them.
 import crypto from "node:crypto";
 import * as realFetcher from "../src/lib/oauth/fetchDocument.ts";
 import { COLUMNS, ENV, NOW, T, U, UNIQUE, emailMock, iso, loadService, seedWorkspace } from "./apiFixtures.mjs";

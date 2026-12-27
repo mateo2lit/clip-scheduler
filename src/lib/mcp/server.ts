@@ -16,14 +16,14 @@ import { createPostTool, updatePostTool, cancelPostTool, retryPostTool } from ".
 import { POST_BOX_TOOLS } from "./tools/postBox";
 import { boxApproveTool } from "./tools/postBoxApprove";
 
-export const SERVER_INFO: { name: "clipdash"; title: "Clip Dash"; version: "1.0.0-preview" } = {
+export const SERVER_INFO: { name: "clipdash"; title: "ClipDash"; version: "1.0.0-preview" } = {
   name: "clipdash",
-  title: "Clip Dash",
+  title: "ClipDash",
   version: "1.0.0-preview",
 };
 
 export const SERVER_INSTRUCTIONS =
-  "Clip Dash schedules and publishes videos to the social media accounts its user connected. A post starts from an upload: create_upload returns a signed URL and a browser link for the file, and complete_upload or get_upload confirms it. On most platforms a new post waits in pending_approval until the person who connected the account approves it at its approval_url; nothing is published before that. open_post_box shows the person a Clip Dash box with every option where the app can draw one; create_post does the same without a box.";
+  "ClipDash schedules and publishes videos to the social media accounts its user connected. A post starts from an upload: create_upload returns a signed URL and a browser link for the file, and complete_upload or get_upload confirms it. On most platforms a new post waits in pending_approval until the person who connected the account approves it at its approval_url; nothing is published before that. open_post_box shows the person a ClipDash box with every option where the app can draw one; create_post does the same without a box.";
 
 /** Every tool, in the fixed order tools/list shows them (the "Tool contract" table). */
 export const TOOLS: readonly AnyMcpTool[] = [

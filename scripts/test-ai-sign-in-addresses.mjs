@@ -1,5 +1,5 @@
 // Run: node --test scripts/test-ai-sign-in-addresses.mjs
-// "Sign in with Clip Dash": return addresses, the list of known apps, and the two public documents.
+// "Sign in with ClipDash": return addresses, the list of known apps, and the two public documents.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadTs } from "./harness.mjs";
@@ -87,7 +87,7 @@ test("approving in the chat is offered only when the app returns to claude.ai, c
 test("the documents AI apps read", () => {
   const m = lib("metadata");
   const r = plain(m.resourceMetadata()), s = plain(m.serverMetadata());
-  assert.deepEqual(r, { resource: "https://clipdash.test/api/mcp", authorization_servers: ["https://clipdash.test"], scopes_supported: ["clipdash"], bearer_methods_supported: ["header"], resource_name: "Clip Dash" });
+  assert.deepEqual(r, { resource: "https://clipdash.test/api/mcp", authorization_servers: ["https://clipdash.test"], scopes_supported: ["clipdash"], bearer_methods_supported: ["header"], resource_name: "ClipDash" });
   assert.equal(s.issuer, r.authorization_servers[0]);
   assert.deepEqual([s.code_challenge_methods_supported, s.token_endpoint_auth_methods_supported, s.response_types_supported, s.grant_types_supported], [["S256"], ["none"], ["code"], ["authorization_code", "refresh_token"]]);
   assert.deepEqual([s.client_id_metadata_document_supported, s.authorization_response_iss_parameter_supported], [true, true]);

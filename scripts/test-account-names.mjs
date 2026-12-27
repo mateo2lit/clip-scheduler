@@ -61,7 +61,7 @@ test("disconnecting YouTube, or disconnecting and reconnecting it: a video YouTu
   const db = makeDb({ scheduled_posts: [
     held(1, "Couldn't confirm this with YouTube. Retry checks again and won't post twice."),
     held(2, "YouTube processing failed: codec"), // YouTube refused it, so sending it again is right
-    held(3, "This post may have been published, but Clip Dash couldn't save that. Check the platform before retrying, or it may post twice."),
+    held(3, "This post may have been published, but ClipDash couldn't save that. Check the platform before retrying, or it may post twice."),
     held(4, "boom", { ig_container_id: null }), // YouTube never had it
     held(5, null, { ig_container_id: null, source: "web", approved_at: null }),
   ] });

@@ -12,7 +12,7 @@ export const getWorkspaceTool = defineTool({
   name: "get_workspace",
   title: "Get workspace",
   description:
-    "Returns the Clip Dash workspace this connection belongs to: the workspace name, the name, mode, allowed accounts and expiry of the API key or signed-in app, storage used, reserved and available, and its limits: requests and writes per minute, upload tickets per hour, posts per day, the largest upload, how long upload links last and how many days a post waits for approval.",
+    "Returns the ClipDash workspace this connection belongs to: the workspace name, the name, mode, allowed accounts and expiry of the API key or signed-in app, storage used, reserved and available, and its limits: requests and writes per minute, upload tickets per hour, posts per day, the largest upload, how long upload links last and how many days a post waits for approval.",
   annotations: READ_ONLY,
   write: false,
   input: z.strictObject({}),
@@ -37,7 +37,7 @@ export const listAccountsTool = defineTool({
   name: "list_accounts",
   title: "List accounts",
   description:
-    "Lists the social media accounts this connection can post to: each account's id, platform, display name, whether new posts wait for approval or publish automatically, whether the account needs reconnecting, and how many more posts it can take in the next 24 hours. unavailable_platforms names each connected platform that cannot be posted to here now, with the reason. Pinterest and LinkedIn accounts have a neutral name, such as Pinterest account 1, unless the person gave them a label on Clip Dash. Only accounts that this connection's own user connected are included.",
+    "Lists the social media accounts this connection can post to: each account's id, platform, display name, whether new posts wait for approval or publish automatically, whether the account needs reconnecting, and how many more posts it can take in the next 24 hours. unavailable_platforms names each connected platform that cannot be posted to here now, with the reason. Pinterest and LinkedIn accounts have a neutral name, such as Pinterest account 1, unless the person gave them a label on ClipDash. Only accounts that this connection's own user connected are included.",
   annotations: READ_ONLY,
   write: false,
   input: z.strictObject({}),
@@ -50,13 +50,13 @@ export const listAccountsTool = defineTool({
     if (accounts.length === 0) {
       return {
         data,
-        text: `No accounts are available to this connection. Accounts are connected on the Clip Dash website, and only accounts its own user connected can be used.${off}`,
+        text: `No accounts are available to this connection. Accounts are connected on the ClipDash website, and only accounts its own user connected can be used.${off}`,
       };
     }
     const lines = accounts.map((a) =>
       `- ${PLATFORM_LABELS[a.platform]} · ${a.display_name}${a.label ? ` (${a.label})` : ""} · id ${a.id} · ` +
       `${a.publish_mode === "auto" ? "publishes without approval" : "waits for approval"} · ${a.posts_remaining_today} more posts in 24 h` +
-      `${a.needs_reconnect ? " · needs reconnecting on the Clip Dash website" : ""}`,
+      `${a.needs_reconnect ? " · needs reconnecting on the ClipDash website" : ""}`,
     );
     // The reasons come first, so the text cap never drops them.
     return { data, text: listText(`${off.trimStart()}${off ? "\n" : ""}${count(accounts.length, "account")} available to this connection:`, lines, "accounts") };

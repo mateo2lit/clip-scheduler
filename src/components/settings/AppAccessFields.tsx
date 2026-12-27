@@ -67,7 +67,7 @@ export function AppAccessFields({
             );
           })}
         </div>
-        <p className="mt-2 text-xs text-white/60">Accounts you connect to Clip Dash later are not included. You can add them in Settings.</p>
+        <p className="mt-2 text-xs text-white/60">Accounts you connect to ClipDash later are not included. You can add them in Settings.</p>
       </fieldset>
 
       <fieldset>

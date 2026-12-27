@@ -13,7 +13,7 @@ const TOOL_COUNT = 21;
 test("no key: HTTP 401 whose body says how to send one", async () => {
   const res = await modern(POST_(), "tools/list", {}, { key: null });
   assert.equal(res.status, 401);
-  assert.match(res.headers.get("www-authenticate"), /^Bearer realm="Clip Dash"/);
+  assert.match(res.headers.get("www-authenticate"), /^Bearer realm="ClipDash"/);
   assert.equal(res.body.error.data.code, "unauthorized");
   assert.match(res.body.error.message, /Authorization: Bearer cd_live_/);
 });

@@ -6,13 +6,13 @@ import { toolError } from "./errors";
 import { capText } from "./result";
 import type { ToolCallResult } from "./types";
 
-const CHANGE_ACCESS = "The person can change this connection's access on the Clip Dash website, under Settings → AI & API.";
+const CHANGE_ACCESS = "The person can change this connection's access on the ClipDash website, under Settings → AI & API.";
 
 const WORDS: Partial<Record<ApiErrorCode, { message?: (d: Record<string, unknown>) => string; hint?: string }>> = {
   forbidden_mode: { message: (d) => `This connection is read only, so it cannot ${d.action}.`, hint: CHANGE_ACCESS },
   account_not_allowed: { message: (d) => `Account ${d.account_id} is not available to this connection.`, hint: `list_accounts returns the account ids this connection can use. ${CHANGE_ACCESS}` },
-  access_paused: { message: () => "Clip Dash is paused for this workspace. The workspace owner can restore it on the Clip Dash website; this connection works again as soon as that is done." },
-  api_access_disabled: { message: () => "AI & API is not turned on for this workspace. It is in limited preview; contact Clip Dash support to ask for access." },
+  access_paused: { message: () => "ClipDash is paused for this workspace. The workspace owner can restore it on the ClipDash website; this connection works again as soon as that is done." },
+  api_access_disabled: { message: () => "AI & API is not turned on for this workspace. It is in limited preview; contact ClipDash support to ask for access." },
 };
 
 const reword = (text: string) =>

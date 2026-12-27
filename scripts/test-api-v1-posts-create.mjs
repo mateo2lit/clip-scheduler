@@ -280,7 +280,7 @@ test("upload states: still rendering, failed render, expired or failed ticket", 
     upload_tickets: [ticket(2102, { status: "failed", failure_reason: "not a video" }), ticket(2103, { created_at: iso(NOW - 30 * HOUR) }), ticket(2104, { status: "expired" })],
   }));
   await assert.rejects(s.createPost(testActor(), body({ upload_id: id(2100) })), (e) => e.code === "upload_not_ready" && /still being processed\. Try again in a minute/.test(e.message) && !/complete/.test(e.message));
-  await assert.rejects(s.createPost(testActor(), body({ upload_id: id(2101) })), (e) => e.code === "upload_deleted" && /retried in Clip Dash/.test(e.message) && /create a new upload/.test(e.message));
+  await assert.rejects(s.createPost(testActor(), body({ upload_id: id(2101) })), (e) => e.code === "upload_deleted" && /retried in ClipDash/.test(e.message) && /create a new upload/.test(e.message));
   for (const n of [2102, 2103, 2104]) {
     await assert.rejects(s.createPost(testActor(), body({ upload_id: id(n) })), (e) => e.code === "upload_deleted" && /no longer available/.test(e.message) && /Create a new upload/.test(e.message));
   }

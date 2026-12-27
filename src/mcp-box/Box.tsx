@@ -186,7 +186,7 @@ function Open({ host, context, loaded, setLoaded, form, setForm, notes, timeZone
       if (next.state === "open") {
         const issues = (r.data.problems ?? []) as Issue[];
         const found = serverProblems(issues, post, loaded.accounts);
-        return setRefused({ problems: found, duplicate: isDuplicate(issues), text: found.length > 0 ? null : "Clip Dash couldn't prepare this yet. Try again in a moment." });
+        return setRefused({ problems: found, duplicate: isDuplicate(issues), text: found.length > 0 ? null : "ClipDash couldn't prepare this yet. Try again in a moment." });
       }
       if (context.displayMode === "fullscreen") void host.mode("inline");
       const review = readReview(r.meta.approval);
@@ -224,14 +224,14 @@ function Open({ host, context, loaded, setLoaded, form, setForm, notes, timeZone
           </div>
         )}
         {(refused?.duplicate || form.allowDuplicate) && <Toggle label="Post it again anyway" checked={form.allowDuplicate} onChange={(allowDuplicate) => set((f) => ({ ...f, allowDuplicate }))} />}
-        {!loaded.canSubmit && <p class="note warn">This connection can only read, so it can't prepare posts. You can change that in Settings on Clip Dash.</p>}
+        {!loaded.canSubmit && <p class="note warn">This connection can only read, so it can't prepare posts. You can change that in Settings on ClipDash.</p>}
       </div>
       <div class="foot tight">
         <div class="actions">
           <button type="button" class="button" onClick={() => void submit()} disabled={sending || !loaded.canSubmit} aria-busy={sending}>{sending ? "Preparing…" : APPROVE}</button>
           <button type="button" class="plain" onClick={() => void (all ? showLess() : showAll())}>{all ? "Fewer options" : "All options"}</button>
         </div>
-        <p class="small soft">{loaded.approveHere ? "Shows you the finished posts first. Nothing is posted until you approve." : "Opens Clip Dash with everything filled in. Nothing is posted until you approve there."}</p>
+        <p class="small soft">{loaded.approveHere ? "Shows you the finished posts first. Nothing is posted until you approve." : "Opens ClipDash with everything filled in. Nothing is posted until you approve there."}</p>
       </div>
     </Frame>
   );
@@ -247,7 +247,7 @@ function preparedText(box: BoxState, boxId: string, timeZone: string, locale?: s
   const platforms = [...new Set(box.posts.map((p) => PLATFORM_LABELS[p.platform]))].join(", ");
   const at = box.posts[0]?.scheduled_for;
   const when = at && Date.parse(at) > Date.now() + 60_000 ? ` for ${formatLocalTime(at, { timeZone, locale })}` : "";
-  return `In the Clip Dash box I prepared ${box.posts.length === 1 ? "1 post" : `${box.posts.length} posts`} (${platforms})${when}. Nothing is published until I approve at ${box.approval_url}. get_post with group_id ${boxId} shows the status.`;
+  return `In the ClipDash box I prepared ${box.posts.length === 1 ? "1 post" : `${box.posts.length} posts`} (${platforms})${when}. Nothing is published until I approve at ${box.approval_url}. get_post with group_id ${boxId} shows the status.`;
 }
 
 // ---- The chosen video ----
@@ -359,10 +359,10 @@ const STATE_WORDS: Record<BoxPost["state"], string> = { waiting: "Waiting for yo
 
 /** Shown when approving in the chat did not work. The posts still wait, and the button below opens the website. */
 const REFUSED: Record<ChatRefusal, string> = {
-  not_allowed: "Approving in the chat is switched off for this app. You can approve on Clip Dash.",
-  ticket: "This box can't approve these posts any more. You can approve them on Clip Dash.",
-  changed: "These posts changed since they were shown here. Check them on Clip Dash.",
-  refused: "Clip Dash couldn't approve these posts here. Finish them on Clip Dash.",
+  not_allowed: "Approving in the chat is switched off for this app. You can approve on ClipDash.",
+  ticket: "This box can't approve these posts any more. You can approve them on ClipDash.",
+  changed: "These posts changed since they were shown here. Check them on ClipDash.",
+  refused: "ClipDash couldn't approve these posts here. Finish them on ClipDash.",
 };
 /** A little before the ticket itself runs out. */
 const REVIEW_FOR_MS = 14.5 * 60_000;
@@ -422,13 +422,13 @@ function Outcome({ host, box, onBox, review, onReview, address, onAddress, loade
     // Used up, whatever came of it.
     onReview(null);
     if (!r.ok) {
-      setNotice({ tone: "warn", text: `${r.message} If your posts still wait below, approve them on Clip Dash.` });
+      setNotice({ tone: "warn", text: `${r.message} If your posts still wait below, approve them on ClipDash.` });
       return void refresh();
     }
     onBox(r.data.box as BoxState);
     if (r.data.approved > 0) {
       setNotice({ tone: "good", text: r.data.emailed ? "Approved. We emailed you a link to stop them until they go out." : "Approved. We couldn't email you, but you can stop them until they go out with the button below." });
-      void host.tell(`I approved ${r.data.approved === 1 ? "1 post" : `${r.data.approved} posts`} in the Clip Dash box. get_post with group_id ${loaded.boxId} shows the status.`);
+      void host.tell(`I approved ${r.data.approved === 1 ? "1 post" : `${r.data.approved} posts`} in the ClipDash box. get_post with group_id ${loaded.boxId} shows the status.`);
     } else {
       setNotice({ tone: "warn", text: REFUSED[r.data.reason as ChatRefusal] ?? REFUSED.refused, detail: typeof r.meta.detail === "string" ? r.meta.detail : undefined });
     }
@@ -496,13 +496,13 @@ function Outcome({ host, box, onBox, review, onReview, address, onAddress, loade
       {waiting && posts.some((p) => p.state === "waiting" && p.scheduled_for && Date.parse(p.scheduled_for) > Date.now()) && <p class="small soft">Times are in {zoneName(timeZone, locale)}.</p>}
       {waiting && box.approval_url && (
         <div class="tight">
-          <div class="actions"><button type="button" class="button" onClick={() => void open(box.approval_url!)}>{onlyTikTok ? "Finish TikTok on Clip Dash" : "Approve on Clip Dash"}</button></div>
+          <div class="actions"><button type="button" class="button" onClick={() => void open(box.approval_url!)}>{onlyTikTok ? "Finish TikTok on ClipDash" : "Approve on ClipDash"}</button></div>
           <p class="small soft">{stoppable > 0 ? "The rest is posted only after you approve it." : "Nothing is posted until you approve."} Posts not approved within 7 days are removed.</p>
         </div>
       )}
       {stoppable > 0 && loaded.siteUrl && <div class="actions"><button type="button" class="plain" onClick={() => void open(`${loaded.siteUrl}/approve/${loaded.boxId}/stop`)}>{stoppable === 1 ? "See or stop this post" : "See or stop these posts"}</button></div>}
       {address && <p class="note tight" role="status"><span>Open this address in your browser:</span> <span class="address wrap">{address}</span></p>}
-      {posts.some((p) => p.state === "failed") && <p class="small soft">You can see why and try again on the Scheduled page of Clip Dash.</p>}
+      {posts.some((p) => p.state === "failed") && <p class="small soft">You can see why and try again on the Scheduled page of ClipDash.</p>}
       {paused && active && <div class="actions"><button type="button" class="plain" onClick={() => { void refresh(); setPaused(false); }}>Check again</button></div>}
     </Frame>
   );

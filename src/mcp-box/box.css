@@ -1,5 +1,5 @@
-/* The Clip Dash box inside a chat. Backgrounds and text follow the chat app's own colours when it
-   sends them (--color-*); the accent, the platform colours, the round buttons and the cards are Clip Dash's. */
+/* The ClipDash box inside a chat. Backgrounds and text follow the chat app's own colours when it
+   sends them (--color-*); the accent, the platform colours, the round buttons and the cards are ClipDash's. */
 :root {
   --bg: var(--color-background-primary, #ffffff);
   --panel: rgba(2, 6, 23, 0.03);
@@ -168,6 +168,7 @@ dl { margin: 0; display: grid; gap: 2px; }
 dl > div { display: flex; gap: 8px; }
 dt { flex: 0 0 116px; color: var(--soft); }
 dd { margin: 0; flex: 1 1 0; min-width: 0; }
+@media (max-width: 420px) { dt { flex-basis: 88px; } }
 
 .toggle { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; min-height: 28px; }
 .toggle input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); flex: none; }

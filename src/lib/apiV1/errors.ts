@@ -6,11 +6,11 @@ type ErrorDef = { status: number; message: (d: Details) => string };
 
 const UNAUTHORIZED: Record<string, (d: Details) => string> = {
   missing: () =>
-    "Send your Clip Dash API key in the Authorization header: Authorization: Bearer cd_live_…. Create a key in Clip Dash under Settings → AI & API.",
+    "Send your ClipDash API key in the Authorization header: Authorization: Bearer cd_live_…. Create a key in ClipDash under Settings → AI & API.",
   invalid: () =>
     "This API key is not valid. Check that it was copied in full (it starts with cd_live_), or create a new key in Settings → AI & API.",
   web_session: () =>
-    "This endpoint takes a Clip Dash API key (cd_live_…), not a website login token. Create a key in Settings → AI & API.",
+    "This endpoint takes a ClipDash API key (cd_live_…), not a website login token. Create a key in Settings → AI & API.",
   revoked: () => "This API key was revoked. Create a new key in Settings → AI & API.",
   expired: (d) => `This API key expired on ${d.expires_at}. Create a new key in Settings → AI & API.`,
 };
@@ -41,10 +41,10 @@ const UPLOAD_GONE_REASONS: Record<string, string> = {
 
 function uploadDeleted(d: Details): string {
   if (d.upload_id == null) {
-    return "This post's video is no longer in Clip Dash. Upload it again with POST /api/v1/uploads and create a new post.";
+    return "This post's video is no longer in ClipDash. Upload it again with POST /api/v1/uploads and create a new post.";
   }
   if (d.status === "render_failed") {
-    return `The captions for upload ${d.upload_id} could not be added. They can be retried in Clip Dash (open the clip in AI Clips and use Retry); then try again, or create a new upload with POST /api/v1/uploads.`;
+    return `The captions for upload ${d.upload_id} could not be added. They can be retried in ClipDash (open the clip in AI Clips and use Retry); then try again, or create a new upload with POST /api/v1/uploads.`;
   }
   const reason = UPLOAD_GONE_REASONS[String(d.status)];
   return reason
@@ -76,13 +76,13 @@ function captionTooLong(d: Details): string {
 /** post_not_editable: by details.reason when there is one, else by details.status. */
 function postNotEditable(d: Details): string {
   if (d.reason === "text_post") {
-    return `Post ${d.post_id} is a text-only post made on the Clip Dash website, so it can't be changed through the API. Nothing was changed. The person can edit it on the Scheduled page of the website.`;
+    return `Post ${d.post_id} is a text-only post made on the ClipDash website, so it can't be changed through the API. Nothing was changed. The person can edit it on the Scheduled page of the website.`;
   }
   if (d.reason === "made_on_website") {
-    return `Post ${d.post_id} was made on the Clip Dash website, and a key with mode "prepare" can only cancel posts made through the API. Nothing was deleted. The person can cancel it on the website.`;
+    return `Post ${d.post_id} was made on the ClipDash website, and a key with mode "prepare" can only cancel posts made through the API. Nothing was deleted. The person can cancel it on the website.`;
   }
   if (d.status === "draft") {
-    return `Post ${d.post_id} is a draft made on the Clip Dash website, so it can't be changed through the API. Finish it on the website.`;
+    return `Post ${d.post_id} is a draft made on the ClipDash website, so it can't be changed through the API. Finish it on the website.`;
   }
   if (d.status === "pending_approval" || d.status === "scheduled") {
     return `Post ${d.post_id} changed while you were editing it. Read it again with GET /api/v1/posts/${d.post_id} and retry.`;
@@ -93,10 +93,10 @@ function postNotEditable(d: Details): string {
 /** post_not_retryable: by details.reason when there is one. */
 function postNotRetryable(d: Details): string {
   if (d.reason === "text_post") {
-    return `Post ${d.post_id} is a text-only post made on the Clip Dash website, so it can't be retried through the API. Nothing was changed. The person can use Retry on the Scheduled page of the website.`;
+    return `Post ${d.post_id} is a text-only post made on the ClipDash website, so it can't be retried through the API. Nothing was changed. The person can use Retry on the Scheduled page of the website.`;
   }
   if (d.reason === "may_be_live") {
-    return `Post ${d.post_id} may already be on ${d.platform}, so sending it again could post it twice. A person can check there and then use Retry on the Scheduled page of the Clip Dash website.`;
+    return `Post ${d.post_id} may already be on ${d.platform}, so sending it again could post it twice. A person can check there and then use Retry on the Scheduled page of the ClipDash website.`;
   }
   return `Only failed posts can be retried, and post ${d.post_id} is ${d.status}.`;
 }
@@ -105,7 +105,7 @@ export const API_ERRORS = {
   unauthorized: { status: 401, message: (d) => (UNAUTHORIZED[String(d.reason)] ?? UNAUTHORIZED.invalid)(d) },
   api_access_disabled: {
     status: 403,
-    message: () => "API access is not turned on for this workspace yet. It is in limited preview; contact Clip Dash support to ask for access.",
+    message: () => "API access is not turned on for this workspace yet. It is in limited preview; contact ClipDash support to ask for access.",
   },
   team_access_removed: {
     status: 403,
@@ -115,7 +115,7 @@ export const API_ERRORS = {
   access_paused: {
     status: 403,
     message: () =>
-      "API access for this workspace is paused. The workspace owner can restore it on the Clip Dash website; this key works again as soon as access is restored.",
+      "API access for this workspace is paused. The workspace owner can restore it on the ClipDash website; this key works again as soon as access is restored.",
   },
   forbidden_mode: {
     status: 403,
@@ -128,7 +128,7 @@ export const API_ERRORS = {
   platform_disabled: {
     status: 403,
     message: (d) =>
-      `${d.reason ?? `Posting to ${d.platform} through the API is not available right now.`} Pick an account on another platform from GET /api/v1/accounts, or post this one from the Clip Dash website.`,
+      `${d.reason ?? `Posting to ${d.platform} through the API is not available right now.`} Pick an account on another platform from GET /api/v1/accounts, or post this one from the ClipDash website.`,
   },
   validation_failed: {
     status: 400,
@@ -205,9 +205,9 @@ export const API_ERRORS = {
     message: (d) =>
       // The shared limit: never how much of it is used, or by whom.
       d.scope === "project_youtube"
-        ? `Clip Dash can't take more YouTube posts through AI apps or the API for ${d.day} (Pacific time). Choose another day, or post this video from the Clip Dash website.`
+        ? `ClipDash can't take more YouTube posts through AI apps or the API for ${d.day} (Pacific time). Choose another day, or post this video from the ClipDash website.`
         : d.scope === "team_youtube"
-        ? `This would take the workspace over ${d.limit} YouTube posts made through AI apps or the API for ${d.day} (Pacific time), the most it can have in a day; posts waiting for approval count too. Choose another day, or post this video from the Clip Dash website.`
+        ? `This would take the workspace over ${d.limit} YouTube posts made through AI apps or the API for ${d.day} (Pacific time), the most it can have in a day; posts waiting for approval count too. Choose another day, or post this video from the ClipDash website.`
         : `${d.platform} account ${d.account_id} already has ${d.count} posts within 24 hours of ${d.at}; the limit is ${d.cap} per 24 hours. Choose a time at least 24 hours away from those posts.`,
   },
   rate_limited: {
@@ -220,7 +220,7 @@ export const API_ERRORS = {
   rate_limit_unavailable: {
     status: 503,
     message: () =>
-      "Clip Dash can't check this key's rate limit right now, so changes are paused for safety. Nothing was changed; try again in a few seconds (see the Retry-After header).",
+      "ClipDash can't check this key's rate limit right now, so changes are paused for safety. Nothing was changed; try again in a few seconds (see the Retry-After header).",
   },
   idempotency_conflict: {
     status: 409,
@@ -242,7 +242,7 @@ export const API_ERRORS = {
   internal_error: {
     status: 500,
     message: (d) =>
-      `Something went wrong on Clip Dash's side (request ${d.request_id}). Try again in a minute; if it keeps failing, contact support and quote the request id.`,
+      `Something went wrong on ClipDash's side (request ${d.request_id}). Try again in a minute; if it keeps failing, contact support and quote the request id.`,
   },
   drop_link_invalid: { status: 401, message: () => "This upload link is not valid. Ask for a new link." },
   drop_link_expired: { status: 410, message: (d) => `This upload link has expired (links last ${d.hours} hours). Ask for a new link.` },

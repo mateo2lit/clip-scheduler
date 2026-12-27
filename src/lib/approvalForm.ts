@@ -58,7 +58,7 @@ export const PAGE_ERROR_WORDS: Readonly<Record<string, string>> = {
 };
 export const UNSAVED_TEXT = "Save or cancel your text changes first";
 export const NOTHING_CHOSEN = "Choose at least one post to approve";
-const NETWORK_MESSAGE = "Couldn't reach Clip Dash. Check your connection, then try again.";
+const NETWORK_MESSAGE = "Couldn't reach ClipDash. Check your connection, then try again.";
 const GENERIC_MESSAGE = "Something went wrong. Try again in a moment.";
 
 // ---- What each row still needs ----
@@ -136,7 +136,7 @@ export function hasUnsavedText(row: ApprovalRowView, state: RowFormState | undef
 
 function rowDecision(view: ApprovalView, row: ApprovalRowView, state: RowFormState | undefined,
   creatorInfo: Record<string, TtCreatorInfo>, creatorErrors: Record<string, string>, measured: Measured): RowDecision {
-  if (row.unavailable_reason) return { problem: `${row.unavailable_reason} Leave it out, or post this video from the Clip Dash website.`, choice: null };
+  if (row.unavailable_reason) return { problem: `${row.unavailable_reason} Leave it out, or post this video from the ClipDash website.`, choice: null };
   // What is published is the saved text, so approving with other text on the screen is never allowed.
   if (hasUnsavedText(row, state)) return { problem: UNSAVED_TEXT, choice: null };
   const willFail = row.published_text?.will_fail;
@@ -385,7 +385,7 @@ export function failureOf(status: number, body: unknown): ApprovalFailure {
   }
   const details = envelope?.details as { reason?: unknown } | undefined;
   if (code === "platform_disabled" && typeof details?.reason === "string") {
-    return { kind: "message", message: `${details.reason} Leave it out, or post this video from the Clip Dash website.` };
+    return { kind: "message", message: `${details.reason} Leave it out, or post this video from the ClipDash website.` };
   }
   if (code === "caption_too_long" && typeof envelope?.message === "string") {
     // The API's advice about other targets means nothing on this page.

@@ -44,7 +44,7 @@ export const POST_STATUS_WORDS: Record<PostView["status"], (scheduledFor: string
   processing: () => "being processed by the platform",
   posted: () => "published",
   failed: () => "failed",
-  draft: () => "a draft made on the Clip Dash website (cancel_post can delete it; it cannot be edited here)",
+  draft: () => "a draft made on the ClipDash website (cancel_post can delete it; it cannot be edited here)",
 };
 
 export const GROUP_STATUS_WORDS: Record<PostGroupView["status"], string> = {

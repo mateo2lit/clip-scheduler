@@ -1,4 +1,4 @@
-// A local chat app for looking at the Clip Dash box without Claude or ChatGPT (npm run box:host).
+// A local chat app for looking at the ClipDash box without Claude or ChatGPT (npm run box:host).
 //
 //   node scripts/box-host/server.mjs                      the real tools and services on a stand-in, in-memory
 //                                                         database with made-up accounts; nothing leaves this computer
@@ -24,7 +24,7 @@ const { values: flags } = parseArgs({ options: {
   port: { type: "string", default: "8790" }, target: { type: "string" }, site: { type: "string" },
   // For the stand-in: the key's mode, every platform open, a hosted connection that may see board names, another video.
   mode: { type: "string", default: "prepare" }, preview: { type: "boolean", default: false }, "private-data": { type: "boolean", default: false },
-  // The stand-in with "Sign in with Clip Dash" instead of a key: an MCP client signs in through /oauth, then hands
+  // The stand-in with "Sign in with ClipDash" instead of a key: an MCP client signs in through /oauth, then hands
   // its access token to POST /demo-token, and the box works with that connection. Needs --site for the pages.
   "sign-in": { type: "boolean", default: false }, clip: { type: "string" },
 } });
@@ -81,4 +81,4 @@ http.createServer(async (req, res) => {
     console.error(e);
     res.writeHead(500).end(String(e?.message ?? e));
   }
-}).listen(PORT, "127.0.0.1", () => console.log(`Clip Dash box host: ${ORIGIN}/  (${target ? `tools of ${target}` : "stand-in database"})`));
+}).listen(PORT, "127.0.0.1", () => console.log(`ClipDash box host: ${ORIGIN}/  (${target ? `tools of ${target}` : "stand-in database"})`));

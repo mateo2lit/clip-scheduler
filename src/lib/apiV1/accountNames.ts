@@ -2,7 +2,7 @@
 //
 // Pinterest and LinkedIn do not allow what their API returns (the profile's own name among it) to
 // be passed to a third party, and an AI app is one. For those platforms a caller gets the label the
-// person typed on Clip Dash, or else a neutral name: "Pinterest account 1". Connecting an account
+// person typed on ClipDash, or else a neutral name: "Pinterest account 1". Connecting an account
 // stores the platform's own name in both `profile_name` and `label`, so only a label that differs
 // from profile_name was typed. (A label typed before the rename route stopped overwriting
 // profile_name looks the same as an untyped one: it stays neutral until the person renames again.)

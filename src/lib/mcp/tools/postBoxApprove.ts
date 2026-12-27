@@ -14,14 +14,14 @@ const REFUSED: Record<ChatRefusal, string> = {
   not_allowed: "Approving in the chat is not available for this connection.",
   ticket: "This box can't approve any more.",
   changed: "The posts are not the ones the person was shown.",
-  refused: "Clip Dash could not approve these posts here.",
+  refused: "ClipDash could not approve these posts here.",
 };
 
 export const boxApproveTool = defineTool({
   name: "box_approve",
   title: "Approve the posts in the box",
   description:
-    "Used by the Clip Dash box on screen when the person presses Approve there: approves the posts they were just shown, so that they go out publicly at their times. It needs a one-use ticket that only the box has. An assistant has no such ticket: approving is the person's own act.",
+    "Used by the ClipDash box on screen when the person presses Approve there: approves the posts they were just shown, so that they go out publicly at their times. It needs a one-use ticket that only the box has. An assistant has no such ticket: approving is the person's own act.",
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   write: true,
   input: z.strictObject({ box_id: BoxId, ticket: z.string().min(1).max(100), content_version: z.string().regex(/^[0-9a-f]{32}$/) }),

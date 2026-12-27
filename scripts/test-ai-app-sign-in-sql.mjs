@@ -1,5 +1,5 @@
 // Run: node --test scripts/test-ai-app-sign-in-sql.mjs
-// The database rules of "Sign in with Clip Dash" (supabase/migrations/20261228000001_ai_app_sign_in.sql).
+// The database rules of "Sign in with ClipDash" (supabase/migrations/20261228000001_ai_app_sign_in.sql).
 // The cases below run on the in-memory version (scripts/fakeSignIn.mjs) that the route tests use. To run
 // the same cases on the real SQL in a real Postgres, install @electric-sql/pglite outside the repo and:
 //   PGLITE=/path/to/node_modules/@electric-sql/pglite/dist/index.js node --test scripts/test-ai-app-sign-in-sql.mjs

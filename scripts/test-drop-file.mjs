@@ -13,7 +13,7 @@ test("a matching video within the limit is accepted", () => {
 });
 
 test("non-videos, empty files, oversized files and the wrong family are refused before uploading", () => {
-  assert.match(d().checkDropFile({ name: "notes.txt", size: 10 }, session), /isn't a video Clip Dash can post/);
+  assert.match(d().checkDropFile({ name: "notes.txt", size: 10 }, session), /isn't a video ClipDash can post/);
   assert.match(d().checkDropFile({ name: "clip.mp4", size: 0 }, session), /empty/);
   assert.match(d().checkDropFile({ name: "clip.mp4", size: 10_500_001 }, session), /this link accepts up to 10 MB/);
   assert.match(d().checkDropFile({ name: "clip.webm", size: 100 }, session), /expects an MP4 or MOV video/);
@@ -90,7 +90,7 @@ test("server errors become plain wording, with a retry only where one can help",
   assert.equal(dropProblem(401, env("drop_link_invalid")).canRetry, false);
   assert.match(dropProblem(410, env("drop_link_used")).message, /already been uploaded/);
   const rejected = dropProblem(422, env("upload_rejected", { reason: "it is not an MP4, MOV, M4V or WebM video" }));
-  assert.match(rejected.message, /^Clip Dash couldn't accept that file because it is not an MP4, MOV, M4V or WebM video\. .*new link/);
+  assert.match(rejected.message, /^ClipDash couldn't accept that file because it is not an MP4, MOV, M4V or WebM video\. .*new link/);
   assert.match(dropProblem(422, env("upload_rejected")).message, /because it could not be checked as a video/);
   assert.equal(rejected.canRetry, false);
   const limited = dropProblem(429, env("rate_limited", { retry_after: 42 }));

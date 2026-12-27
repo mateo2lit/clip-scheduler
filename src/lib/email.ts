@@ -804,7 +804,7 @@ export async function sendApprovedInChatEmail(
 const ACCESS_TEXT: Record<string, string> = {
   read: "It can look at these accounts, your uploads and your posts, and can't change anything.",
   prepare: "It can upload videos and prepare posts. Nothing is published until you approve it.",
-  auto: "It can upload videos and prepare posts, and where Clip Dash allows it posts go out without your approval.",
+  auto: "It can upload videos and prepare posts, and where ClipDash allows it posts go out without your approval.",
 };
 
 /** Sent after every new connection, and (`changed`) when an app got more access in Settings, so a person who was tricked into one, or whose login was used, finds out. */

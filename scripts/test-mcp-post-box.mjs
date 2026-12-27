@@ -41,7 +41,7 @@ test("open_post_box creates nothing, fills in what was said, and tells the assis
 
   const none = await call("open_post_box", args, mcpActor(), { drawsBoxes: false });
   assert.equal(sc(none).box, "not_supported");
-  assert.match(none.content[0].text, /cannot show the Clip Dash box, so nothing opened and nothing was created\. create_post takes the same details.*approval_url/);
+  assert.match(none.content[0].text, /cannot show the ClipDash box, so nothing opened and nothing was created\. create_post takes the same details.*approval_url/);
   const unsaid = await call("open_post_box", args);
   assert.equal(sc(unsaid).box, "unknown");
   assert.match(unsaid.content[0].text, /If the person sees no box, create_post/);
@@ -263,7 +263,7 @@ test("the box's own tools are for the box, say so, and only box_approve can appr
   for (const t of own) {
     const approve = t.name === "box_approve";
     assert.deepEqual(t._meta, { ui: { visibility: ["app"] }, ...(approve ? { "anthropic/requiresUserInteraction": true } : {}) }, t.name);
-    assert.match(t.description, /^Used by the Clip Dash box on screen/, t.name);
+    assert.match(t.description, /^Used by the ClipDash box on screen/, t.name);
     assert.deepEqual([t.annotations.openWorldHint, t.annotations.destructiveHint], [approve, approve], t.name);
   }
   for (const file of ["src/lib/mcp/tools/postBox.ts", "src/lib/services/postBox.ts"]) {

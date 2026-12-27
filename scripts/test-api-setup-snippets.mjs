@@ -66,7 +66,7 @@ test("the snippets match the agreed text exactly and drop a trailing slash from 
   assert.equal(
     m.agentSnippet("https://clipdash.test"),
     [
-      "You can post my videos through the Clip Dash API.",
+      "You can post my videos through the ClipDash API.",
       'Base URL: https://clipdash.test/api/v1. Send the header "Authorization: Bearer cd_live_YOUR_KEY" on every request.',
       "1. GET /accounts lists the accounts you may use. Always pass an explicit account_id; never guess between accounts.",
       '2. To upload a video file: POST /uploads with filename, size_bytes and content_type. PUT the file to put.url with the headers given, then POST complete_url. If you can\'t send files, give me browser_upload_url and I will drop the file there; then poll GET /uploads/{id} until status is "completed".',
@@ -99,7 +99,7 @@ test("mode wording: three options, Prepare is the default, Auto names only the p
   assert.equal(opts[2].label, "Auto-publish where allowed");
   assert.match(opts[0].description, /can't create or change anything/i);
   assert.match(opts[2].description, /Bluesky/);
-  assert.match(opts[2].description, /Every other platform needs your approval or isn't available through the API yet\.$/);
+  assert.match(opts[2].description, /Every other platform needs your approval or isn't available through the API yet\. A post you approved or made yourself waits for you again if it is moved earlier\.$/);
   assert.doesNotMatch(opts[2].description, /Instagram|YouTube/);
 
   const two = plain(m.modeOptions({ ...modes, x: "auto" }));

@@ -26,7 +26,7 @@ export async function POST(req: Request): Promise<Response> {
     }
     const r = await registerClient(uris, clientIp(req));
     if (!r.ok && r.reason === "busy") return oauthError("temporarily_unavailable", "Too many registrations. Try again later.", 429, { "Retry-After": String(r.retryAfter ?? 60) });
-    if (!r.ok) return oauthError("invalid_redirect_uri", "These return addresses do not belong to an app Clip Dash supports. An API key works with any app.");
+    if (!r.ok) return oauthError("invalid_redirect_uri", "These return addresses do not belong to an app ClipDash supports. An API key works with any app.");
     return noStoreJson({
       client_id: r.clientId,
       client_name: r.name,

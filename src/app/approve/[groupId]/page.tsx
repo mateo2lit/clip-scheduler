@@ -392,7 +392,7 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
                   Prepared by {v.created_by.app ? "" : "API key "}<span className="text-white/85">&ldquo;{v.created_by.key_name}&rdquo;</span>.{" "}
                 </>
               ) : v.created_by.source !== "web" ? (
-                "Prepared through the Clip Dash API. "
+                "Prepared through the ClipDash API. "
               ) : null}
               Nothing is posted until you approve.
             </p>
@@ -561,7 +561,7 @@ function ApprovedCard({ view, result, timeOpts }: { view: ApprovalView; result: 
       <div className="text-center">
         <CheckCircle className="mx-auto h-10 w-10 text-emerald-400" weight="duotone" />
         <h1 className="mt-4 text-2xl font-bold tracking-tight">Scheduled</h1>
-        <p className="mt-2 text-sm text-white/60">Clip Dash posts each one at the time below.</p>
+        <p className="mt-2 text-sm text-white/60">ClipDash posts each one at the time below.</p>
       </div>
       <ul className="mt-6 divide-y divide-white/5">
         {approved.map((r) => (

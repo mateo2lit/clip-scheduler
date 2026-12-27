@@ -1,4 +1,4 @@
-// Upload tickets: how a video gets into Clip Dash through the API. Video bytes never pass through
+// Upload tickets: how a video gets into ClipDash through the API. Video bytes never pass through
 // this server: a ticket hands out a Supabase Storage signed upload URL for a path the server
 // chooses (`${teamId}/api/${ticketId}.${ext}`; the ticket id becomes the uploads.id). The drop link
 // token is a bearer credential: only its SHA-256 hash is stored, and neither the token, its hash,

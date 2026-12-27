@@ -1,4 +1,4 @@
-// Who may reach /api/mcp: Clip Dash API keys (Authorization: Bearer cd_live_…), resolved by
+// Who may reach /api/mcp: ClipDash API keys (Authorization: Bearer cd_live_…), resolved by
 // resolveActor on channel "mcp", and, while OAUTH_SIGN_IN is on, AI apps that signed in
 // (cd_oat_…, src/lib/oauth/connectionActor.ts). Then the 401 also says where to sign in.
 import { resolveActor, type Actor } from "@/lib/auth/actor";
@@ -13,7 +13,7 @@ import { jsonRpcErrorResponse } from "./errors";
 export const MCP_MAX_BODY_BYTES = 262_144;
 
 const KEY_PREFIX = "cd_live_";
-const REALM = 'Bearer realm="Clip Dash"';
+const REALM = 'Bearer realm="ClipDash"';
 
 /** /api/mcp exists only while API_ACCESS_TEAM_IDS lists at least one team (else the route answers 404). */
 export function mcpEndpointEnabled(): boolean {
@@ -43,9 +43,9 @@ export function checkOrigin(req: Request): Response | null {
 export type McpDoor = { ok: true; getActor?: () => Promise<Actor> } | { ok: false; response: Response };
 
 const CONNECTION_REFUSED: Record<string, string> = {
-  invalid: "This sign-in is not valid. Connect Clip Dash again in your AI app.",
-  expired: "This sign-in has expired. Refresh it, or connect Clip Dash again in your AI app.",
-  revoked: "Clip Dash was disconnected from this AI app. Connect it again in the app to use it.",
+  invalid: "This sign-in is not valid. Connect ClipDash again in your AI app.",
+  expired: "This sign-in has expired. Refresh it, or connect ClipDash again in your AI app.",
+  revoked: "ClipDash was disconnected from this AI app. Connect it again in the app to use it.",
 };
 
 function refusal(message: string, reason: string): McpDoor {

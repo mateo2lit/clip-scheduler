@@ -73,7 +73,7 @@ export function draftTime(raw: string): DraftTime | null {
 function draftSettings(platform: Platform, raw: Record<string, unknown>): { settings: Record<string, unknown>; ignored: string[] } {
   const name = PLATFORM_LABELS[platform];
   if (platform === "tiktok") {
-    return { settings: {}, ignored: Object.keys(raw).length > 0 ? ["TikTok's options are chosen by the person on the Clip Dash approval page."] : [] };
+    return { settings: {}, ignored: Object.keys(raw).length > 0 ? ["TikTok's options are chosen by the person on the ClipDash approval page."] : [] };
   }
   const settings: Record<string, unknown> = {};
   const ignored: string[] = [];

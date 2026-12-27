@@ -377,9 +377,9 @@ function targetWarnings(
   if (actor.mode === "read") out.push(`This ${holding(actor)} can check posts but cannot create them.`);
   if (!ctx.autoEligible) {
     if (publishModeFor(account.provider, actor.teamId) !== "auto") {
-      out.push(`${label} posts made through the API wait until the person who connected the account approves them in Clip Dash.`);
+      out.push(`${label} posts made through the API wait until the person who connected the account approves them in ClipDash.`);
     } else if (actor.mode === "prepare") {
-      out.push(`This ${holding(actor)}'s mode is "${actor.mode}", so its posts wait until the person who connected the account approves them in Clip Dash.`);
+      out.push(`This ${holding(actor)}'s mode is "${actor.mode}", so its posts wait until the person who connected the account approves them in ClipDash.`);
     }
     if (tp.needsChoices.includes("tiktok")) {
       out.push("TikTok's privacy, interaction and branded-content choices are made by the person on the approval page.");
@@ -392,7 +392,7 @@ function targetWarnings(
     }
   }
   if (ctx.upload && (ctx.upload.duration_seconds === null || ctx.upload.duration_seconds === undefined)) {
-    out.push(`Clip Dash could not read this video's length, so check that it is within ${label}'s length limit.`);
+    out.push(`ClipDash could not read this video's length, so check that it is within ${label}'s length limit.`);
   }
   if (tp.postsRemaining !== null && tp.postsRemaining > 0 && tp.postsRemaining <= LOW_REMAINING) {
     out.push(`Only ${tp.postsRemaining} more posts fit on this account within 24 hours of the scheduled time.`);
@@ -619,7 +619,7 @@ function checkEditedText(row: PostRow, account: AccountRow, text: { title: strin
   if (published(text, settings) === published(row, settings) && published(text, plainSettings) !== published(row, plainSettings)) {
     throw validationError(
       field,
-      `this post's ${PLATFORM_LABELS[provider]} text was set separately on the Clip Dash website, so this change would not be published. Change it on the website, or cancel this post and create a new one`,
+      `this post's ${PLATFORM_LABELS[provider]} text was set separately on the ClipDash website, so this change would not be published. Change it on the website, or cancel this post and create a new one`,
     );
   }
   const tooLong = captionTooLongError(provider, account.id, composedText({ provider, title: text.title, description: text.description, settings }), settings);
@@ -676,16 +676,24 @@ async function planEdit(actor: Actor, row: PostRow, account: AccountRow, input: 
   // Any edit of a pending row restarts its pending_since: its 7-day clock, and the value an approval
   // page loaded earlier must match (so that page cannot write back an old time or approve old text).
   // On a scheduled row, a prepare key's change always goes back to approval, the time included:
-  // nothing such a key does may publish at a time, or with a text, that no person approved. With an
-  // auto key a time change keeps the status, except on NEVER_AUTO_PLATFORMS, whose rules want a person
-  // to agree to every post as it goes out; and a text change takes the row back to approval unless
+  // nothing such a key does may publish at a time, or with a text, that no person approved. With any
+  // key, a post a person approved or made on the website goes back when its time moves EARLIER than it
+  // is now: the person may count on the time that is left to look again or stop it (after approving in
+  // a chat, at least 5 minutes). Otherwise, with an auto key, a time change keeps the status, except on
+  // NEVER_AUTO_PLATFORMS, whose rules want a person to agree to every post as it goes out; and a text change takes the row back to approval unless
   // it could skip approval now, as at creation (then it is no longer "approved" by anyone). A website
   // post whose text an assistant changed always goes back to a person, whatever the key's mode: the
   // worker's claim-time check cannot tell that its content now came from a key.
   let backToPending = false;
   const nowIso = new Date(now).toISOString();
+  const byPerson = !skippedApproval(row);
+  // Written so that a missing or unreadable time counts as earlier.
+  const earlier = values.scheduled_for !== undefined && !(Date.parse(values.scheduled_for as string) >= Date.parse(row.scheduled_for ?? ""));
   if (row.status === "pending_approval") {
     values.pending_since = nowIso;
+  } else if (byPerson && earlier) {
+    backToPending = true;
+    Object.assign(values, pendingAgain(row, nowIso, rowNeedsChoices(row)));
   } else if (changed.includes("text") || actor.mode !== "auto" || NEVER_AUTO_PLATFORMS.includes(account.provider)) {
     const needs = rowNeedsChoices(row);
     if (!madeOnWebsite(row) && isAutoEligible(actor, account, needs)) {
@@ -711,8 +719,9 @@ export async function updatePost(actor: Actor, postId: string, input: UpdatePost
 export async function editPost(actor: Actor, postId: string, input: UpdatePostInput): Promise<{ post: PostView; changed: string[] }> {
   requireMode(actor, "change posts");
   // A second pass only when the row changed between the read and the write (decided again on its new
-  // state). The write matches the status, title and description that were read, so a concurrent
-  // claim, approval or other edit is never overwritten with text computed from an older read.
+  // state). The write matches the status, title, description, time and approval that were read, so a
+  // concurrent claim, approval or other edit is never overwritten with values computed from an older
+  // read, and "earlier" is always measured against the time the post really has.
   for (let attempt = 0; attempt < 2; attempt++) {
     const { row, account } = await loadVisiblePost(actor, postId, "*");
     const plan = await planEdit(actor, row, account, input);
@@ -720,6 +729,8 @@ export async function editPost(actor: Actor, postId: string, input: UpdatePostIn
     let q = supabaseAdmin.from("scheduled_posts").update(plan.values).eq("id", row.id).eq("team_id", actor.teamId).eq("status", row.status);
     q = row.title == null ? q.is("title", null) : q.eq("title", row.title);
     q = row.description == null ? q.is("description", null) : q.eq("description", row.description);
+    q = row.scheduled_for == null ? q.is("scheduled_for", null) : q.eq("scheduled_for", row.scheduled_for);
+    q = row.approved_at == null ? q.is("approved_at", null) : q.eq("approved_at", row.approved_at);
     const { data, error } = await q.select(POST_COLUMNS);
     if (error) throw new Error(`post update failed: ${error.code ?? ""}`.trim());
     const updated = ((data ?? []) as PostRow[])[0];

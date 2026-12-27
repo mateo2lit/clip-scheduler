@@ -527,7 +527,7 @@ export function ApiAccessTab() {
       setCreateForm(emptyKeyForm());
       void loadActivity();
     } catch {
-      setCreateError("Couldn't reach Clip Dash. Check your connection and try again.");
+      setCreateError("Couldn't reach ClipDash. Check your connection and try again.");
     } finally {
       setCreating(false);
     }
@@ -554,7 +554,7 @@ export function ApiAccessTab() {
       setEditing(null);
       void loadActivity();
     } catch {
-      setEditError("Couldn't reach Clip Dash. Check your connection and try again.");
+      setEditError("Couldn't reach ClipDash. Check your connection and try again.");
     } finally {
       setSaving(false);
     }
@@ -576,7 +576,7 @@ export function ApiAccessTab() {
       if (editing?.key.id === id) setEditing(null);
       void loadActivity();
     } catch {
-      setRevokeError({ id, message: "Couldn't reach Clip Dash. Check your connection and try again." });
+      setRevokeError({ id, message: "Couldn't reach ClipDash. Check your connection and try again." });
     } finally {
       setRevoking(null);
     }
@@ -596,7 +596,7 @@ export function ApiAccessTab() {
       setEvents((prev) => appendEvents(prev, r.json.data.events ?? []));
       setNextCursor(r.json.data.next_cursor ?? null);
     } catch {
-      setMoreError("Couldn't reach Clip Dash. Check your connection and try again.");
+      setMoreError("Couldn't reach ClipDash. Check your connection and try again.");
     } finally {
       setLoadingMore(false);
     }
@@ -658,7 +658,7 @@ export function ApiAccessTab() {
           <div>
             <h2 className={HEADING}>API keys</h2>
             <p className="text-xs text-white/60 mt-1">
-              {teamWide ? "Every key in this workspace." : "The keys you created."} Keys let an AI app or script use Clip Dash for you.
+              {teamWide ? "Every key in this workspace." : "The keys you created."} Keys let an AI app or script use ClipDash for you.
             </p>
           </div>
           {keys.limit > 0 && (
@@ -849,7 +849,7 @@ export function ApiAccessTab() {
         <h2 className={`${HEADING} mb-4`}>{apps.enabled ? "Or set up an app with an API key" : "Set up your AI app"}</h2>
         <div className={`${CARD} p-5 space-y-3`}>
           <p className="text-sm text-white/50">
-            Connect an AI app to Clip Dash&apos;s MCP server, give your AI assistant this text, or try the API with curl. Replace{" "}
+            Connect an AI app to ClipDash&apos;s MCP server, give your AI assistant this text, or try the API with curl. Replace{" "}
             <span className="font-mono text-white/70">cd_live_YOUR_KEY</span> with your key.
           </p>
           <SetupSnippets apiKey={null} signIn={apps.enabled} />

@@ -35,7 +35,7 @@ export function Line({ name, turned }: { name: keyof typeof LINES; turned?: bool
 /** public/logo.svg, with the word in the text colour so it shows on light and dark. */
 export function Logo() {
   return (
-    <svg class="logo" viewBox="25 42 325 78" role="img" aria-label="Clip Dash">
+    <svg class="logo" viewBox="25 42 325 78" role="img" aria-label="ClipDash">
       <defs>
         {[["a", "#6366f1", "#ec4899"], ["b", "#ec4899", "#f59e0b"], ["c", "#f59e0b", "#6366f1"]].map(([id, from, to]) => (
           <linearGradient id={`dash-${id}`} key={id}>

@@ -116,7 +116,7 @@ export const ROUTES: RouteDoc[] = [
     method: "get", path: "/accounts", operationId: "listAccounts", tag: "Workspace", response: "ListAccountsResponse", status: 200,
     summary: "Accounts this key can post to",
     description:
-      "The accounts this key can post to: the accounts the key's owner connected in Clip Dash, narrowed by the key's account list, on platforms open to the API. "
+      "The accounts this key can post to: the accounts the key's owner connected in ClipDash, narrowed by the key's account list, on platforms open to the API. "
       + "publish_mode is \"approval\" when posts to the account wait for the owner's approval, \"auto\" when they can be scheduled without it (only with a key in auto mode). "
       + "posts_remaining_today is how many more posts fit on the account within 24 hours of now. needs_reconnect: the owner must reconnect the account on the website before posts can go out.",
     errors: KEY_ERRORS,
@@ -157,7 +157,7 @@ export const ROUTES: RouteDoc[] = [
     method: "post", path: "/posts", operationId: "createPost", tag: "Posts", body: "CreatePostBody", response: "PostGroupView", status: 201, idempotencyHeader: true,
     summary: "Create posts (one group)",
     description:
-      "Creates one post group: one post per target account, all with the same video. Created posts wait for the account owner's approval in Clip Dash unless the response says otherwise: "
+      "Creates one post group: one post per target account, all with the same video. Created posts wait for the account owner's approval in ClipDash unless the response says otherwise: "
       + "approval_required is true (and approval_url is set) while they wait, each post's status is pending_approval or scheduled, and each post's warnings say why it waits and what the approval page will ask. "
       + "A group is approved or rejected as a whole. A post waiting for approval expires after 7 days: it is deleted if nobody approved it by then. "
       + "schedule {\"type\":\"now\"} posts as soon as the group is approved (or on the next run if it needs no approval); {\"type\":\"at\",\"at\":\"<ISO-8601 time with offset>\"} posts at that time. The API cannot create drafts. "
@@ -195,7 +195,7 @@ export const ROUTES: RouteDoc[] = [
     summary: "Change a post's text or time",
     description:
       "Changes caption (description is another name for it), title and/or scheduled_for of a post that is pending_approval or scheduled. "
-      + "With a prepare key, any change to a scheduled post (its time too) sends it back for approval. With an auto key, a text change does so unless the post was made through the API and could skip approval now, and a time change keeps the status, except on TikTok, YouTube, LinkedIn and Pinterest, where it waits for approval again. "
+      + "With a prepare key, any change to a scheduled post (its time too) sends it back for approval. With an auto key, a text change does so unless the post was made through the API and could skip approval now, and a later time keeps the status, except on TikTok, YouTube, LinkedIn and Pinterest, where it waits for approval again. With any key, an earlier time sends a post that a person approved or made on the website back for approval. "
       + "Any change to a pending post restarts its 7-day approval window. Sending values equal to the current ones changes nothing. "
       + "A text-only post made on the website is refused (post_not_editable): it is edited there.",
     errors: [...WRITE_ERRORS, "forbidden_mode", "validation_failed", "post_not_found", "post_not_editable", "platform_disabled", "caption_too_long", "cap_reached"],
@@ -212,7 +212,7 @@ export const ROUTES: RouteDoc[] = [
     description:
       "Sends a failed post again now. With a prepare key it always waits for approval first, even if a person approved it before. With an auto key, a post a person approved, or one made on the website, goes back to scheduled, "
       + "and a post that skipped approval does so only if it could skip it now; otherwise it waits for approval again. On TikTok, YouTube, LinkedIn and Pinterest it always waits for approval again. Counts toward this key's posts per day and the account's 24-hour limit. "
-      + "A post is never sent twice: when the platform already has the video, the post goes back to processing and Clip Dash checks on it; when it may already be live, the retry is refused (post_not_retryable) and a person decides on the website. A text-only post made on the website is refused too: it is retried there.",
+      + "A post is never sent twice: when the platform already has the video, the post goes back to processing and ClipDash checks on it; when it may already be live, the retry is refused (post_not_retryable) and a person decides on the website. A text-only post made on the website is refused too: it is retried there.",
     errors: [...WRITE_ERRORS, "forbidden_mode", "post_not_found", "post_not_retryable", "platform_disabled", "upload_deleted", "upload_not_ready", "cap_reached"],
   },
   {
@@ -237,7 +237,7 @@ const FIELD_NOTES: Record<string, Record<string, string>> = {
   PublishedText: {
     title: "The title the platform receives (null where the platform has none).",
     caption: "The text the platform receives, exactly as it will be sent.",
-    truncated: "true when Clip Dash cuts the text to the platform's limit before sending it.",
+    truncated: "true when ClipDash cuts the text to the platform's limit before sending it.",
     will_fail: "Why the platform will refuse this text, or null.",
   },
   PostView: {
@@ -246,9 +246,9 @@ const FIELD_NOTES: Record<string, Record<string, string>> = {
     approval_required: "true while the post waits for the account owner's approval; approval_url is set then.",
     approval_url: "The page where the account owner approves or rejects the group (for a person, not for the API).",
     needs_choices: "Choices the approval page will ask for (for example tiktok, privacy_status, board_id).",
-    source: "Where the post was made: web (the Clip Dash website), api or mcp.",
+    source: "Where the post was made: web (the ClipDash website), api or mcp.",
     read_only: "true when this key cannot change the post.",
-    warnings: "Notes about this post: why it waits for approval, what the approval page will ask, what Clip Dash could not check. Filled in when the post is created; empty when a stored post is read back.",
+    warnings: "Notes about this post: why it waits for approval, what the approval page will ask, what ClipDash could not check. Filled in when the post is created; empty when a stored post is read back.",
   },
   PostGroupView: {
     approval_required: "true while any post of the group waits for approval; approval_url is set then.",
@@ -401,12 +401,12 @@ function operation(r: RouteDoc): Json {
 }
 
 const INTRO = [
-  "Upload a video to Clip Dash and schedule it to the social accounts a person connected there (YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, Pinterest). Written for developers and for AI agents.",
+  "Upload a video to ClipDash and schedule it to the social accounts a person connected there (YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, Pinterest). Written for developers and for AI agents.",
   "",
-  "Keys: send `Authorization: Bearer cd_live_...`. A person creates keys in Clip Dash under Settings > AI & API. A key acts for the person who created it and reaches only the accounts that person connected, narrowed by the key's account list. "
+  "Keys: send `Authorization: Bearer cd_live_...`. A person creates keys in ClipDash under Settings > AI & API. A key acts for the person who created it and reaches only the accounts that person connected, narrowed by the key's account list. "
     + "Modes: read (read and validate only), prepare (new posts wait for approval, and so do posts the key changes or retries), auto (posts skip approval only where the account's publish_mode is auto).",
   "",
-  "Approval: created posts wait for the account owner's approval in Clip Dash unless the response says otherwise. While they wait, approval_required is true and approval_url is the page where that person approves or rejects them; "
+  "Approval: created posts wait for the account owner's approval in ClipDash unless the response says otherwise. While they wait, approval_required is true and approval_url is the page where that person approves or rejects them; "
     + "posts not approved within 7 days are deleted. TikTok's privacy, comment, duet, stitch and branded-content choices are made by a person on the approval page, so the API does not accept them.",
   "",
   "Steps: 1. GET /me and GET /accounts. 2. POST /uploads, send the file to put.url (or give browser_upload_url to a person), then POST /uploads/{id}/complete. "
@@ -444,7 +444,7 @@ export function buildOpenApi(): Json {
     enum: codes,
     description:
       "Every error code with its HTTP status: " + codes.map((c) => `${c} (${API_ERRORS[c].status})`).join(", ") + ". "
-      + `Codes no operation lists (${codes.filter((c) => !used.has(c)).join(", ")}) come from Clip Dash's own pages or from paths that do not exist.`,
+      + `Codes no operation lists (${codes.filter((c) => !used.has(c)).join(", ")}) come from ClipDash's own pages or from paths that do not exist.`,
     "x-http-status": Object.fromEntries(codes.map((c) => [c, API_ERRORS[c].status])),
   };
 
@@ -453,12 +453,12 @@ export function buildOpenApi(): Json {
 
   return {
     openapi: "3.1.0",
-    info: { title: "Clip Dash API", version: "1.0.0-preview", description: INTRO },
+    info: { title: "ClipDash API", version: "1.0.0-preview", description: INTRO },
     servers: [{ url: "https://clipdash.org/api/v1" }],
     security: [{ ApiKey: [] }],
     tags: [
       { name: "Workspace", description: "The workspace, the key and the accounts it can post to." },
-      { name: "Uploads", description: "Getting a video into Clip Dash." },
+      { name: "Uploads", description: "Getting a video into ClipDash." },
       { name: "Posts", description: "Creating, following and changing posts." },
     ],
     paths,
@@ -468,7 +468,7 @@ export function buildOpenApi(): Json {
           type: "http",
           scheme: "bearer",
           bearerFormat: "cd_live_…",
-          description: "A Clip Dash API key: cd_live_ followed by 43 characters. Shown once when created; create and revoke keys in Settings > AI & API.",
+          description: "A ClipDash API key: cd_live_ followed by 43 characters. Shown once when created; create and revoke keys in Settings > AI & API.",
         },
       },
       headers: HEADERS,

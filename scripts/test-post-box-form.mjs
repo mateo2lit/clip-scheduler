@@ -61,7 +61,7 @@ test("the assistant's arguments: times in every form, and unusable parts left ou
 test("the first form: one account per named platform, never a guess between several, and a reason for the rest", () => {
   const { form: a, notes } = start({ platforms: ["instagram", "x", "linkedin"], caption: "Hi", time: "2026-12-28T17:00" }, ACCOUNTS.filter((x) => x.platform !== "linkedin"));
   assert.deepEqual(plain(a.accountIds), [id(1)]);
-  assert.deepEqual(plain(notes), ["You have 2 X accounts. Pick where this goes.", "No LinkedIn account is connected. You can connect one on Clip Dash."]);
+  assert.deepEqual(plain(notes), ["You have 2 X accounts. Pick where this goes.", "No LinkedIn account is connected. You can connect one on ClipDash."]);
   assert.deepEqual([a.when, a.local, a.caption], ["at", "2026-12-28T17:00", "Hi"]);
   // A platform that is off has its own reason in the box; it is not "not connected".
   assert.deepEqual(plain(start({ platforms: ["youtube"] }, [], [{ platform: "youtube", reason: "Not open yet" }]).notes), []);
@@ -139,7 +139,7 @@ test("the server's refusals in the box's words, next to their account", () => {
   assert.match(say([{ code: "x_duplicate_across_accounts", message: "…", path: "targets.1.account_id" }])[0].message, /Leave X out/);
   const cap = say([{ code: "cap_reached", message: `Instagram account ${id(1)} already has 50 posts within 24 hours of …`, path: "targets.0.account_id" }])[0].message;
   assert.doesNotMatch(cap, /0000/);
-  assert.match(say([{ code: "platform_disabled", message: "YouTube is not open yet. Pick an account on another platform from GET /api/v1/accounts, or post this one from the Clip Dash website.", path: "targets.0.account_id" }])[0].message, /^YouTube is not open yet\. Leave it out/);
+  assert.match(say([{ code: "platform_disabled", message: "YouTube is not open yet. Pick an account on another platform from GET /api/v1/accounts, or post this one from the ClipDash website.", path: "targets.0.account_id" }])[0].message, /^YouTube is not open yet\. Leave it out/);
   assert.equal(say([{ code: "upload_deleted", message: "a", path: "upload_id" }, { code: "upload_deleted", message: "b", path: "upload_id" }]).length, 1, "said once");
 });
 

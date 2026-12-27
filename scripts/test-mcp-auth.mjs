@@ -12,7 +12,7 @@ test("no Authorization header: 401 with the REST message and a Bearer challenge"
   const r = await auth(db).checkMcpDoor(req());
   assert.equal(r.ok, false);
   assert.equal(r.response.status, 401);
-  assert.equal(r.response.headers.get("www-authenticate"), 'Bearer realm="Clip Dash"');
+  assert.equal(r.response.headers.get("www-authenticate"), 'Bearer realm="ClipDash"');
   const body = await r.response.json();
   assert.deepEqual([body.jsonrpc, body.id, body.error.code, body.error.data], ["2.0", null, -32001, { code: "unauthorized", reason: "missing" }]);
   assert.match(body.error.message, /Authorization: Bearer cd_live_/);
@@ -30,7 +30,7 @@ test("any other token: 401 invalid", async () => {
   const r = await auth(mcpDb()).checkMcpDoor(req({ authorization: "Bearer sk-something" }));
   assert.equal(r.ok, false);
   assert.equal(r.response.status, 401);
-  assert.equal(r.response.headers.get("www-authenticate"), 'Bearer realm="Clip Dash", error="invalid_token"');
+  assert.equal(r.response.headers.get("www-authenticate"), 'Bearer realm="ClipDash", error="invalid_token"');
   const body = await r.response.json();
   assert.deepEqual(body.error.data, { code: "unauthorized", reason: "invalid" });
   assert.match(body.error.message, /This API key is not valid/);
@@ -39,7 +39,7 @@ test("any other token: 401 invalid", async () => {
 test("another scheme (Basic): 401 with a plain challenge, no error=", async () => {
   const r = await auth(mcpDb()).checkMcpDoor(req({ authorization: "Basic xyz" }));
   assert.equal(r.response.status, 401);
-  assert.equal(r.response.headers.get("www-authenticate"), 'Bearer realm="Clip Dash"');
+  assert.equal(r.response.headers.get("www-authenticate"), 'Bearer realm="ClipDash"');
 });
 
 test("a lowercase bearer scheme with a cd_live_ key passes the door", async () => {

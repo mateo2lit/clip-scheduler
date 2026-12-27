@@ -29,7 +29,7 @@ export function checkDropFile(
   session: { filename: string; max_bytes: number },
 ): string | null {
   const ext = extensionOf(file.name);
-  if (!videoTypeFor(ext)) return "That file isn't a video Clip Dash can post. Choose an .mp4, .mov, .m4v or .webm file.";
+  if (!videoTypeFor(ext)) return "That file isn't a video ClipDash can post. Choose an .mp4, .mov, .m4v or .webm file.";
   const wantsWebm = extensionOf(session.filename) === "webm";
   if ((ext === "webm") !== wantsWebm) return wantsWebm ? "This link expects a WebM video." : "This link expects an MP4 or MOV video.";
   if (file.size <= 0) return "That file is empty.";
@@ -101,11 +101,11 @@ export const INCOMPLETE_LINK: DropProblem = {
   message: "This upload link is incomplete. Open the full link again, or ask for a new one.",
   canRetry: false,
 };
-export const NETWORK_PROBLEM: DropProblem = { message: "Couldn't reach Clip Dash. Check your connection, then try again.", canRetry: true };
+export const NETWORK_PROBLEM: DropProblem = { message: "Couldn't reach ClipDash. Check your connection, then try again.", canRetry: true };
 export const UPLOAD_FAILED: DropProblem = { message: "The upload didn't finish. Check your connection, then try again.", canRetry: true };
 export const ONE_FILE_ONLY = "This link takes one video. Choose a single file.";
 
-const SERVER_FAULT: DropProblem = { message: "Something went wrong on Clip Dash's side. Wait a minute, then try again.", canRetry: true };
+const SERVER_FAULT: DropProblem = { message: "Something went wrong on ClipDash's side. Wait a minute, then try again.", canRetry: true };
 
 /** Plain wording for an error answer from /api/drop/session or /api/drop/complete, with its code. */
 export function dropProblem(status: number, body: unknown): DropProblem {
@@ -130,7 +130,7 @@ function describeDropError(code: string | null, details: Record<string, unknown>
       return { message: "A video has already been uploaded with this link. Each link takes one video; ask for a new link to send another.", canRetry: false };
     case "upload_rejected": {
       const reason = typeof details.reason === "string" && details.reason ? details.reason : "it could not be checked as a video";
-      return { message: `Clip Dash couldn't accept that file because ${reason}. Ask for a new link to send a video again.`, canRetry: false };
+      return { message: `ClipDash couldn't accept that file because ${reason}. Ask for a new link to send a video again.`, canRetry: false };
     }
     case "rate_limited": {
       const wait = Number(details.retry_after);
@@ -138,11 +138,11 @@ function describeDropError(code: string | null, details: Record<string, unknown>
       return { message: `Too many tries with this link. Wait ${when}, then try again.`, canRetry: true };
     }
     case "rate_limit_unavailable":
-      return { message: "Clip Dash is busy right now. Wait a few seconds, then try again.", canRetry: true };
+      return { message: "ClipDash is busy right now. Wait a few seconds, then try again.", canRetry: true };
     case "upload_completing":
       return { message: "Your video is still being checked. Wait a few seconds, then try again.", canRetry: true };
     case "upload_missing_file":
-      return { message: "Clip Dash didn't receive the video. Try uploading it again.", canRetry: true };
+      return { message: "ClipDash didn't receive the video. Try uploading it again.", canRetry: true };
     case "api_access_disabled":
       return { message: "This upload link isn't available right now. Ask for a new link later.", canRetry: false };
     default:
@@ -151,7 +151,7 @@ function describeDropError(code: string | null, details: Record<string, unknown>
 }
 
 /**
- * True when the link answers "already used" after this page asked Clip Dash to check the upload:
+ * True when the link answers "already used" after this page asked ClipDash to check the upload:
  * the earlier check went through (its answer was lost), so the video was received.
  */
 export function receivedAfterComplete(problem: DropProblem, completeAttempted: boolean): boolean {

@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 
-// `absolute`: the root layout's title template would otherwise add a second "— Clip Dash".
+// `absolute`: the root layout's title template would otherwise add a second "— ClipDash".
 export const metadata: Metadata = {
-  title: { absolute: "Approve post · Clip Dash" },
+  title: { absolute: "Approve post · ClipDash" },
   robots: { index: false, follow: false },
 };
 

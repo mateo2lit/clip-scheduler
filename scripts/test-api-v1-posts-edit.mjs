@@ -47,7 +47,7 @@ test("a website post whose text a key changes always goes back to approval, even
   // A legacy row with no source is a website row too.
   const legacy = makeDb({ scheduled_posts: [{ ...web, source: null }] });
   assert.equal(plain(await svc(legacy).updatePost(testActor({ mode: "auto" }), P, { caption: "new" })).status, "pending_approval");
-  // A time-only change keeps its current rule: the row stays scheduled.
+  // A later time alone keeps its rule: the row stays scheduled.
   const timed = makeDb({ scheduled_posts: [web] });
   assert.equal(plain(await svc(timed).updatePost(testActor({ mode: "auto" }), P, { scheduled_for: iso(NOW + 2 * HOUR) })).status, "scheduled");
 });
@@ -83,13 +83,55 @@ test("schedule and caption edited together on a website row go back to approval"
   assert.deepEqual(emails.sent.map((m) => m.name), ["sendApprovalNeededEmail"]);
 });
 
+test("an earlier time always needs a person again for a post they approved or made on the website, whatever the key's mode", async () => {
+  const at = NOW + 5 * HOUR;
+  const bases = { approved: row({ scheduled_for: iso(at) }), website: row({ scheduled_for: iso(at), source: "web", approved_at: null, approved_by: null, group_id: null }),
+    legacy: row({ scheduled_for: iso(at), source: undefined, approved_at: undefined, approved_by: undefined }),
+    // On the platform that publishes by itself too, also when the text changes with the time.
+    bluesky: row({ scheduled_for: iso(at), provider: "bluesky", platform_account_id: A.bsky }) };
+  for (const [name, base] of Object.entries(bases)) for (const mode of ["auto", "prepare"]) for (const more of [{}, { caption: "new" }]) {
+    const db = makeDb({ scheduled_posts: [base] }); const emails = emailMock();
+    const out = plain(await svc(db, emails).updatePost(testActor({ mode }), P, { scheduled_for: iso(at - 60_000), ...more }));
+    const r = db.tables.scheduled_posts[0];
+    assert.deepEqual([out.status, r.status, r.approved_at, r.approved_by, r.pending_since, r.scheduled_for], ["pending_approval", "pending_approval", null, null, iso(NOW), iso(at - 60_000)], `${name} ${mode}`);
+    assert.deepEqual(emails.sent.map((m) => m.name), ["sendApprovalNeededEmail"], name);
+  }
+  // Nobody approved this one, so it may move either way, as it could be made at any time.
+  const own = makeDb({ scheduled_posts: [{ ...bases.bluesky, approved_at: null, approved_by: null }] });
+  assert.equal(plain(await svc(own).updatePost(testActor({ mode: "auto" }), P, { scheduled_for: iso(at - 60_000) })).status, "scheduled");
+});
+
+test("later and then earlier again: measured against the time the post has now, also when two changes cross", async () => {
+  const at = NOW + 5 * HOUR;
+  const auto = testActor({ mode: "auto" });
+  const db = makeDb({ scheduled_posts: [row({ scheduled_for: iso(at) })] });
+  assert.equal(plain(await svc(db).updatePost(auto, P, { scheduled_for: iso(at + 3 * HOUR) })).status, "scheduled");
+  assert.ok(db.tables.scheduled_posts[0].approved_at);
+  // Still later than the time the person approved, but earlier than now set.
+  assert.equal(plain(await svc(db).updatePost(auto, P, { scheduled_for: iso(at + HOUR) })).status, "pending_approval");
+
+  // The person moves it later between this edit's read and its write: 6 h is then earlier, not later.
+  const race = makeDb({ scheduled_posts: [row({ scheduled_for: iso(at) })] });
+  const from = race.client.from; let moved = false;
+  race.client.from = (table) => {
+    const q = from(table);
+    if (table !== "scheduled_posts") return q;
+    return new Proxy(q, { get: (t, p) => (p !== "update" ? (typeof t[p] === "function" ? t[p].bind(t) : t[p]) : (...a) => {
+      if (!moved) { moved = true; race.tables.scheduled_posts[0].scheduled_for = iso(at + 10 * HOUR); }
+      return t.update(...a);
+    }) });
+  };
+  assert.equal(plain(await svc(race).updatePost(auto, P, { scheduled_for: iso(at + HOUR) })).status, "pending_approval");
+  assert.ok(moved);
+});
+
 test("editing a pending row restarts its pending_since (expiry clock and approval revision)", async () => {
   const db = makeDb({ scheduled_posts: [row({ status: "pending_approval", pending_since: iso(NOW - 3 * 24 * HOUR) })] });
   await svc(db).updatePost(testActor(), P, { title: "T" });
   assert.deepEqual([db.tables.scheduled_posts[0].status, db.tables.scheduled_posts[0].pending_since], ["pending_approval", iso(NOW)]);
 });
 
-test("with an Auto key a time-only change stays scheduled; caps and the past rule are re-checked", async () => {
+test("with an Auto key a later time stays scheduled; caps and the past rule are re-checked", async () => {
   const db = makeDb({ scheduled_posts: [row()] });
   await svc(db).updatePost(testActor({ mode: "auto" }), P, { scheduled_for: "2026-12-11T09:00:00+01:00" });
   assert.deepEqual([db.tables.scheduled_posts[0].status, db.tables.scheduled_posts[0].scheduled_for], ["scheduled", "2026-12-11T08:00:00.000Z"]);
@@ -449,7 +491,7 @@ test("retry never sends a video twice: held by the platform it is checked on; ma
   };
   await refused({ approved_at: null, approved_by: null });
   // The platform may already have published it: only a person can look first.
-  await refused({ provider: "facebook", platform_account_id: A.fb, ig_container_id: null, last_error: "This post may have been published, but Clip Dash couldn't save that. Check the platform before retrying, or it may post twice." });
+  await refused({ provider: "facebook", platform_account_id: A.fb, ig_container_id: null, last_error: "This post may have been published, but ClipDash couldn't save that. Check the platform before retrying, or it may post twice." });
 });
 
 test("TikTok, YouTube, LinkedIn and Pinterest: an Auto key's new time or retry waits for a person again", async () => {
@@ -502,7 +544,7 @@ test("a text-only post from the website can't be edited or retried by any key: a
       const s = svc(db, emails, PREVIEW);
       await assert.rejects(input ? s.updatePost(testActor({ mode }), P, input) : s.retryPost(testActor({ mode }), P), (e) =>
         e.code === (input ? "post_not_editable" : "post_not_retryable") && e.status === 409 && e.details.reason === "text_post"
-        && /text-only post made on the Clip Dash website/.test(e.message) && /Nothing was changed\. The person can .*Scheduled page/.test(e.message));
+        && /text-only post made on the ClipDash website/.test(e.message) && /Nothing was changed\. The person can .*Scheduled page/.test(e.message));
       assert.equal(JSON.stringify(db.tables.scheduled_posts), before, `${mode} ${status}`);
       assert.deepEqual([db.tables.api_audit_log.length, (db.tables.api_rate_counters ?? []).length, emails.sent.length], [0, 0, 0]);
     }

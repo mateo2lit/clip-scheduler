@@ -1,4 +1,4 @@
-// The permission page: an AI app asks to use someone's Clip Dash account. It exists only while
+// The permission page: an AI app asks to use someone's ClipDash account. It exists only while
 // OAUTH_SIGN_IN is on; the middleware asks for a sign-in first and comes back here.
 import { notFound } from "next/navigation";
 import { signInEnabled } from "@/lib/oauth/config";

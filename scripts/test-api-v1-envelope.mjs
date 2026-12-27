@@ -124,7 +124,7 @@ test("no code or message an API caller can see mentions plans, pricing, upgrades
   }
   assert.equal(new ApiError("access_paused").status, 403);
   assert.equal(new ApiError("access_paused").message,
-    "API access for this workspace is paused. The workspace owner can restore it on the Clip Dash website; this key works again as soon as access is restored.");
+    "API access for this workspace is paused. The workspace owner can restore it on the ClipDash website; this key works again as soon as access is restored.");
 });
 
 test("urls come from NEXT_PUBLIC_SITE_URL", () => {

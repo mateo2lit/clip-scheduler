@@ -1,5 +1,5 @@
 // Run: node --test scripts/test-ai-sign-in-use.mjs
-// "Sign in with Clip Dash", once connected: where an app's token works (only /api/mcp) and where it
+// "Sign in with ClipDash", once connected: where an app's token works (only /api/mcp) and where it
 // does not, the approval rules, Settings → Connected apps, and what ends a connection. Real route
 // handlers on an in-memory database.
 import test from "node:test";
@@ -22,7 +22,7 @@ test("the 401 tells an app where to sign in; with a token that no longer works i
   const s = signIn();
   const none = await modern(s.mcp, "tools/list", {}, { key: null });
   assert.equal(none.status, 401);
-  assert.equal(none.headers.get("www-authenticate"), `Bearer realm="Clip Dash", resource_metadata="${SITE}/.well-known/oauth-protected-resource/api/mcp", scope="clipdash"`);
+  assert.equal(none.headers.get("www-authenticate"), `Bearer realm="ClipDash", resource_metadata="${SITE}/.well-known/oauth-protected-resource/api/mcp", scope="clipdash"`);
   for (const key of [`cd_oat_${"x".repeat(43)}`, "cd_oat_short", "sk-other", "eyJhbGciOiJIUzI1NiJ9.e30.x"]) {
     const r = await modern(s.mcp, "tools/list", {}, { key });
     assert.equal(r.status, 401, key);
@@ -430,9 +430,9 @@ test("switched off: no new address answers, the 401 is as it was, an app's token
     const res = await s.load(`src/app/${path}/route.ts`)[method](new Request(`${SITE}/${path}`, { method, headers: { authorization: `Bearer ${SESSION.me}`, origin: SITE, "content-type": "application/json" }, ...(["POST", "PATCH"].includes(method) ? { body: "{}" } : {}) }), { params: { id: id(1) } });
     assert.equal(res.status, 404, `${method} ${path}`);
   }
-  assert.equal((await modern(s.mcp, "tools/list", {}, { key: null })).headers.get("www-authenticate"), 'Bearer realm="Clip Dash"');
+  assert.equal((await modern(s.mcp, "tools/list", {}, { key: null })).headers.get("www-authenticate"), 'Bearer realm="ClipDash"');
   const r = await modern(s.mcp, "tools/list", {}, { key: `cd_oat_${"x".repeat(43)}` });
-  assert.deepEqual([r.status, r.headers.get("www-authenticate"), r.body.error.data.reason], [401, 'Bearer realm="Clip Dash", error="invalid_token"', "invalid"]);
+  assert.deepEqual([r.status, r.headers.get("www-authenticate"), r.body.error.data.reason], [401, 'Bearer realm="ClipDash", error="invalid_token"', "invalid"]);
   assert.equal(s.db.calls.length, 0);
   const withKey = signIn({ env: { ...ENV }, seed: { api_keys: [keyRow()] } });
   const list = await modern(withKey.mcp, "tools/list", {}, { key: RAW_KEY });

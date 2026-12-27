@@ -39,8 +39,8 @@ export const NEVER_AUTO_PLATFORMS: readonly Platform[] = Object.freeze(["tiktok"
 
 /** Why a platform is off by default. True today: update it when the platform is opened. */
 const NOT_OPEN_YET: Partial<Record<Platform, string>> = {
-  youtube: "YouTube posting through AI apps and the API is not open yet: Clip Dash first has to confirm with YouTube that its rules allow it.",
-  linkedin: "LinkedIn posting through AI apps and the API is not open yet: LinkedIn limits automated posting, and Clip Dash needs LinkedIn's approval first.",
+  youtube: "YouTube posting through AI apps and the API is not open yet: ClipDash first has to confirm with YouTube that its rules allow it.",
+  linkedin: "LinkedIn posting through AI apps and the API is not open yet: LinkedIn limits automated posting, and ClipDash needs LinkedIn's approval first.",
 };
 
 /** The reason to give when publishModeFor says a platform is off. */

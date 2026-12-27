@@ -9,10 +9,10 @@
 
 export const OAUTH_TOKEN_REFUSED_MESSAGE = "This sign-in can't be used here.";
 
-/** Website routes refuse Clip Dash API keys before any token is sent to Supabase Auth. */
+/** Website routes refuse ClipDash API keys before any token is sent to Supabase Auth. */
 export const API_KEY_REFUSED_MESSAGE = "API keys work only on /api/v1. Sign in to use the website.";
 
-/** True for a Clip Dash API key (cd_live_…); these work only on /api/v1 (and /api/mcp). */
+/** True for a ClipDash API key (cd_live_…); these work only on /api/v1 (and /api/mcp). */
 export function isApiKeyToken(token: string): boolean {
   return token.startsWith("cd_live_");
 }

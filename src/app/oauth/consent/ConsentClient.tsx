@@ -14,7 +14,7 @@ import type { ConsentView, Unavailable } from "@/lib/oauth/consent";
 type State = { kind: "loading" } | { kind: "stopped"; message: string } | { kind: "ready"; view: ConsentView };
 
 const VIEW_DELAY_MS = 1000;
-const LOST = "We couldn't reach Clip Dash. Check your connection and try again.";
+const LOST = "We couldn't reach ClipDash. Check your connection and try again.";
 
 const here = () => window.location.pathname + window.location.search;
 function goToLogin() {
@@ -56,7 +56,7 @@ const UNAVAILABLE: Record<Unavailable, { title: string; text: string; link?: { h
   },
   no_accounts: {
     title: "No social accounts here yet",
-    text: "This Clip Dash account has no social accounts connected by you. Connect one first, or switch to the account you normally use. Then start again from your AI app.",
+    text: "This ClipDash account has no social accounts connected by you. Connect one first, or switch to the account you normally use. Then start again from your AI app.",
     link: { href: "/settings?tab=connected", label: "Connect an account" },
   },
 };
@@ -65,7 +65,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   return (
     <main className="min-h-screen bg-[#050505] px-4 py-8 text-white sm:py-12">
       <div className="mx-auto w-full max-w-lg">
-        <img src="/logo.svg" alt="Clip Dash" className="mx-auto mb-6 h-10 w-auto" />
+        <img src="/logo.svg" alt="ClipDash" className="mx-auto mb-6 h-10 w-auto" />
         {children}
       </div>
     </main>
@@ -186,7 +186,7 @@ export function ConsentClient({ requestId }: { requestId: string }) {
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-white/15 bg-white/10 text-2xl font-semibold" aria-hidden>
             {to.loopback && app.id === "local" ? <Desktop className="h-7 w-7" weight="duotone" /> : app.name.charAt(0)}
           </div>
-          <h1 className="mt-4 text-xl font-semibold leading-snug sm:text-2xl">{app.name} wants to use your Clip Dash account</h1>
+          <h1 className="mt-4 text-xl font-semibold leading-snug sm:text-2xl">{app.name} wants to use your ClipDash account</h1>
           {!to.loopback && (
             <p className="mt-2 inline-flex items-center gap-1.5 text-sm text-emerald-300">
               <SealCheck className="h-4 w-4" weight="fill" /> Verified: {to.host}

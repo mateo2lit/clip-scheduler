@@ -31,12 +31,12 @@ export default function StopPage({ params }: { params: { groupId: string } }) {
       return null;
     };
     if (!token) return login();
-    const failed = "Couldn't reach Clip Dash. Check your connection and try again.";
+    const failed = "Couldn't reach ClipDash. Check your connection and try again.";
     try {
       const res = await fetch(`/api/approvals/${encodeURIComponent(params.groupId)}/stop`, { method, headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
       const json = await res.json().catch(() => null);
       if (res.ok && json?.ok) return { view: json.data };
-      if (res.status === 404) return { message: "There is nothing to stop here. The posts may have been removed, or they belong to another Clip Dash login." };
+      if (res.status === 404) return { message: "There is nothing to stop here. The posts may have been removed, or they belong to another ClipDash login." };
       const failure = failureOf(res.status, json);
       if (failure.kind === "signed_out") return login();
       return { message: failure.kind === "message" ? failure.message : failed };

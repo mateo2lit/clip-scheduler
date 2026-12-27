@@ -174,7 +174,7 @@ export default function DropPage() {
         <>
           <h1 className="text-2xl font-bold tracking-tight">Upload a video</h1>
           <p className="mt-2 text-sm text-white/50">
-            {session.team_name ? <span className="text-white/80">{session.team_name}</span> : "A Clip Dash workspace"} is waiting
+            {session.team_name ? <span className="text-white/80">{session.team_name}</span> : "A ClipDash workspace"} is waiting
             for <span className="break-all text-white/80">{session.filename}</span>.
           </p>
           <div
@@ -227,7 +227,7 @@ export default function DropPage() {
       body = (
         <>
           <h1 className="text-2xl font-bold tracking-tight">A video is already uploaded to this link.</h1>
-          <p className="mt-2 text-sm text-white/50">Press Finish so Clip Dash can check it and hand it to your assistant.</p>
+          <p className="mt-2 text-sm text-white/50">Press Finish so ClipDash can check it and hand it to your assistant.</p>
           <button type="button" onClick={() => void finish()} className={`mt-6 ${primaryButton}`}>
             Finish
           </button>
@@ -292,7 +292,7 @@ export default function DropPage() {
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#050505] px-6 py-16 text-white">
       <div className="w-full max-w-lg">
-        <p className="mb-6 text-center text-sm font-semibold tracking-tight text-white/60">Clip Dash</p>
+        <p className="mb-6 text-center text-sm font-semibold tracking-tight text-white/60">ClipDash</p>
         <div aria-live="polite" className="rounded-3xl border border-white/10 bg-white/[0.03] p-8">
           {body}
         </div>

@@ -1,9 +1,9 @@
 /** @jsxImportSource preact */
-// The Clip Dash box that Claude, ChatGPT and other apps draw inside a chat (MCP Apps). Built into one
+// The ClipDash box that Claude, ChatGPT and other apps draw inside a chat (MCP Apps). Built into one
 // file by scripts/build-mcp-box.mjs and served by src/lib/mcp/ui/resource.ts. To see it: npm run box:host.
 //
 // It prepares posts and never approves one. "In-chat approval" would add a button next to "Approve on
-// Clip Dash" in Outcome (Box.tsx), shown only when box_submit's _meta carries a ticket.
+// ClipDash" in Outcome (Box.tsx), shown only when box_submit's _meta carries a ticket.
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import type { McpUiHostContext } from "@modelcontextprotocol/ext-apps";
@@ -19,7 +19,7 @@ function Root() {
   const [wide, setWide] = useState(innerWidth >= WIDE);
   const [host] = useState(() => new Host({ start: setStart, failed: setFailed, context: (c) => setContext({ ...c }) }));
   useEffect(() => {
-    host.connect().catch(() => setFailed("This app can't show the Clip Dash box. Ask your assistant to prepare the post instead."));
+    host.connect().catch(() => setFailed("This app can't show the ClipDash box. Ask your assistant to prepare the post instead."));
     const resized = () => setWide(innerWidth >= WIDE);
     addEventListener("resize", resized);
     return () => removeEventListener("resize", resized);

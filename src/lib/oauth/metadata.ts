@@ -7,7 +7,7 @@ export const resourceMetadata = () => ({
   authorization_servers: [issuer()],
   scopes_supported: [SCOPE],
   bearer_methods_supported: ["header"],
-  resource_name: "Clip Dash",
+  resource_name: "ClipDash",
 });
 
 export const serverMetadata = () => ({

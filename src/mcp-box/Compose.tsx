@@ -139,7 +139,7 @@ function AccountsPart({ form, set, ctx, off, names, problem }: ComposeProps & { 
   return (
     <section class="tight" aria-label="Where to post">
       <p class="label">Post to</p>
-      {ctx.accounts.length === 0 && <p class="note">No account is available here yet. Connect your accounts on the Clip Dash website.</p>}
+      {ctx.accounts.length === 0 && <p class="note">No account is available here yet. Connect your accounts on the ClipDash website.</p>}
       <div class="chips">
         {ctx.accounts.map((a) => (
           <button type="button" class="chip" key={a.id} aria-pressed={form.accountIds.includes(a.id)} aria-label={`${PLATFORM_LABELS[a.platform]}: ${nameOf(a, names)}`} onClick={() => toggle(a)}>
@@ -149,7 +149,7 @@ function AccountsPart({ form, set, ctx, off, names, problem }: ComposeProps & { 
         ))}
       </div>
       {problem && <p class="small warn">{problem}</p>}
-      {reconnect.map((a) => <p class="small warn" key={a.id}>{PLATFORM_LABELS[a.platform]} · {nameOf(a, names)} needs reconnecting in Settings on Clip Dash, or this post will fail.</p>)}
+      {reconnect.map((a) => <p class="small warn" key={a.id}>{PLATFORM_LABELS[a.platform]} · {nameOf(a, names)} needs reconnecting in Settings on ClipDash, or this post will fail.</p>)}
       {off.length > 0 && (
         <More label={`${off.map((o) => PLATFORM_LABELS[o.platform]).join(", ")}: not available here`}>
           <ul class="tight small soft">{off.map((o) => <li key={o.platform}>{o.reason}</li>)}</ul>
@@ -291,7 +291,7 @@ function PlatformCard({ platform, form, set, ctx, names, boards, problems, showP
         {raw.ig_type === "story" && platform === "instagram"
           ? <p class="small soft">Instagram Stories show no caption.</p>
           : <OwnText platform={platform} form={form} set={set} problems={problems} />}
-        {platform === "youtube" && <p class="small soft">Playlists and translated titles are set on the Clip Dash website.</p>}
+        {platform === "youtube" && <p class="small soft">Playlists and translated titles are set on the ClipDash website.</p>}
       </div>
     </article>
   );
@@ -326,10 +326,10 @@ function OwnText({ platform, form, set, problems }: { platform: Platform; form: 
 
 function BoardPicker({ account, name, boards, value, problem, onChange }: { account: BoxAccount; name: string | null; boards: Boards; value: string; problem: string | null; onChange: (id: string) => void }) {
   if (boards.state === "loading") return <p class="small soft" role="status">Loading boards…</p>;
-  if (boards.state === "none") return <p class="note">Couldn't load the boards of {account.display_name}. You'll pick the board on Clip Dash.</p>;
+  if (boards.state === "none") return <p class="note">Couldn't load the boards of {account.display_name}. You'll pick the board on ClipDash.</p>;
   if (boards.boards.length === 0) return <p class="note">This account has no boards. Create one on Pinterest first.</p>;
   return (
-    <Field label={name ? `Board for ${name}` : "Board"} problem={problem} hint={boards.more ? "Not every board fits in this list. You can also change it on Clip Dash." : undefined}>
+    <Field label={name ? `Board for ${name}` : "Board"} problem={problem} hint={boards.more ? "Not every board fits in this list. You can also change it on ClipDash." : undefined}>
       {(f) => (
         <select {...f} value={value} onChange={(e) => onChange(e.currentTarget.value)}>
           <option value="">Choose a board…</option>

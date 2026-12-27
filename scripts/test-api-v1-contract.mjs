@@ -119,13 +119,13 @@ test("retrying a failed post whose upload id is gone says the video is gone, wit
 
 // ── E12: a render stuck past the worker's own limit ──
 
-test("an upload rendering for more than 20 minutes is reported as failed, with a pointer to Retry in Clip Dash", async () => {
+test("an upload rendering for more than 20 minutes is reported as failed, with a pointer to Retry in ClipDash", async () => {
   const at = (minutes) => makeDb({ uploads: [{ id: id(4400), team_id: T.team, user_id: U.me, bucket: "clips", file_path: "t/r.mp4", file_size: 9,
     storage_deleted: false, render_status: "rendering", render_started_at: iso(NOW - minutes * 60_000), created_at: iso(NOW - HOUR) }] });
   const posts = (db) => loadService("src/lib/services/posts.ts", db);
   await assert.rejects(posts(at(5)).usableUpload(T.team, id(4400)), (e) => e.code === "upload_not_ready" && e.details.status === "rendering");
   await assert.rejects(posts(at(21)).usableUpload(T.team, id(4400)), (e) => e.code === "upload_deleted" && e.details.status === "render_failed"
-    && /retried in Clip Dash/.test(e.message));
+    && /retried in ClipDash/.test(e.message));
 });
 
 // ── E13: LinkedIn caption stored in the title ──

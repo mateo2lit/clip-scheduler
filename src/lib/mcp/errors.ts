@@ -6,10 +6,10 @@ import type { ToolCallResult } from "./types";
 
 export const TOOL_HINTS: Partial<Record<ApiErrorCode, string>> = {
   unauthorized:
-    "The key's owner can create a new key on the Clip Dash website under Settings → AI & API and put it in this connector's settings.",
+    "The key's owner can create a new key on the ClipDash website under Settings → AI & API and put it in this connector's settings.",
   rate_limited: "error.details.retry_after is the number of seconds to wait.",
   rate_limit_unavailable: "Nothing was changed; the same call can be repeated in a few seconds.",
-  forbidden_mode: "This key is read-only. The key's owner can create a key with mode prepare on the Clip Dash website.",
+  forbidden_mode: "This key is read-only. The key's owner can create a key with mode prepare on the ClipDash website.",
   account_not_allowed: "list_accounts returns the account ids this key can use.",
   platform_disabled: "list_accounts lists the accounts available through this connector, and under unavailable_platforms why a platform is not.",
   tiktok_choices_made_at_approval: "TikTok choices are made by a person on the approval page; leave them out of settings.",

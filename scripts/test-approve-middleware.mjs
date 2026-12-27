@@ -210,7 +210,7 @@ test("Pinterest boards: a sign-in failure goes to login; the route's own error t
   assert.deepEqual(plain(f.boardsFailure(401, { ok: false, error: "Unauthorized" })), { kind: "signed_out" });
   assert.deepEqual(plain(f.boardsFailure(404, { ok: false, error: "Pinterest not connected" })), { kind: "message", message: "Pinterest not connected" });
   assert.match(f.boardsFailure(502, null).message, /Couldn't load this account's Pinterest boards/);
-  assert.match(f.boardsFailure(0, null).message, /Couldn't reach Clip Dash/);
+  assert.match(f.boardsFailure(0, null).message, /Couldn't reach ClipDash/);
   assert.equal(f.boardsFailure(502, { ok: false, error: "x".repeat(1000) }).message.length <= 300, true, "a long upstream body is cut");
 });
 
@@ -239,7 +239,7 @@ test("failureOf reads the error envelope: not found, changed, signed out, server
   );
   assert.deepEqual(plain(f.failureOf(500, { ok: false, error: "boom" })), { kind: "message", message: "boom" });
   assert.equal(f.failureOf(0, null).kind, "message");
-  assert.match(f.failureOf(0, null).message, /Couldn't reach Clip Dash/);
+  assert.match(f.failureOf(0, null).message, /Couldn't reach ClipDash/);
   assert.match(f.failureOf(502, "<html>").message, /Something went wrong/);
 });
 
@@ -495,11 +495,11 @@ test("approvalReducer: a change to one post keeps the page; a refused one frees 
 test("a platform that is off says why and can be left out; the real account name is shown with the person's label", () => {
   const f = form();
   const off = row({ platform: "youtube", unavailable_reason: "YouTube is not open yet." });
-  assert.match(f.rowProblem(viewOf([off]), off, {}, {}, {}), /^YouTube is not open yet\. Leave it out, or post this video from the Clip Dash website\.$/);
+  assert.match(f.rowProblem(viewOf([off]), off, {}, {}, {}), /^YouTube is not open yet\. Leave it out, or post this video from the ClipDash website\.$/);
   assert.equal(f.accountText({ display_name: "Main", profile_name: "Jane's Channel" }), 'Jane\'s Channel, labelled "Main"');
   assert.equal(f.accountText({ display_name: "Jane", profile_name: "Jane" }), "Jane");
   assert.equal(f.accountText({ display_name: "Bluesky account", profile_name: null }), "Bluesky account");
   const fail = (code, message, details = {}) => plain(f.failureOf(409, { ok: false, error: { code, message, details } })).message;
   assert.equal(fail("caption_too_long", "This caption counts as 300 on X, and the limit is 280. Shorten it, or give this target its own shorter caption."), "This caption counts as 300 on X, and the limit is 280. Shorten it.");
-  assert.equal(fail("platform_disabled", "… GET /api/v1/accounts …", { reason: "Off." }), "Off. Leave it out, or post this video from the Clip Dash website.");
+  assert.equal(fail("platform_disabled", "… GET /api/v1/accounts …", { reason: "Off." }), "Off. Leave it out, or post this video from the ClipDash website.");
 });

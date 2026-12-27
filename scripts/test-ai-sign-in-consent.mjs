@@ -1,5 +1,5 @@
 // Run: node --test scripts/test-ai-sign-in-consent.mjs
-// "Sign in with Clip Dash", the browser's half: an app sends someone to /oauth/authorize, and they
+// "Sign in with ClipDash", the browser's half: an app sends someone to /oauth/authorize, and they
 // answer on the permission page. The real route handlers run on an in-memory database.
 import test from "node:test";
 import assert from "node:assert/strict";

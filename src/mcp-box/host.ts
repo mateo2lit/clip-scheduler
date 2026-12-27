@@ -12,7 +12,7 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12
 const RESULT_WAIT_MS = 8_000;
 
 export class Host {
-  readonly app = new App({ name: "Clip Dash", version: "1.0.0" }, { availableDisplayModes: ["inline", "fullscreen"] }, { autoResize: true });
+  readonly app = new App({ name: "ClipDash", version: "1.0.0" }, { availableDisplayModes: ["inline", "fullscreen"] }, { autoResize: true });
   private args: unknown = null;
   private started = false;
 
@@ -71,7 +71,7 @@ export class Host {
       const meta = (r._meta as Record<string, any> | undefined)?.[BOX_META_KEY];
       return { ok: true, data: (r.structuredContent ?? {}) as Record<string, any>, meta: meta && typeof meta === "object" ? meta : {} };
     } catch {
-      return { ok: false, code: null, message: "Couldn't reach Clip Dash. Check your connection, then try again." };
+      return { ok: false, code: null, message: "Couldn't reach ClipDash. Check your connection, then try again." };
     }
   }
 

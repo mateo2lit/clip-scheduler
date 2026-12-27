@@ -14,7 +14,7 @@ export default function ConnectErrorPage({ searchParams }: { searchParams: { rea
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#050505] px-4 py-10 text-white">
       <div className="w-full max-w-lg text-center">
-        <img src="/logo.svg" alt="Clip Dash" className="mx-auto mb-8 h-10 w-auto" />
+        <img src="/logo.svg" alt="ClipDash" className="mx-auto mb-8 h-10 w-auto" />
         <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 sm:p-8">
           <WarningCircle className="mx-auto h-9 w-9 text-amber-300" weight="duotone" />
           <h1 className="mt-4 text-xl font-semibold">{title}</h1>

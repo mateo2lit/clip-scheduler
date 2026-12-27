@@ -1,4 +1,4 @@
-// The Clip Dash box in the chat. open_post_box is the assistant's tool: it reads nothing and creates
+// The ClipDash box in the chat. open_post_box is the assistant's tool: it reads nothing and creates
 // nothing, it only opens the box with what the person already said. The box_ tools are what the box
 // itself calls ("visibility: app"). That label is a request to the chat app, not a lock: this server
 // answers any caller with the right key. So nothing here may approve or publish (that is
@@ -73,9 +73,9 @@ const NO_BOX = "create_post takes the same details without a box and returns an 
 
 export const openPostBoxTool = defineTool({
   name: "open_post_box",
-  title: "Open the Clip Dash post box",
+  title: "Open the ClipDash post box",
   description:
-    "The first step when a person wants to post a video: shows them a Clip Dash box in the chat, filled in with what they said, where they pick the video, accounts, caption, time and each platform's options, and submit. Every argument is optional and only a starting point. Opening it creates and publishes nothing. create_post is for apps that cannot show the box, and for a person who asked for no box.",
+    "The first step when a person wants to post a video: shows them a ClipDash box in the chat, filled in with what they said, where they pick the video, accounts, caption, time and each platform's options, and submit. Every argument is optional and only a starting point. Opening it creates and publishes nothing. create_post is for apps that cannot show the box, and for a person who asked for no box.",
   annotations: READ_ONLY,
   write: false,
   input: OpenPostBoxInput,
@@ -107,9 +107,9 @@ export const openPostBoxTool = defineTool({
     if (jsonBytes(data) > MCP_MAX_DATA_BYTES) throw validationError("caption", "the captions and settings are too long together; send shorter ones");
     const after = `Nothing has been created. Once the person submits, get_post with group_id ${box_id} shows the posts, which then wait for their approval.`;
     const text = {
-      shown: `The Clip Dash box is on screen, and the person makes the choices there. ${after}`,
-      not_supported: `This app cannot show the Clip Dash box, so nothing opened and nothing was created. ${NO_BOX}`,
-      unknown: `Where this app can draw it, the Clip Dash box is on screen and the person makes the choices there. ${after} If the person sees no box, ${NO_BOX}`,
+      shown: `The ClipDash box is on screen, and the person makes the choices there. ${after}`,
+      not_supported: `This app cannot show the ClipDash box, so nothing opened and nothing was created. ${NO_BOX}`,
+      unknown: `Where this app can draw it, the ClipDash box is on screen and the person makes the choices there. ${after} If the person sees no box, ${NO_BOX}`,
     }[box];
     return { data, text: ignored.length > 0 ? `${text}\nLeft out: ${ignored.join(" ")}` : text };
   },
@@ -119,7 +119,7 @@ export const boxLoadTool = defineTool({
   name: "box_load",
   title: "Load the post box",
   description:
-    "Used by the Clip Dash box on screen: the accounts it can post to, why other platforms are not available, recent videos, and what became of the posts this box already made. Creates nothing.",
+    "Used by the ClipDash box on screen: the accounts it can post to, why other platforms are not available, recent videos, and what became of the posts this box already made. Creates nothing.",
   annotations: READ_ONLY,
   write: false,
   input: z.strictObject({ box_id: BoxId.optional() }),
@@ -162,7 +162,7 @@ export const boxLoadTool = defineTool({
 export const boxVideoTool = defineTool({
   name: "box_video",
   title: "Show a video in the post box",
-  description: "Used by the Clip Dash box on screen: one video's status, length and size, and a short-lived address for the box's own preview player.",
+  description: "Used by the ClipDash box on screen: one video's status, length and size, and a short-lived address for the box's own preview player.",
   annotations: READ_ONLY,
   write: false,
   input: z.strictObject({ upload_id: z.uuid() }),
@@ -180,7 +180,7 @@ export const boxBoardsTool = defineTool({
   name: "box_boards",
   title: "List boards for the post box",
   description:
-    "Used by the Clip Dash box on screen: the boards of one Pinterest account, for its board picker. Board names go to the box only and are not part of this answer; available says whether the box got them. Without them the approval page asks for the board.",
+    "Used by the ClipDash box on screen: the boards of one Pinterest account, for its board picker. Board names go to the box only and are not part of this answer; available says whether the box got them. Without them the approval page asks for the board.",
   annotations: READ_ONLY,
   write: false,
   input: z.strictObject({ account_id: z.uuid() }),
@@ -205,7 +205,7 @@ export const boxUploadTool = defineTool({
   name: "box_upload",
   title: "Get an upload link for the post box",
   description:
-    "Used by the Clip Dash box on screen: starts an upload and returns a link where the person drops one MP4, MOV or M4V video in their browser. The link works for 2 hours and only for this upload.",
+    "Used by the ClipDash box on screen: starts an upload and returns a link where the person drops one MP4, MOV or M4V video in their browser. The link works for 2 hours and only for this upload.",
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   write: true,
   input: z.strictObject({}),
@@ -222,7 +222,7 @@ export const boxSubmitTool = defineTool({
   name: "box_submit",
   title: "Submit the post box",
   description:
-    "Used by the Clip Dash box on screen when the person presses its button: creates the posts they put together. Every post waits for the person's approval, whatever this connection may do elsewhere; nothing is published by this call. One box makes its posts once: a repeated call returns the posts it already made.",
+    "Used by the ClipDash box on screen when the person presses its button: creates the posts they put together. Every post waits for the person's approval, whatever this connection may do elsewhere; nothing is published by this call. One box makes its posts once: a repeated call returns the posts it already made.",
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   write: true,
   input: CreatePostBody.safeExtend({ box_id: BoxId }),
@@ -249,7 +249,7 @@ export const boxSubmitTool = defineTool({
 export const boxStatusTool = defineTool({
   name: "box_status",
   title: "Check the post box",
-  description: "Used by the Clip Dash box on screen: whether each post it made is waiting for approval, scheduled, posting, posted, failed or removed. get_post with the same id gives an assistant the full details.",
+  description: "Used by the ClipDash box on screen: whether each post it made is waiting for approval, scheduled, posting, posted, failed or removed. get_post with the same id gives an assistant the full details.",
   annotations: READ_ONLY,
   write: false,
   input: z.strictObject({ box_id: BoxId }),

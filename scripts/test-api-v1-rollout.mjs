@@ -108,7 +108,7 @@ test("TikTok, YouTube, LinkedIn and Pinterest can never be set to auto, in eithe
 
 test("the reason a platform is off is the true one: not open yet, or switched off", () => {
   const { platformOffReason, DEFAULT_PUBLISH_MODES } = load({});
-  assert.match(platformOffReason("youtube"), /not open yet: Clip Dash first has to confirm with YouTube/);
+  assert.match(platformOffReason("youtube"), /not open yet: ClipDash first has to confirm with YouTube/);
   assert.match(platformOffReason("linkedin"), /not open yet: LinkedIn limits automated posting/);
   assert.match(platformOffReason("instagram"), /^Posting to Instagram through AI apps and the API is switched off at the moment\.$/);
   // Every platform that is off by default has its own reason.

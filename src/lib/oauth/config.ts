@@ -1,4 +1,4 @@
-// "Sign in with Clip Dash" for AI apps: the switch, the addresses and the lifetimes in one place.
+// "Sign in with ClipDash" for AI apps: the switch, the addresses and the lifetimes in one place.
 // Everything here answers 404 (or behaves as before) until OAUTH_SIGN_IN=on. Turn it on only after
 // supabase/migrations/20261228000001_ai_app_sign_in.sql has been run.
 import { siteUrl } from "@/lib/apiV1/urls";
