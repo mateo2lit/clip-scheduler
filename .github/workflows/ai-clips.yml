@@ -76,6 +76,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: |
+            scripts/ai_clips_notify.py
             scripts/ai_clips_words.py
             scripts/ai_clips_moments.py
             scripts/import_url_guard.py
@@ -113,7 +114,7 @@ jobs:
                   print("::add-mask::" + value.replace("%", "%25"), flush=True)
 
           env = os.environ
-          cols = "team_id,user_id,source_url,source_file_path,source_bucket,clip_count,genre,clip_length,auto_hook,moment_prompt"
+          cols = "status,team_id,user_id,source_url,source_file_path,source_bucket,clip_count,genre,clip_length,auto_hook,moment_prompt"
           req = urllib.request.Request(
               f"{env['SUPABASE_URL']}/rest/v1/ai_clip_jobs?id=eq.{urllib.parse.quote(env['JOB_ID'])}&select={cols}",
               headers={"Authorization": f"Bearer {env['SUPABASE_SERVICE_ROLE_KEY']}",
@@ -124,6 +125,8 @@ jobs:
           if not rows:
               raise RuntimeError("ai_clip_jobs row not found")
           row = rows[0]
+          if row.get("status") in ("failed", "done"):
+              sys.exit("Project closed")
 
           # The team and user come from the row, masked before any later step prints its env header
           # (GITHUB_ENV values, and SOURCE_FILE_PATH starts with the team id).
@@ -277,8 +280,8 @@ jobs:
           echo "Duration: ${DURATION_MINS} min"
           # The real length: a link's isn't always known earlier, and a file's came from the browser
           python3 -I scripts/ai_clips_allowance.py check /tmp/minutes_left.txt /tmp/user_error.txt "${DURATION_SECS}"
-          curl -sS -X PATCH \
-            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}" \
+          curl -fsS -o /dev/null -X PATCH \
+            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}&status=not.in.(done,failed)" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: application/json" \
@@ -289,8 +292,8 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          curl -sS -X PATCH \
-            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}" \
+          curl -fsS -o /dev/null -X PATCH \
+            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}&status=not.in.(done,failed)" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: application/json" \
@@ -360,8 +363,8 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          curl -sS -X PATCH \
-            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}" \
+          curl -fsS -o /dev/null -X PATCH \
+            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}&status=not.in.(done,failed)" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: application/json" \
@@ -453,8 +456,8 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          curl -sS -X PATCH \
-            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}" \
+          curl -fsS -o /dev/null -X PATCH \
+            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}&status=not.in.(done,failed)" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: application/json" \
@@ -636,7 +639,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           # Clean up the temporary source file — it's no longer needed
-          curl -sS -X DELETE \
+          [ -z "$SOURCE_FILE_PATH" ] || curl -sS -o /dev/null -X DELETE \
             "${SUPABASE_URL}/storage/v1/object/clips" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
@@ -675,7 +678,7 @@ jobs:
           }).encode()
 
           req = urllib.request.Request(
-              f"{supabase_url}/rest/v1/ai_clip_jobs?id=eq.{job_id}",
+              f"{supabase_url}/rest/v1/ai_clip_jobs?id=eq.{job_id}&status=eq.cutting",
               data=payload,
               method="PATCH",
               headers={
@@ -687,6 +690,14 @@ jobs:
           with urllib.request.urlopen(req) as resp:
               print(f"Marked done: HTTP {resp.status}", flush=True)
           PYEOF
+
+      - name: Send project link
+        continue-on-error: true
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python3 -I scripts/ai_clips_notify.py
 
       - name: Mark failed on error
         # cancelled() covers the job timeout and manual cancels, which skip failure() steps
@@ -729,7 +740,7 @@ jobs:
           if [ -s /tmp/user_error.txt ]; then ERR_MSG=$(head -c 300 /tmp/user_error.txt); fi
 
           # Also try to delete the source file on failure
-          curl -sS -X DELETE \
+          [ -z "$SOURCE_FILE_PATH" ] || curl -sS -o /dev/null -X DELETE \
             "${SUPABASE_URL}/storage/v1/object/clips" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
@@ -737,8 +748,8 @@ jobs:
             -d "$(jq -nc --arg p "$SOURCE_FILE_PATH" '{prefixes:[$p]}')" \
             || true
 
-          curl -sS -X PATCH \
-            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}" \
+          curl -fsS -o /dev/null -X PATCH \
+            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}&status=not.in.(done,failed)" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: application/json" \

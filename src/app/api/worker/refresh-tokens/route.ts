@@ -198,6 +198,24 @@ async function runStorageCleanup(startedAt: number): Promise<StorageCleanupRepor
     report.errors += 1;
   }
 
+  // Only temporary source objects with a matching project and team are eligible.
+  try {
+    const cutoff = new Date(Date.now() - 24 * 3600_000).toISOString();
+    await supabaseAdmin.from("ai_clip_jobs")
+      .update({status:"failed", error:"The upload stopped. Please start again."})
+      .or("status.eq.pending,and(processing_path.eq.large,status.eq.uploading)").lt("updated_at",cutoff);
+    const {data} = await supabaseAdmin.from("ai_clip_jobs")
+      .select("id,team_id,source_file_path").eq("status","failed")
+      .like("source_file_path","%/ai_source_%").lt("updated_at",cutoff).limit(500);
+    const stale = (data ?? []).filter(j => j.source_file_path === j.team_id+"/ai_source_"+j.id+".mp4");
+    if (stale.length) {
+      const {error} = await supabaseAdmin.storage.from("clips").remove(stale.map(j=>j.source_file_path));
+      if (!error) await supabaseAdmin.from("ai_clip_jobs").update({source_file_path:""})
+        .in("id",stale.map(j=>j.id)).eq("status","failed");
+      else report.errors++;
+    }
+  } catch { /* Try again on the next run. */ }
+
   // Cleanup orphaned ai_audio_chunks/* (large-path audio chunks from failed/abandoned jobs)
   try {
     const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();

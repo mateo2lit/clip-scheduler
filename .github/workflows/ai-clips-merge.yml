@@ -87,6 +87,7 @@ jobs:
           // 1. Pull job + chunks
           const [job] = await rest(`ai_clip_jobs?id=eq.${JOB}&select=*`);
           if (!job) throw new Error("job not found");
+          if (["done","failed"].includes(job.status)) process.exit(0);
 
           const chunks: any[] = await rest(`ai_clip_audio_chunks?job_id=eq.${JOB}&order=chunk_index.asc&select=*`);
           if (!chunks.length) throw new Error("no chunks");
@@ -102,7 +103,7 @@ jobs:
 
           // 2. Merge
           const merged = mergeChunkTranscripts(done);
-          await rest(`ai_clip_jobs?id=eq.${JOB}`, {
+          await rest(`ai_clip_jobs?id=eq.${JOB}&status=not.in.(done,failed)`, {
             method: "PATCH",
             body: JSON.stringify({
               transcript: merged.transcript,
@@ -191,7 +192,7 @@ jobs:
             ),
           }));
 
-          await rest(`ai_clip_jobs?id=eq.${JOB}`, {
+          await rest(`ai_clip_jobs?id=eq.${JOB}&status=not.in.(done,failed)`, {
             method: "PATCH",
             body: JSON.stringify({
               status: "done",
@@ -201,35 +202,9 @@ jobs:
             }),
           });
 
-          // 4. Email user
-          if (job.notify_email && process.env.RESEND_API_KEY) {
-            const { createClient } = await import("@supabase/supabase-js");
-            const sb = createClient(SB, SR);
-            const [team] = await rest(`teams?id=eq.${job.team_id}&select=owner_id`);
-            let email: string | null = null;
-            if (team?.owner_id) {
-              const { data: u } = await sb.auth.admin.getUserById(team.owner_id);
-              email = u?.user?.email ?? null;
-            }
-            if (email) {
-              await fetch("https://api.resend.com/emails", {
-                method: "POST",
-                headers: {
-                  Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                  from: "notifications@clipdash.org",
-                  to: email,
-                  subject: `We found ${enriched.length} moments in your video`,
-                  html: `<p>We found the best ${enriched.length} moments in your video. If your clips aren't cut yet, open the project on the computer that has the video to finish them: <a href="https://clipdash.org/ai-clips/${JOB}">Open project →</a></p>`,
-                }),
-              });
-              await rest(`ai_clip_jobs?id=eq.${JOB}`, {
-                method: "PATCH",
-                body: JSON.stringify({ notify_email_sent_at: new Date().toISOString() }),
-              });
-            }
+          if (job.notify_email !== false && process.env.RESEND_API_KEY) {
+            try { execFileSync("python3", ["-I", "scripts/ai_clips_notify.py"], {stdio:"ignore"}); }
+            catch { console.warn("Project notification unavailable"); }
           }
 
           // 5. Delete the audio chunks. Storage removes exact paths only, so list the folder first.
@@ -265,7 +240,7 @@ jobs:
           if [ -s /tmp/user_error.txt ]; then ERR_MSG=$(head -c 300 /tmp/user_error.txt); fi
           # status=neq.done: an error after the moments were saved (email, cleanup) must not undo them
           curl -sS -X PATCH \
-            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}&status=neq.done" \
+            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}&status=not.in.(done,failed)" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: application/json" \
