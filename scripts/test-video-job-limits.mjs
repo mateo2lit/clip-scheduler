@@ -101,7 +101,7 @@ function sharedDb(table) {
   const rows = [];
   let seq = 0;
   const pause = () => new Promise((r) => setTimeout(r, 2));
-  const other = { teams: { plan: "creator", plan_status: "active" }, ai_clip_jobs: { id: "src", team_id: "t", status: "done", result_upload_ids: ["u1"], result_subtitles: [[]] } };
+  const other = { teams: { plan: "team", plan_status: "active" }, ai_clip_jobs: { id: "src", team_id: "t", status: "done", result_upload_ids: ["u1"], result_subtitles: [[]] } };
   const run = async (name, calls) => {
     await pause();
     const has = (op) => calls.find(([o]) => o === op);
@@ -219,7 +219,7 @@ test("a video deleted while its job is being created: the job is closed and noth
     for (const second of ["deleted", "still there", "unreadable"]) {
       const started = [];
       const answers = {
-        teams: () => ({ data: { plan: "creator", plan_status: "active" }, error: null }),
+        teams: () => ({ data: { plan: "team", plan_status: "active" }, error: null }),
         ai_clip_jobs: () => ({ data: { id: "src", team_id: "t", status: "done", result_upload_ids: ["up1"], result_subtitles: [[]] }, error: null }),
         "storage:createSignedUrl": () => ({ data: { signedUrl: "s" }, error: null }),
         // The first look finds the video; the deletion marks it just before the job is stored.

@@ -190,7 +190,7 @@ jobs:
           path: |
             ~/.cache/pip
             ~/.cache/huggingface/hub
-          key: ai-clips-v2-${{ runner.os }}-${{ hashFiles('.github/requirements/ai-clips.txt') }}
+          key: ai-clips-ubuntu-whisper-v2
 
       - name: Install dependencies
         run: |
