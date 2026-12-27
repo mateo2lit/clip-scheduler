@@ -430,7 +430,7 @@ jobs:
                   style_name = f"TextLayer{i}"
                   styles.append(
                       f"Style: {style_name},{font},{px(measured.ass_size(em_px))},{primary_ass},&H000000FF,"
-                      f"&HFF000000,{back_ass},{1 if bold else 0},0,0,0,100,100,0,0,"
+                      f"&HFF000000,{back_ass},{int(measured.weight >= 700)},0,0,0,100,100,0,0,"
                       f"{border_style},0,{shadow_px},5,{margin},{margin},{margin},1"
                   )
                   pos_tag = f"{{\\an5\\pos({x_px},{y_px})}}"

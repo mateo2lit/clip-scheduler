@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { SubtitleStyle, PRESETS, PRESET_LABELS, type PresetKey } from "@/app/ai-clips/types";
-import { MAX_OUTLINE, MAX_SIZE, MIN_SIZE, applyPreset as withPreset, changeStyle, clipTitle, sizeLabel, upgradeCaptionStyle } from "@/lib/captionStyle";
+import { MAX_OUTLINE, MAX_SIZE, MAX_WORDS, MIN_SIZE, applyPreset as withPreset, changeStyle, clipTitle, cssWeight, sizeLabel, upgradeCaptionStyle, wordsPerCaption } from "@/lib/captionStyle";
 import { SubtitlePreview, TitlePreview, captionTextStyle } from "@/components/ai-clips/SubtitlePreview";
 import { Prohibit } from "@phosphor-icons/react/dist/ssr";
 import { supabase } from "@/app/login/supabaseClient";
@@ -125,6 +125,26 @@ function NumInput({
   );
 }
 
+// ── Words on screen ───────────────────────────────────────────────────────────
+
+/** One button per number of words. `buttonClass` gives them the look of the buttons around them. */
+export function WordsOnScreen({ style, onPick, buttonClass }: {
+  style: SubtitleStyle;
+  onPick: (words: number) => void;
+  buttonClass: (active: boolean) => string;
+}) {
+  const current = wordsPerCaption(style);
+  return (
+    <div role="group" aria-label="Words on screen" className="flex gap-1">
+      {Array.from({ length: MAX_WORDS }, (_, i) => i + 1).map((n) => (
+        <button key={n} type="button" onClick={() => onPick(n)} aria-pressed={current === n} className={buttonClass(current === n)}>
+          {n}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 // ── Preset preview card text ──────────────────────────────────────────────────
 
 function PresetCardText({ preset }: { preset: SubtitleStyle }) {
@@ -154,8 +174,33 @@ function PresetCardText({ preset }: { preset: SubtitleStyle }) {
 
   return (
     <p style={{ ...baseTextStyle, color: preset.primaryColor }} className="text-center px-1 leading-snug">
-      Caption Style
+      {wordsPerCaption(preset) === 1 ? "Caption" : "Caption Style"}
     </p>
+  );
+}
+
+/** The caption row's button for a look: its name as the look draws it. */
+export function LookButton({ look, active, onClick }: { look: PresetKey; active: boolean; onClick: () => void }) {
+  const preset = PRESETS[look];
+  const off = preset.animation === "none";
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={PRESET_LABELS[look]}
+      aria-pressed={active}
+      className={`h-7 px-2.5 rounded-md whitespace-nowrap leading-none transition-all border ${off ? "text-[11px] font-medium text-white/60" : "text-[13px]"} ${
+        active ? "bg-black border-white ring-1 ring-white" : "bg-black/50 border-white/10 hover:border-white/40"
+      }`}
+      style={off ? undefined : {
+        fontFamily: `'${preset.fontFamily}', sans-serif`,
+        fontWeight: cssWeight(preset.fontFamily, preset.fontWeight),
+        textTransform: preset.uppercase ? "uppercase" : "none",
+        color: preset.animation === "word_highlight" ? preset.highlightColor : preset.primaryColor,
+      }}
+    >
+      {PRESET_LABELS[look]}
+    </button>
   );
 }
 
@@ -583,26 +628,11 @@ function EffectsTab({
         </select>
       </div>
 
-      {/* Lines */}
+      {/* Words on screen */}
       {style.animation !== "none" && (
         <div className="space-y-2">
-          <p className="text-xs text-white/60">Words at a time</p>
-          <div className="flex gap-1">
-            <button
-              onClick={() => onUpdate("lines", 3)}
-              aria-pressed={style.lines === 3}
-              className={segBtn(style.lines === 3)}
-            >
-              Up to 6
-            </button>
-            <button
-              onClick={() => onUpdate("lines", 1)}
-              aria-pressed={style.lines === 1}
-              className={segBtn(style.lines === 1)}
-            >
-              2 to 3
-            </button>
-          </div>
+          <p className="text-xs text-white/60">Words on screen</p>
+          <WordsOnScreen style={style} onPick={(n) => onUpdate("words", n)} buttonClass={segBtn} />
         </div>
       )}
 
@@ -938,7 +968,7 @@ export function SubtitleStylePicker({
             </div>
           )}
           {style.animation !== "none" && (
-            <div className="relative h-20 rounded-lg bg-black/40 border border-white/10 overflow-hidden flex items-center justify-center">
+            <div className="relative h-32 rounded-lg bg-black/40 border border-white/10 overflow-hidden flex items-center justify-center">
               <SubtitlePreview style={style} width={320} height={(320 * 16) / 9} centered />
             </div>
           )}

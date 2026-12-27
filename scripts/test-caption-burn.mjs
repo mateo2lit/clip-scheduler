@@ -13,6 +13,8 @@ import { loadTs, root } from "./harness.mjs";
 const python = ["python3", "python"].find((p) => spawnSync(p, ["-c", "print(1)"], { encoding: "utf8" }).stdout?.trim() === "1");
 const needsPython = { skip: !python && "no Python 3 here" };
 const { PRESETS } = loadTs("src/app/ai-clips/types.ts");
+// A style saved before looks said how many words they show
+const { words: _words, ...BEFORE } = { ...PRESETS.karaoke, fontSize: 77, strokeWidth: 8 };
 const steps = (name) => yaml.load(fs.readFileSync(path.join(root, ".github/workflows", name), "utf8")).jobs.burn.steps;
 
 // Without a font file the step uses its known measurements. In em: capital height and libass line.
@@ -89,15 +91,15 @@ const shown = (out) => [...new Map(out.captions.map((e) => [e.start, out.caption
   .filter((t, i, all) => t !== all[i - 1]);
 
 for (const kind of ["ai", "overlay"]) {
-  test(`${kind}: capital letters are 4% of the height by default, and as chosen, at every video size`, needsPython, () => {
+  test(`${kind}: capital letters are the chosen share of the height, at every video size`, needsPython, () => {
     for (const size of [[1080, 1920], [720, 1280], [2160, 3840], [1920, 1080], [1080, 1080]]) {
-      near(capPercent(burn(kind, { style: PRESETS.karaoke, words: say("hello"), size })), 4, 0.05, size.join("x"));
+      near(capPercent(burn(kind, { style: BEFORE, words: say("hello"), size })), 4, 0.05, size.join("x"));
     }
-    near(capPercent(burn(kind, { style: { ...PRESETS.karaoke, fontSize: 125 }, words: say("hello") })), 6.5, 0.05, "largest");
+    near(capPercent(burn(kind, { style: { ...PRESETS.karaoke, fontSize: 160 }, words: say("hello") })), 8.33, 0.05, "largest");
     for (const [key, style] of Object.entries(PRESETS)) {
       if (style.animation === "none" || style.fontFamily !== "Montserrat") continue;
       const cap = capPercent(burn(kind, { style, words: say("hello") }));
-      assert.ok(cap >= 3.4 && cap <= 4.6, `${key}: ${cap}`);
+      near(cap, style.fontSize / 19.2, 0.05, key);
     }
   });
 
@@ -126,7 +128,27 @@ for (const kind of ["ai", "overlay"]) {
     assert.deepEqual(shown(burn(kind, { style: PRESETS.karaoke, words: say("a b c d e f g") })), ["A B C", "D E", "F G"]);
     const words = [...say("so this is it. Now you see"), ...say("the end", { from: 4 })];
     assert.deepEqual(shown(burn(kind, { style: PRESETS.karaoke, words })), ["SO THIS", "IS IT", "NOW YOU SEE", "THE END"]);
-    assert.deepEqual(shown(burn(kind, { style: { ...PRESETS.karaoke, lines: 3 }, words: say("a b c d e f g h") })), ["A B C D", "E F G H"]);
+    assert.deepEqual(shown(burn(kind, { style: { ...PRESETS.karaoke, words: undefined, lines: 3 }, words: say("a b c d e f g h") })), ["A B C D", "E F G H"]);
+  });
+
+  test(`${kind}: the chosen number of words is on screen at once, still broken at pauses and sentence ends`, needsPython, () => {
+    const spoken = [...say("so this is it. Now you see"), ...say("the end", { from: 4 })];
+    const at = (words, over = {}) => shown(burn(kind, { style: { ...PRESETS.karaoke, words, ...over }, words: spoken }));
+    const alone = ["SO", "THIS", "IS", "IT", "NOW", "YOU", "SEE", "THE", "END"];
+    assert.deepEqual(at(1), alone);
+    assert.deepEqual(at(1, { animation: "line" }), alone);
+    assert.deepEqual(at(2), ["SO THIS", "IS IT", "NOW YOU", "SEE", "THE END"]);
+    assert.deepEqual(at(6), ["SO THIS IS IT", "NOW YOU SEE", "THE END"]);
+    assert.deepEqual([at(0), at(99), at("x")], [at(1), at(6), at(3)], "out of range, and not a number");
+  });
+
+  test(`${kind}: one word at a time, fast words follow each other without a gap or an overlap`, needsPython, () => {
+    for (const animation of ["word_highlight", "line"]) {
+      const { captions } = burn(kind, { style: { ...PRESETS.karaoke, words: 1, animation }, words: say("i am going to say this very fast", { each: 0.073 }) });
+      assert.equal(captions.length, 8, animation);
+      captions.slice(1).forEach((e, i) => assert.equal(e.start, captions[i].end, `${animation}: ${e.text}`));
+      captions.forEach((e, i) => near(e.start, i * 0.073, 0.0051, `${animation}: ${e.text} starts when it is said`));
+    }
   });
 
   test(`${kind}: a caption holds through a short pause, clears in a long one, and never overlaps the next`, needsPython, () => {
@@ -151,10 +173,34 @@ for (const kind of ["ai", "overlay"]) {
   });
 
   test(`${kind}: long words shrink to fit between the side margins`, needsPython, () => {
-    const out = burn(kind, { style: { ...PRESETS.karaoke, fontSize: 125 }, words: say("Internationalization") });
+    const out = burn(kind, { style: { ...PRESETS.karaoke, fontSize: 160 }, words: say("Internationalization") });
     const em = out.captions[0].fs / MONTSERRAT.line;
-    assert.ok(em * 0.8 * "Internationalization".length <= 1080 * 0.85, `too wide at ${em}`);
-    assert.ok(em * 0.8 * "Internationalization".length >= 1080 * 0.7, `smaller than needed at ${em}`);
+    near(em * 0.8 * "Internationalization".length, 1080 * 0.78, 1, "as wide as captions may be");
+  });
+
+  test(`${kind}: every look burns with its own font, colours and words, and never a faked bold`, needsPython, () => {
+    const bgr = (hex) => `&H00${hex.slice(5)}${hex.slice(3, 5)}${hex.slice(1, 3)}`;
+    for (const [key, style] of Object.entries(PRESETS)) {
+      const out = burn(kind, { style, words: say("a b c d e f") });
+      if (key === "none") { assert.equal(out.captions.length, 0); continue; }
+      const { Default: s } = out.styles;
+      assert.deepEqual([s.Fontname, s.Bold, s.PrimaryColour], [style.fontFamily, style.fontFamily === "Anton" ? "0" : "1", bgr(style.primaryColor)], key);
+      assert.equal(out.captions.every((e) => e.raw.includes("{\\b900}")), style.fontWeight === "Black", key);
+      assert.equal(out.captions[0].raw.includes(bgr(style.highlightColor)), style.animation === "word_highlight", key);
+      assert.equal(shown(out)[0].split(" ").length, style.words === 4 ? 3 : style.words, key);
+    }
+    for (const [fontFamily, fontWeight, bold] of [["Anton", "Black", "0"], ["Bebas Neue", "Bold", "0"], ["Oswald", "Black", "1"], ["Rubik", "Bold", "1"], ["Rubik", "Regular", "0"]]) {
+      const out = burn(kind, { style: { ...BEFORE, fontFamily, fontWeight }, words: say("hello") });
+      assert.deepEqual([out.styles.Default.Bold, /\\b900/.test(out.captions[0].raw)], [bold, false], `${fontFamily} ${fontWeight}`);
+    }
+  });
+
+  test(`${kind}: looks that left the picker burn as they were saved`, needsPython, () => {
+    const saved = { ...BEFORE, preset: "deep_diver", fontSize: 68, fontWeight: "Bold", uppercase: false, highlightColor: "#00FFFF", position: "middle", lines: 3 };
+    const out = burn(kind, { style: saved, words: say("a b c d e f") });
+    near(capPercent(out), 68 / 19.2, 0.05, "size");
+    assert.deepEqual(shown(out), ["a b c d e f"]);
+    near(capPercent(burn(kind, { style: { ...saved, styleVersion: undefined, fontSize: 36 }, words: say("a") })), 68 / 19.2, 0.05, "saved before sizes changed");
   });
 
   test(`${kind}: a clip stored sideways with a rotation flag is measured as it is shown`, needsPython, () => {

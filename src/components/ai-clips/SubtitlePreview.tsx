@@ -7,7 +7,7 @@ import {
   POP, captionAt, captionGroups, captionLayout, cssWeight, prepareWords, titleLayout, wordsPerCaption, type Measure, type Title,
 } from "@/lib/captionStyle";
 
-const SAMPLE_WORDS = ["Your", "text", "here"];
+const SAMPLE_WORDS = ["Your", "text", "here", "looks", "like", "this"];
 
 let canvas: CanvasRenderingContext2D | null | undefined;
 
@@ -113,11 +113,12 @@ export function SubtitlePreview({ style, words, width, height, centered }: {
   centered?: boolean;
 }) {
   if (style.animation === "none") return null;
-  const first = captionGroups(prepareWords(words), wordsPerCaption(style))[0];
+  const perCaption = wordsPerCaption(style);
+  const first = captionGroups(prepareWords(words), perCaption)[0];
   return (
     <CaptionText
       style={style}
-      words={first ? first.words.map((w) => w.word) : SAMPLE_WORDS}
+      words={first ? first.words.map((w) => w.word) : SAMPLE_WORDS.slice(0, perCaption)}
       active={style.animation === "word_highlight" ? 0 : -1}
       width={width}
       height={height}
@@ -174,7 +175,7 @@ export function TitlePreview({ title, width, height, centered = false, style, ch
         position: "absolute", left: "50%", top: centered ? "50%" : `${(layout.y / height) * 100}%`, transform: "translate(-50%, -50%)",
         boxSizing: "border-box", width: layout.width, height: layout.height, paddingTop: (layout.height - layout.lines.length * layout.lineHeight) / 2,
         background: title.box ? title.box + alpha : "transparent", textAlign: "center", userSelect: "none",
-        fontFamily: `'${title.family}', sans-serif`, fontSize: layout.fontSize, fontWeight: title.bold ? 700 : 400, color: title.color,
+        fontFamily: `'${title.family}', sans-serif`, fontSize: layout.fontSize, fontWeight: cssWeight(title.family, title.bold ? "Bold" : "Regular"), color: title.color,
         // Half of a text stroke is hidden behind the letter, so it is twice the visible outline
         WebkitTextStroke: layout.outline > 0 ? `${layout.outline * 2}px ${title.strokeColor}` : undefined, paintOrder: "stroke fill",
         ...style,

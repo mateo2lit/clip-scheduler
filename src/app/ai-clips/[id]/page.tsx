@@ -6,11 +6,11 @@ import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
 import { RENDER_WHY, UPLOAD_INSTEAD, isDownloadFailure } from "@/app/ai-clips/waitCopy";
 import {
-  SubtitleStyle, DEFAULT_SUBTITLE_STYLE, PRESETS, PRESET_LABELS, PresetKey,
+  SubtitleStyle, DEFAULT_SUBTITLE_STYLE, PRESETS, PresetKey,
   type ConvertMode, CONVERT_MODE_OPTIONS,
 } from "@/app/ai-clips/types";
-import { MAX_SIZE, MIN_SIZE, applyPreset, changeForClip, sizeLabel, styleForClip } from "@/lib/captionStyle";
-import { SubtitleStylePicker } from "@/components/ai-clips/SubtitleStylePicker";
+import { MAX_SIZE, MIN_SIZE, applyPreset, changeForClip, changeStyle, sizeLabel, styleForClip } from "@/lib/captionStyle";
+import { LookButton, SubtitleStylePicker, WordsOnScreen } from "@/components/ai-clips/SubtitleStylePicker";
 import { AppNav } from "@/components/AppNav";
 import { Modal } from "@/components/Modal";
 import { ClipCard, viralityTier, type DownloadInfo } from "@/components/ai-clips/ClipCard";
@@ -87,37 +87,41 @@ function SubtitleQuickBar({
 
   return (
     <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-3">
-      {/* Row 1: Caption presets + size slider */}
+      {/* Row 1: Caption presets + words on screen + size slider */}
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-[10px] text-white/60 uppercase tracking-wider flex-shrink-0 w-16">Caption</span>
-        <div className="flex gap-1 flex-wrap">
+        <div className="flex gap-1.5 flex-wrap">
           {presets.map((key) => {
             const isActive = style.preset === key || (key === "none" && style.animation === "none");
             return (
-              <button
-                key={key}
-                onClick={() => { if (style.preset !== key) onChange(applyPreset(style, key)); }}
-                className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-all border ${
-                  isActive
-                    ? "bg-white text-black border-white"
-                    : "bg-white/5 text-white/60 border-white/10 hover:border-white/25 hover:text-white/90"
-                }`}
-              >
-                {PRESET_LABELS[key]}
-              </button>
+              <LookButton key={key} look={key} active={isActive} onClick={() => { if (style.preset !== key) onChange(applyPreset(style, key)); }} />
             );
           })}
         </div>
         {style.animation !== "none" && (
-          <div className="flex items-center gap-1.5 ml-auto flex-shrink-0">
-            <input
-              aria-label="Caption size"
-              aria-valuetext={`Capital letters ${sizeLabel(style.fontSize)} of the video height`}
-              type="range" min={MIN_SIZE} max={MAX_SIZE} step={1} value={style.fontSize}
-              onChange={(e) => onChange({ ...style, fontSize: Number(e.target.value), sizeChosen: true, preset: "custom" })}
-              className="w-32 accent-violet-400"
-            />
-            <span className="text-[11px] text-white/60 w-8 tabular-nums text-right">{sizeLabel(style.fontSize)}</span>
+          <div className="flex items-center justify-end gap-x-4 gap-y-2 flex-wrap ml-auto">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-white/60">Words on screen</span>
+              <WordsOnScreen
+                style={style}
+                onPick={(n) => onChange(changeStyle(style, "words", n))}
+                buttonClass={(active) => `px-2 py-0.5 rounded-md text-[11px] font-medium transition-all border ${
+                  active
+                    ? "bg-white text-black border-white"
+                    : "bg-white/5 text-white/60 border-white/10 hover:border-white/25 hover:text-white/90"
+                }`}
+              />
+            </div>
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <input
+                aria-label="Caption size"
+                aria-valuetext={`Capital letters ${sizeLabel(style.fontSize)} of the video height`}
+                type="range" min={MIN_SIZE} max={MAX_SIZE} step={1} value={style.fontSize}
+                onChange={(e) => onChange(changeStyle(style, "fontSize", Number(e.target.value)))}
+                className="w-32 accent-violet-400"
+              />
+              <span className="text-[11px] text-white/60 w-8 tabular-nums text-right">{sizeLabel(style.fontSize)}</span>
+            </div>
           </div>
         )}
       </div>

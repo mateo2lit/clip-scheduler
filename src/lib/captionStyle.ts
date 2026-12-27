@@ -15,11 +15,15 @@ export type Measure = (text: string) => number;
 export const STYLE_VERSION = 2;
 const FRAME_W = 1080;
 const FRAME_H = 1920;
-/** 2.5% and 6.5% of the frame height. */
+/** 2.5% and 8.3% of the frame height. */
 export const MIN_SIZE = 48;
-export const MAX_SIZE = 125;
+export const MAX_SIZE = 160;
 export const MAX_OUTLINE = 20;
-const SIDE_MARGIN = 0.08;
+/** Words on screen at once. */
+export const MAX_WORDS = 6;
+/** On each side. Captions stay clear of the buttons down the right of the apps. */
+const CAPTION_MARGIN = 0.11;
+const TITLE_MARGIN = 0.08;
 const EDGE_MARGIN = 0.02;
 const LINE_PITCH = 1.75;
 const MAX_LINES = 3;
@@ -49,10 +53,10 @@ const FONTS: Record<SubtitleStyle["fontFamily"], { cap: number; ascent: number; 
 };
 const fontOf = (family: string) => FONTS[family as SubtitleStyle["fontFamily"]] ?? FONTS.Montserrat;
 
-/** The weight to ask the browser for: the one the burn uses, so Arial never turns into Arial Black. */
+/** The heaviest weight the family really has, up to the chosen one. Asking for more makes a browser fake it. */
 export function cssWeight(family: string, weight: SubtitleStyle["fontWeight"]): number {
   const wanted = weight === "Black" ? 900 : weight === "Bold" ? 700 : 400;
-  return wanted === 900 && fontOf(family).weights.includes(700) && !fontOf(family).weights.includes(900) ? 700 : wanted;
+  return Math.max(...fontOf(family).weights.filter((w) => w <= wanted));
 }
 
 /** The Google Fonts stylesheet for these families. Asking for a weight a family lacks fails the whole request. */
@@ -69,11 +73,12 @@ export function googleFontsUrl(families: string[]): string | null {
 // quarter to 2.8% of the height. Old size -> new size: the order is kept, the old default becomes the
 // new one, and nothing comes out tiny or giant.
 const OLD_SIZES: [number, number][] = [[8, 48], [36, 67], [80, 77], [120, 115]];
-const OLD_PRESET_SIZES: Record<string, number> = { karaoke: 40, beasty: 44, deep_diver: 36, youshaei: 48, pod_p: 38 };
+// [old, new] of the presets there were then
+const OLD_PRESET_SIZES: Record<string, [number, number]> = { karaoke: [40, 77], beasty: [44, 84], deep_diver: [36, 68], youshaei: [48, 84], pod_p: [38, 68] };
 const OLD_DEFAULT_SIZE = 80;
 
 function upgradeSize(preset: string | undefined, size: number): number {
-  if (preset && Object.hasOwn(OLD_PRESET_SIZES, preset) && OLD_PRESET_SIZES[preset] === size) return PRESETS[preset as PresetKey].fontSize;
+  if (preset && Object.hasOwn(OLD_PRESET_SIZES, preset) && OLD_PRESET_SIZES[preset][0] === size) return OLD_PRESET_SIZES[preset][1];
   const s = clamp(size, OLD_SIZES[0][0], OLD_SIZES[OLD_SIZES.length - 1][0]);
   const at = OLD_SIZES.findIndex(([old], i) => i > 0 && s <= old);
   const [a, toA] = OLD_SIZES[at - 1];
@@ -88,32 +93,47 @@ export function upgradeCaptionStyle<T extends Partial<SubtitleStyle>>(style: T):
   const upgraded = { ...style, styleVersion: STYLE_VERSION, fontSize: upgradeSize(style.preset, old) };
   // A size no preset or default ever had, and a position other than the default, were picked by hand
   if (style.preset === "custom") {
-    if (![OLD_DEFAULT_SIZE, ...Object.values(OLD_PRESET_SIZES)].includes(old)) upgraded.sizeChosen = true;
+    if (![OLD_DEFAULT_SIZE, ...Object.values(OLD_PRESET_SIZES).map(([size]) => size)].includes(old)) upgraded.sizeChosen = true;
     if (style.position === "top" || style.position === "middle") upgraded.positionChosen = true;
   }
   return upgraded;
 }
 
+/** Settings that any look can have: changing one keeps the look selected. */
+const keepsLook = (key: string) => ["fontSize", "words", "position", "customCaptionY"].includes(key) || key.startsWith("title");
+
 /** `style` with one setting changed by hand. */
 export function changeStyle<K extends keyof SubtitleStyle>(style: SubtitleStyle, key: K, value: SubtitleStyle[K]): SubtitleStyle {
-  const next: SubtitleStyle = { ...style, [key]: value, preset: "custom" };
+  const next: SubtitleStyle = { ...style, [key]: value, preset: keepsLook(key) ? style.preset : "custom" };
   if (key === "fontSize") next.sizeChosen = true;
+  if (key === "words") next.wordsChosen = true;
   // A dragged spot wins over Top/Middle/Bottom, so picking one of those has to let go of it
   if (key === "position") { next.positionChosen = true; next.customCaptionY = undefined; }
   if (key === "titlePosition") next.titleCustomY = undefined;
   return next;
 }
 
-/** `style` with the look of a built-in preset. The title and any size or position the user picked stay. */
+/** `style` with the look of a built-in preset. The title and any size, position or number of words the user picked stay. */
 export function applyPreset(style: SubtitleStyle, key: PresetKey): SubtitleStyle {
   if (style.preset === key) return style;
   const preset = PRESETS[key];
+  // One Word starts at one word, whatever number was picked for another look
+  const wordsChosen = key === "one_word" ? false : style.wordsChosen;
   return {
     ...style,
     ...preset,
     fontSize: style.sizeChosen ? style.fontSize : preset.fontSize,
     position: style.positionChosen ? style.position : preset.position,
+    words: wordsChosen ? style.words : preset.words,
+    wordsChosen,
   };
+}
+
+/** A saved style with today's values of its built-in look. Any other style stays as it was saved. */
+export function refreshLook(style: SubtitleStyle): SubtitleStyle {
+  if (!Object.hasOwn(PRESETS, style.preset)) return style;
+  const look = applyPreset({ ...style, preset: "custom" }, style.preset as PresetKey);
+  return style.wordsChosen ? { ...look, words: style.words, wordsChosen: true } : look;
 }
 
 /** The style of one clip: the shared look, with the clip's own title when it has one ("" is the AI title). */
@@ -139,7 +159,11 @@ const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(h
  */
 export const frameScale = (width: number, height: number): number => Math.min(width / FRAME_W, height / FRAME_H);
 
-export const wordsPerCaption = (style: SubtitleStyle): number => (style.lines === 1 ? 3 : 6);
+/** The most words on screen at once. Styles saved before `words` go by `lines`. */
+export function wordsPerCaption(style: SubtitleStyle): number {
+  if (typeof style.words === "number" && Number.isFinite(style.words)) return clamp(Math.floor(style.words), 1, MAX_WORDS);
+  return style.lines === 1 ? 3 : 6;
+}
 
 // ── Words, groups and timing ─────────────────────────────────────────────────
 
@@ -268,7 +292,7 @@ export function captionLayout(style: SubtitleStyle, words: string[], width: numb
   const em = cap / font.cap;
   const widthOf = measure ?? estimate(font.average);
   const texts = words.map((w) => (style.uppercase ? w.toUpperCase() : w));
-  const { perLine, shrink } = wrapWords(texts.map((t) => widthOf(t) * em), widthOf(" ") * em, width * (1 - 2 * SIDE_MARGIN));
+  const { perLine, shrink } = wrapWords(texts.map((t) => widthOf(t) * em), widthOf(" ") * em, width * (1 - 2 * CAPTION_MARGIN));
   const lines = splitLines(texts, perLine);
   const lineHeight = cap * shrink * LINE_PITCH;
   const edge = (lines.length * lineHeight) / 2 + height * EDGE_MARGIN;
@@ -341,7 +365,7 @@ export function titleLayout(title: Title, width: number, height: number, measure
   const scale = frameScale(width, height);
   const widthOf = measure ?? estimate(font.average);
   const full = clamp(title.size, 8, 200) * scale;
-  const { perLine, shrink } = wrapWords(words.map((w) => widthOf(w) * full), widthOf(" ") * full, width * (1 - 2 * SIDE_MARGIN), TITLE_LINES);
+  const { perLine, shrink } = wrapWords(words.map((w) => widthOf(w) * full), widthOf(" ") * full, width * (1 - 2 * TITLE_MARGIN), TITLE_LINES);
   const em = full * shrink;
   const lines = splitLines(words, perLine).map((line) => line.join(" "));
   const lineHeight = em * font.cap * LINE_PITCH;

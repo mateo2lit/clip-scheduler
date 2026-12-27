@@ -4,7 +4,7 @@
 import { useMemo, useRef } from "react";
 import { OverlayConfig, OverlayLayer, TitleLayer, TextLayer, ImageLayer } from "@/types/overlayBurn";
 import { SubtitlePreview, TitlePreview } from "@/components/ai-clips/SubtitlePreview";
-import { frameScale, googleFontsUrl, titleLayout, type Title } from "@/lib/captionStyle";
+import { cssWeight, frameScale, googleFontsUrl, titleLayout, type Title } from "@/lib/captionStyle";
 
 interface VideoOverlayPreviewProps {
   config: OverlayConfig;
@@ -238,7 +238,7 @@ function TextLayerPreview({ layer, layerIndex, scale, containerRef, onLayerUpdat
         top: `${layer.y * 100}%`,
         transform: "translate(-50%, -50%)",
         fontFamily: font, fontSize,
-        fontWeight: layer.bold ? "700" : "400",
+        fontWeight: cssWeight(layer.font, layer.bold ? "Bold" : "Regular"),
         color: layer.color, textAlign: "center", textWrap: "balance", boxSizing: "content-box", width: "max-content", maxWidth: `calc(100% - ${20 * scale}px)`,
         padding: bg.enabled ? "0.4em 0.25em" : 0,
         background: bg.enabled ? hexAlpha(bg.color, bg.opacity) : "transparent",
