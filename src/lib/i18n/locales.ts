@@ -2,7 +2,8 @@
 // language sits in a folder right after the domain (/es/platforms).
 //
 // To add a language: add it to LOCALES and LOCALE_INFO here, LANGUAGE_OFFERS (languageBar.ts) and
-// PRICE_STYLE (planPrices.ts), add its text under messages/, and copy src/app/es to its folder.
+// PRICE_STYLE (planPrices.ts), add its text under messages/, copy src/app/es to its folder, and write
+// a first blog article in src/content/blog/<language>/.
 // TypeScript and scripts/test-i18n-pages.mjs fail until every piece is there.
 import { PLATFORM_KEYS } from "../platformPages";
 
@@ -22,9 +23,12 @@ export const LOCALE_INFO: Record<Locale, { name: string; htmlLang: string; hrefl
   de: { name: "Deutsch", htmlLang: "de", hreflang: "de", ogLocale: "de_DE" },
 };
 
-/** English addresses of the pages that exist in every language. All other pages are English only. */
+/**
+ * English addresses of the pages that exist in every language. All other pages are English only, except
+ * blog articles: each language has its own (src/lib/blog.ts).
+ */
 export const TRANSLATED_PATHS: readonly string[] = [
-  "/", "/platforms", ...PLATFORM_KEYS.map((key) => `/platforms/${key}`), "/support",
+  "/", "/platforms", ...PLATFORM_KEYS.map((key) => `/platforms/${key}`), "/support", "/blog",
 ];
 
 export function isLocale(value: unknown): value is Locale {

@@ -1,4 +1,4 @@
-import { getAllPosts } from '@/lib/blog'
+import { getAllPosts, postPath } from '@/lib/blog'
 import type { MetadataRoute } from 'next'
 import { DEFAULT_LOCALE, languageAlternates, LOCALES, localePath, TRANSLATED_PATHS } from '@/lib/i18n/locales'
 import { PLATFORM_KEYS } from '@/lib/platformPages'
@@ -13,14 +13,15 @@ const inEveryLanguage = (path: string) => ({
 })
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const posts = getAllPosts()
-
-  const blogEntries: MetadataRoute.Sitemap = posts.map((post) => ({
-    url: `${BASE_URL}/blog/${post.slug}`,
-    lastModified: post.updated ?? post.date,
-    changeFrequency: 'monthly',
-    priority: 0.8,
-  }))
+  // Each language has its own articles, so they have no language links.
+  const blogEntries: MetadataRoute.Sitemap = LOCALES.flatMap((locale) =>
+    getAllPosts(locale).map((post) => ({
+      url: absolute(postPath(post.slug, locale)),
+      lastModified: post.updated ?? post.date,
+      changeFrequency: 'monthly' as const,
+      priority: 0.8,
+    })),
+  )
 
   const translatedEntries: MetadataRoute.Sitemap = LOCALES.filter((locale) => locale !== DEFAULT_LOCALE).flatMap((locale) =>
     TRANSLATED_PATHS.map((path) => ({
@@ -45,6 +46,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
       lastModified: new Date().toISOString(),
       changeFrequency: 'weekly',
       priority: 0.9,
+      alternates: inEveryLanguage('/blog'),
     },
     // Public platform landing pages ("schedule TikTok videos" etc.) rank for high-intent searches.
     {

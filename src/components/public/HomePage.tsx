@@ -688,7 +688,7 @@ export function HomePage({ locale, common, t }: { locale: Locale; common: Common
             </div>
             <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-sm text-white/60">
               <a href={to("/dashboard")} className="hover:text-white/90 transition-colors">{common.footer.dashboard}</a>
-              <a href={to("/blog")} className="hover:text-white/90 transition-colors">{common.footer.blog}<EnglishSuffix common={common} /></a>
+              <a href={to("/blog")} className="hover:text-white/90 transition-colors">{common.footer.blog}</a>
               <a href={to("/platforms")} className="hover:text-white/90 transition-colors">{common.footer.platforms}</a>
               <a href={to("/support")} className="hover:text-white/90 transition-colors">{common.footer.support}</a>
               <a href={to("/terms")} className="hover:text-white/90 transition-colors">{common.footer.terms}<EnglishSuffix common={common} /></a>

@@ -4,8 +4,8 @@ Read this before changing anything people see. It is for every AI and every pers
 
 ## Every public page is in five languages
 
-The home page, `/platforms`, each `/platforms/<name>` page and `/support` exist in English, Spanish (`/es`),
-Brazilian Portuguese (`/pt`), French (`/fr`) and German (`/de`).
+The home page, `/platforms`, each `/platforms/<name>` page, `/support` and the list of articles at `/blog` exist
+in English, Spanish (`/es`), Brazilian Portuguese (`/pt`), French (`/fr`) and German (`/de`).
 **Any change to one of them must be made in every language, in the same change.** Don't wait to be asked.
 
 - Text is in `src/lib/i18n/messages/<language>/`, never in the components.
@@ -18,11 +18,24 @@ Brazilian Portuguese (`/pt`), French (`/fr`) and German (`/de`).
 - New language: the steps are at the top of `src/lib/i18n/locales.ts`.
 - Links on public pages go through `localePath`, so a page links to pages in its own language.
 - Prices come from `src/lib/planPrices.ts`, which also writes them the way each language does.
-- Run `npm test -- i18n public-claims ui-basics`, and look at the page in every language on a phone width.
+- Run `npm test -- i18n public-claims ui-basics blog`, and look at the page in every language on a phone width.
 
-English only for now, on purpose: the app after login, login and sign-up, emails, the blog, Terms and
-Privacy. Don't translate the English blog posts. Translating Terms or Privacy is the owner's decision.
+English only for now, on purpose: the app after login, login and sign-up, emails, Terms and Privacy.
+Translating Terms or Privacy is the owner's decision.
 When one of these gets a translation, update the "(in English)" notes in each language's `common.ts`.
+
+## Blog articles
+
+Each language has its own articles, written for what people search for in that language. They are not
+translations of each other: an article doesn't need versions in the other languages, and the English posts
+are still not to be translated.
+
+- English posts are in `src/content/blog/`, the others in `src/content/blog/<language>/`. The file name is the
+  `slug`, in that language. Copy the frontmatter of an existing article.
+- Write it the way the table below says. Links to our own pages stay in the language (`/es/platforms/tiktok`).
+- Facts, numbers and dates need a source you have opened. Link to it in the article.
+- Say about Clip Dash only what is true on the home page. There is no free plan, and the trial asks for a card.
+- Run `npm test -- blog i18n`. The page, the sitemap and `llms.txt` pick up the new file by themselves.
 
 ## How the translations should sound
 

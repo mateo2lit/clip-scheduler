@@ -8,7 +8,12 @@ import path from "node:path";
 import React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
+import * as mdx from "@mdx-js/mdx";
+import matter from "gray-matter";
+import remarkFrontmatter from "remark-frontmatter";
+import remarkGfm from "remark-gfm";
 import { loadTs, root } from "./harness.mjs";
+import { FRENCH_SPACE_MISSING, WRONG_VOICE } from "./languageRules.mjs";
 
 const ORIGIN = "https://clipdash.org";
 const e = React.createElement;
@@ -30,9 +35,16 @@ const mocks = {
   "@phosphor-icons/react/dist/ssr": new Proxy({}, { get: () => () => null }),
   "@/app/login/supabaseClient": { supabase: { auth: {} } },
   "@/components/AppNav": { AppNav: () => null },
-  "@/lib/blog": { getAllPosts: () => [{ slug: "a-post", date: "2026-01-01" }] },
+  "next/og": { ImageResponse: class { constructor(element) { this.element = element; } } },
+  "@mdx-js/mdx": mdx,
+  "remark-frontmatter": { __esModule: true, default: remarkFrontmatter },
+  "remark-gfm": { __esModule: true, default: remarkGfm },
+  "gray-matter": matter,
+  fs,
+  path,
 };
 const load = (file, options) => loadTs(file, { mocks, ...options });
+const { getAllPosts, postPath, formatPostDate } = load("src/lib/blog.ts"); // The real articles
 
 /** Every text in a message tree as [key path, text or null]. */
 function leaves(value, at = "") {
@@ -46,6 +58,7 @@ const ROUTES = [
   { file: "platforms/page.tsx", path: "/platforms", params: {} },
   ...PLATFORM_KEYS.map((platform) => ({ file: "platforms/[platform]/page.tsx", path: `/platforms/${platform}`, params: { platform } })),
   { file: "support/page.tsx", path: "/support", params: {} },
+  { file: "blog/page.tsx", path: "/blog", params: {} },
 ];
 const routeFile = (locale, file) => `src/app/${locale === L.DEFAULT_LOCALE ? "" : `${locale}/`}${file}`;
 const loaded = new Map();
@@ -64,7 +77,7 @@ function route(locale, { file, params }) {
 test("every language has the same texts, with the same places to fill and the same numbers", () => {
   const english = new Map(leaves(getMessages("en")));
   // Notes that only make sense outside the English pages.
-  const extra = /^(common\.(englishOnly|notFound)|home\.pricing\.currencyNote)(\.|$)/;
+  const extra = /^(common\.(englishOnly|notFound)|home\.pricing\.currencyNote|blog\.list\.moreInEnglish)(\.|$)/;
   // 1,000 / 1.000 / 1 000 are the same number.
   const numbers = (text) => (text.replace(/(\d)[.,\u00a0\u202f](\d{3})(?!\d)/g, "$1$2").match(/\d+(?:[.:]\d+)?/g) ?? []).sort();
   // "7–11pm" on the 24-hour clock most languages use. Spanish keeps a.m. and p.m.
@@ -97,26 +110,15 @@ test("no sentence was left in English", () => {
   }
 });
 
-/**
- * How each language must not sound: the wrong form of "you", or words of another country. Also "vidéo X"
- * in French and "X-Video" in German, which mean porn: write "vidéo sur X" and "Video auf X".
- */
-const WRONG_VOICE = {
-  es: /(^|[^\p{L}])(usted|ustedes|vosotros|vuestr[oa]s?|vos|tenés|podés|querés|vídeos?|ordenador(es)?|móvil(es)?)(?!\p{L})/iu,
-  pt: /(^|[^\p{L}])(tu|vós|teus?|tuas?|ficheiros?|telemóve(l|is)|utilizador(es)?|ecrãs?|subscri(?!ption)\p{L}*|partilh\p{L}*|registo)(?!\p{L})/iu,
-  fr: /(^|[^\p{L}])(tu|(?<!«\sPour\s)toi|(?<!(au|du|le|un)\s)ton|tes|vidéos? X)(?!\p{L})/iu, // « Pour toi » is TikTok's page, "le ton" is the tone
-  de: /(^|[^\p{L}])(Sie|Ihr|Ihre[mnrs]?|Ihnen|X-Videos?)(?!\p{L})/u,
-};
-
 test("each language speaks to the reader in its own way", () => {
-  assert.deepEqual(Object.keys(WRONG_VOICE).sort(), [...others].sort(), "Say here how the new language must not sound");
+  assert.deepEqual(Object.keys(WRONG_VOICE).sort(), [...others].sort(), "Say in languageRules.mjs how the new language must not sound");
   for (const locale of others) {
     assert.deepEqual(leaves(getMessages(locale)).filter(([, text]) => text && WRONG_VOICE[locale].test(text)), [], locale);
   }
 });
 
 test("French puts a space that doesn't break before : ; ! ? and %", () => {
-  const wrong = leaves(getMessages("fr")).filter(([, text]) => text && /[\p{L}\d)»}] ?[;!?%](?=\s|$|\*)|[\p{L})»] ?:(?=\s|$|\*)/u.test(text));
+  const wrong = leaves(getMessages("fr")).filter(([, text]) => text && FRENCH_SPACE_MISSING.test(text));
   assert.deepEqual(wrong, []);
 });
 
@@ -138,7 +140,8 @@ test("a language goes once, right after the domain, and only on pages that exist
   assert.equal(L.localePath("es", "/#pricing"), "/es#pricing");
   assert.equal(L.localePath("es", "/platforms/youtube"), "/es/platforms/youtube");
   assert.equal(L.localePath("es", "/support?tab=submit"), "/es/support?tab=submit");
-  for (const same of ["#how", "/login?mode=signup", "/blog", "/terms", "/platforms/nope", "https://x.com/", "/es/platforms"]) {
+  assert.equal(L.localePath("es", "/blog"), "/es/blog");
+  for (const same of ["#how", "/login?mode=signup", "/blog/a-post", "/terms", "/platforms/nope", "https://x.com/", "/es/platforms"]) {
     assert.equal(L.localePath("es", same), same);
   }
   for (const page of L.TRANSLATED_PATHS) assert.equal(L.localePath("en", page), page);
@@ -194,15 +197,21 @@ test("the sitemap lists every translated page once, with its languages", () => {
     }
   }
   // Pages that exist in English only stay as they were.
-  for (const page of ["/blog", "/privacy", "/terms", "/blog/a-post"]) {
+  for (const page of ["/privacy", "/terms"]) {
     assert.equal(entries.find(({ url }) => url === ORIGIN + page).alternates, undefined, page);
+  }
+  // Every article is listed with its date, and without languages: it is not a translation.
+  for (const locale of L.LOCALES) for (const post of getAllPosts(locale)) {
+    const entry = entries.find(({ url }) => url === ORIGIN + postPath(post.slug, locale));
+    assert.equal(entry?.lastModified, post.updated ?? post.date, `${locale} ${post.slug}`);
+    assert.equal(entry.alternates, undefined, `${locale} ${post.slug}`);
   }
 });
 
 test("a new page is either translated or listed here as English only", () => {
   // The app behind the login, plus pages that stay in English on purpose (see AGENTS.md).
   const englishOnly = [
-    "ai-clips", "analytics", "auth", "bio", "blog", "calendar", "comments", "competitors", "dashboard", "data-deletion",
+    "ai-clips", "analytics", "auth", "bio", "calendar", "comments", "competitors", "dashboard", "data-deletion",
     "drafts", "invites", "link-in-bio", "login", "onboarding", "posted", "privacy", "reset-password", "scheduled", "settings",
     "terms", "upload", "uploads", "welcome",
   ];
@@ -221,8 +230,9 @@ const links = (html) => [...html.matchAll(/<a\s([^>]*)>/g)].map(([, attrs]) => (
   lang: /hrefLang="([^"]*)"/i.exec(attrs)?.[1],
 }));
 
+const englishOnly = /^\/(login|dashboard|terms|privacy)(\?|$)/;
+
 test("links on a translated page stay in its language wherever the page exists", () => {
-  const englishOnly = /^\/(login|dashboard|blog|terms|privacy)(\?|$)/;
   for (const locale of others) for (const r of ROUTES) {
     const found = links(route(locale, r).html());
     assert.ok(found.length > 3, r.path);
@@ -234,7 +244,7 @@ test("links on a translated page stay in its language wherever the page exists",
         assert.equal(href, L.localePath(other, r.path), `${r.path}: language menu`);
         continue;
       }
-      const known = L.TRANSLATED_PATHS.some((p) => L.localePath(locale, p) === page);
+      const known = L.TRANSLATED_PATHS.some((p) => L.localePath(locale, p) === page) || getAllPosts(locale).some((post) => postPath(post.slug, locale) === page);
       assert.ok(known || englishOnly.test(href), `${locale} ${r.path} links to ${href}`);
       // Coming back from the sign-in page keeps the language too.
       const back = new URL(href, ORIGIN).searchParams.get("redirect");
@@ -266,10 +276,14 @@ test("translated pages say which links and buttons lead to English", () => {
     const { linkSuffix, signupNote } = getMessages(locale).common.englishOnly;
     const escape = (text) => text.replaceAll("'", "&#x27;");
     const home = route(locale, ROUTES[0]).html();
-    for (const page of ["blog", "terms", "privacy"]) {
+    for (const page of ["terms", "privacy"]) {
       const link = new RegExp(`<a [^>]*href="/${page}"[^>]*>([\\s\\S]*?)</a>`).exec(home)[1];
       assert.ok(link.includes(escape(linkSuffix)), `${locale} ${page}`);
     }
+    // The blog is in every language, and links to the English one because it has more articles.
+    assert.ok(home.includes(`href="/${locale}/blog" class="hover:text-white/90 transition-colors">${getMessages(locale).common.footer.blog}</a>`), locale);
+    const more = /<a href="\/blog"[^>]*>([\s\S]*?)<\/a>/.exec(route(locale, ROUTES.find((x) => x.path === "/blog")).html())[1];
+    assert.ok(more.includes(escape(getMessages(locale).blog.list.moreInEnglish)) && more.includes(escape(linkSuffix)), locale);
     for (const r of ROUTES.filter((x) => x.path !== "/support")) assert.ok(route(locale, r).html().includes(escape(signupNote)), `${locale} ${r.path}`);
   }
 });
@@ -317,6 +331,112 @@ test("browser code never imports the text of every language at once", () => {
   for (const file of fs.readdirSync(path.join(root, "src"), { recursive: true }).filter((f) => f.endsWith(".tsx"))) {
     const text = read(path.join("src", file));
     if (/^\s*"use client"/.test(text)) assert.doesNotMatch(text, /import \{ getMessages|from "@\/lib\/i18n\/messages"/, file);
+  }
+});
+
+// ── Blog articles ────────────────────────────────────────────────────────────
+
+/** Every article as { locale, post, page (its route file), params }. */
+const articles = L.LOCALES.flatMap((locale) => {
+  const page = load(`src/app/${locale === L.DEFAULT_LOCALE ? "" : `${locale}/`}blog/[slug]/page.tsx`);
+  return getAllPosts(locale).map((post) => ({ locale, post, page, params: { slug: post.slug } }));
+});
+const translatedArticles = articles.filter(({ locale }) => locale !== L.DEFAULT_LOCALE);
+const jsonLd = (html) => JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(html)[1]);
+
+test("the article list of each language shows its own articles, newest first", () => {
+  const list = ROUTES.find((r) => r.path === "/blog");
+  for (const locale of L.LOCALES) {
+    const posts = getAllPosts(locale);
+    assert.ok(posts.length > 0, `${locale} has no articles`);
+    const found = links(route(locale, list).html()).map((l) => l.href).filter((href) => /\/blog\/./.test(href));
+    assert.deepEqual(found, plain(posts.map((post) => postPath(post.slug, locale))), locale);
+    assert.deepEqual(plain(posts.map((post) => post.date)), plain(posts.map((post) => post.date)).sort().reverse(), locale);
+  }
+});
+
+test("an article names its own address and no other language", () => {
+  for (const { locale, post, page, params } of translatedArticles) {
+    const url = `/${locale}/blog/${post.slug}`;
+    const m = plain(page.generateMetadata({ params }));
+    assert.equal(postPath(post.slug, locale), url);
+    assert.deepEqual(m.alternates, { canonical: url });
+    assert.equal(m.openGraph.url, url);
+    assert.equal(m.openGraph.locale, L.LOCALE_INFO[locale].ogLocale);
+    // Naming a picture here would replace the one drawn for the article.
+    assert.ok(!m.openGraph.images && !m.twitter.images, url);
+    assert.ok(plain(page.generateStaticParams()).some(({ slug }) => slug === post.slug), url);
+  }
+});
+
+test("articles are drawn in their language, with links that stay in it", async () => {
+  for (const { locale, post, page, params } of translatedArticles) {
+    const { common, blog } = getMessages(locale);
+    const html = renderToStaticMarkup(await page.default({ params }));
+    const escape = (text) => text.replaceAll("'", "&#x27;");
+    const found = links(html);
+    assert.ok(found.some((l) => l.href === `/${locale}/blog`) && found.some((l) => l.href === "/login?mode=signup"));
+    for (const { href, lang } of found) {
+      assert.equal(lang, undefined, "An article has no language menu");
+      if (href.startsWith("/")) assert.ok(href.split(/[/?#]/)[1] === locale || englishOnly.test(href), `${locale} ${post.slug} links to ${href}`);
+    }
+    for (const text of [blog.post.allArticles, blog.post.cta.button, common.cardNote, common.englishOnly.signupNote, formatPostDate(post.date, locale), post.readTime]) {
+      assert.ok(html.includes(escape(text)), `${locale} ${post.slug}: ${text}`);
+    }
+    const data = jsonLd(html);
+    assert.equal(data.inLanguage, L.LOCALE_INFO[locale].htmlLang);
+    assert.equal(data.url, `${ORIGIN}/${locale}/blog/${post.slug}`);
+    assert.equal(data.mainEntityOfPage["@id"], data.url);
+  }
+});
+
+test("English articles keep their metadata and show no notes about English", async () => {
+  const { post, page, params } = articles.find(({ locale }) => locale === L.DEFAULT_LOCALE);
+  const { title, description } = post;
+  assert.deepEqual(plain(page.generateMetadata({ params })), {
+    title, description,
+    openGraph: { title, description, type: "article", publishedTime: post.date },
+    twitter: { card: "summary_large_image", title, description },
+  });
+  const html = renderToStaticMarkup(await page.default({ params }));
+  assert.ok(!html.includes(getMessages("en").common.cardNote));
+  const data = jsonLd(html);
+  assert.equal(data.inLanguage, undefined);
+  assert.equal(data.mainEntityOfPage["@id"], `${ORIGIN}/blog/${post.slug}`);
+});
+
+test("dates are written the way each language writes them", () => {
+  const written = Object.fromEntries(L.LOCALES.map((locale) => [locale, formatPostDate("2026-12-01", locale)]));
+  assert.deepEqual(written, {
+    en: "December 1, 2026", es: "1 de diciembre de 2026", pt: "1 de dezembro de 2026", fr: "1 décembre 2026", de: "1. Dezember 2026",
+  });
+});
+
+test("each article has its own picture for shared links, in its language", () => {
+  for (const { locale, post, params } of articles) {
+    const image = load(`src/app/${locale === L.DEFAULT_LOCALE ? "" : `${locale}/`}blog/[slug]/opengraph-image.tsx`);
+    assert.ok(plain(image.generateStaticParams()).some(({ slug }) => slug === post.slug));
+    assert.equal(image.alt, getMessages(locale).blog.post.shareImageAlt);
+    const drawn = renderToStaticMarkup(image.default({ params }).element);
+    for (const text of [post.title, getMessages(locale).site.shareImageTagline]) {
+      assert.ok(drawn.includes(renderToStaticMarkup(text)), `${locale} ${post.slug}`);
+    }
+  }
+});
+
+test("an article that doesn't exist, or is in another language, gets the not-found page", async () => {
+  const english = getAllPosts()[0].slug;
+  for (const locale of others) {
+    const page = load(`src/app/${locale}/blog/[slug]/page.tsx`);
+    for (const slug of ["nope", english, "../en", `${locale}/nope`]) {
+      await assert.rejects(page.default({ params: { slug } }), /NOT_FOUND/, `${locale} ${slug}`);
+      assert.equal(page.generateMetadata({ params: { slug } }).title, getMessages(locale).common.notFound.title);
+    }
+  }
+  const englishPage = load("src/app/blog/[slug]/page.tsx");
+  for (const { locale, post } of translatedArticles) for (const slug of [post.slug, `${locale}/${post.slug}`]) {
+    if (getAllPosts().some((p) => p.slug === slug)) continue;
+    await assert.rejects(englishPage.default({ params: { slug } }), /NOT_FOUND/, slug);
   }
 });
 
