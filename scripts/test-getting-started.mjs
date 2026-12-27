@@ -123,13 +123,16 @@ test("a trial is only promised to a team that never had a subscription", () => {
 });
 
 test("prices and trial length match the home page and what the checkout asks Stripe for", () => {
-  const home = read("src/app/page.tsx");
+  const { PLAN_PRICES } = loadTs("src/lib/planPrices.ts");
   for (const plan of ["creator", "team"]) {
-    for (const price of [plans.planPrice(plan, "monthly").charge, plans.planPrice(plan, "annual").perMonth, plans.planPrice(plan, "annual").charge]) {
-      assert.ok(home.includes(price), `${plan} ${price}`);
-    }
+    const { charge: monthly } = plans.planPrice(plan, "monthly");
+    const annual = plans.planPrice(plan, "annual");
+    const shown = PLAN_PRICES[plan];
+    assert.deepEqual([monthly, annual.perMonth, annual.charge], [`$${shown.monthly}`, `$${shown.yearlyPerMonth}`, `$${shown.yearly}`], plan);
   }
-  assert.match(home, new RegExp(`${plans.TRIAL_DAYS}-day free trial`));
+  for (const lang of ["en", "es"]) {
+    assert.match(read(`src/lib/i18n/messages/${lang}/home.ts`), new RegExp(`${plans.TRIAL_DAYS}[- ](day|d\u00edas)`), `${lang} trial length`);
+  }
   assert.match(read("src/app/api/stripe/checkout/route.ts"), /trial_period_days: TRIAL_DAYS/);
   for (const page of ["settings", "onboarding"]) assert.match(read(`src/app/${page}/page.tsx`), /<PlanCards/);
   assert.match(read("src/components/PlanCards.tsx"), /<PlanChargeNote plan=\{key\} period=\{billingPeriod\} trial=\{trial\} \/>/);
