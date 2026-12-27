@@ -9,6 +9,7 @@ import {
   SubtitleStyle, DEFAULT_SUBTITLE_STYLE, PRESETS, PRESET_LABELS, PresetKey,
   type ConvertMode, CONVERT_MODE_OPTIONS,
 } from "@/app/ai-clips/types";
+import { MAX_SIZE, MIN_SIZE, applyPreset, changeForClip, sizeLabel, styleForClip } from "@/lib/captionStyle";
 import { SubtitleStylePicker } from "@/components/ai-clips/SubtitleStylePicker";
 import { AppNav } from "@/components/AppNav";
 import { Modal } from "@/components/Modal";
@@ -95,7 +96,7 @@ function SubtitleQuickBar({
             return (
               <button
                 key={key}
-                onClick={() => onChange({ ...PRESETS[key], titleEnabled: style.titleEnabled ?? true, titleText: style.titleText, titlePosition: style.titlePosition, titleBg: style.titleBg, titleBgColor: style.titleBgColor, titleBgOpacity: style.titleBgOpacity, titleFontFamily: style.titleFontFamily, titleFontSize: style.titleFontSize, titleColor: style.titleColor, titleBold: style.titleBold })}
+                onClick={() => { if (style.preset !== key) onChange(applyPreset(style, key)); }}
                 className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-all border ${
                   isActive
                     ? "bg-white text-black border-white"
@@ -111,11 +112,12 @@ function SubtitleQuickBar({
           <div className="flex items-center gap-1.5 ml-auto flex-shrink-0">
             <input
               aria-label="Caption size"
-              type="range" min={8} max={120} step={2} value={style.fontSize}
-              onChange={(e) => onChange({ ...style, fontSize: Number(e.target.value), preset: "custom" })}
+              aria-valuetext={`Capital letters ${sizeLabel(style.fontSize)} of the video height`}
+              type="range" min={MIN_SIZE} max={MAX_SIZE} step={1} value={style.fontSize}
+              onChange={(e) => onChange({ ...style, fontSize: Number(e.target.value), sizeChosen: true, preset: "custom" })}
               className="w-32 accent-violet-400"
             />
-            <span className="text-[11px] text-white/60 w-6 tabular-nums text-right">{style.fontSize}</span>
+            <span className="text-[11px] text-white/60 w-8 tabular-nums text-right">{sizeLabel(style.fontSize)}</span>
           </div>
         )}
       </div>
@@ -199,6 +201,14 @@ export default function AiClipProjectPage() {
       return style;
     });
   }, []);
+  // Titles picked for one clip. The shared style's title text is for the clips that have none of their own.
+  const [clipTitles, setClipTitles] = useState<Record<number, string>>({});
+  const clipStyle = (i: number) => styleForClip(subtitleStyle, clipTitles[i]);
+  const changeClipStyle = (i: number, next: SubtitleStyle) => {
+    const { shared, ownTitle } = changeForClip(subtitleStyle, clipTitles[i], next);
+    if (ownTitle !== undefined) setClipTitles((t) => ({ ...t, [i]: ownTitle }));
+    setSubtitleStyle(shared);
+  };
   const [expandedCaption, setExpandedCaption] = useState(false);
   const [convertMode, setConvertMode] = useState<ConvertMode>("portrait_auto");
   const [previewClipIndex, setPreviewClipIndex] = useState<number | null>(null);
@@ -526,7 +536,7 @@ export default function AiClipProjectPage() {
                   score={momentFor(i)?.score}
                   reason={momentFor(i)?.reason}
                   subtitleWords={job.result_subtitles?.[i] ?? []}
-                  subtitleStyle={subtitleStyle}
+                  subtitleStyle={clipStyle(i)}
                   jobId={job.id}
                   token={authToken}
                   convertMode={convertMode}
@@ -577,7 +587,7 @@ export default function AiClipProjectPage() {
                   score={momentFor(mi)?.score}
                   reason={momentFor(mi)?.reason}
                   subtitleWords={job.result_subtitles?.[mi] ?? []}
-                  subtitleStyle={subtitleStyle}
+                  subtitleStyle={clipStyle(mi)}
                   jobId={job.id}
                   token={authToken}
                   convertMode={convertMode}
@@ -614,13 +624,7 @@ export default function AiClipProjectPage() {
                             <p className="text-[11px] font-medium text-white/75 break-words">{moment.hook_title}</p>
                           </div>
                           <button
-                            onClick={() =>
-                              setSubtitleStyle((s) => ({
-                                ...s,
-                                titleEnabled: true,
-                                titleText: moment.hook_title!,
-                              }))
-                            }
+                            onClick={() => changeClipStyle(mi, { ...clipStyle(mi), titleEnabled: true, titleText: moment.hook_title! })}
                             className="flex-shrink-0 rounded-md border border-violet-400/30 bg-violet-500/15 px-2 py-1 text-[10px] font-medium text-violet-200 hover:bg-violet-500/25 transition-colors"
                           >
                             Use as title
@@ -657,7 +661,7 @@ export default function AiClipProjectPage() {
 
               {/* Right: settings panel */}
               <div className="w-full md:w-80 md:max-h-[calc(100dvh-6rem)] flex-shrink-0 md:overflow-y-auto">
-                <SubtitleStylePicker style={subtitleStyle} onChange={setSubtitleStyle} />
+                <SubtitleStylePicker style={clipStyle(mi)} onChange={(next) => changeClipStyle(mi, next)} />
               </div>
             </div>
           </Modal>

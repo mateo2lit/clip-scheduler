@@ -67,11 +67,12 @@ jobs:
               print("::add-mask::" + value, flush=True)
           PYEOF
 
-      # Only the font installer and the package list; the rest of the repo isn't needed
+      # Only the font installer, the caption code and the package list; the rest of the repo isn't needed
       - uses: actions/checkout@v4
         with:
           sparse-checkout: |
             scripts/install_burn_fonts.py
+            scripts/caption_ass.py
             .github/requirements/opencv.txt
           sparse-checkout-cone-mode: false
 
@@ -390,7 +391,11 @@ jobs:
           BURN_JOB_ID: ${{ inputs.burn_job_id }}
         run: |
           python3 - <<'PYEOF'
-          import json, os, re, subprocess, time, urllib.request
+          import json, os, subprocess, sys, time, urllib.request
+          sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "scripts"))
+          import caption_ass
+
+          FONTS_DIR = "/usr/local/share/fonts/clip-dash"
 
           supabase_url = os.environ["SUPABASE_URL"]
           service_key = os.environ["SERVICE_KEY"]
@@ -437,6 +442,8 @@ jobs:
               words = json.load(f)
           with open("/tmp/subtitle_style.json") as f:
               style = json.load(f)
+          if not isinstance(style, dict):
+              style = {}
           try:
               with open("/tmp/clip_title.txt") as f:
                   clip_title = f.read().strip()
@@ -450,68 +457,17 @@ jobs:
           except FileNotFoundError:
               mode = os.environ.get("BURN_MODE", "landscape") or "landscape"
 
-          # ── Read caption style fields ────────────────────────────────────────────
-          animation    = style.get("animation", "word_highlight")
-          font_family  = style.get("fontFamily", "Liberation Sans")
-          try:
-              font_size = int(style.get("fontSize", 40))
-          except (TypeError, ValueError):
-              font_size = 40
-          font_weight  = style.get("fontWeight", "Black")
-          italic       = bool(style.get("italic", False))
-          underline    = bool(style.get("underline", False))
-          uppercase    = bool(style.get("uppercase", True))
-          stroke_color = style.get("strokeColor", "#000000")
-          shadow_on    = bool(style.get("shadowEnabled", False))
-          shadow_y     = float(style.get("shadowY", 2))
-          primary_hex  = style.get("primaryColor", "#FFFFFF")
-          highlight_hex= style.get("highlightColor", "#04F827")
-          position     = style.get("position", "bottom")
-          try:
-              stroke_width = int(style.get("strokeWidth", 8))
-          except (TypeError, ValueError):
-              stroke_width = 8
-          try:
-              lines = int(style.get("lines", 1))
-          except (TypeError, ValueError):
-              lines = 1
-
           # ── Read title overlay fields ────────────────────────────────────────────
           title_enabled  = bool(style.get("titleEnabled", True))
-          title_position = style.get("titlePosition", "top") or "top"
-          title_text_raw = (style.get("titleText") or "").strip()
-          title_text     = title_text_raw if title_text_raw else clip_title
-          title_bg       = bool(style.get("titleBg", True))
-          title_bg_color = style.get("titleBgColor", "#FFFFFF") or "#FFFFFF"
-          try:
-              title_bg_opacity = float(style.get("titleBgOpacity", 100) or 100)
-          except (TypeError, ValueError):
-              title_bg_opacity = 100.0
-          title_font_fam = style.get("titleFontFamily", "Montserrat") or "Montserrat"
-          try:
-              title_font_size = int(style.get("titleFontSize", 48) or 48)
-          except (TypeError, ValueError):
-              title_font_size = 48
-          title_color    = style.get("titleColor", "#000000") or "#000000"
-          title_bold_val = bool(style.get("titleBold", True))
-          title_stroke_color_raw = style.get("titleStrokeColor", "#000000") or "#000000"
-          try:
-              title_stroke_width_val = int(style.get("titleStrokeWidth", 0) or 0)
-          except (TypeError, ValueError):
-              title_stroke_width_val = 0
+          title_text     = str(style.get("titleText") or "").strip() or clip_title
+          # 0 is a real choice here: an invisible box
+          title_bg_opacity = caption_ass.number(style.get("titleBgOpacity"), 100, 0, 100)
+          title_box = None
+          if style.get("titleBg", True) and title_bg_opacity > 0:
+              title_box = caption_ass.ass_color(style.get("titleBgColor"), "#FFFFFF", round((1 - title_bg_opacity / 100) * 255))
 
           # ── Get source video dimensions ──────────────────────────────────────────
-          probe = subprocess.run(
-              ["ffprobe", "-v", "error", "-select_streams", "v:0",
-               "-show_entries", "stream=width,height",
-               "-of", "csv=p=0", "/tmp/clip.mp4"],
-              capture_output=True, text=True
-          )
-          dims_str = probe.stdout.strip().split(",")
-          try:
-              src_w, src_h = int(dims_str[0]), int(dims_str[1])
-          except (ValueError, IndexError):
-              src_w, src_h = 1920, 1080
+          src_w, src_h = caption_ass.frame_size("/tmp/clip.mp4")
 
           dur_probe = subprocess.run(
               ["ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -634,189 +590,28 @@ jobs:
           else:
               play_res_x, play_res_y = src_w, src_h
 
-          # ── Hex → ASS BGR ────────────────────────────────────────────────────────
-          def hex_to_ass(h):
-              h = h.lstrip("#")[:6].upper().zfill(6)
-              r, g, b = h[0:2], h[2:4], h[4:6]
-              return f"&H00{b}{g}{r}"
+          # ── Title ────────────────────────────────────────────────────────────────
+          title_styles, title_events = [], []
+          if title_enabled:
+              title_styles, title_events = caption_ass.title(
+                  title_text, play_res_x, play_res_y, family=style.get("titleFontFamily"), bold=style.get("titleBold", True),
+                  size=style.get("titleFontSize") or 48, color=style.get("titleColor") or "#000000", box=title_box,
+                  stroke_color=style.get("titleStrokeColor"), stroke=style.get("titleStrokeWidth"),
+                  position=style.get("titlePosition"), custom_y=style.get("titleCustomY"), font_dirs=[FONTS_DIR], end=clip_duration)
 
-          def hex_to_ass_alpha(h, alpha_byte):
-              h = h.lstrip("#")[:6].upper().zfill(6)
-              r, g, b = h[0:2], h[2:4], h[4:6]
-              return f"&H{alpha_byte:02X}{b}{g}{r}"
-
-          text_color      = hex_to_ass(primary_hex)
-          highlight_color = hex_to_ass(highlight_hex)
-          outline_color   = hex_to_ass(stroke_color)
-
-          bold          = 1 if font_weight in ("Bold", "Black") else 0
-          # A style only knows bold or not bold; the 900 weight needs a tag. These families have one.
-          weight_tag    = "{\\b900}" if font_weight == "Black" and font_family in ("Montserrat", "Poppins", "Rubik") else ""
-          ass_italic    = 1 if italic else 0
-          ass_underline = 1 if underline else 0
-          shadow_depth  = round(shadow_y) if shadow_on else 0
-
-          if position in ("auto", "bottom"):
-              valign, margin_v = 2, 30
-          elif position == "top":
-              valign, margin_v = 8, 30
-          else:
-              valign, margin_v = 5, 0
-
-          # ── Build dynamic Title ASS style ────────────────────────────────────────
-          title_primary_ass   = hex_to_ass(title_color)
-          title_bg_alpha_byte = max(0, min(255, round((1 - title_bg_opacity / 100) * 255)))
-          title_bold_num      = 1 if title_bold_val else 0
-          title_valign        = 8 if title_position == "top" else 2
-          title_margin_v      = 25
-
-          # Treat opacity=0 as no background
-          title_bg_effective = title_bg and title_bg_opacity > 0
-          title_stroke_ass = hex_to_ass(title_stroke_color_raw) if title_stroke_width_val > 0 else "&H00000000"
-          if title_bg_effective:
-              # libass draws a BorderStyle 3 box in the OUTLINE colour, padded by the outline width.
-              # With the stroke colour (black) and width 0 the box came out invisible, leaving bare
-              # text where the preview shows a white box. A text stroke can't coexist with the box.
-              title_back_ass     = hex_to_ass_alpha(title_bg_color, title_bg_alpha_byte)
-              title_border_style = 3   # opaque box
-              title_outline_px   = max(12, round(title_font_size * 0.35))   # box padding
-              title_shadow_depth = 0
-              title_outline_ass  = title_back_ass
-          else:
-              # No background — just text with optional stroke, no forced box/shadow
-              title_back_ass     = "&HFF000000"   # fully transparent back (alpha=FF)
-              title_border_style = 1
-              title_outline_px   = title_stroke_width_val   # 0 = no outline unless user set it
-              title_shadow_depth = 0
-              title_outline_ass  = title_stroke_ass
-
-          title_style_line = (
-              f"Style: Title,{title_font_fam},{title_font_size},"
-              f"{title_primary_ass},&H000000FF,"
-              f"{title_outline_ass},{title_back_ass},"
-              f"{title_bold_num},0,0,0,100,100,0,0,"
-              f"{title_border_style},{title_outline_px},{title_shadow_depth},"
-              f"{title_valign},{title_margin_v},{title_margin_v},{title_margin_v},1"
-          )
-
-          ass_header = "\n".join([
-              "[Script Info]",
-              "ScriptType: v4.00+",
-              f"PlayResX: {play_res_x}",
-              f"PlayResY: {play_res_y}",
-              "ScaledBorderAndShadow: yes",
-              "",
-              "[V4+ Styles]",
-              "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-              f"Style: Default,{font_family},{font_size},{text_color},&H000000FF,{outline_color},&H80000000,{bold},{ass_italic},{ass_underline},0,100,100,0,0,1,{stroke_width},{shadow_depth},{valign},10,10,{margin_v},1",
-              title_style_line,
-              "",
-              "[Events]",
-              "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
-              "",
-          ])
-
-          def fmt_time(s):
-              # ASS format: H:MM:SS.cs (centiseconds, NOT milliseconds; period NOT comma)
-              # Using commas breaks field parsing since ASS Dialogue lines are comma-delimited
-              s = max(0.0, float(s))
-              total_cs = int(round(s * 100))
-              h   = total_cs // 360000
-              m   = (total_cs % 360000) // 6000
-              sec = (total_cs % 6000) // 100
-              cs  = total_cs % 100
-              return f"{h}:{m:02d}:{sec:02d}.{cs:02d}"
-
-          def esc(t):
-              return t.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
-
-          def apply_case(t):
-              return t.upper() if uppercase else t
-
-          # ── Pre-clean words: strip Whisper artifacts ─────────────────────────────
-          # Remove [Music], (laughter), etc. and strip leading/trailing punctuation.
-          # Preserves apostrophes inside words (don't, it's).
-          _PUNCT = re.compile(r'^[.,!?;:"\'\u2018\u2019\u201c\u201d`\u2014\u2013\u2026\-]+|[.,!?;:"\'\u2018\u2019\u201c\u201d`\u2014\u2013\u2026\-]+$')
-          _ANNOTATION = re.compile(r'^\[.*\]$|^\(.*\)$')
-          def _clean(w):
-              t = w.strip()
-              if not t or _ANNOTATION.match(t):
-                  return ""
-              return _PUNCT.sub("", t).strip()
-
-          words = [dict(w, word=_clean(w["word"])) for w in words]
-          words = [w for w in words if w["word"]]
-
-          events = []
-          WORDS_PER_GROUP = 4 if lines == 1 else 8
-
-          # Custom Y positions for drag-to-reposition feature
-          custom_caption_y = style.get("customCaptionY")
-          custom_title_y   = style.get("titleCustomY")
-
-          def make_pos_tag(custom_y, play_res_x, play_res_y):
-              """Return ASS \an5\pos() tag for absolute positioning, or empty string."""
-              if custom_y is None:
-                  return ""
-              cx = play_res_x // 2
-              cy = max(50, min(play_res_y - 50, int(float(custom_y) * play_res_y)))
-              return f"{{\\an5\\pos({cx},{cy})}}"
-
-          CAPTION_POS = make_pos_tag(custom_caption_y, play_res_x, play_res_y)
-          TITLE_POS   = make_pos_tag(custom_title_y, play_res_x, play_res_y)
-
-          if words and animation == "word_highlight":
-              groups = [words[i:i+WORDS_PER_GROUP] for i in range(0, len(words), WORDS_PER_GROUP)]
-              for group in groups:
-                  if not group:
-                      continue
-                  for active_idx, active_word in enumerate(group):
-                      w_start = active_word["start"]
-                      w_end   = active_word["end"]
-                      parts = []
-                      for j, w in enumerate(group):
-                          word_text = apply_case(esc(w["word"]))
-                          if j == active_idx:
-                              parts.append(f"{{\\c{highlight_color}}}{word_text}{{\\c{text_color}}}")
-                          else:
-                              parts.append(word_text)
-                      text = " ".join(parts)
-                      events.append(f"Dialogue: 0,{fmt_time(w_start)},{fmt_time(w_end)},Default,,0,0,0,,{CAPTION_POS}{weight_tag}{text}")
-
-          elif words and animation == "line":
-              groups = [words[i:i+WORDS_PER_GROUP] for i in range(0, len(words), WORDS_PER_GROUP)]
-              for group in groups:
-                  if not group:
-                      continue
-                  line_start = group[0]["start"]
-                  line_end   = group[-1]["end"]
-                  text = " ".join(apply_case(esc(w["word"])) for w in group)
-                  events.append(f"Dialogue: 0,{fmt_time(line_start)},{fmt_time(line_end)},Default,,0,0,0,,{CAPTION_POS}{weight_tag}{text}")
-
-          # ── Title overlay ────────────────────────────────────────────────────────
-          def esc_title(t):
-              return t.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}").replace("\n", "\\N")
-
-          title_events = []
-          if title_enabled and title_text:
-              title_events.append(
-                  f"Dialogue: 0,{fmt_time(0)},{fmt_time(clip_duration)},Title,,0,0,0,,{TITLE_POS}{esc_title(title_text)}"
-              )
+          # ── Captions ─────────────────────────────────────────────────────────────
+          caption_styles, events = caption_ass.captions(style, words, play_res_x, play_res_y, [FONTS_DIR], clip_duration)
 
           all_events = title_events + events
-          ass_content = ass_header + "\n".join(all_events)
           with open("/tmp/subtitles.ass", "w", encoding="utf-8") as f:
-              f.write(ass_content)
+              f.write(caption_ass.ass_file(play_res_x, play_res_y, [*caption_styles, *title_styles], all_events))
+          has_subs = bool(all_events)
 
-          has_word_subs = bool(events) and animation != "none"
-          has_subs = has_word_subs or bool(title_events)
-
-          print(f"ASS: animation={animation}, {len(events)} word-events, title={'yes' if title_events else 'no'}, font={font_family}", flush=True)
+          print(f"ASS: {len(events)} caption events, title={'yes' if title_events else 'no'}", flush=True)
           # Debug: the first event's timestamps, to verify their format. Not its text: logs are public.
           if all_events:
               print(f"First ASS event times: {','.join(all_events[0].split(',')[1:3])}", flush=True)
 
-          FONTS_DIR = "/usr/local/share/fonts/clip-dash"
           ASS_VF = f"ass=/tmp/subtitles.ass:fontsdir={FONTS_DIR}"
 
           # ── FFmpeg processing (single pass: geometry + captions together) ──────────
@@ -837,8 +632,10 @@ jobs:
 
           report("rendering", 0)
           if mode == "portrait_blur":
+              # A phone clip keeps its rotation flag through a filter_complex although the frames are already
+              # upright, and would then play sideways, so the flag is removed.
               fc = (f"[0:v]scale={bg_w}:{bg_h},crop={TW}:{TH}:{bg_crop_x}:{bg_crop_y},boxblur=20:4[bg];"
-                    f"[0:v]scale={fg_w}:{fg_h}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[out]")
+                    f"[0:v]scale={fg_w}:{fg_h}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,sidedata=mode=delete:type=DISPLAYMATRIX[out]")
               rc, err = run_ffmpeg_with_progress(geometry_cmd(fc, True), clip_duration)
           elif mode in CROP_MODES:
               static_vf = f"scale={pc_scale_w}:{pc_scale_h},crop={TW}:{TH}:{pc_crop_x}:{pc_crop_y}"

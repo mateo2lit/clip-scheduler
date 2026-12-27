@@ -1,6 +1,7 @@
 // Remembers the caption look in this browser, so the one picked on the AI Clips page is used on
-// the project page and next time. Import-free apart from a type, so tests can load it directly.
+// the project page and next time.
 import type { SubtitleStyle } from "@/app/ai-clips/types";
+import { upgradeCaptionStyle } from "@/lib/captionStyle";
 
 const KEY = "clipdash.aiClips.captionStyle";
 
@@ -13,7 +14,7 @@ export function saveCaptionStyle(style: SubtitleStyle, store: Pick<Storage, "set
 export function loadCaptionStyle(fallback: SubtitleStyle, store?: Pick<Storage, "getItem">): SubtitleStyle {
   try {
     const saved = JSON.parse((store ?? window.localStorage).getItem(KEY) || "null");
-    return saved && typeof saved === "object" && !Array.isArray(saved) ? { ...fallback, ...saved } : fallback;
+    return saved && typeof saved === "object" && !Array.isArray(saved) ? { ...fallback, ...upgradeCaptionStyle(saved) } : fallback;
   } catch {
     return fallback;
   }
