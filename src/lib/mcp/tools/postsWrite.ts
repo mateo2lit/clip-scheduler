@@ -59,7 +59,7 @@ export const updatePostTool = defineTool({
   name: "update_post",
   title: "Edit post",
   description:
-    "Changes the caption (also accepted as description), title or scheduled time of a post that is pending approval or scheduled. A change to a post that waits for approval restarts its 7-day window. With a key in mode prepare, any change to a scheduled post sends it back to pending approval, the time included. With mode auto, a time change keeps the status, and a text change needs approval again unless the post was made through the API and could skip it now. The video and per-platform settings cannot be changed; cancel_post and create_post replace a post.",
+    "Changes the caption (also accepted as description), title or scheduled time of a post that is pending approval or scheduled. A change to a post that waits for approval restarts its 7-day window. With a key in mode prepare, any change to a scheduled post sends it back to pending approval, the time included. With mode auto, a time change keeps the status, and a text change needs approval again unless the post was made through the API and could skip it now. The video and per-platform settings cannot be changed. Text-only posts are edited on the website.",
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   write: true,
   input: UpdatePostBody.safeExtend({ post_id: z.uuid() }),
@@ -104,7 +104,7 @@ export const retryPostTool = defineTool({
   name: "retry_post",
   title: "Retry failed post",
   description:
-    "Retries a failed post now, using one of this key's posts for the day, if its video is still stored and the account's 24-hour limit allows it. With a key in mode prepare it goes to pending_approval, even if a person approved it before. With mode auto it goes back to scheduled, except a post that skipped approval and could not skip it now. When the platform already has the video, Clip Dash checks on it again and does not send it twice; when the post may already be live, the retry is refused and a person decides on the website.",
+    "Retries a failed post now, using one of this key's posts for the day, if its video is still stored and the account's 24-hour limit allows it. With a key in mode prepare it goes to pending_approval, even if a person approved it before. With mode auto it goes back to scheduled, except a post that skipped approval and could not skip it now. When the platform already has the video, Clip Dash checks on it again and does not send it twice; when the post may already be live, or is a text-only post from the website, the retry is refused and a person decides there.",
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   write: true,
   input: z.strictObject({ post_id: z.uuid() }),

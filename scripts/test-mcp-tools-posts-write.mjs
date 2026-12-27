@@ -225,3 +225,11 @@ test("retry_post with a prepare key: back to approval even though a person appro
   assert.match(out.content[0].text, new RegExp(`^Post ${P} is waiting for approval: nothing is published until it is approved at https://clipdash\\.test/approve/${G}\\.`));
   assert.deepEqual(emails.sent.map((m) => m.name), ["sendApprovalNeededEmail"]);
 });
+
+test("a text-only post from the website: update_post and retry_post send the person to the website", async () => {
+  const text = { upload_id: null, post_type: "text", text_post_content: { body: "Hello" }, source: "web", approved_at: null, approved_by: null };
+  const edit = await tools(mcpDb({ scheduled_posts: [stored(text)] }))("update_post", { post_id: P, caption: "new" }, mcpActor({ mode: "auto" }));
+  const retry = await tools(mcpDb({ scheduled_posts: [stored({ ...text, status: "failed", last_error: "boom" })] }))("retry_post", { post_id: P });
+  assert.deepEqual([edit.structuredContent.error.code, retry.structuredContent.error.code], ["post_not_editable", "post_not_retryable"]);
+  for (const out of [edit, retry]) assert.match(out.content[0].text, /text-only post made on the Clip Dash website.*on the Scheduled page of the website/);
+});

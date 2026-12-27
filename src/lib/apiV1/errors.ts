@@ -73,6 +73,34 @@ function captionTooLong(d: Details): string {
   return `${d.platform}'s ${field} is ${num(d.length)} characters, and the limit is ${num(d.limit)} characters. ${next}`;
 }
 
+/** post_not_editable: by details.reason when there is one, else by details.status. */
+function postNotEditable(d: Details): string {
+  if (d.reason === "text_post") {
+    return `Post ${d.post_id} is a text-only post made on the Clip Dash website, so it can't be changed through the API. Nothing was changed. The person can edit it on the Scheduled page of the website.`;
+  }
+  if (d.reason === "made_on_website") {
+    return `Post ${d.post_id} was made on the Clip Dash website, and a key with mode "prepare" can only cancel posts made through the API. Nothing was deleted. The person can cancel it on the website.`;
+  }
+  if (d.status === "draft") {
+    return `Post ${d.post_id} is a draft made on the Clip Dash website, so it can't be changed through the API. Finish it on the website.`;
+  }
+  if (d.status === "pending_approval" || d.status === "scheduled") {
+    return `Post ${d.post_id} changed while you were editing it. Read it again with GET /api/v1/posts/${d.post_id} and retry.`;
+  }
+  return `Post ${d.post_id} is ${d.status}, so it can no longer be changed or cancelled. Only posts that are pending_approval or scheduled can be.`;
+}
+
+/** post_not_retryable: by details.reason when there is one. */
+function postNotRetryable(d: Details): string {
+  if (d.reason === "text_post") {
+    return `Post ${d.post_id} is a text-only post made on the Clip Dash website, so it can't be retried through the API. Nothing was changed. The person can use Retry on the Scheduled page of the website.`;
+  }
+  if (d.reason === "may_be_live") {
+    return `Post ${d.post_id} may already be on ${d.platform}, so sending it again could post it twice. A person can check there and then use Retry on the Scheduled page of the Clip Dash website.`;
+  }
+  return `Only failed posts can be retried, and post ${d.post_id} is ${d.status}.`;
+}
+
 export const API_ERRORS = {
   unauthorized: { status: 401, message: (d) => (UNAUTHORIZED[String(d.reason)] ?? UNAUTHORIZED.invalid)(d) },
   api_access_disabled: {
@@ -159,24 +187,8 @@ export const API_ERRORS = {
     status: 404,
     message: (d) => `Post group ${d.group_id} was not found. It may have been rejected, cancelled, or removed after ${d.pending_days} days without approval.`,
   },
-  post_not_editable: {
-    status: 409,
-    message: (d) =>
-      d.reason === "made_on_website"
-        ? `Post ${d.post_id} was made on the Clip Dash website, and a key with mode "prepare" can only cancel posts made through the API. Nothing was deleted. The person can cancel it on the website.`
-        : d.status === "draft"
-          ? `Post ${d.post_id} is a draft made on the Clip Dash website, so it can't be changed through the API. Finish it on the website.`
-          : d.status === "pending_approval" || d.status === "scheduled"
-            ? `Post ${d.post_id} changed while you were editing it. Read it again with GET /api/v1/posts/${d.post_id} and retry.`
-            : `Post ${d.post_id} is ${d.status}, so it can no longer be changed or cancelled. Only posts that are pending_approval or scheduled can be.`,
-  },
-  post_not_retryable: {
-    status: 409,
-    message: (d) =>
-      d.reason === "may_be_live"
-        ? `Post ${d.post_id} may already be on ${d.platform}, so sending it again could post it twice. A person can check there and then use Retry on the Scheduled page of the Clip Dash website.`
-        : `Only failed posts can be retried, and post ${d.post_id} is ${d.status}.`,
-  },
+  post_not_editable: { status: 409, message: (d) => postNotEditable(d) },
+  post_not_retryable: { status: 409, message: (d) => postNotRetryable(d) },
   duplicate_post: {
     status: 409,
     message: (d) =>

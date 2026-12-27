@@ -576,10 +576,10 @@ export async function listPosts(actor: Actor, query: ListPostsInput): Promise<Pa
 }
 
 /** The stored row and its account, if the actor can see it; else post_not_found. */
-async function loadVisiblePost(actor: Actor, postId: string): Promise<{ row: PostRow; account: AccountRow }> {
+async function loadVisiblePost(actor: Actor, postId: string, columns: string = POST_COLUMNS): Promise<{ row: PostRow; account: AccountRow }> {
   if (!isUuid(postId)) throw postNotFound(postId);
   const [found, accounts] = await Promise.all([
-    supabaseAdmin.from("scheduled_posts").select(POST_COLUMNS).eq("id", postId).eq("team_id", actor.teamId).maybeSingle<PostRow>(),
+    supabaseAdmin.from("scheduled_posts").select(columns).eq("id", postId).eq("team_id", actor.teamId).maybeSingle<PostRow>(),
     loadActorAccounts(actor),
   ]);
   if (found.error) throw new Error(`post lookup failed: ${found.error.code ?? ""}`.trim());
@@ -620,6 +620,19 @@ export async function getPostGroup(actor: Actor, groupId: string): Promise<PostG
 const EDITABLE_STATUSES: readonly string[] = ["pending_approval", "scheduled"];
 // A website draft cannot be edited through the API, but it can be cancelled.
 const CANCELLABLE_STATUSES: readonly string[] = ["pending_approval", "scheduled", "draft"];
+
+/**
+ * Refuses a text-only post made on the website (its words live in text_post_content, and it has no
+ * video). Editing the caption would change nothing that is published, and there is nothing to
+ * upload again: only the website can do both. The row must be read with every column ("*"): naming
+ * post_type fails the whole read on a database from before supabase/migrations/20260413000001_text_posts.sql,
+ * where no such post exists.
+ */
+function refuseTextPost(row: PostRow, code: "post_not_editable" | "post_not_retryable"): void {
+  const { post_type, text_post_content } = row as PostRow & { post_type?: unknown; text_post_content?: unknown };
+  if (post_type !== "text" && !(row.upload_id == null && text_post_content != null)) return;
+  throw apiError(code, { post_id: row.id, status: apiStatus(row.status), reason: "text_post" });
+}
 
 /** After a conditional write changed nothing: post_not_found if the row is gone, else `code` with its current status. */
 async function conflictError(actor: Actor, postId: string, code: "post_not_editable" | "post_not_retryable"): Promise<ApiError> {
@@ -670,6 +683,7 @@ type EditPlan = { values: Record<string, unknown>; changed: string[]; backToPend
 /** What an edit writes, or null when it changes nothing. Throws for a status, platform, text or time it may not take. */
 async function planEdit(actor: Actor, row: PostRow, account: AccountRow, input: UpdatePostInput): Promise<EditPlan | null> {
   if (!EDITABLE_STATUSES.includes(row.status)) throw apiError("post_not_editable", { post_id: row.id, status: apiStatus(row.status) });
+  refuseTextPost(row, "post_not_editable");
   requirePlatformOn(actor, account);
   const now = Date.now();
   const values: Record<string, unknown> = {};
@@ -732,7 +746,7 @@ export async function editPost(actor: Actor, postId: string, input: UpdatePostIn
   // state). The write matches the status, title and description that were read, so a concurrent
   // claim, approval or other edit is never overwritten with text computed from an older read.
   for (let attempt = 0; attempt < 2; attempt++) {
-    const { row, account } = await loadVisiblePost(actor, postId);
+    const { row, account } = await loadVisiblePost(actor, postId, "*");
     const plan = await planEdit(actor, row, account, input);
     if (!plan) return { post: toPostView(row), changed: [] };
     let q = supabaseAdmin.from("scheduled_posts").update(plan.values).eq("id", row.id).eq("team_id", actor.teamId).eq("status", row.status);
@@ -790,8 +804,9 @@ export async function cancelPost(actor: Actor, postId: string): Promise<{ id: st
  */
 export async function retryPost(actor: Actor, postId: string): Promise<PostView> {
   requireMode(actor, "retry posts");
-  const { row, account } = await loadVisiblePost(actor, postId);
+  const { row, account } = await loadVisiblePost(actor, postId, "*");
   if (row.status !== "failed") throw apiError("post_not_retryable", { post_id: row.id, status: apiStatus(row.status) });
+  refuseTextPost(row, "post_not_retryable");
   requirePlatformOn(actor, account);
   const needs = rowNeedsChoices(row);
   const toPending = actor.mode !== "auto" || (skippedApproval(row) && !isAutoEligible(actor, account, needs));

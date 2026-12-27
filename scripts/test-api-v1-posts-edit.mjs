@@ -1,7 +1,7 @@
 // Run: node --test scripts/test-api-v1-posts-edit.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { makeDb, loadService, emailMock, testActor, plain, T, U, A, UP, NOW, HOUR, iso, id, ENV } from "./apiFixtures.mjs";
+import { makeDb, loadService, emailMock, testActor, plain, COLUMNS, T, U, A, UP, NOW, HOUR, iso, id, ENV } from "./apiFixtures.mjs";
 
 const P = id(1700), G = id(1701);
 const row = (over = {}) => ({ id: P, group_id: G, team_id: T.team, user_id: U.me, upload_id: UP.ready, provider: "instagram", platform_account_id: A.ig,
@@ -440,4 +440,36 @@ test("retry never sends a video twice: held by the platform it is checked on; ma
   await refused({ approved_at: null, approved_by: null });
   // The platform may already have published it: only a person can look first.
   await refused({ provider: "facebook", platform_account_id: A.fb, ig_container_id: null, last_error: "This post may have been published, but Clip Dash couldn't save that. Check the platform before retrying, or it may post twice." });
+});
+
+// ---- Text-only posts made on the website ----
+
+/** As /api/scheduled-posts/create stores one: no video, its words in text_post_content. */
+const textPost = (over = {}) => row({ provider: "linkedin", platform_account_id: A.li, upload_id: null, post_type: "text", text_post_content: { body: "Hello", hashtags: ["a"] },
+  title: "", description: "", source: "web", approved_at: null, approved_by: null, ...over });
+
+test("a text-only post from the website can't be edited or retried by any key: a clear message, and nothing changes", async () => {
+  for (const mode of ["prepare", "auto"]) {
+    for (const [status, input] of [["scheduled", { caption: "new" }], ["scheduled", { scheduled_for: iso(NOW + 2 * HOUR) }], ["scheduled", { caption: "" }], ["failed", null]]) {
+      const db = makeDb({ scheduled_posts: [textPost({ status, last_error: status === "failed" ? "boom" : null })] }); const emails = emailMock();
+      const before = JSON.stringify(db.tables.scheduled_posts);
+      const s = svc(db, emails, PREVIEW);
+      await assert.rejects(input ? s.updatePost(testActor({ mode }), P, input) : s.retryPost(testActor({ mode }), P), (e) =>
+        e.code === (input ? "post_not_editable" : "post_not_retryable") && e.status === 409 && e.details.reason === "text_post"
+        && /text-only post made on the Clip Dash website/.test(e.message) && /Nothing was changed\. The person can .*Scheduled page/.test(e.message));
+      assert.equal(JSON.stringify(db.tables.scheduled_posts), before, `${mode} ${status}`);
+      assert.deepEqual([db.tables.api_audit_log.length, (db.tables.api_rate_counters ?? []).length, emails.sent.length], [0, 0, 0]);
+    }
+  }
+});
+
+test("a post without a video is only a text-only post when it says so, also where the text columns do not exist", async () => {
+  const NO_TEXT_COLUMNS = Object.keys(row()).concat("last_error", "posted_at", "platform_post_id", "ig_container_id", "ig_container_created_at", "approval_email_sent_at",
+    ...["youtube", "tiktok", "instagram", "facebook", "linkedin", "bluesky", "x", "pinterest"].map((p) => `${p}_settings`));
+  const old = (over) => makeDb({ scheduled_posts: [row(over)] }, { columns: { ...COLUMNS, scheduled_posts: NO_TEXT_COLUMNS } });
+  // Editing works as before.
+  const db = old({});
+  assert.equal(plain(await svc(db).updatePost(testActor(), P, { caption: "new" })).caption, "new");
+  // A video post whose upload is gone: the message about the video, not the one about text posts.
+  await assert.rejects(svc(old({ status: "failed", last_error: "boom", upload_id: null })).retryPost(testActor(), P), code("upload_deleted"));
 });

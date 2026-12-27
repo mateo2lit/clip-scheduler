@@ -196,7 +196,8 @@ export const ROUTES: RouteDoc[] = [
     description:
       "Changes caption (description is another name for it), title and/or scheduled_for of a post that is pending_approval or scheduled. "
       + "With a prepare key, any change to a scheduled post (its time too) sends it back for approval. With an auto key, a text change does so unless the post was made through the API and could skip approval now, and a time change keeps the status. "
-      + "Any change to a pending post restarts its 7-day approval window. Sending values equal to the current ones changes nothing.",
+      + "Any change to a pending post restarts its 7-day approval window. Sending values equal to the current ones changes nothing. "
+      + "A text-only post made on the website is refused (post_not_editable): it is edited there.",
     errors: [...WRITE_ERRORS, "forbidden_mode", "validation_failed", "post_not_found", "post_not_editable", "platform_disabled", "caption_too_long", "cap_reached"],
   },
   {
@@ -211,7 +212,7 @@ export const ROUTES: RouteDoc[] = [
     description:
       "Sends a failed post again now. With a prepare key it always waits for approval first, even if a person approved it before. With an auto key, a post a person approved, or one made on the website, goes back to scheduled, "
       + "and a post that skipped approval does so only if it could skip it now; otherwise it waits for approval again. Counts toward this key's posts per day and the account's 24-hour limit. "
-      + "A post is never sent twice: when the platform already has the video, the post goes back to processing and Clip Dash checks on it; when it may already be live, the retry is refused (post_not_retryable) and a person decides on the website.",
+      + "A post is never sent twice: when the platform already has the video, the post goes back to processing and Clip Dash checks on it; when it may already be live, the retry is refused (post_not_retryable) and a person decides on the website. A text-only post made on the website is refused too: it is retried there.",
     errors: [...WRITE_ERRORS, "forbidden_mode", "post_not_found", "post_not_retryable", "platform_disabled", "upload_deleted", "upload_not_ready", "cap_reached"],
   },
   {
