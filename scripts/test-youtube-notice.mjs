@@ -24,9 +24,11 @@ test("phones and tablets get the mobile address", () => {
   assert.equal(isMobileDevice("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140"), false);
 });
 
-test("the notice sits with the button that uploads: in the composer, only when YouTube is included", () => {
+test("the notice sits with the button that uploads: composer and approval page, only when YouTube is included", () => {
   const composer = read("src/app/uploads/page.tsx");
   assert.match(composer, /selectedPlatforms\.includes\("youtube"\) && \(\s*<YouTubeUploadNotice/);
   const bar = composer.slice(composer.indexOf("{/* Action Buttons */}"));
   assert.ok(bar.indexOf("<YouTubeUploadNotice") > 0 && bar.indexOf("<YouTubeUploadNotice") < bar.indexOf("handleSchedule(false)"), "in the bar with the publish button");
+  const approval = read("src/app/approve/[groupId]/page.tsx");
+  assert.match(approval, /included\.some\(\(r\) => r\.platform === "youtube"\) && <YouTubeUploadNotice buttonLabel=\{APPROVE_LABEL\} \/>\}\s*<div[^>]*>\s*<button\s+type="button"\s+onClick=\{\(\) => void approve\(\)\}/, "right above Approve");
 });

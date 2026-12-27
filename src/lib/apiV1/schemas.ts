@@ -156,8 +156,22 @@ export const RowChoices = z.strictObject({
   youtube: YouTubeApprovalChoices.optional(),
   pinterest: PinterestApprovalChoices.optional(),
 });
+const PostIds = z.array(z.uuid()).min(1).max(100);
 export const ApproveBody = z.strictObject({
   content_version: z.string().regex(/^[0-9a-f]{32}$/),
   choices: z.record(z.uuid(), RowChoices).default({}),
+  post_ids: PostIds.optional(), // only these posts; the rest stay pending. Absent = every post the person can approve
 });
 export type ApproveInput = z.infer<typeof ApproveBody>;
+export const RejectBody = z.strictObject({ post_ids: PostIds.optional() });
+export type RejectInput = z.infer<typeof RejectBody>;
+/** The person's own changes to a pending post on the approval page. */
+export const EditPendingPostBody = z
+  .strictObject({
+    content_version: z.string().regex(/^[0-9a-f]{32}$/),
+    title: z.string().max(300).optional(),
+    caption: z.string().max(10_000).optional(),
+    ai_generated: z.boolean().optional(),
+  })
+  .refine((b) => b.title !== undefined || b.caption !== undefined || b.ai_generated !== undefined, { message: "send at least one of title, caption, ai_generated" });
+export type EditPendingPostInput = z.infer<typeof EditPendingPostBody>;

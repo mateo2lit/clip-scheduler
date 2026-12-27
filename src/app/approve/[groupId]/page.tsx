@@ -1,9 +1,10 @@
 "use client";
 
 // The approval page: /approve/<groupId>. The person who connected the accounts sees exactly what an
-// AI assistant prepared (video, text as it will be published, time, settings), makes the choices
-// the platforms require of a person (TikTok always; YouTube privacy and made-for-kids, Pinterest
-// board when still open), then approves or rejects. The server re-checks everything
+// AI assistant prepared (video, text as it will be published, time, settings), can change the text
+// and the AI-generated label, makes the choices the platforms require of a person (TikTok's settings;
+// YouTube privacy and made-for-kids and the Pinterest board, with the assistant's values as
+// suggestions), then approves all or some of the posts, or removes them. The server re-checks everything
 // (src/lib/services/approvals.ts). The page's rules live in src/lib/approvalForm.ts.
 //
 // Server strings are rendered as text only. The signed preview URL is used as the video's src and
@@ -14,20 +15,27 @@ import { CheckCircle, Clock, WarningCircle } from "@phosphor-icons/react/dist/ss
 import { supabase } from "@/app/login/supabaseClient";
 import { LogoLink } from "@/components/LogoLink";
 import { PLATFORM_COLORS, PLATFORM_LABELS, PlatformIcon } from "@/components/PlatformIcon";
+import { YouTubeUploadNotice } from "@/components/YouTubeUploadNotice";
+import { Toggle } from "@/components/uploads/Toggle";
 import { TikTokPublishControls } from "@/components/tiktok/TikTokPublishControls";
 import { useTikTokCreatorInfo } from "@/components/tiktok/useTikTokCreatorInfo";
 import {
   PREVIEW_OK,
   REFRESHED_NOTICE,
   REJECT_CONFIRM,
+  NOTHING_CHOSEN,
   YOUTUBE_PRIVACY_OPTIONS,
+  accountText,
   afterRefetch,
   approvalReducer,
+  boardChoice,
   boardsFailure,
   buildApproveRequest,
   confirmAccepted,
   failureOf,
   goesOutText,
+  hasUnsavedText,
+  includedRows,
   needsRefresh,
   previewErrored,
   previewProblem,
@@ -38,7 +46,10 @@ import {
   settingsList,
   videoDurationFor,
   whenText,
+  withEdit,
   withTikTokPatch,
+  withoutRows,
+  youtubeChoice,
   type ApprovalFailure,
   type ApprovalPageState,
   type FormState,
@@ -49,12 +60,12 @@ import {
   type YouTubePrivacy,
 } from "@/lib/approvalForm";
 import { EMPTY_TIKTOK_CHOICES, aggregateCreatorInfo, type TtCreatorInfo } from "@/lib/tiktokChoices";
-import type { ApprovalRowView, ApprovalUpload, ApprovalView, ApproveResult } from "@/lib/services/approvals";
+import type { ApprovalRowView, ApprovalUpload, ApprovalView, ApproveResult, EditResult, RejectResult } from "@/lib/services/approvals";
 
 type Answer<T> = { ok: true; data: T } | { ok: false; failure: ApprovalFailure };
 
 /** Calls a website approval route with the session's token. */
-async function callApproval<T>(path: string, method: "GET" | "POST" = "GET", body?: unknown): Promise<Answer<T>> {
+async function callApproval<T>(path: string, method: "GET" | "POST" | "PATCH" = "GET", body?: unknown): Promise<Answer<T>> {
   const { data: sess } = await supabase.auth.getSession();
   const token = sess.session?.access_token;
   if (!token) return { ok: false, failure: { kind: "signed_out" } };
@@ -81,19 +92,23 @@ function goToLogin() {
 }
 
 const platformName = (p: string) => PLATFORM_LABELS[p] ?? p;
-const rowLabel = (row: ApprovalRowView) => `${platformName(row.platform)} (${row.account.display_name})`;
+const rowLabel = (row: ApprovalRowView) => `${platformName(row.platform)} (${accountText(row.account)})`;
+const APPROVE_LABEL = "Approve and schedule";
 
 const card = "rounded-3xl border border-white/10 bg-white/[0.03]";
 const primaryButton =
   "min-h-12 rounded-full bg-white px-6 py-3 text-sm font-semibold text-black transition-colors hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-40";
 const secondaryButton =
   "min-h-12 rounded-full border border-white/15 px-6 py-3 text-sm font-semibold text-white/80 transition-colors hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40";
+const smallButton =
+  "min-h-11 rounded-full border border-white/15 px-4 py-2 text-sm font-medium text-white/80 transition-colors hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40";
+const textField = "w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40";
 const sectionLabel = "text-xs font-semibold uppercase tracking-wider text-white/50";
 
 export default function ApprovePage({ params }: { params: { groupId: string } }) {
   const groupId = params.groupId;
   const [state, dispatch] = useReducer(approvalReducer, { phase: "loading" });
-  // Choices live only in this page's memory: never pre-filled, never stored.
+  // Choices live only in this page's memory and are never stored. Only what the API may suggest is pre-filled (row.suggested).
   const [form, setForm] = useState<FormState>({});
   const viewRef = useRef<ApprovalView | null>(null);
   const loadedAt = useRef(0);
@@ -237,8 +252,51 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
     setForm((f) => ({ ...f, [postId]: update(f[postId] ?? {}) }));
   }, []);
 
+  // Why the last change to one post was refused, shown on that post.
+  const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
+
+  /** Goes on with a view the server's answer made: never a silent re-fetch, so anything else that changed is caught on approve. */
+  const showView = useCallback((next: ApprovalView, notice?: string) => {
+    viewRef.current = next;
+    dispatch({ type: "view_updated", view: next, notice });
+    if (notice) window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  /** Runs one change to a single post. A post that changed meanwhile reloads the page's view, as approve does. */
+  async function changeOne<T>(postId: string, path: string, method: "POST" | "PATCH", change: (view: ApprovalView) => unknown, done: (view: ApprovalView, data: T) => void) {
+    const current = viewRef.current;
+    if (state.phase !== "ready" || state.busy || !current) return;
+    setRowErrors((e) => ({ ...e, [postId]: "" }));
+    dispatch({ type: "edit_started" });
+    const answer = await callApproval<T>(`/api/approvals/${encodeURIComponent(groupId)}/${path}`, method, change(current));
+    if (answer.ok) {
+      done(current, answer.data);
+      return;
+    }
+    if (answer.failure.kind === "message") {
+      setRowErrors((e) => ({ ...e, [postId]: answer.failure.kind === "message" ? answer.failure.message : "" }));
+      dispatch({ type: "edit_refused" });
+      return;
+    }
+    dispatch({ type: "action_failed", failure: answer.failure });
+    if (answer.failure.kind === "changed") await load("refetch");
+  }
+
+  const editPost = (postId: string, change: { title?: string; caption?: string; ai_generated?: boolean }) =>
+    changeOne<EditResult>(postId, `posts/${encodeURIComponent(postId)}`, "PATCH", (v) => ({ content_version: v.content_version, ...change }), (v, edit) => {
+      if (change.caption !== undefined) setRow(postId, ({ draft: _saved, ...rest }) => rest);
+      showView(withEdit(v, edit));
+    });
+
+  const removePost = (row: ApprovalRowView) =>
+    changeOne<RejectResult>(row.post_id, "reject", "POST", () => ({ post_ids: [row.post_id] }), (v, result) => {
+      const rest = withoutRows(v, [row.post_id], result.remaining_content_version);
+      if (rest) showView(rest, `Removed: ${rowLabel(row)}. It won't be posted.`);
+      else dispatch({ type: "reject_succeeded" });
+    });
+
   async function approve() {
-    if (state.phase !== "ready" || state.busy || !request || request.problems.length > 0 || preview) return;
+    if (state.phase !== "ready" || state.busy || !request || request.problems.length > 0 || preview || includedRows(state.view, form).length === 0) return;
     // The preview URL is about to expire: refresh first and let the person approve again.
     if (needsRefresh(loadedAt.current, Date.now())) {
       await refresh(REFRESHED_NOTICE);
@@ -247,7 +305,14 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
     dispatch({ type: "approve_started" });
     const answer = await callApproval<ApproveResult>(`/api/approvals/${encodeURIComponent(groupId)}/approve`, "POST", request.body);
     if (answer.ok) {
-      dispatch({ type: "approve_succeeded", result: answer.data });
+      const { approved, remaining_content_version } = answer.data;
+      const rest = withoutRows(state.view, approved, remaining_content_version);
+      if (rest) {
+        const done = state.view.rows.filter((r) => approved.includes(r.post_id)).map(rowLabel).join(", ");
+        // What is left was left out of this approval; it is now all there is to approve.
+        setForm((f) => Object.fromEntries(rest.rows.map((r) => [r.post_id, { ...f[r.post_id], skipped: false }])));
+        showView(rest, `Scheduled: ${done}. The rest still waits for you below.`);
+      } else dispatch({ type: "approve_succeeded", result: answer.data });
       return;
     }
     dispatch({ type: "action_failed", failure: answer.failure });
@@ -314,7 +379,8 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
       const v = state.view;
       const rows = v.rows;
       const problems = request?.problems ?? [];
-      const blocked = problems.length > 0 || preview !== null;
+      const included = includedRows(v, form);
+      const blocked = problems.length > 0 || preview !== null || included.length === 0;
       const rowById = new Map(rows.map((r) => [r.post_id, r]));
       body = (
         <div className="space-y-5">
@@ -357,6 +423,11 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
               creatorLoading={tt.loading}
               onRetryCreatorInfo={retryCreatorInfo}
               timeOpts={timeOpts}
+              several={rows.length > 1}
+              busy={state.busy !== null}
+              error={rowErrors[row.post_id] || null}
+              onEdit={(change) => void editPost(row.post_id, change)}
+              onRemove={() => void removePost(row)}
             />
           ))}
 
@@ -366,6 +437,7 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
                 <p className="text-sm font-medium text-white/80">Before you can approve:</p>
                 <ul className="mt-2 space-y-1.5">
                   {preview && <li className="text-sm text-amber-300/90">{preview}</li>}
+                  {included.length === 0 && <li className="text-sm text-amber-300/90">{NOTHING_CHOSEN}</li>}
                   {problems.map((p) => {
                     const r = rowById.get(p.post_id);
                     return (
@@ -416,6 +488,8 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
                 </div>
               </div>
             ) : (
+              <>
+              {included.some((r) => r.platform === "youtube") && <YouTubeUploadNotice buttonLabel={APPROVE_LABEL} />}
               <div className="flex flex-col gap-3 sm:flex-row">
                 <button
                   type="button"
@@ -423,7 +497,7 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
                   disabled={blocked || state.busy !== null}
                   className={`${primaryButton} sm:flex-1`}
                 >
-                  {state.busy === "approve" ? "Approving…" : state.busy === "reload" ? "Reloading…" : "Approve and schedule"}
+                  {state.busy === "approve" ? "Approving…" : state.busy === "reload" ? "Reloading…" : state.busy === "edit" ? "Saving…" : included.length > 0 && included.length < rows.length ? `${APPROVE_LABEL} ${included.length} of ${rows.length}` : APPROVE_LABEL}
                 </button>
                 <button
                   ref={rejectButton}
@@ -435,9 +509,10 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
                   disabled={state.busy !== null}
                   className={secondaryButton}
                 >
-                  Reject
+                  {rows.length > 1 ? "Reject all" : "Reject"}
                 </button>
               </div>
+              </>
             )}
           </section>
         </div>
@@ -566,23 +641,48 @@ type RowCardProps = {
   creatorLoading: boolean;
   onRetryCreatorInfo: () => void;
   timeOpts: TimeOptions;
+  /** More than one post waits here, so this one can be left out or removed on its own. */
+  several: boolean;
+  busy: boolean;
+  /** Why the last change to this post was refused. */
+  error: string | null;
+  onEdit: (change: { title?: string; caption?: string; ai_generated?: boolean }) => void;
+  onRemove: () => void;
 };
 
-function RowCard({ view, row, rowState, setRow, changed, problem, videoDuration, creatorInfo, infoMap, creatorError, creatorLoading, onRetryCreatorInfo, timeOpts }: RowCardProps) {
+function RowCard({ view, row, rowState, setRow, changed, problem, videoDuration, creatorInfo, infoMap, creatorError, creatorLoading, onRetryCreatorInfo, timeOpts, several, busy, error, onEdit, onRemove }: RowCardProps) {
   const text = row.published_text;
   const settings = settingsList(row);
   const needs = row.needs;
   const isTikTok = needs.includes("tiktok");
+  const skipped = several && rowState?.skipped === true;
+  const draft = rowState?.draft;
+  const aiSwitch = row.ai_generated === null ? null : <AiLabelSwitch checked={row.ai_generated} platform={row.platform} disabled={busy} onChange={(on) => onEdit({ ai_generated: on })} />;
 
   return (
     <article className={`${card} overflow-hidden`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-white/10 bg-white/[0.02] p-4">
         <PlatformIcon provider={row.platform} className="h-5 w-5 shrink-0" style={{ color: PLATFORM_COLORS[row.platform] }} />
         <span className="font-medium">{platformName(row.platform)}</span>
-        <span className="min-w-0 break-words text-sm text-white/60">{row.account.display_name}</span>
-        {changed && <span className="ml-auto rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs text-amber-300">Changed</span>}
+        <span className="min-w-0 break-words text-sm text-white/60">{accountText(row.account)}</span>
+        {changed && <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs text-amber-300">Changed</span>}
+        {several && (
+          <label className="ml-auto flex min-h-11 cursor-pointer items-center gap-2 text-sm text-white/80">
+            <input
+              type="checkbox"
+              checked={!skipped}
+              disabled={busy}
+              onChange={(e) => setRow(row.post_id, (r) => ({ ...r, skipped: !e.target.checked }))}
+              className="h-4 w-4 shrink-0 accent-blue-400"
+            />
+            Approve this one
+          </label>
+        )}
       </div>
 
+      {skipped ? (
+        <p className="p-5 text-sm text-white/60">Left out. It isn&apos;t posted, and stays here until you approve or remove it.</p>
+      ) : (<>
       <div className="space-y-4 p-5">
         <p className="flex items-center gap-2 text-sm text-white/75">
           <Clock className="h-4 w-4 shrink-0 text-white/60" />
@@ -600,6 +700,18 @@ function RowCard({ view, row, rowState, setRow, changed, problem, videoDuration,
           </p>
         )}
 
+        {draft ? (
+          <TextEditor
+            postId={row.post_id}
+            platform={row.platform}
+            draft={draft}
+            unsaved={hasUnsavedText(row, rowState)}
+            busy={busy}
+            onChange={(next) => setRow(row.post_id, (r) => ({ ...r, draft: next }))}
+            onSave={() => onEdit({ ...(draft.title === null ? {} : { title: draft.title }), caption: draft.caption })}
+            onCancel={() => setRow(row.post_id, ({ draft: _closed, ...rest }) => rest)}
+          />
+        ) : (<>
         {text.title ? (
           <div>
             <p className={sectionLabel}>Title</p>
@@ -614,6 +726,12 @@ function RowCard({ view, row, rowState, setRow, changed, problem, videoDuration,
             <p className="mt-1 text-sm text-white/60">No text</p>
           )}
         </div>
+        {row.edit_text && (
+          <button type="button" disabled={busy} onClick={() => setRow(row.post_id, (r) => ({ ...r, draft: { ...row.edit_text! } }))} className={smallButton}>
+            Edit text
+          </button>
+        )}
+        </>)}
 
         {row.cover_url ? (
           <div>
@@ -638,15 +756,17 @@ function RowCard({ view, row, rowState, setRow, changed, problem, videoDuration,
         )}
 
         {(needs.includes("privacy_status") || needs.includes("made_for_kids")) && (
-          <YouTubeChoices postId={row.post_id} needs={needs} value={rowState?.youtube} setRow={setRow} />
+          <YouTubeChoices row={row} rowState={rowState} setRow={setRow} />
         )}
         {needs.includes("board_id") && (
           <PinterestBoardPicker
             accountId={row.account.id}
-            value={rowState?.pinterest?.board_id ?? ""}
+            suggested={row.suggested.board ?? null}
+            value={boardChoice(row, rowState)}
             onChange={(boardId) => setRow(row.post_id, (r) => ({ ...r, pinterest: { board_id: boardId } }))}
           />
         )}
+        {!isTikTok && aiSwitch}
       </div>
 
       {isTikTok && (
@@ -667,14 +787,7 @@ function RowCard({ view, row, rowState, setRow, changed, problem, videoDuration,
             aggregate={aggregateCreatorInfo([row.account.id], infoMap, () => row.account.display_name)}
             creatorError={creatorError}
             videoDuration={videoDurationFor(view, { videoDuration })}
-            aiLabelSlot={
-              row.settings.aigc_disclosure === true ? (
-                <div className="space-y-1 rounded-xl border border-white/10 bg-white/[0.02] p-4">
-                  <p className={sectionLabel}>AI-generated content</p>
-                  <p className="text-sm text-white/80">Labelled as AI-generated</p>
-                </div>
-              ) : undefined
-            }
+            aiLabelSlot={aiSwitch}
           >
             {(creatorError || creatorInfo?.can_post === false) && (
               <button type="button" onClick={onRetryCreatorInfo} className={secondaryButton}>
@@ -688,16 +801,106 @@ function RowCard({ view, row, rowState, setRow, changed, problem, videoDuration,
       {problem && (
         <p className="border-t border-white/10 px-5 py-3 text-sm text-amber-300/90">{problem}</p>
       )}
+      </>)}
+      {error && <p role="alert" className="border-t border-white/10 px-5 py-3 text-sm text-red-300">{error}</p>}
+      {several && <RemoveOne busy={busy} onRemove={onRemove} />}
     </article>
   );
 }
 
-function YouTubeChoices({ postId, needs, value, setRow }: {
+/** Edits the text in place. Nothing is approved until it is saved: the card then shows exactly what will be posted. */
+function TextEditor({ postId, platform, draft, unsaved, busy, onChange, onSave, onCancel }: {
   postId: string;
-  needs: string[];
-  value: RowFormState["youtube"];
-  setRow: RowCardProps["setRow"];
+  platform: string;
+  draft: NonNullable<RowFormState["draft"]>;
+  unsaved: boolean;
+  busy: boolean;
+  onChange: (next: NonNullable<RowFormState["draft"]>) => void;
+  onSave: () => void;
+  onCancel: () => void;
 }) {
+  return (
+    <div className="space-y-3 rounded-xl border border-white/10 bg-white/[0.02] p-4">
+      {draft.title !== null && (
+        <div className="space-y-2">
+          <label htmlFor={`title-${postId}`} className={sectionLabel}>{platform === "youtube" ? "Title" : "Title (optional)"}</label>
+          <input id={`title-${postId}`} value={draft.title} maxLength={300} onChange={(e) => onChange({ ...draft, title: e.target.value })} className={`${textField} min-h-11`} />
+        </div>
+      )}
+      <div className="space-y-2">
+        <label htmlFor={`caption-${postId}`} className={sectionLabel}>{platform === "youtube" ? "Description" : "Caption"}</label>
+        <textarea id={`caption-${postId}`} value={draft.caption} rows={6} maxLength={10_000} onChange={(e) => onChange({ ...draft, caption: e.target.value })} className={textField} />
+      </div>
+      <div className="flex flex-wrap gap-3">
+        <button type="button" onClick={unsaved ? onSave : onCancel} disabled={busy} className="min-h-11 rounded-full bg-white px-5 py-2 text-sm font-semibold text-black transition-colors hover:bg-white/90 disabled:opacity-40">
+          Save text
+        </button>
+        <button type="button" onClick={onCancel} disabled={busy} className={smallButton}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The platform's own AI-generated label. The assistant's value is only where the switch starts. */
+function AiLabelSwitch({ checked, platform, disabled, onChange }: { checked: boolean; platform: string; disabled: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <div className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.02] p-4">
+      <div>
+        <p className="text-sm text-white/80">Label as AI-generated</p>
+        <p className="mt-0.5 text-xs text-white/60">
+          {platform === "youtube"
+            ? "Turn on if AI made or changed something that looks real. YouTube shows it as altered or synthetic content."
+            : `Turn on if this video was made or significantly changed with AI. ${platformName(platform)} shows a label on it.`}
+        </p>
+      </div>
+      <Toggle checked={checked} onChange={onChange} disabled={disabled} label={`Label as AI-generated on ${platformName(platform)}`} />
+    </div>
+  );
+}
+
+/** Removes one post of several, after asking. The safe button comes first, where Remove was. */
+function RemoveOne({ busy, onRemove }: { busy: boolean; onRemove: () => void }) {
+  const [askedAt, setAskedAt] = useState<number | null>(null);
+  return (
+    <div className="border-t border-white/10 px-5 py-3">
+      {askedAt === null ? (
+        <button type="button" disabled={busy} onClick={() => setAskedAt(Date.now())} className="min-h-11 text-sm text-white/60 underline underline-offset-4 transition-colors hover:text-white/90 disabled:opacity-40">
+          Remove this post
+        </button>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" disabled={busy} onClick={() => setAskedAt(null)} className={smallButton}>
+            Keep it
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              if (!confirmAccepted(askedAt, Date.now())) return;
+              setAskedAt(null);
+              onRemove();
+            }}
+            className="min-h-11 rounded-full bg-red-500 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-400 disabled:opacity-40"
+          >
+            Yes, remove it
+          </button>
+          <span className="text-sm text-white/60">It won&apos;t be posted.</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const SUGGESTED_NOTE = "Suggested by the app that prepared this post. The choice is yours.";
+
+function YouTubeChoices({ row, rowState, setRow }: { row: ApprovalRowView; rowState: RowFormState | undefined; setRow: RowCardProps["setRow"] }) {
+  const postId = row.post_id;
+  const needs = row.needs;
+  const value = youtubeChoice(row, rowState);
+  const suggestedPrivacy = rowState?.youtube?.privacy_status === undefined && row.suggested.privacy_status !== undefined;
+  const suggestedKids = rowState?.youtube?.made_for_kids === undefined && row.suggested.made_for_kids !== undefined;
   const update = (patch: NonNullable<RowFormState["youtube"]>) => setRow(postId, (r) => ({ ...r, youtube: { ...r.youtube, ...patch } }));
   return (
     <div className="space-y-4 rounded-xl border border-white/10 bg-white/[0.02] p-4">
@@ -705,15 +908,16 @@ function YouTubeChoices({ postId, needs, value, setRow }: {
         <label className="block space-y-2">
           <span className={sectionLabel}>Who can watch this video</span>
           <select
-            value={value?.privacy_status ?? ""}
-            onChange={(e) => update({ privacy_status: (e.target.value || undefined) as YouTubePrivacy | undefined })}
-            className={`min-h-11 w-full rounded-lg border px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40 ${value?.privacy_status ? "border-white/10 bg-white/5" : "border-amber-500/30 bg-amber-500/5"}`}
+            value={value.privacy_status}
+            onChange={(e) => update({ privacy_status: e.target.value as YouTubePrivacy | "" })}
+            className={`min-h-11 w-full rounded-lg border px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40 ${value.privacy_status ? "border-white/10 bg-white/5" : "border-amber-500/30 bg-amber-500/5"}`}
           >
             <option value="" className="bg-neutral-900">Choose…</option>
             {YOUTUBE_PRIVACY_OPTIONS.map((o) => (
               <option key={o.value} value={o.value} className="bg-neutral-900">{o.label}</option>
             ))}
           </select>
+          {suggestedPrivacy && <span className="block text-xs text-white/60">{SUGGESTED_NOTE}</span>}
         </label>
       )}
       {needs.includes("made_for_kids") && (
@@ -724,13 +928,13 @@ function YouTubeChoices({ postId, needs, value, setRow }: {
               { v: true, label: "Yes, it's made for kids" },
               { v: false, label: "No, it's not made for kids" },
             ].map((o) => {
-              const selected = value?.made_for_kids === o.v;
+              const selected = value.made_for_kids === o.v;
               return (
                 <label
                   key={String(o.v)}
                   className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm transition-colors ${selected ? "border-blue-500/40 bg-blue-500/10 text-white" : "border-white/10 bg-white/5 text-white/75"}`}
                 >
-                  {/* Nothing is checked until the person picks one. */}
+                  {/* Checked only by the person, or where the API suggested an answer. */}
                   <input
                     type="radio"
                     name={`made-for-kids-${postId}`}
@@ -743,6 +947,7 @@ function YouTubeChoices({ postId, needs, value, setRow }: {
               );
             })}
           </div>
+          {suggestedKids && <p className="text-xs text-white/60">{SUGGESTED_NOTE}</p>}
         </fieldset>
       )}
     </div>
@@ -751,7 +956,12 @@ function YouTubeChoices({ postId, needs, value, setRow }: {
 
 type BoardsState = { status: "loading" } | { status: "ready"; boards: Array<{ id: string; name: string }> } | { status: "error"; message: string };
 
-function PinterestBoardPicker({ accountId, value, onChange }: { accountId: string; value: string; onChange: (boardId: string) => void }) {
+function PinterestBoardPicker({ accountId, suggested, value, onChange }: {
+  accountId: string;
+  suggested: { id: string; name: string } | null;
+  value: string;
+  onChange: (boardId: string) => void;
+}) {
   const [boards, setBoards] = useState<BoardsState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
 
@@ -793,9 +1003,18 @@ function PinterestBoardPicker({ accountId, value, onChange }: { accountId: strin
     };
   }, [accountId, attempt]);
 
+  // A chosen board that is no longer in the list can't be shown, so it is not chosen any more.
+  const gone = boards.status === "ready" && value !== "" && !boards.boards.some((b) => b.id === value);
+  useEffect(() => {
+    if (gone) onChange("");
+    // onChange is a new function on every render; only the board going matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gone]);
+
   return (
     <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.02] p-4">
       <label htmlFor={`board-${accountId}`} className={sectionLabel}>Pinterest board</label>
+      {boards.status !== "ready" && suggested && value === suggested.id && <p className="text-sm text-white/85">{suggested.name}</p>}
       {boards.status === "loading" && <p className="text-sm text-white/50">Loading boards…</p>}
       {boards.status === "error" && (
         <div className="space-y-2">
@@ -821,6 +1040,7 @@ function PinterestBoardPicker({ accountId, value, onChange }: { accountId: strin
             ))}
           </select>
         ))}
+      {suggested && value === suggested.id && <p className="text-xs text-white/60">{SUGGESTED_NOTE}</p>}
     </div>
   );
 }

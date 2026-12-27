@@ -36,8 +36,10 @@ export function parseValue<S extends z.ZodType>(schema: S, value: unknown): z.in
 
 export const MAX_JSON_BODY_CHARS = 1_000_000;
 
-export async function parseJson<S extends z.ZodType>(req: Request, schema: S): Promise<z.infer<S>> {
+/** `emptyAs`: what an empty body means, for a route whose body is optional. */
+export async function parseJson<S extends z.ZodType>(req: Request, schema: S, { emptyAs }: { emptyAs?: unknown } = {}): Promise<z.infer<S>> {
   const text = await req.text();
+  if (emptyAs !== undefined && text.trim() === "") return parseValue(schema, emptyAs);
   if (text.length > MAX_JSON_BODY_CHARS) {
     throw validationFailed([{ code: "too_big", message: `must be at most ${MAX_JSON_BODY_CHARS.toLocaleString("en-US")} characters`, path: "body" }]);
   }

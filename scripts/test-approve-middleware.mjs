@@ -358,8 +358,7 @@ test("settingsList shows the stored settings in plain words, leaving out what is
     { label: "Nested", value: "A: 1" },
   ]);
   assert.deepEqual(plain(f.settingsList(row({ platform: "pinterest", needs: ["board_id"], settings: { board_id: "9", link: "https://e.test" } }))), [{ label: "Link", value: "https://e.test" }]);
-  assert.deepEqual(plain(f.settingsList(row({ platform: "pinterest", settings: { board_id: "9" } }))), [{ label: "Board", value: "Board selected" }]);
-  assert.deepEqual(plain(f.settingsList(row({ platform: "pinterest", board_name: "Recipes", settings: { board_id: "9" } }))), [{ label: "Board", value: "Recipes" }]);
+  assert.deepEqual(plain(f.settingsList(row({ platform: "youtube", ai_generated: true, settings: { contains_synthetic_media: true } }))), [], "the AI label has its own switch");
 });
 
 test("settingsList: no raw codes; objects and lists of objects are shown in full, never as a count", () => {
@@ -420,4 +419,87 @@ test("the preview re-fetch after a video error waits until nothing is in flight 
   assert.equal(f.previewRefetchNow(true, f.approvalReducer(confirming, { type: "reject_started" })), false);
   assert.equal(f.previewRefetchNow(true, f.approvalReducer(confirming, { type: "reject_cancelled" })), true, "runs once it is closed");
   assert.equal(f.previewRefetchNow(true, { phase: "approved", view: viewOf([row({})]), result: {} }), false);
+});
+
+// ---- Suggestions, own edits, some posts of a group ----
+
+test("the API's values are suggestions: they count until the person changes them, and are always sent", () => {
+  const f = form();
+  const yt = row({ post_id: "p2", platform: "youtube", needs: ["privacy_status", "made_for_kids"], suggested: { privacy_status: "unlisted", made_for_kids: false } });
+  const pin = row({ post_id: "p3", platform: "pinterest", needs: ["board_id"], suggested: { board: { id: "9", name: "Ideas" } } });
+  const v = viewOf([yt, pin]);
+  const send = (state) => plain(f.buildApproveRequest(v, state, {}, {}));
+  assert.deepEqual(send({}).body.choices, { p2: { youtube: { privacy_status: "unlisted", made_for_kids: false } }, p3: { pinterest: { board_id: "9" } } });
+  assert.deepEqual(send({ p2: { youtube: { privacy_status: "private", made_for_kids: true } }, p3: { pinterest: { board_id: "4" } } }).body.choices,
+    { p2: { youtube: { privacy_status: "private", made_for_kids: true } }, p3: { pinterest: { board_id: "4" } } });
+  // Going back to "Choose…" clears the suggestion too.
+  assert.deepEqual(send({ p2: { youtube: { privacy_status: "" } }, p3: { pinterest: { board_id: "" } } }).problems.map((p) => p.message),
+    ["Choose who can watch this YouTube video", "Choose a Pinterest board"]);
+});
+
+test("text on the screen that was not saved blocks approval; the same text does not", () => {
+  const f = form();
+  const one = row({ edit_text: { title: "T", caption: "hi" } });
+  const problem = (draft) => f.rowProblem(viewOf([one]), one, { draft }, {}, {});
+  assert.equal(problem({ title: "T", caption: "changed" }), f.UNSAVED_TEXT);
+  assert.equal(problem({ title: "Other", caption: "hi" }), f.UNSAVED_TEXT);
+  assert.equal(problem({ title: "T", caption: "hi" }), null);
+  assert.equal(problem(undefined), null);
+});
+
+test("a saved edit replaces that post and the version; the rest of the page stands", () => {
+  const f = form();
+  const a = row({ edit_text: { title: null, caption: "hi" } }), b = row({ post_id: "p2" });
+  const edit = { post_id: "p1", content_version: "c".repeat(32), title: "", caption: "new", published_text: text("new"), edit_text: { title: null, caption: "new" }, ai_generated: true, settings: { ai_generated: true } };
+  const v = plain(f.withEdit(viewOf([a, b]), edit));
+  assert.deepEqual([v.content_version, v.rows[0].published_text.caption, v.rows[0].ai_generated, v.rows[0].account], ["c".repeat(32), "new", true, a.account]);
+  assert.deepEqual(v.rows[1], plain(b));
+});
+
+test("posts can be left out: they are not checked, not sent, and named in no problem; a post alone always counts", () => {
+  const f = form();
+  const tt = row({ post_id: "p1", platform: "tiktok", account: { id: "t1", display_name: "TT" }, needs: ["tiktok"] });
+  const ig = row({ post_id: "p2" });
+  const v = viewOf([tt, ig]);
+  assert.deepEqual(plain(f.buildApproveRequest(v, {}, {}, {})).problems.map((p) => p.post_id), ["p1"]);
+  const some = plain(f.buildApproveRequest(v, { p1: { skipped: true, draft: { title: null, caption: "typing" } } }, {}, {}));
+  assert.deepEqual(some, { body: { content_version: v.content_version, choices: {}, post_ids: ["p2"] }, problems: [] });
+  assert.equal(plain(f.buildApproveRequest(v, {}, {}, {})).body.post_ids, undefined, "all of them: the request is as before");
+  assert.equal(f.includedRows(v, { p1: { skipped: true }, p2: { skipped: true } }).length, 0);
+  assert.equal(f.includedRows(viewOf([ig]), { p2: { skipped: true } }).length, 1);
+  const rest = plain(f.withoutRows(v, ["p2"], "d".repeat(32)));
+  assert.deepEqual([rest.rows.map((x) => x.post_id), rest.content_version], [["p1"], "d".repeat(32)]);
+  assert.equal(f.withoutRows(v, ["p1", "p2"], null), null);
+});
+
+test("a changed post clears the choices but not the text being typed, nor which posts are left out", () => {
+  const f = form();
+  const draft = { title: null, caption: "typing" };
+  const before = viewOf([row({}), row({ post_id: "p2" })]);
+  const after = viewOf([row({ caption: "x", published_text: text("x") }), row({ post_id: "p2" })], { content_version: "c".repeat(32) });
+  assert.deepEqual(plain(f.afterRefetch(before, after, { p1: { draft, youtube: { made_for_kids: true } }, p2: { skipped: true, pinterest: { board_id: "1" } } })).state,
+    { p1: { draft }, p2: { skipped: true } });
+});
+
+test("approvalReducer: a change to one post keeps the page; a refused one frees the buttons", () => {
+  const f = form();
+  const ready = f.approvalReducer({ phase: "loading" }, { type: "loaded", view: viewOf([row({}), row({ post_id: "p2" })]) });
+  const saving = f.approvalReducer(ready, { type: "edit_started" });
+  assert.equal(saving.busy, "edit");
+  assert.equal(f.approvalReducer(saving, { type: "approve_started" }).busy, "edit", "nothing else starts meanwhile");
+  assert.equal(f.approvalReducer(saving, { type: "edit_refused" }).busy, null);
+  const next = f.approvalReducer(saving, { type: "view_updated", view: viewOf([row({ post_id: "p2" })]), notice: "Removed" });
+  assert.deepEqual([next.phase, next.busy, next.view.rows.length, next.notice], ["ready", null, 1, "Removed"]);
+});
+
+test("a platform that is off says why and can be left out; the real account name is shown with the person's label", () => {
+  const f = form();
+  const off = row({ platform: "youtube", unavailable_reason: "YouTube is not open yet." });
+  assert.match(f.rowProblem(viewOf([off]), off, {}, {}, {}), /^YouTube is not open yet\. Leave it out, or post this video from the Clip Dash website\.$/);
+  assert.equal(f.accountText({ display_name: "Main", profile_name: "Jane's Channel" }), 'Jane\'s Channel, labelled "Main"');
+  assert.equal(f.accountText({ display_name: "Jane", profile_name: "Jane" }), "Jane");
+  assert.equal(f.accountText({ display_name: "Bluesky account", profile_name: null }), "Bluesky account");
+  const fail = (code, message, details = {}) => plain(f.failureOf(409, { ok: false, error: { code, message, details } })).message;
+  assert.equal(fail("caption_too_long", "This caption counts as 300 on X, and the limit is 280. Shorten it, or give this target its own shorter caption."), "This caption counts as 300 on X, and the limit is 280. Shorten it.");
+  assert.equal(fail("platform_disabled", "… GET /api/v1/accounts …", { reason: "Off." }), "Off. Leave it out, or post this video from the Clip Dash website.");
 });

@@ -24,16 +24,25 @@ import { isOwnStoragePath } from "@/lib/ownership";
 import { getUploadsBucket } from "@/lib/uploadsBucket";
 import { apiError, isApiError } from "@/lib/apiV1/errors";
 import { isUuid, parseValue, validationError } from "@/lib/apiV1/parse";
-import { publishModeFor } from "@/lib/apiV1/rollout";
+import { platformOffReason, publishModeFor } from "@/lib/apiV1/rollout";
 import { stableStringify } from "@/lib/apiV1/stableJson";
-import { ApproveBody, PLATFORMS, PLATFORM_LABELS, accountDisplayName, type ApproveInput, type Platform } from "@/lib/apiV1/schemas";
+import {
+  ApproveBody, EditPendingPostBody, PLATFORMS, PLATFORM_LABELS, RejectBody, accountDisplayName,
+  type ApproveInput, type EditPendingPostInput, type Platform, type RejectInput,
+} from "@/lib/apiV1/schemas";
+import { PLATFORM_SETTINGS_COLUMNS } from "@/lib/scheduledPostSettings";
+import { publishableTitle } from "@/lib/postingRules";
 import type { WebActor } from "@/lib/auth/actor";
+import { platformDisabled } from "./accounts";
 import { audit, auditEntryFor } from "./audit";
 import { PENDING_APPROVAL_DAYS, checkAccountCap, checkYouTubeLimits, rateLimit } from "./limits";
-import { publishedText, type PublishedText } from "./postPreview";
-import { POST_COLUMNS, rowNeedsChoices, rowSettings, type PostRow } from "./postRows";
+import { composedText, publishedText, type PublishedText } from "./postPreview";
+import { POST_COLUMNS, approvalChoices, rowSettings, type PostRow } from "./postRows";
 // One direction only: posts.ts never imports this module.
-import { checkDuplicate, checkXAcrossAccounts, groupNotFound as groupNotFoundError, usableUpload } from "./posts";
+import {
+  AI_LABEL_KEYS, captionTooLongError, checkDuplicate, checkXAcrossAccounts, groupNotFound as groupNotFoundError, rowText, usableUpload,
+  youtubeBracketErrors,
+} from "./posts";
 import { numOrNull, rangeReader } from "./uploadTickets";
 import { probeMp4 } from "./videoProbe";
 
@@ -42,32 +51,49 @@ export { notifyApprovalNeeded } from "./approvalEmail";
 
 // ---- What the approver sees ----
 
+/**
+ * The text as the person can edit it: `title` null where the platform has no title of its own (the
+ * stored title is then already part of the caption).
+ */
+export type EditableText = { title: string | null; caption: string };
+/** The API's own values for the choices the person makes, to show as suggestions. Absent = none was sent. */
+export type SuggestedChoices = { privacy_status?: "public" | "unlisted" | "private"; made_for_kids?: boolean; board?: { id: string; name: string } };
+
 /** One pending row as it will be published. */
 export type ApprovalRowView = {
   post_id: string;
   platform: Platform;
-  account: { id: string; display_name: string };
+  /** profile_name: the account's name on the platform itself, however the person labelled it here. */
+  account: { id: string; display_name: string; profile_name: string | null };
   upload_id: string | null;
   /** The stored title and caption columns. */
   title: string | null;
   caption: string;
   /** Exactly what the platform will receive (after the worker's composition and the uploader's cuts). */
   published_text: PublishedText;
+  /** What the page's text editor starts from; null when this post has no text to edit (an Instagram Story). */
+  edit_text: EditableText | null;
+  /** Whether the post carries the platform's AI-generated label; null where our publisher can't set one. */
+  ai_generated: boolean | null;
+  /** Why this platform can't be approved now (it was switched off after the post was made), or null. */
+  unavailable_reason: string | null;
   scheduled_for: string | null;
   /** "now" when the time has passed (or there is none): approving posts it on the next worker run. */
   posts_when_approved: "now" | "at_time";
-  /** Null while the approver still has to choose it (TikTok always; YouTube when `needs` says so). */
+  /**
+   * Always null: on YouTube and TikTok the approver chooses it, and elsewhere the column's "private"
+   * is only its default, which the publisher ignores and which would tell the approver something untrue.
+   */
   privacy_status: string | null;
   /** The row's own platform settings (`<platform>_settings`) as stored. */
   settings: Record<string, unknown>;
-  /** What the approver must still choose: "tiktok", "privacy_status", "made_for_kids", "board_id". */
+  /** What the approver must choose: "tiktok", "privacy_status", "made_for_kids", "board_id". */
   needs: string[];
+  suggested: SuggestedChoices;
   /** The cover image published with the post (short-lived signed URL), or null when there is none. */
   cover_url: string | null;
   /** True when the post has a cover image that can't be shown here (approval is refused until it can). */
   cover_unavailable: boolean;
-  /** The name of the Pinterest board already set on the row, when Pinterest lists it. */
-  board_name: string | null;
 };
 export type ApprovalUpload = {
   id: string;
@@ -137,6 +163,7 @@ const PREVIEW_URL_SECONDS = 900;
 const PROBE_URL_SECONDS = 60;
 const DAY_MS = 86_400_000;
 
+type ApprovalAction = "view" | "edit" | "approve" | "reject";
 type ApprovalRow = PostRow & { created_by_key_id?: string | null; thumbnail_path?: string | null };
 type ApproverAccount = { id: string; provider: Platform; user_id: string; team_id: string; profile_name: string | null; label: string | null };
 type UploadInfo = {
@@ -172,7 +199,7 @@ async function mayAuditDenial(web: WebActor): Promise<boolean> {
  * group_not_found, audit-logged as a denied approval (the same entry whatever the reason, so nothing
  * is revealed; capped per user by the denied_audit bucket). The answer is the same either way.
  */
-async function groupNotFound(web: WebActor, groupId: string, action: "view" | "approve" | "reject") {
+async function groupNotFound(web: WebActor, groupId: string, action: ApprovalAction) {
   if (await mayAuditDenial(web)) {
     const target = isUuid(groupId) ? { type: "post_group" as const, id: groupId } : null;
     await audit(auditEntryFor(web, "approval_denied", "denied", target, `${action}: nothing waiting for this user's approval`));
@@ -215,7 +242,7 @@ async function loadUploads(teamId: string, rows: ApprovalRow[]): Promise<Map<str
  * session's team, on a platform account in that team that this user connected; with their uploads.
  * None: group_not_found.
  */
-async function loadApprovable(web: WebActor, groupId: string, action: "view" | "approve" | "reject"): Promise<Approvable> {
+async function loadApprovable(web: WebActor, groupId: string, action: ApprovalAction): Promise<Approvable> {
   if (!isUuid(groupId)) throw await groupNotFound(web, groupId, action);
   const { data, error } = await supabaseAdmin
     .from("scheduled_posts")
@@ -267,17 +294,26 @@ function contentRow(r: ApprovalRow, uploads: Map<string, UploadInfo>): ContentRo
     video: u ? { file_path: u.file_path, file_size: u.file_size, render_status: u.render_status, render_job_id: u.render_job_id } : null,
   };
 }
-const versionOf = (a: Approvable) => contentVersion(a.rows.map((r) => contentRow(r, a.uploads)));
+const versionOf = (a: Approvable) => versionOfRows(a.rows, a.uploads);
+
+const versionOfRows = (rows: ApprovalRow[], uploads: Map<string, UploadInfo>) => contentVersion(rows.map((r) => contentRow(r, uploads)));
 
 /**
- * What the approver must choose for a row: the stored needs plus anything the row lacks now
- * (TikTok: always "tiktok"), plus "board_id" when the board stored on the row is no longer one of
- * the account's boards (`boardAbsent`).
+ * The version of what is left after some of the approver's rows were approved or removed, from the
+ * rows as they were read before: the page can go on with what it shows, and anything that changed
+ * meanwhile still makes the next approval content_changed. Null when nothing is left.
  */
-function rowNeeds(row: ApprovalRow, boardAbsent = false): string[] {
-  const needs = Array.isArray(row.needs_choices) ? [...row.needs_choices] : [];
-  for (const n of [...rowNeedsChoices(row), ...(boardAbsent ? ["board_id"] : [])]) if (!needs.includes(n)) needs.push(n);
-  return needs;
+function versionOfRest(a: Approvable, gone: string[]): string | null {
+  const rest = a.rows.filter((r) => !gone.includes(r.id));
+  return rest.length > 0 ? versionOfRows(rest, a.uploads) : null;
+}
+
+/** The chosen rows (all of them when `postIds` is absent). An id outside them is a validation error. */
+function chosenRows(rows: ApprovalRow[], postIds: string[] | undefined): ApprovalRow[] {
+  if (!postIds) return rows;
+  const stray = postIds.find((x) => !rows.some((r) => r.id === x));
+  if (stray) throw validationError("post_ids", `${stray} is not a post waiting for your approval in this group; reload the page`);
+  return rows.filter((r) => postIds.includes(r.id));
 }
 
 /** Posts on approval (time passed or none) or at its time. */
@@ -292,29 +328,86 @@ const storedBoardId = (row: ApprovalRow): string | null => {
   return typeof b === "string" || typeof b === "number" ? String(b) : null;
 };
 
-type RowExtra = { needs: string[]; cover_url: string | null; cover_unavailable: boolean; board_name: string | null };
+const YOUTUBE_PRIVACY = ["public", "unlisted", "private"] as const;
 
-function rowView(row: ApprovalRow, account: ApproverAccount, nowMs: number, extra: RowExtra): ApprovalRowView {
+/**
+ * The choices the API already made on the row, for the person to keep or change. A YouTube row's
+ * privacy column is "private" by default, so it is a suggestion only when needs_choices does not say
+ * that none was sent.
+ */
+function suggestedChoices(row: ApprovalRow, board: BoardCheck | null): SuggestedChoices {
+  if (row.provider === "youtube") {
+    const settings = rowSettings(row);
+    const privacy = (row.needs_choices ?? []).includes("privacy_status") ? undefined : YOUTUBE_PRIVACY.find((p) => p === row.privacy_status);
+    return {
+      ...(privacy ? { privacy_status: privacy } : {}),
+      ...(typeof settings?.made_for_kids === "boolean" ? { made_for_kids: settings.made_for_kids } : {}),
+    };
+  }
+  // Only a board Pinterest still lists, so its name can be shown.
+  const boardId = storedBoardId(row);
+  return boardId && board?.status === "found" ? { board: { id: boardId, name: board.name } } : {};
+}
+
+/** Platforms whose post is one text: a stored title goes in front of the caption (composedText). */
+const ONE_TEXT_PLATFORMS: readonly Platform[] = ["x", "bluesky", "instagram", "tiktok"];
+
+/**
+ * What the text editor starts from: the text as it will be composed, before any cut, so saving it
+ * unchanged publishes the same. Null when the post has no text (an Instagram Story, or a row
+ * without a video, which can't be approved anyway).
+ */
+function editableText(row: ApprovalRow): EditableText | null {
   const provider = row.provider as Platform;
   const settings = rowSettings(row);
-  const needs = extra.needs;
-  const privacyChosenHere = provider === "tiktok" || needs.includes("privacy_status");
+  if (!row.upload_id || (provider === "instagram" && settings?.ig_type === "story")) return null;
+  const composed = composedText({ provider, title: row.title ?? null, description: row.description ?? null, settings });
+  if (ONE_TEXT_PLATFORMS.includes(provider)) return { title: null, caption: composed.caption };
+  if (provider === "youtube") return { title: row.title ?? "", caption: row.description ?? "" };
+  if (provider !== "linkedin") return { title: composed.title ?? "", caption: composed.caption };
+  // LinkedIn's post is the title, a blank line and the description; a caption alone is stored as the title.
+  const own = (key: string) => (typeof settings?.[key] === "string" ? (settings[key] as string) : null);
+  const title = own("title_override") || publishableTitle(row.title);
+  const description = own("description_override") ?? row.description ?? "";
+  return description ? { title, caption: description } : { title: "", caption: title };
+}
+
+/** Whether the row carries the platform's AI label; null where our publisher has none. */
+function aiLabel(row: ApprovalRow): boolean | null {
+  const key = AI_LABEL_KEYS[row.provider as Platform];
+  return key ? rowSettings(row)?.[key] === true : null;
+}
+
+type RowExtra = { suggested: SuggestedChoices; cover_url: string | null; cover_unavailable: boolean };
+
+/** The parts of a row's view that the person can change on the page. */
+function rowContentView(row: ApprovalRow) {
+  const provider = row.provider as Platform;
+  const settings = rowSettings(row);
   return {
-    post_id: row.id,
-    platform: provider,
-    account: { id: account.id, display_name: accountDisplayName(account) },
-    upload_id: row.upload_id ?? null,
     title: row.title ?? null,
     caption: row.description ?? "",
     published_text: publishedText({ provider, title: row.title ?? null, description: row.description ?? null, settings }),
+    edit_text: editableText(row),
+    ai_generated: aiLabel(row),
+    settings: settings ? { ...settings } : {},
+  };
+}
+
+function rowView(row: ApprovalRow, account: ApproverAccount, nowMs: number, extra: RowExtra): ApprovalRowView {
+  const provider = row.provider as Platform;
+  return {
+    post_id: row.id,
+    platform: provider,
+    account: { id: account.id, display_name: accountDisplayName(account), profile_name: account.profile_name ?? null },
+    upload_id: row.upload_id ?? null,
+    ...rowContentView(row),
+    unavailable_reason: publishModeFor(provider, account.team_id) === "off" ? platformOffReason(provider) : null,
     scheduled_for: row.scheduled_for && !Number.isNaN(Date.parse(row.scheduled_for)) ? new Date(row.scheduled_for).toISOString() : (row.scheduled_for ?? null),
     posts_when_approved: postsWhenApproved(row, nowMs),
-    privacy_status: privacyChosenHere ? null : (row.privacy_status ?? null),
-    settings: settings ? { ...settings } : {},
-    needs,
-    cover_url: extra.cover_url,
-    cover_unavailable: extra.cover_unavailable,
-    board_name: extra.board_name,
+    privacy_status: null,
+    needs: approvalChoices(provider),
+    ...extra,
   };
 }
 
@@ -389,15 +482,9 @@ export async function getApprovalView(web: WebActor, groupId: string): Promise<A
   const now = Date.now();
   const extras = await Promise.all(rows.map(async (r): Promise<RowExtra> => {
     const boardId = storedBoardId(r);
-    // A stored board the account no longer has opens the board choice; a failed lookup only hides the name.
     const board: BoardCheck | null = boardId ? await lookupBoard(web, r.platform_account_id!, boardId, VIEW_BOARD_TIMEOUT_MS) : null;
     const c = await cover(web, r, uploads);
-    return {
-      needs: rowNeeds(r, board?.status === "absent"),
-      cover_url: c.url,
-      cover_unavailable: c.unavailable,
-      board_name: board?.status === "found" ? board.name : null,
-    };
+    return { suggested: suggestedChoices(r, board), cover_url: c.url, cover_unavailable: c.unavailable };
   }));
   const [upload, by] = await Promise.all([uploadPreview(rows, uploads), createdBy(web.teamId, rows)]);
   return {
@@ -409,14 +496,114 @@ export async function getApprovalView(web: WebActor, groupId: string): Promise<A
   };
 }
 
-// ---- Reject ----
+// ---- Edit ----
+
+export type EditResult = ReturnType<typeof rowContentView> & {
+  post_id: string;
+  /** Send this one back on approve: it covers this change and nothing else since the page's own version. */
+  content_version: string;
+};
+
+/** The columns that make the row publish exactly `text`: per-platform text set on the website gives way to it. */
+function textValues(row: ApprovalRow, account: ApproverAccount, input: { title?: string; caption?: string }): Record<string, unknown> {
+  const provider = account.provider;
+  const current = editableText(row);
+  if (!current) throw validationError(input.caption !== undefined ? "caption" : "title", `${label(account)}: this post has no text to change`);
+  if (current.title === null && input.title !== undefined) {
+    throw validationError("title", `${label(account)}: ${PLATFORM_LABELS[provider]} has no separate title; put it in the caption`);
+  }
+  const text = rowText(provider, input.title ?? current.title ?? "", input.caption ?? current.caption, null);
+  if (provider === "youtube") {
+    const [bracket] = youtubeBracketErrors(text, null);
+    if (bracket) throw bracket;
+  }
+  const values: Record<string, unknown> = { ...text };
+  let settings = rowSettings(row);
+  if (settings && ("title_override" in settings || "description_override" in settings)) {
+    const { title_override: _title, description_override: _description, ...rest } = settings;
+    settings = rest;
+    values[PLATFORM_SETTINGS_COLUMNS[provider]] = rest;
+  }
+  const tooLong = captionTooLongError(provider, account.id, composedText({ provider, ...text, settings }), settings);
+  if (tooLong) throw tooLong;
+  return values;
+}
 
 /**
- * Deletes the approver's pending rows of the group (conditional on each still being pending on the
- * same account), leaving the upload. nothing_pending when none was still pending at the delete.
+ * The person's own change to one of their pending posts, made on the approval page: its text (with
+ * the API's limits) and its AI-generated label. Same visibility as the view. The page's
+ * content_version must still hold, and the write is conditional on the row being as it was read.
+ * Every change moves pending_since, so an approval prepared before it can never go through; the
+ * page goes on with the content_version returned here. Never reachable with an API key.
  */
-export async function rejectGroup(web: WebActor, groupId: string): Promise<{ group_id: string; deleted: string[] }> {
-  const { rows, accounts } = await loadApprovable(web, groupId, "reject");
+export async function editPendingPost(web: WebActor, groupId: string, postId: string, input: EditPendingPostInput): Promise<EditResult> {
+  const body = parseValue(EditPendingPostBody, input);
+  const approvable = await loadApprovable(web, groupId, "edit");
+  const row = approvable.rows.find((r) => r.id === postId);
+  if (!row) throw await groupNotFound(web, groupId, "edit");
+  if (body.content_version !== versionOf(approvable)) throw apiError("content_changed");
+  const account = approvable.accounts.get(row.platform_account_id!)!;
+  const answer = (r: ApprovalRow): EditResult => ({
+    post_id: r.id,
+    ...rowContentView(r),
+    content_version: versionOfRows(approvable.rows.map((x) => (x.id === r.id ? r : x)), approvable.uploads),
+  });
+
+  const values: Record<string, unknown> = {};
+  const changed: string[] = [];
+  if (body.title !== undefined || body.caption !== undefined) {
+    const current = editableText(row);
+    if (!current || (body.title ?? current.title) !== current.title || (body.caption ?? current.caption) !== current.caption) {
+      Object.assign(values, textValues(row, account, body));
+      changed.push("text");
+    }
+  }
+  if (body.ai_generated !== undefined) {
+    const key = AI_LABEL_KEYS[account.provider];
+    if (!key) throw validationError("ai_generated", `${PLATFORM_LABELS[account.provider]} has no AI-generated label`);
+    if (body.ai_generated !== aiLabel(row)) {
+      const column = PLATFORM_SETTINGS_COLUMNS[account.provider];
+      const { [key]: _label, ...rest } = (values[column] as Settings | undefined) ?? rowSettings(row) ?? {};
+      values[column] = body.ai_generated ? { ...rest, [key]: true } : rest;
+      changed.push("AI label");
+    }
+  }
+  if (changed.length === 0) return answer(row);
+
+  values.pending_since = new Date(Math.max(Date.now(), Date.parse(row.pending_since!) + 1)).toISOString();
+  let q = supabaseAdmin
+    .from("scheduled_posts")
+    .update(values)
+    .eq("id", row.id)
+    .eq("team_id", web.teamId)
+    .eq("platform_account_id", account.id)
+    .eq("status", "pending_approval")
+    .eq("pending_since", row.pending_since!);
+  q = row.title == null ? q.is("title", null) : q.eq("title", row.title);
+  q = row.description == null ? q.is("description", null) : q.eq("description", row.description);
+  const { data, error } = await q.select(APPROVAL_COLUMNS);
+  if (error) throw new Error(`approval edit failed: ${error.code ?? ""}`.trim());
+  const updated = ((data ?? []) as unknown as ApprovalRow[])[0];
+  if (!updated) throw apiError("content_changed");
+  await audit(auditEntryFor(web, "post_updated", "ok", { type: "post", id: row.id }, `${changed.join(", ")}; on the approval page`));
+  return answer(updated);
+}
+
+// ---- Reject ----
+
+/** remaining_content_version: the version of the posts still waiting (null = none), to go on with. */
+export type RejectResult = { group_id: string; deleted: string[]; remaining_content_version: string | null };
+
+/**
+ * Deletes the approver's pending rows of the group, or only `post_ids` (conditional on each still
+ * being pending on the same account), leaving the upload. nothing_pending when none was still
+ * pending at the delete.
+ */
+export async function rejectGroup(web: WebActor, groupId: string, input: RejectInput = {}): Promise<RejectResult> {
+  const body = parseValue(RejectBody, input);
+  const approvable = await loadApprovable(web, groupId, "reject");
+  const { accounts } = approvable;
+  const rows = chosenRows(approvable.rows, body.post_ids);
   const { data, error } = await supabaseAdmin
     .from("scheduled_posts")
     .delete()
@@ -432,12 +619,18 @@ export async function rejectGroup(web: WebActor, groupId: string): Promise<{ gro
   if (deleted.length === 0) throw apiError("nothing_pending");
   const n = deleted.length;
   await audit(auditEntryFor(web, "group_rejected", "ok", { type: "post_group", id: groupId }, `${n} post${n === 1 ? "" : "s"} deleted`));
-  return { group_id: groupId, deleted };
+  return { group_id: groupId, deleted, remaining_content_version: versionOfRest(approvable, rows.map((r) => r.id)) };
 }
 
 // ---- Approve ----
 
-export type ApproveResult = { group_id: string; approved: string[]; scheduled_for: Record<string, string> };
+export type ApproveResult = {
+  group_id: string;
+  approved: string[];
+  scheduled_for: Record<string, string>;
+  /** The version of the posts still waiting for this person (null = none), to go on with. */
+  remaining_content_version: string | null;
+};
 
 type RowChoice = NonNullable<ApproveInput["choices"]>[string];
 type TikTokChoice = NonNullable<RowChoice["tiktok"]>;
@@ -453,12 +646,9 @@ const NEED_WORDS: Record<string, string> = {
 const wordList = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 const label = (account: ApproverAccount) => `${PLATFORM_LABELS[account.provider]} (${accountDisplayName(account)})`;
 
-/**
- * Checks a row's choices against what is still open on it: choices_missing for an open one not
- * made; validation_failed for a choice on something that is not open (already decided when the
- * post was prepared, or another platform's).
- */
-function checkChoicesOpen(row: ApprovalRow, account: ApproverAccount, c: RowChoice | undefined, needs: string[]): void {
+/** choices_missing for a choice the row's platform asks for and the person did not make; validation_failed for another platform's. */
+function checkChoices(row: ApprovalRow, account: ApproverAccount, c: RowChoice | undefined): void {
+  const needs = approvalChoices(account.provider);
   const made: Record<string, boolean> = {
     tiktok: !!c?.tiktok,
     privacy_status: c?.youtube?.privacy_status !== undefined,
@@ -475,13 +665,8 @@ function checkChoicesOpen(row: ApprovalRow, account: ApproverAccount, c: RowChoi
       missing,
     });
   }
-  const path = `choices.${row.id}`;
-  const notOpen = (field: string, what: string) => validationError(`${path}.${field}`, `${label(account)} has no open choice for ${what}; reload the page`);
-  if (c?.tiktok && row.provider !== "tiktok") throw notOpen("tiktok", "TikTok settings");
-  if (c?.pinterest && !needs.includes("board_id")) throw notOpen("pinterest.board_id", "a board");
-  if (c?.youtube && row.provider !== "youtube") throw notOpen("youtube", "YouTube settings");
-  if (c?.youtube?.privacy_status !== undefined && !needs.includes("privacy_status")) throw notOpen("youtube.privacy_status", "privacy");
-  if (c?.youtube?.made_for_kids !== undefined && !needs.includes("made_for_kids")) throw notOpen("youtube.made_for_kids", "made for kids");
+  const others = (["tiktok", "youtube", "pinterest"] as const).find((p) => c?.[p] && p !== account.provider);
+  if (others) throw validationError(`choices.${row.id}.${others}`, `${label(account)} takes no ${PLATFORM_LABELS[others]} choices; reload the page`);
 }
 
 /**
@@ -593,48 +778,41 @@ async function checkVideos(teamId: string, rows: ApprovalRow[]): Promise<void> {
 }
 
 /**
- * Approves the approver's pending rows of the group, all or nothing. In order: the rows (same
- * visibility as the view); content_version (text, settings, time, cover, video file); each video
- * still usable; per row, the platform not off, nothing that would fail, a cover that can be shown,
- * a stored board still the account's (else the board becomes a choice), every open choice made and
- * no other; TikTok choices against creator info and the video's length, a chosen board against the
- * account; duplicates and X's rules; caps at the time each post will go out (a
- * passed time becomes now; the rows count against each other, not themselves); YouTube's
- * daily limits. Then one api_approve_rows call, conditional on each row still being pending on the same
+ * Approves the approver's pending rows of the group, or only `post_ids`: all of those or none, and
+ * the others stay pending. In order: the rows (same visibility as the view); content_version of
+ * every row the page showed (text, settings, time, cover, video file); then, for the chosen rows,
+ * each video still usable; per row, the platform not off, nothing that would fail, a cover that can
+ * be shown, every choice of its platform made and no other; TikTok choices against creator info and
+ * the video's length, the chosen board against the account; duplicates and X's rules; caps at the
+ * time each post will go out (a passed time becomes now; the rows count against each other, not
+ * themselves); YouTube's daily limits. Then one api_approve_rows call, conditional on each row still being pending on the same
  * account with the exact pending_since read here: false (something changed) is content_changed and
  * nothing is approved.
  */
 export async function approveGroup(web: WebActor, groupId: string, input: ApproveInput): Promise<ApproveResult> {
   const body = parseValue(ApproveBody, input);
   const approvable = await loadApprovable(web, groupId, "approve");
-  const { rows, accounts, uploads } = approvable;
+  const { accounts, uploads } = approvable;
   if (body.content_version !== versionOf(approvable)) throw apiError("content_changed");
+  const rows = chosenRows(approvable.rows, body.post_ids);
   const choices = body.choices ?? {};
   const ids = rows.map((r) => r.id);
   const stray = Object.keys(choices).find((k) => !ids.includes(k));
-  if (stray) throw validationError(`choices.${stray}`, "this is not a post waiting for your approval in this group; reload the page");
+  if (stray) throw validationError(`choices.${stray}`, "this is not one of the posts being approved; reload the page");
   const accountOf = (row: ApprovalRow) => accounts.get(row.platform_account_id!)!;
   await checkVideos(web.teamId, rows);
 
   for (const row of rows) {
     const account = accountOf(row);
     if (publishModeFor(account.provider, web.teamId) === "off") {
-      throw apiError("platform_disabled", { platform: PLATFORM_LABELS[account.provider], account_id: account.id });
+      throw platformDisabled(account);
     }
     const text = publishedText({ provider: account.provider, title: row.title ?? null, description: row.description ?? null, settings: rowSettings(row) });
     if (text.will_fail) throw validationError(row.id, `${label(account)}: ${text.will_fail}`);
     if ((await cover(web, row, uploads)).unavailable) {
       throw validationError(row.id, `${label(account)}: this post's cover image can't be shown here, so it can't be approved. Reject it and create it again`);
     }
-    // A board stored on the row (set through the API) must still be the account's; if it is gone, the board is a choice to make.
-    const boardId = storedBoardId(row);
-    let boardAbsent = false;
-    if (boardId && !rowNeeds(row).includes("board_id")) {
-      const check = await lookupBoard(web, account.id, boardId, APPROVE_BOARD_TIMEOUT_MS);
-      if (check.status === "failed") throw boardCheckFailed(account, row.id);
-      boardAbsent = check.status === "absent";
-    }
-    checkChoicesOpen(row, account, choices[row.id], rowNeeds(row, boardAbsent));
+    checkChoices(row, account, choices[row.id]);
   }
 
   // Each row's write: its account, its exact pending_since, the time it goes out, and the choices merged into its stored settings.
@@ -666,13 +844,18 @@ export async function approveGroup(web: WebActor, groupId: string, input: Approv
     }
     if (c?.pinterest) {
       await checkChosenBoard(web, account, c.pinterest.board_id, `choices.${row.id}.pinterest.board_id`);
-      write.pinterest_settings = { ...stored, board_id: c.pinterest.board_id };
+      // A section belongs to the board it was sent with.
+      const { board_section_id, ...rest } = stored;
+      const sameBoard = storedBoardId(row) === c.pinterest.board_id;
+      write.pinterest_settings = { ...rest, board_id: c.pinterest.board_id, ...(sameBoard && board_section_id !== undefined ? { board_section_id } : {}) };
     }
     writes.push(write);
   }
 
+  // The group's other rows were made in the same request, so they are not duplicates either.
+  const groupIds = approvable.rows.map((r) => r.id);
   for (const row of rows) {
-    if (row.upload_id) await checkDuplicate(web.teamId, row.upload_id, accountOf(row), ids, row.created_at ?? null);
+    if (row.upload_id) await checkDuplicate(web.teamId, row.upload_id, accountOf(row), groupIds, row.created_at ?? null);
   }
   await checkXRules(web, rows, accounts);
   for (let i = 0; i < rows.length; i++) {
@@ -693,5 +876,6 @@ export async function approveGroup(web: WebActor, groupId: string, input: Approv
     group_id: groupId,
     approved: ids,
     scheduled_for: Object.fromEntries(rows.map((r, i) => [r.id, goesOutAt[i].toISOString()])),
+    remaining_content_version: versionOfRest(approvable, ids),
   };
 }

@@ -57,7 +57,21 @@ export function rowSettings(row: PostRow): Settings | null {
   return isObject(value) ? value : null;
 }
 
-/** What a person must still choose on the approval page (scheduled_posts.needs_choices). */
+/**
+ * What the approval page always asks the person, whatever the API sent: those platforms' rules make
+ * these the person's own choice. A value the API did send is shown there as a suggestion.
+ */
+export function approvalChoices(provider: Platform): string[] {
+  if (provider === "tiktok") return ["tiktok"];
+  if (provider === "youtube") return ["privacy_status", "made_for_kids"];
+  if (provider === "pinterest") return ["board_id"];
+  return [];
+}
+
+/**
+ * The approval page's choices that nothing was sent for, so there is no suggestion either
+ * (scheduled_posts.needs_choices).
+ */
 export function needsChoicesFor(provider: Platform, settings: Settings): string[] {
   if (provider === "tiktok") return ["tiktok"];
   if (provider === "youtube") {

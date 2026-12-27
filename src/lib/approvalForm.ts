@@ -1,6 +1,6 @@
 // The approval page's pure logic (src/app/approve/[groupId]/page.tsx): what each row still needs,
 // the approve request built from the page's state, the page's status reducer, what a re-fetched
-// view does to the choices, the preview rules, and the time and settings wording. The server re-checks everything
+// view does to the choices, the person's own edits, the preview rules, and the time and settings wording. The server re-checks everything
 // (src/lib/services/approvals.ts); these rules only decide what the page asks for and when the
 // Approve button is enabled. TikTok uses the composer's own rules from tiktokChoices.ts.
 //
@@ -15,13 +15,18 @@ import {
   type TikTokChoices,
   type TtCreatorInfo,
 } from "@/lib/tiktokChoices";
-import type { ApprovalRowView, ApprovalView, ApproveResult } from "@/lib/services/approvals";
+import type { ApprovalRowView, ApprovalView, ApproveResult, EditResult, EditableText } from "@/lib/services/approvals";
 
 export type YouTubePrivacy = "public" | "unlisted" | "private";
 export type RowFormState = {
   tiktok?: TikTokChoices;
-  youtube?: { privacy_status?: YouTubePrivacy; made_for_kids?: boolean };
+  /** "" = the person went back to "Choose…", which clears the suggestion too. */
+  youtube?: { privacy_status?: YouTubePrivacy | ""; made_for_kids?: boolean };
   pinterest?: { board_id?: string };
+  /** The open text editor's content; absent = closed. Only saved text can be approved. */
+  draft?: EditableText;
+  /** Left out of this approval: the post stays pending. */
+  skipped?: boolean;
 };
 /** The person's choices, by post id. */
 export type FormState = Record<string, RowFormState>;
@@ -51,6 +56,8 @@ export const PAGE_ERROR_WORDS: Readonly<Record<string, string>> = {
   upload_deleted: "This post's video is no longer available. Reject this post and create it again.",
   upload_not_ready: "This video is still being processed. Try again in a minute.",
 };
+export const UNSAVED_TEXT = "Save or cancel your text changes first";
+export const NOTHING_CHOSEN = "Choose at least one post to approve";
 const NETWORK_MESSAGE = "Couldn't reach Clip Dash. Check your connection, then try again.";
 const GENERIC_MESSAGE = "Something went wrong. Try again in a moment.";
 
@@ -109,8 +116,29 @@ function tiktokDecision(view: ApprovalView, row: ApprovalRowView, choices: TikTo
   };
 }
 
+/** The YouTube choices as the page shows them: the person's own, else what the API suggested. */
+export function youtubeChoice(row: ApprovalRowView, state: RowFormState | undefined): { privacy_status: YouTubePrivacy | ""; made_for_kids: boolean | undefined } {
+  return {
+    privacy_status: state?.youtube?.privacy_status ?? row.suggested?.privacy_status ?? "",
+    made_for_kids: state?.youtube?.made_for_kids ?? row.suggested?.made_for_kids,
+  };
+}
+
+/** The Pinterest board as the page shows it: the person's own choice, else the suggested one ("" = none). */
+export const boardChoice = (row: ApprovalRowView, state: RowFormState | undefined): string =>
+  state?.pinterest?.board_id ?? row.suggested?.board?.id ?? "";
+
+/** True while the open editor holds text that was not saved. */
+export function hasUnsavedText(row: ApprovalRowView, state: RowFormState | undefined): boolean {
+  const d = state?.draft;
+  return !!d && (d.caption !== row.edit_text?.caption || (d.title ?? null) !== (row.edit_text?.title ?? null));
+}
+
 function rowDecision(view: ApprovalView, row: ApprovalRowView, state: RowFormState | undefined,
   creatorInfo: Record<string, TtCreatorInfo>, creatorErrors: Record<string, string>, measured: Measured): RowDecision {
+  if (row.unavailable_reason) return { problem: `${row.unavailable_reason} Leave it out, or post this video from the Clip Dash website.`, choice: null };
+  // What is published is the saved text, so approving with other text on the screen is never allowed.
+  if (hasUnsavedText(row, state)) return { problem: UNSAVED_TEXT, choice: null };
   const willFail = row.published_text?.will_fail;
   if (willFail) return { problem: willFail, choice: null };
   if (row.cover_unavailable) return { problem: COVER_UNAVAILABLE, choice: null };
@@ -118,19 +146,19 @@ function rowDecision(view: ApprovalView, row: ApprovalRowView, state: RowFormSta
   if (needs.includes("tiktok")) return tiktokDecision(view, row, state?.tiktok ?? EMPTY_TIKTOK_CHOICES, creatorInfo, creatorErrors, measured);
 
   const choice: Record<string, unknown> = {};
-  const yt = state?.youtube;
+  const yt = youtubeChoice(row, state);
   const youtube: Record<string, unknown> = {};
   if (needs.includes("privacy_status")) {
-    if (!yt?.privacy_status) return { problem: "Choose who can watch this YouTube video", choice: null };
+    if (!yt.privacy_status) return { problem: "Choose who can watch this YouTube video", choice: null };
     youtube.privacy_status = yt.privacy_status;
   }
   if (needs.includes("made_for_kids")) {
-    if (typeof yt?.made_for_kids !== "boolean") return { problem: "Say whether this video is made for kids", choice: null };
+    if (typeof yt.made_for_kids !== "boolean") return { problem: "Say whether this video is made for kids", choice: null };
     youtube.made_for_kids = yt.made_for_kids;
   }
   if (Object.keys(youtube).length > 0) choice.youtube = youtube;
   if (needs.includes("board_id")) {
-    const board = state?.pinterest?.board_id;
+    const board = boardChoice(row, state);
     if (!board) return { problem: "Choose a Pinterest board", choice: null };
     choice.pinterest = { board_id: board };
   }
@@ -143,23 +171,30 @@ export function rowProblem(view: ApprovalView, row: ApprovalRowView, state: RowF
   return rowDecision(view, row, state, creatorInfo, creatorErrors, measured).problem;
 }
 
+/** The posts the person left ticked, in page order. A post alone on the page has no box to un-tick, so it always counts. */
+export const includedRows = (view: ApprovalView, state: FormState): ApprovalRowView[] =>
+  view.rows.length === 1 ? view.rows : view.rows.filter((r) => !state[r.post_id]?.skipped);
+
 /**
- * The approve request from the page's state: content_version and, per row of the view, only the
- * choices that row still needs (the server refuses any other). `problems` lists the rows not
- * ready, in page order; the page keeps Approve disabled while any remain (and while
- * previewProblem says the video can't be watched). A row with a problem sends no choice.
+ * The approve request from the page's state: content_version, the choices each ticked row's platform
+ * asks for (the server refuses any other) and, when some rows are left out, post_ids. `problems`
+ * lists the ticked rows that are not ready, in page order; the page keeps Approve disabled while any
+ * remain (and while previewProblem says the video can't be watched). A row with a problem sends no
+ * choice, and a row left out has neither.
  */
 export function buildApproveRequest(view: ApprovalView, state: FormState,
   creatorInfo: Record<string, TtCreatorInfo>, creatorErrors: Record<string, string>, measured: Measured = {}):
-  { body: { content_version: string; choices: Record<string, unknown> }; problems: Array<{ post_id: string; message: string }> } {
+  { body: { content_version: string; choices: Record<string, unknown>; post_ids?: string[] }; problems: Array<{ post_id: string; message: string }> } {
   const choices: Record<string, unknown> = {};
   const problems: Array<{ post_id: string; message: string }> = [];
-  for (const row of view.rows) {
+  const included = includedRows(view, state);
+  for (const row of included) {
     const d = rowDecision(view, row, state[row.post_id], creatorInfo, creatorErrors, measured);
     if (d.problem) problems.push({ post_id: row.post_id, message: d.problem });
     else if (d.choice) choices[row.post_id] = d.choice;
   }
-  return { body: { content_version: view.content_version, choices }, problems };
+  const some = included.length < view.rows.length ? { post_ids: included.map((r) => r.post_id) } : {};
+  return { body: { content_version: view.content_version, choices, ...some }, problems };
 }
 
 /**
@@ -265,14 +300,20 @@ function stable(value: unknown): string {
 
 function rowContent(view: ApprovalView, row: ApprovalRowView): string {
   return stable([view.upload?.id ?? null, row.account.id, row.upload_id ?? null, row.title, row.caption, row.published_text,
-    row.scheduled_for, row.posts_when_approved, row.privacy_status, row.settings, row.needs]);
+    row.scheduled_for, row.posts_when_approved, row.privacy_status, row.settings, row.needs, row.suggested ?? null]);
+}
+
+/** What a changed post never clears: text the person is still typing (unsaved text blocks approval) and leaving a post out. */
+function keptParts(state: RowFormState | undefined): RowFormState | null {
+  if (!state?.draft && !state?.skipped) return null;
+  return { ...(state.draft ? { draft: state.draft } : {}), ...(state.skipped ? { skipped: true } : {}) };
 }
 
 /**
  * After the view was fetched again (a 409, an expiring or failed preview). Same content_version:
  * nothing the person saw changed, so their choices are kept (only a fresh preview URL). A
- * different content_version: every choice is cleared and the person reviews again from scratch;
- * `changed` lists the rows that are new or differ, in page order, for marking them.
+ * different content_version: every choice is cleared and the person reviews again from scratch
+ * (keptParts stay); `changed` lists the rows that are new or differ, in page order, for marking them.
  */
 export function afterRefetch(before: ApprovalView | null, after: ApprovalView, state: FormState):
   { state: FormState; contentChanged: boolean; changed: string[] } {
@@ -283,7 +324,32 @@ export function afterRefetch(before: ApprovalView | null, after: ApprovalView, s
   }
   const old = new Map((before?.rows ?? []).map((r) => [r.post_id, before ? rowContent(before, r) : ""]));
   const changed = after.rows.filter((row) => old.get(row.post_id) !== rowContent(after, row)).map((row) => row.post_id);
-  return { state: {}, contentChanged: true, changed };
+  const kept: FormState = {};
+  for (const row of after.rows) {
+    const parts = keptParts(state[row.post_id]);
+    if (parts) kept[row.post_id] = parts;
+  }
+  return { state: kept, contentChanged: true, changed };
+}
+
+// ---- The person's own changes ----
+
+/** The view after the server saved the person's change to one post. Every other choice on the page still holds. */
+export function withEdit(view: ApprovalView, edit: EditResult): ApprovalView {
+  const { post_id, content_version, ...content } = edit;
+  return { ...view, content_version, rows: view.rows.map((r) => (r.post_id === post_id ? { ...r, ...content } : r)) };
+}
+
+/** The view after some posts were approved or removed: the rest, with the version the server gave for them. Null = none left. */
+export function withoutRows(view: ApprovalView, gone: readonly string[], remainingVersion: string | null): ApprovalView | null {
+  const rows = view.rows.filter((r) => !gone.includes(r.post_id));
+  return rows.length > 0 && remainingVersion ? { ...view, content_version: remainingVersion, rows } : null;
+}
+
+/** How an account is named to the person: its real name on the platform, with their own label when it differs. */
+export function accountText(account: { display_name: string; profile_name?: string | null }): string {
+  const real = account.profile_name?.trim();
+  return real && real !== account.display_name ? `${real}, labelled "${account.display_name}"` : account.display_name;
 }
 
 // ---- Server answers ----
@@ -317,6 +383,14 @@ export function failureOf(status: number, body: unknown): ApprovalFailure {
       : [];
     if (messages.length > 0) return { kind: "message", message: messages.map(capitalize).join(" ") };
   }
+  const details = envelope?.details as { reason?: unknown } | undefined;
+  if (code === "platform_disabled" && typeof details?.reason === "string") {
+    return { kind: "message", message: `${details.reason} Leave it out, or post this video from the Clip Dash website.` };
+  }
+  if (code === "caption_too_long" && typeof envelope?.message === "string") {
+    // The API's advice about other targets means nothing on this page.
+    return { kind: "message", message: envelope.message.replace(/ Shorten it, or give this target.*$/, " Shorten it.") };
+  }
   if (typeof envelope?.message === "string" && envelope.message) return { kind: "message", message: envelope.message };
   if (typeof error === "string" && error) return { kind: "message", message: error };
   return { kind: "message", message: GENERIC_MESSAGE };
@@ -329,8 +403,8 @@ export type ApprovalPageState =
   | {
       phase: "ready";
       view: ApprovalView;
-      /** "reload": the post changed and the view is being fetched again. */
-      busy: "approve" | "reject" | "reload" | null;
+      /** "reload": the post changed and the view is being fetched again. "edit": one post is being saved or removed. */
+      busy: "approve" | "reject" | "reload" | "edit" | null;
       confirmingReject: boolean;
       notice: string | null;
       error: string | null;
@@ -353,6 +427,12 @@ export type ApprovalPageAction =
   | { type: "load_failed"; failure: ApprovalFailure }
   | { type: "approve_started" }
   | { type: "approve_succeeded"; result: ApproveResult }
+  /** A change to one post is on its way to the server. */
+  | { type: "edit_started" }
+  /** The server saved a change, or some posts were approved or removed: `view` is what is left. */
+  | { type: "view_updated"; view: ApprovalView; notice?: string }
+  /** The change was refused; the post itself says why. */
+  | { type: "edit_refused" }
   | { type: "reject_asked" }
   | { type: "reject_cancelled" }
   | { type: "reject_started" }
@@ -387,6 +467,14 @@ export function approvalReducer(state: ApprovalPageState, action: ApprovalPageAc
       return { ...state, busy: "approve", confirmingReject: false, error: null };
     case "approve_succeeded":
       return state.phase === "ready" ? { phase: "approved", view: state.view, result: action.result } : state;
+    case "edit_started":
+      if (state.phase !== "ready" || state.busy) return state;
+      return { ...state, busy: "edit", confirmingReject: false, error: null };
+    case "view_updated":
+      if (state.phase !== "ready") return state;
+      return { ...state, view: action.view, busy: null, error: null, notice: action.notice ?? state.notice };
+    case "edit_refused":
+      return state.phase === "ready" ? { ...state, busy: null } : state;
     case "reject_asked":
       if (state.phase !== "ready" || state.busy) return state;
       return { ...state, confirmingReject: true, error: null };
@@ -567,6 +655,9 @@ function settingValue(key: string, value: unknown, locale: string | undefined): 
   return null;
 }
 
+/** Shown as the AI label's own switch (row.ai_generated). */
+const AI_LABEL_SETTINGS = ["aigc_disclosure", "contains_synthetic_media", "ai_generated", "made_with_ai"];
+
 /**
  * The row's stored settings in plain words (label → value), as they will be sent: privacy when
  * it was decided before, then each setting with a value, in full. Left out: the text overrides
@@ -580,14 +671,13 @@ export function settingsList(row: ApprovalRowView, opts: { locale?: string } = {
   if (needs.includes("privacy_status")) skip.add("privacy_status");
   if (needs.includes("made_for_kids")) skip.add("made_for_kids");
   if (needs.includes("board_id")) skip.add("board_id");
+  if (typeof row.ai_generated === "boolean") for (const k of AI_LABEL_SETTINGS) skip.add(k);
 
   const out: Array<{ label: string; value: string }> = [];
   if (row.privacy_status && !skip.has("privacy_status")) out.push({ label: "Privacy", value: PRIVACY_WORDS[row.privacy_status] ?? row.privacy_status });
   for (const [key, value] of Object.entries(row.settings ?? {})) {
     if (skip.has(key) || key === "privacy_status") continue;
-    // A board id means nothing to a person: its name when the view has it.
-    const text = settingValue(key, value, opts.locale);
-    const shown = key === "board_id" ? (text === null ? null : row.board_name || "Board selected") : text;
+    const shown = settingValue(key, value, opts.locale);
     if (shown === null) continue;
     out.push({ label: SETTING_LABELS[key] ?? humanize(key), value: shown });
   }

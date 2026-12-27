@@ -124,7 +124,7 @@ export function isAutoEligible(actor: Actor, account: { id: string; provider: Pl
 // ---- Field mapping ----
 
 /** The settings key each platform's AI label is stored under (as src/lib/postOptions.ts reads it). */
-const AI_LABEL_KEYS: Partial<Record<Platform, string>> = {
+export const AI_LABEL_KEYS: Partial<Record<Platform, string>> = {
   tiktok: "aigc_disclosure",
   youtube: "contains_synthetic_media",
   instagram: "ai_generated",
@@ -151,7 +151,7 @@ const fieldPath = (at: string | null, field: string) => (at ? `${at}.${field}` :
  * stores its caption as the title and an empty description. `at` is the target's path when
  * creating, null when editing.
  */
-function rowText(provider: Platform, title: string | undefined, caption: string, at: string | null): { title: string; description: string } {
+export function rowText(provider: Platform, title: string | undefined, caption: string, at: string | null): { title: string; description: string } {
   const hasTitle = title !== undefined && title.trim() !== "";
   if (provider === "youtube" && !hasTitle) {
     throw validationError(
@@ -170,7 +170,7 @@ function rowText(provider: Platform, title: string | undefined, caption: string,
 }
 
 /** YouTube refuses "<" and ">" in a title or description: one validation error per field that has them. */
-function youtubeBracketErrors(text: { title: string | null; description: string }, at: string | null): ApiError[] {
+export function youtubeBracketErrors(text: { title: string | null; description: string }, at: string | null): ApiError[] {
   return ([["title", text.title], ["caption", text.description]] as const)
     .filter(([, value]) => value !== null && /[<>]/.test(value))
     .map(([field]) =>
@@ -182,7 +182,7 @@ function youtubeBracketErrors(text: { title: string | null; description: string 
 }
 
 /** caption_too_long for the first limit the composed (uncut) text breaks. An Instagram Story publishes no caption, so it never is. */
-function captionTooLongError(provider: Platform, accountId: string, text: ComposedText, settings: Settings | null): ApiError | null {
+export function captionTooLongError(provider: Platform, accountId: string, text: ComposedText, settings: Settings | null): ApiError | null {
   if (provider === "instagram" && settings?.ig_type === "story") return null;
   const problem = captionProblem(provider, text);
   return problem ? apiError("caption_too_long", { platform: PLATFORM_LABELS[provider], account_id: accountId, ...problem }) : null;

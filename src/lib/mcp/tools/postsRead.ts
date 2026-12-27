@@ -32,7 +32,8 @@ export const POST_FIELD_DOCS: Record<string, string> = {
   "targets.title": "A title for this account only.",
   "targets.settings":
     `Per-platform options. Allowed keys: ${SETTINGS_KEYS_TEXT}. ` +
-    "TikTok privacy, comment, duet, stitch and branded-content choices are made by a person on the approval page.",
+    "TikTok privacy, comment, duet, stitch and branded-content choices are made by a person on the approval page. " +
+    "YouTube privacy_status and made_for_kids and the Pinterest board_id are suggestions there: that person makes the choice.",
   schedule:
     '{"type":"now"} publishes as soon as allowed; {"type":"at","at":"2026-12-10T15:00:00Z"} sets a time with a UTC offset.',
   allow_duplicate: "true posts a video again to an account that already has a post of it.",

@@ -44,10 +44,10 @@ test("the view shows each pending row as it will be sent, the needed choices, wh
   assert.deepEqual(v.rows.map((x) => x.post_id), [id(2001), id(2002), id(2003), id(2004)]);
   assert.deepEqual(v.rows.map((x) => x.needs), [[], ["tiktok"], ["privacy_status", "made_for_kids"], ["board_id"]]);
   assert.deepEqual(v.rows[1].published_text, { title: null, caption: "Hello", truncated: false, will_fail: null });
-  assert.deepEqual(v.rows[1].account, { id: A.tt, display_name: "tiktok 25" });
+  assert.deepEqual(v.rows[1].account, { id: A.tt, display_name: "tiktok 25", profile_name: "tiktok 25" });
   assert.deepEqual(v.rows[1].settings, { cover_timestamp_ms: 1500 });
-  // Privacy that a person still chooses is not shown as decided.
-  assert.deepEqual(v.rows.map((x) => x.privacy_status), ["private", null, null, "private"]);
+  // YouTube's and TikTok's privacy is the person's choice; elsewhere the column's default means nothing.
+  assert.deepEqual(v.rows.map((x) => x.privacy_status), [null, null, null, null]);
   assert.deepEqual(v.rows.map((x) => x.posts_when_approved), ["at_time", "at_time", "at_time", "at_time"]);
   assert.deepEqual(v.created_by, { source: "api", key_name: "Claude Desktop" });
   assert.deepEqual(v.upload, { id: UP.ready, preview_url: `https://supabase.test/signed/clips/${T.team}/clip-41.mp4?expires=900`, preview_unavailable: null,
@@ -101,7 +101,7 @@ test("reject deletes only the approver's pending rows, keeps the upload, and log
     r(5, A.ig, "instagram", { status: "scheduled" }),
     r(6, A.mateBsky, "bluesky", { user_id: U.mate }),
   ]);
-  assert.deepEqual(plain(await svc(db).rejectGroup(webActor(), G)), { group_id: G, deleted: [id(2001)] });
+  assert.deepEqual(plain(await svc(db).rejectGroup(webActor(), G)), { group_id: G, deleted: [id(2001)], remaining_content_version: null });
   assert.deepEqual(db.tables.scheduled_posts.map((x) => x.id), [id(2005), id(2006)]);
   assert.ok(db.tables.uploads.some((u) => u.id === UP.ready));
   const entry = db.tables.api_audit_log.at(-1);
@@ -249,17 +249,30 @@ test("missing choices are named per platform and account; TikTok's are asked eve
   assert.ok(db.tables.scheduled_posts.concat(db2.tables.scheduled_posts).every((x) => x.status === "pending_approval"));
 });
 
-test("choices are only accepted where a choice is still open, and only for the approver's rows", async () => {
+test("YouTube's privacy and made-for-kids are always the person's choice; what the API sent is a suggestion", async () => {
+  // The API sent privacy only.
   const db = db0([r(1, A.bsky, "bluesky"), r(3, A.yt, "youtube", { needs_choices: ["made_for_kids"], privacy_status: "public", title: "T" })]);
+  const yt = (await view(db)).rows[1];
+  assert.deepEqual([yt.needs, yt.suggested, yt.privacy_status], [["privacy_status", "made_for_kids"], { privacy_status: "public" }, null]);
+  await assert.rejects(approve(db, { [id(2003)]: { youtube: { made_for_kids: true } } }), (e) => e.code === "choices_missing" && /privacy/.test(e.message));
+  await approve(db, { [id(2003)]: { youtube: { privacy_status: "private", made_for_kids: true } } });
+  assert.deepEqual([db.tables.scheduled_posts[1].privacy_status, db.tables.scheduled_posts[1].youtube_settings], ["private", { made_for_kids: true }]);
+  // It sent both: nothing is decided until the person says so. It sent neither: the column's "private" is not a suggestion.
+  const both = db0([r(3, A.yt, "youtube", { needs_choices: [], privacy_status: "unlisted", title: "T", youtube_settings: { made_for_kids: false } })]);
+  assert.deepEqual((await view(both)).rows[0].suggested, { privacy_status: "unlisted", made_for_kids: false });
+  await assert.rejects(approve(both), code("choices_missing", 400));
+  assert.deepEqual((await view(db0([r(3, A.yt, "youtube", { needs_choices: ["privacy_status", "made_for_kids"], title: "T" })]))).rows[0].suggested, {});
+});
+
+test("choices are only accepted for their own platform, and only for the approver's rows", async () => {
+  const db = db0([r(1, A.bsky, "bluesky"), r(3, A.yt, "youtube", { title: "T" })]);
+  const youtube = { privacy_status: "public", made_for_kids: false };
   const bad = [
-    { [id(2003)]: { youtube: { privacy_status: "private", made_for_kids: false } } }, // privacy already set by the API
-    { [id(2001)]: { pinterest: { board_id: "555" } }, [id(2003)]: { youtube: { made_for_kids: false } } }, // not a Pinterest row
-    { [id(2003)]: { youtube: { made_for_kids: false } }, [id(2999)]: { youtube: { made_for_kids: false } } }, // not in this approval
+    { [id(2001)]: { pinterest: { board_id: "555" } }, [id(2003)]: { youtube } }, // not a Pinterest row
+    { [id(2003)]: { youtube }, [id(2999)]: { youtube } }, // not in this approval
   ];
   for (const choices of bad) await assert.rejects(approve(db, choices), code("validation_failed", 400), JSON.stringify(choices));
   assert.ok(db.tables.scheduled_posts.every((x) => x.status === "pending_approval"));
-  await approve(db, { [id(2003)]: { youtube: { made_for_kids: true } } });
-  assert.deepEqual([db.tables.scheduled_posts[1].privacy_status, db.tables.scheduled_posts[1].youtube_settings], ["public", { made_for_kids: true }]);
 });
 
 test("TikTok choices are checked on the server against that account's creator info and the video length", async () => {
@@ -348,13 +361,18 @@ test("rows approved together count against each other at their new times", async
   assert.equal((await approve(db2)).approved.length, 2);
 });
 
-test("the project YouTube guard is re-checked, counting the approved rows once", async () => {
-  const made = (n) => Array.from({ length: n }, (_, i) => ({ id: id(2300 + i), team_id: T.otherTeam, provider: "youtube", source: "api", status: "scheduled", created_at: iso(NOW - HOUR), scheduled_for: iso(NOW + 48 * HOUR), platform_account_id: id(500 + i) }));
-  const yt = r(3, A.yt, "youtube", { title: "T", needs_choices: [], youtube_settings: { made_for_kids: false } });
-  const db = db0([yt, ...made(79)]); // 79 others + this one = 80: allowed
-  await approve(db);
-  const db2 = db0([yt, ...made(80)]);
-  await assert.rejects(approve(db2), (e) => e.code === "cap_reached" && e.details.scope === "project_youtube" && e.details.count === undefined);
+test("YouTube's daily limits are re-checked at approval, for the day each post goes out; a website post is never refused", async () => {
+  const made = (n, over = {}) => Array.from({ length: n }, (_, i) => ({ id: id(2300 + i), team_id: T.otherTeam, provider: "youtube", source: "api", status: "scheduled", created_at: iso(NOW - HOUR), scheduled_for: iso(NOW + 2 * HOUR), platform_account_id: id(500 + i), ...over }));
+  const choice = { [id(2003)]: { youtube: { privacy_status: "private", made_for_kids: false } } };
+  const yt = (over) => r(3, A.yt, "youtube", { title: "T", ...over });
+  await approve(db0([yt(), ...made(39)]), choice);
+  const shared = (e) => e.code === "cap_reached" && e.details.scope === "project_youtube" && e.details.count === undefined && e.details.limit === undefined;
+  await assert.rejects(approve(db0([yt(), ...made(40)]), choice), shared);
+  await approve(db0([yt(), ...made(40, { scheduled_for: iso(NOW + 48 * HOUR) })]), choice); // another day
+  await approve(db0([yt(), ...made(60, { status: "pending_approval" })]), choice); // drafts use nothing
+  await assert.rejects(approve(db0([yt(), ...made(90, { source: "web" })]), choice), shared, "the website's uploads count");
+  await approve(db0([yt({ source: "web" }), ...made(90, { source: "web" })]), choice);
+  await assert.rejects(approve(db0([yt(), ...made(5, { team_id: T.team })]), choice), (e) => e.code === "cap_reached" && e.details.scope === "team_youtube");
 });
 
 test("X: one X account per group, and not the same video on another X account; never revealing the other post", async () => {
@@ -478,12 +496,18 @@ test("a duplicate of the same video on the same account is refused at approval; 
   assert.equal((await approve(failed)).approved.length, 1);
 });
 
-test("a Pinterest board set by the API is checked at approval too, and its name shown", async () => {
-  const stored = () => db0([r(4, A.pin, "pinterest", { needs_choices: [], pinterest_settings: { board_id: "555" } })]);
-  const db = stored();
-  const v = await plain(await approver(db).getApprovalView(webActor(), G));
-  assert.equal(v.rows[0].board_name, "Ideas");
-  assert.equal((await approve(stored())).approved.length, 1);
+test("a Pinterest board sent by the API is a suggestion with its name; the person confirms or changes it", async () => {
+  const stored = () => db0([r(4, A.pin, "pinterest", { needs_choices: [], pinterest_settings: { board_id: "555", board_section_id: "7", link: "https://example.test" } })]);
+  const v = plain(await approver(stored()).getApprovalView(webActor(), G));
+  assert.deepEqual([v.rows[0].needs, v.rows[0].suggested], [["board_id"], { board: { id: "555", name: "Ideas" } }]);
+  await assert.rejects(approve(stored()), (e) => e.code === "choices_missing" && /board/.test(e.message));
+  const same = stored();
+  await approve(same, { [id(2004)]: { pinterest: { board_id: "555" } } });
+  assert.deepEqual(same.tables.scheduled_posts[0].pinterest_settings, { board_id: "555", board_section_id: "7", link: "https://example.test" });
+  // Another board: the section belonged to the first one.
+  const other = stored();
+  await approve(other, { [id(2004)]: { pinterest: { board_id: "777" } } }, { boards: { [A.pin]: { boards: [{ id: "555", name: "Ideas" }, { id: "777", name: "Mine" }] } } });
+  assert.deepEqual(other.tables.scheduled_posts[0].pinterest_settings, { board_id: "777", link: "https://example.test" });
 });
 
 test("a boards lookup that throws is a clear refusal, not a 500", async () => {
@@ -554,35 +578,18 @@ test("board lookup for validation pages through the account's boards, as far as 
   assert.equal(failed.ok, false);
 });
 
-test("a stored board found beyond the first page validates", async () => {
-  const db = db0([r(4, A.pin, "pinterest", { needs_choices: [], pinterest_settings: { board_id: "4242" } })]);
-  const boards = { [A.pin]: { ok: true, boards: [{ id: "4242", name: "Page two board" }] } };
-  assert.equal((await approve(db, {}, { boards })).approved.length, 1);
-});
-
-test("a stored board the account no longer has opens the board choice instead of a dead end", async () => {
-  const stored = () => db0([r(4, A.pin, "pinterest", { needs_choices: [], pinterest_settings: { board_id: "999", ai_generated: true } })]);
-  const db = stored();
+test("a suggested board the account no longer has, or that can't be looked up, is no suggestion", async () => {
+  const db = db0([r(4, A.pin, "pinterest", { needs_choices: [], pinterest_settings: { board_id: "999", ai_generated: true } })]);
   const s = approver(db);
   const v = plain(await s.getApprovalView(webActor(), G));
-  assert.deepEqual([v.rows[0].needs, v.rows[0].board_name], [["board_id"], null]);
-  await assert.rejects(s.approveGroup(webActor(), G, { content_version: v.content_version, choices: {} }), (e) => e.code === "choices_missing" && /board/.test(e.message));
+  assert.deepEqual([v.rows[0].needs, v.rows[0].suggested], [["board_id"], {}]);
+  await assert.rejects(s.approveGroup(webActor(), G, { content_version: v.content_version, choices: { [id(2004)]: { pinterest: { board_id: "999" } } } }), code("validation_failed"));
   await s.approveGroup(webActor(), G, { content_version: v.content_version, choices: { [id(2004)]: { pinterest: { board_id: "555" } } } });
   assert.deepEqual(db.tables.scheduled_posts[0].pinterest_settings, { board_id: "555", ai_generated: true });
-  // A failed lookup does not open the choice: it refuses.
-  const db2 = stored();
-  await assert.rejects(approve(db2, {}, { boards: { [A.pin]: { ok: false, status: 502, error: "timeout" } } }),
-    (e) => e.code === "validation_failed" && /We couldn't check that board right now\. Try again\./.test(e.message));
-  await assert.rejects(approve(db2, { [id(2004)]: { pinterest: { board_id: "555" } } }, { boards: { [A.pin]: new Error("network") } }),
-    (e) => e.code === "validation_failed" && /We couldn't check that board right now/.test(e.message));
-  assert.equal(db2.tables.scheduled_posts[0].status, "pending_approval");
-});
-
-test("the view's board-name lookup never fails the view", async () => {
-  const db = db0([r(4, A.pin, "pinterest", { needs_choices: [], pinterest_settings: { board_id: "555" } })]);
-  const s = svc(db, PREVIEW, { ...platformMocks().mocks, "@/lib/pinterestBoardLookup": { findPinterestBoard: async () => { throw new Error("hung up"); } } });
-  const v = plain(await s.getApprovalView(webActor(), G));
-  assert.deepEqual([v.rows[0].board_name, v.rows[0].needs], [null, []]);
+  // The view's lookup never fails the view.
+  const down = svc(db0([r(4, A.pin, "pinterest", { pinterest_settings: { board_id: "555" } })]), PREVIEW,
+    { ...platformMocks().mocks, "@/lib/pinterestBoardLookup": { findPinterestBoard: async () => { throw new Error("hung up"); } } });
+  assert.deepEqual(plain(await down.getApprovalView(webActor(), G)).rows[0].suggested, {});
 });
 
 test("a cover that can't be shown blocks approval", async () => {
