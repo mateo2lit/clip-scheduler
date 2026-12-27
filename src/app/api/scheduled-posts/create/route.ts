@@ -1,3 +1,4 @@
+import { freeSlots, paidLink } from "@/lib/freePosts";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
@@ -25,7 +26,7 @@ export async function POST(req: Request) {
     // Check plan status
     const { data: team } = await supabaseAdmin
       .from("teams")
-      .select("plan_status")
+      .select("*")
       .eq("id", teamId)
       .single();
 
@@ -38,7 +39,8 @@ export async function POST(req: Request) {
         code: "past_due",
       }, { status: 403 });
     }
-    if (status !== "trialing" && status !== "active") {
+    const free = await freeSlots(supabaseAdmin, teamId, team);
+    if (!free && status !== "trialing" && status !== "active") {
       return NextResponse.json(
         { error: "Subscribe to schedule posts" },
         { status: 403 }
@@ -269,6 +271,9 @@ export async function POST(req: Request) {
       insertRow[platformSettings.column] = platformSettings.value;
     }
 
+    if (free && paidLink(insertRow)) {
+      return NextResponse.json({error:"X posts with links require a plan. Remove the link or start your trial."}, {status:403});
+    }
     const { data, error } = await supabaseAdmin
       .from("scheduled_posts")
       .insert([insertRow])
@@ -276,6 +281,11 @@ export async function POST(req: Request) {
       .single();
 
     if (error) {
+      if (free && (error.message?.startsWith("free_") || error.code === "23505")) {
+        return NextResponse.json({error: error.message === "free_posts_used"
+          ? "All three free posts are used or scheduled. Start your 7-day trial in Settings."
+          : "This post can't use a free spot. Check the accounts, links and video."}, {status:403});
+      }
       console.error("scheduled_posts insert error:", error);
       return NextResponse.json({ error: error.message }, { status: 500 });
     }

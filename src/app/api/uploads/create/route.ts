@@ -1,3 +1,4 @@
+import { freeRemaining } from "@/lib/freePosts";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
@@ -16,7 +17,7 @@ export async function POST(req: Request) {
 
     const { data: team, error: teamError } = await supabaseAdmin
       .from("teams")
-      .select("plan_status, plan")
+      .select("*")
       .eq("id", teamId)
       .single();
     // Not knowing the plan is not the same as having none: the uploaded file is kept.
@@ -57,7 +58,7 @@ export async function POST(req: Request) {
       await removeRefusedUpload(supabaseAdmin, { bucket, path: file_path, teamId, createdAt: info.createdAt });
       return NextResponse.json({ ok: false, error: refusal.error }, { status: refusal.status });
     };
-    const noPlan = planRefusal(team);
+    const noPlan = ((await freeRemaining(supabaseAdmin, teamId, team)) > 0 ? null : planRefusal(team));
     if (noPlan) return refuse(noPlan);
 
     // Space that can't be read is no reason to turn an upload away.

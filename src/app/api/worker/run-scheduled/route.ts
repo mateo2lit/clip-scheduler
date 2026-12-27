@@ -1,3 +1,4 @@
+import { introductory, reserved } from "@/lib/freePosts";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { uploadSupabaseVideoToYouTube, setYouTubeThumbnail, CATEGORY_IDS } from "@/lib/youtubeUpload";
@@ -611,6 +612,7 @@ function publishFailure(provider: string, e: any, sent: boolean): ProcessingOutc
 }
 
 async function checkX(post: any, claim: ProcessingClaim): Promise<ProcessingOutcome> {
+  if (await planEndedFor(post)) throw new Error(PLAN_ENDED_MESSAGE);
   const { acct, failure } = await loadProcessingAccount(post, "access_token, refresh_token, expiry");
   if (failure) return failure;
   if (!acct.refresh_token) return { status: "failed", error: reconnectToConfirmMessage("x") };
@@ -750,9 +752,9 @@ async function fillTikTokPostIds(): Promise<void> {
 async function planEndedFor(post: any): Promise<boolean> {
   if (!post.team_id) return false;
   try {
-    const { data: team, error } = await supabaseAdmin.from("teams").select("plan_status").eq("id", post.team_id).maybeSingle();
+    const { data: team, error } = await supabaseAdmin.from("teams").select("*").eq("id", post.team_id).maybeSingle();
     if (error) console.error("[worker] plan not read:", error.message);
-    return !error && planEnded(team?.plan_status);
+    return !error && (introductory(team) || planEnded(team?.plan_status)) && !(await reserved(supabaseAdmin, post, team));
   } catch (e: any) {
     console.error("[worker] plan not read:", e?.message);
     return false;
