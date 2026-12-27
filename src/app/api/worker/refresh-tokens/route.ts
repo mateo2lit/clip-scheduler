@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { supabaseAdmin, maintainSavedLogins } from "@/lib/supabaseAdmin";
 import { refreshFacebookToken } from "@/lib/facebook";
 import { refreshInstagramToken } from "@/lib/instagram";
 import { getXAccessToken } from "@/lib/x";
@@ -469,7 +469,17 @@ async function handle(req: Request) {
     return NextResponse.json({ ok: false, error: e?.message || "Unknown error" }, { status: 500 });
   }
   try {
-    return await runRefresh();
+    const response = await runRefresh();
+    if (response.ok && process.env.SOCIAL_LOGIN_BATCH === "on" && process.env.VERCEL_ENV === "production") {
+      try {
+        const counts = await maintainSavedLogins();
+        if (counts) console.info("[login maintenance]", counts.changed, counts.skipped);
+      } catch {
+        console.error("[login maintenance] batch incomplete");
+        await alertNightlyJob({ job: "refresh-tokens", problem: "Saved login maintenance could not finish. Check the configuration and migration." });
+      }
+    }
+    return response;
   } catch (e: any) {
     console.error("[nightly-job-problem] refresh-tokens stopped:", e?.message);
     await alertNightlyJob({ job: "refresh-tokens", problem: "It stopped with an error before it finished." });
