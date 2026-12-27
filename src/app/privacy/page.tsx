@@ -24,7 +24,7 @@ export default function PrivacyPolicyPage() {
 
         <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-8">
           <h1 className="text-3xl font-semibold tracking-tight">Privacy Policy</h1>
-          <p className="mt-2 text-sm text-white/50">Last updated: December 2026</p>
+          <p className="mt-2 text-sm text-white/50">Last updated: December 27, 2026</p>
           <p className="mt-5 text-sm text-white/70 max-w-3xl">
             This Privacy Policy explains how Clip Dash collects, uses, stores, and shares your information when you use our video scheduling service. Please read it carefully.
           </p>
@@ -76,6 +76,9 @@ export default function PrivacyPolicyPage() {
                   <strong className="text-white/80">Sign-up Source:</strong> Which link, campaign, or site brought you to Clip Dash. We remember it in your browser for up to 30 days and save it with your workspace if you sign up.
                 </li>
                 <li>
+                  <strong className="text-white/80">AI Apps and API Access:</strong> If you connect an AI app (such as Claude or ChatGPT) or create an API key, we store the connection, its permissions, when you agreed to it, and a log of what it did.
+                </li>
+                <li>
                   <strong className="text-white/80">Communications:</strong> Messages you send us via email or support channels.
                 </li>
               </ul>
@@ -121,7 +124,8 @@ export default function PrivacyPolicyPage() {
               <ul className="list-disc list-inside space-y-1 text-white/60">
                 <li>We request YouTube API scopes to upload and manage your videos, read their statistics, and read and reply to their comments</li>
                 <li>We do not use Google user data for advertising, profiling, or any purpose other than providing the scheduling Service</li>
-                <li>We do not sell, transfer, or share Google user data with third parties except as necessary to operate the Service</li>
+                <li>We do not sell, transfer, or share Google user data with third parties except as necessary to operate the Service, or with an AI app you choose to connect</li>
+                <li>If you connect an AI app and allow it to use your YouTube channel, your channel name and the posts you prepare for YouTube are shared with that app, only because you asked for it</li>
                 <li>When you open the Analytics page, the titles and statistics (views, likes, comments) of your posts, including YouTube videos, are sent to Anthropic to write the AI Insights shown there</li>
                 <li>If you import from Google Drive, we only get access to the files you pick</li>
                 <li>We do not use Google user data to train AI or machine learning models</li>
@@ -157,6 +161,9 @@ export default function PrivacyPolicyPage() {
                 <li><strong className="text-white/80">Resend Inc.:</strong> Transactional email delivery (post status notifications, team invitations).</li>
               </ul>
               <p className="mt-3">
+                <strong className="text-white/80">AI apps you connect:</strong> If you connect an AI app, we send it what it needs to work for you: the names of the connected accounts you allow, your uploads&apos; file names and details, and your posts&apos; text, times, status and links. The company that runs the app (for example Anthropic or OpenAI) handles that data under its own terms and privacy policy, not ours. We do not send it your platform passwords or access tokens. You can disconnect an AI app at any time in Settings.
+              </p>
+              <p className="mt-3">
                 We transmit your content and data to these services as necessary to perform the actions you request. Video files are sent to the platforms you select at the scheduled time. If you use the video tools listed under GitHub above, your video is also processed there.
               </p>
             </section>
@@ -188,12 +195,13 @@ export default function PrivacyPolicyPage() {
               <h2 className="text-base font-medium text-white mb-3">8. Data Retention</h2>
               <p className="mb-2">We retain your data as follows:</p>
               <ul className="space-y-2 text-white/60">
-                <li><strong className="text-white/80">Account data:</strong> Retained while your account is active. Deleted within 30 days of account deletion.</li>
+                <li><strong className="text-white/80">Account data:</strong> Retained while your account is active. Deleted within 30 days of account deletion. Data from YouTube is deleted within 7 days of your request or of disconnecting.</li>
                 <li><strong className="text-white/80">Uploaded video files:</strong> Deleted automatically after the video has posted to every platform you selected. The file of a failed post may be deleted once about 30 days have passed since its scheduled time. Drafts and unscheduled uploads are kept until you delete them or your account is closed.</li>
                 <li><strong className="text-white/80">Scheduled and posted content metadata:</strong> Retained while your account is active.</li>
                 <li><strong className="text-white/80">OAuth tokens:</strong> Retained while the platform connection is active. Deleted immediately upon disconnection.</li>
                 <li><strong className="text-white/80">Bluesky app passwords:</strong> Not stored. The session tokens Bluesky gives us are handled like the OAuth tokens above.</li>
                 <li><strong className="text-white/80">Billing records:</strong> Retained for up to 7 years as required by financial regulations.</li>
+                <li><strong className="text-white/80">AI apps and API keys:</strong> The log of what an app or key did is kept for up to 90 days. The record that you agreed to connect it is kept while your account is active.</li>
                 <li><strong className="text-white/80">Server logs:</strong> Retained for up to 90 days for security and debugging purposes.</li>
               </ul>
             </section>
@@ -206,7 +214,7 @@ export default function PrivacyPolicyPage() {
                   <strong className="text-white/80">Disconnect a platform:</strong> Go to Settings → Connected Accounts and click "Disconnect." This immediately deletes all stored tokens and platform-specific identifiers for that connection.
                 </li>
                 <li>
-                  <strong className="text-white/80">Delete your account:</strong> Use the "Delete Account" option in Settings → Danger Zone. This permanently removes your account, uploaded files, scheduled posts, and all platform tokens. Account deletion is processed within 30 days.
+                  <strong className="text-white/80">Delete your account:</strong> Use the "Delete Account" option in Settings → Danger Zone. This permanently removes your account, uploaded files, scheduled posts, and all platform tokens. Account deletion is processed within 30 days, and within 7 days for data from YouTube.
                 </li>
                 <li>
                   <strong className="text-white/80">Facebook/Instagram data deletion:</strong> If you connected Facebook or Instagram, you may request data deletion directly through Facebook at{" "}
