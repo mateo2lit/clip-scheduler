@@ -17,6 +17,8 @@ import { ClipCard, viralityTier, type DownloadInfo } from "@/components/ai-clips
 import { CaretLeft, CaretRight, X as XIcon } from "@phosphor-icons/react/dist/ssr";
 import type { FinishProgress } from "@/lib/aiClips/finishLargeJob";
 import { pollJob } from "@/lib/aiClips/pollJob";
+import { VolumeControl } from "@/components/ai-clips/VolumeControl";
+import { DEFAULT_PREVIEW_VOLUME, loadPreviewVolume, playerVolume, savePreviewVolume, type PreviewVolume } from "@/app/ai-clips/previewVolume";
 import { loadCaptionStyle, saveCaptionStyle } from "@/app/ai-clips/captionStylePref";
 
 type AiClipJobStatus =
@@ -209,6 +211,9 @@ export default function AiClipProjectPage() {
     if (ownTitle !== undefined) setClipTitles((t) => ({ ...t, [i]: ownTitle }));
     setSubtitleStyle(shared);
   };
+  const [volume, setVolumeState] = useState<PreviewVolume>(DEFAULT_PREVIEW_VOLUME);
+  useEffect(() => { setVolumeState(loadPreviewVolume()); }, []);
+  const setVolume = useCallback((next: PreviewVolume) => { setVolumeState(next); savePreviewVolume(next); }, []);
   const [expandedCaption, setExpandedCaption] = useState(false);
   const [convertMode, setConvertMode] = useState<ConvertMode>("portrait_auto");
   const [previewClipIndex, setPreviewClipIndex] = useState<number | null>(null);
@@ -525,6 +530,10 @@ export default function AiClipProjectPage() {
               onToggleExpand={() => setExpandedCaption((v) => !v)}
             />
 
+            <div className="flex justify-end">
+              <VolumeControl volume={volume} onChange={setVolume} />
+            </div>
+
             {/* Clips grid */}
             <div className="grid justify-items-center gap-5 sm:justify-items-start" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(185px, 1fr))" }}>
               {job.result_upload_ids.map((uploadId, i) => (
@@ -543,6 +552,7 @@ export default function AiClipProjectPage() {
                   onScheduled={handleScheduled}
                   onStyleChange={(updates) => setSubtitleStyle((s) => ({ ...s, ...updates }))}
                   onExpand={() => setPreviewClipIndex(i)}
+                  volume={playerVolume(volume)}
                 />
               ))}
             </div>
@@ -595,7 +605,10 @@ export default function AiClipProjectPage() {
                   onStyleChange={(updates) => setSubtitleStyle((s) => ({ ...s, ...updates }))}
                   onDownloadChange={setDownloadInfo}
                   cardWidth={320}
+                  visible={previewClipIndex !== null}
+                  volume={playerVolume(volume)}
                 />
+                <VolumeControl volume={volume} onChange={setVolume} />
 
                 {/* Why this clip scored what it did, plus the AI's suggested hook */}
                 {(() => {

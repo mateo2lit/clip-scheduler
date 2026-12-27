@@ -8,6 +8,9 @@ import { captionY, clipTitle, prepareWords } from "@/lib/captionStyle";
 import { renderLabel, renderBarPct, RENDER_WHY } from "@/app/ai-clips/waitCopy";
 import { Play, Pause, Calendar, DownloadSimple, Prohibit, ArrowsOut } from "@phosphor-icons/react/dist/ssr";
 
+// The clip playing now, so starting one stops the other instead of both sounding at once.
+let playingVideo: HTMLVideoElement | null = null;
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 // Real stages reported by ai-clip-burn.yml (ai_clip_burn_jobs.progress_stage), in order.
@@ -152,6 +155,8 @@ export function ClipCard({
   cardWidth = 185,
   onExpand,
   onDownloadChange,
+  volume,
+  visible = true,
   score,
   reason,
 }: {
@@ -170,6 +175,10 @@ export function ClipCard({
   cardWidth?: number;
   onExpand?: () => void;
   onDownloadChange?: (info: DownloadInfo) => void;
+  /** 0-1, for listening only */
+  volume: number;
+  /** false while its dialog is closed: the card stays mounted, but must not keep playing */
+  visible?: boolean;
 }) {
   const cardHeight = (cardWidth * 16) / 9;
 
@@ -243,10 +252,19 @@ export function ClipCard({
     return () => { if (rafRef.current !== null) { cancelAnimationFrame(rafRef.current); rafRef.current = null; } };
   }, [playing]);
 
+  useEffect(() => {
+    if (!videoRef.current) return;
+    videoRef.current.volume = volume;
+    // iPhones ignore volume but do honour muted
+    videoRef.current.muted = volume === 0;
+  }, [volume, videoUrl]);
+
+  useEffect(() => { if (!visible) videoRef.current?.pause(); }, [visible]);
+
   function togglePlay() {
     if (!videoRef.current) return;
-    if (playing) { videoRef.current.pause(); setPlaying(false); }
-    else { videoRef.current.play().catch(() => {}); setPlaying(true); }
+    if (playing) videoRef.current.pause();
+    else videoRef.current.play().catch(() => {});
   }
 
   const hasRealWords = prepareWords(subtitleWords).length > 0;
@@ -396,6 +414,12 @@ export function ClipCard({
             src={videoUrl}
             className="absolute inset-0 w-full h-full object-cover cursor-pointer"
             playsInline
+            onPlay={(e) => {
+              if (playingVideo !== e.currentTarget) playingVideo?.pause();
+              playingVideo = e.currentTarget;
+              setPlaying(true);
+            }}
+            onPause={() => setPlaying(false)}
             onEnded={() => setPlaying(false)}
             onClick={togglePlay}
           />
