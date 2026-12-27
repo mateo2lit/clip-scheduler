@@ -111,11 +111,11 @@ export function renderLabel(p: { stage: string | null; pct: number | null; elaps
 } {
   const slow = isSlow(p.elapsedSec, RENDER_ESTIMATE_SEC);
   const stageText = RENDER_STAGE_TEXT[p.stage ?? "starting"] ?? "Starting";
-  let headline = `Adding captions · ${stageText}`;
+  let headline = `Making your video · ${stageText}`;
   if (p.stage === "rendering" && p.pct != null && p.pct >= 1) {
     const pct = Math.min(99, Math.round(p.pct));
     const remaining = pct >= 5 ? (p.elapsedSec * (100 - pct)) / pct : RENDER_ESTIMATE_SEC;
-    headline = `Adding captions · Rendering ${pct}% · ${formatAbout(remaining)} left`;
+    headline = `Making your video · Rendering ${pct}% · ${formatAbout(remaining)} left`;
   } else if (!slow) {
     headline += ` · ${formatAbout(Math.max(10, RENDER_ESTIMATE_SEC - p.elapsedSec))} left`;
   }

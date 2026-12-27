@@ -15,12 +15,12 @@ const needsPython = { skip: !python && "no Python 3 here" };
 // loadTs runs code in a sandbox with its own Object and Array, which deepEqual tells apart
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
-const mocks = { react: React, "react/jsx-runtime": jsxRuntime, "@phosphor-icons/react/dist/ssr": {} };
+const mocks = { react: React, "react/jsx-runtime": jsxRuntime, "@phosphor-icons/react/dist/ssr": { Check: () => null } };
 const { PRESETS, PRESET_LABELS, DEFAULT_SUBTITLE_STYLE } = loadTs("src/app/ai-clips/types.ts");
 const lib = loadTs("src/lib/captionStyle.ts");
 const pref = loadTs("src/app/ai-clips/captionStylePref.ts");
 const { SubtitlePreview, LiveCaption } = loadTs("src/components/ai-clips/SubtitlePreview.tsx", { mocks });
-const { LookButton, WordsOnScreen } = loadTs("src/components/ai-clips/SubtitleStylePicker.tsx", { mocks: { ...mocks, "@/app/login/supabaseClient": {} } });
+const { LookCard, WordsOnScreen } = loadTs("src/components/ai-clips/SubtitleStylePicker.tsx", { mocks: { ...mocks, "@/app/login/supabaseClient": {} } });
 const { VideoOverlayPreview } = loadTs("src/components/uploads/VideoOverlayPreview.tsx", { mocks });
 const { captionY, applyPreset, upgradeCaptionStyle, captionGroups, prepareWords, captionAt, wrapWords, frameScale, googleFontsUrl } = lib;
 
@@ -71,11 +71,12 @@ test("looks that left the picker still load and draw as saved, and no look is ma
   }
 });
 
-test("each look's button is drawn in its own font, colour and case, with its plain name for screen readers", () => {
-  const button = (look, active = false) => html(LookButton, { look, active, onClick() {} });
-  assert.match(button("yellow"), /aria-label="All Yellow".*font-family:&#x27;Anton&#x27;.*font-weight:400;text-transform:uppercase;color:#FFE81A/);
-  assert.match(button("beasty", true), /aria-pressed="true".*font-weight:900.*color:#FFE000.*>Gold</);
-  assert.match(button("clean"), /font-weight:700;text-transform:none;color:#FFFFFF/);
+test("each look's card is drawn in its own font, colors and case, with its plain name for screen readers", () => {
+  const card = (look, active = false) => html(LookCard, { look, active, onClick() {} });
+  assert.match(card("yellow"), /aria-hidden="true"[^>]*font-family:&#x27;Anton&#x27;[^>]*font-weight:400[^>]*text-transform:uppercase[^>]*color:#FFE81A.*>All Yellow</s);
+  assert.match(card("beasty", true), /aria-pressed="true".*font-weight:900.*color:#FFFFFF.*>Like <span style="color:#FFE000">this<.*>Gold</s);
+  assert.match(card("clean"), /font-weight:700[^>]*text-transform:none[^>]*color:#FFFFFF/);
+  assert.match(card("one_word"), />Like<\/span>/, "one word shows one word");
 });
 
 test("nothing asks for a weight the font doesn't have", () => {
