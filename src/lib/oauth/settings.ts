@@ -4,6 +4,7 @@ import { isUuid } from "@/lib/apiV1/parse";
 import { isApiEnabledForTeam } from "@/lib/apiV1/rollout";
 import type { WebActor } from "@/lib/auth/actor";
 import { audit, auditEntryFor } from "@/lib/services/audit";
+import { withApprovedPosts } from "@/lib/services/stopApproved";
 import { accountChoices, publishModes, readAccountIds, readMode, type AccountChoice } from "./access";
 import { chatApprovalPossible } from "./chatApproval";
 import { CONNECTION_COLUMNS, revokeAllOf, revokeOne, type ConnectionRow } from "./connections";
@@ -54,14 +55,6 @@ const toView = (c: ConnectionRow, web: WebActor, workspaces: Map<string, string>
   chat_approval_possible: chat,
   has_approved_posts: approvedPosts,
 });
-
-/** Which of these connections made posts that are approved and still to go out. */
-async function withApprovedPosts(ids: string[]): Promise<Set<string>> {
-  if (ids.length === 0) return new Set();
-  const { data, error } = await supabaseAdmin.from("scheduled_posts").select("created_by_connection_id").in("created_by_connection_id", ids).eq("status", "scheduled").not("approved_at", "is", null);
-  if (error) throw dbFailure("approved posts lookup", error);
-  return new Set(((data ?? []) as Array<{ created_by_connection_id: string }>).map((p) => p.created_by_connection_id));
-}
 
 /** One connection of this person, for an answer about that one. */
 const viewOf = async (c: ConnectionRow, web: WebActor) => toView(c, web, new Map(), await chatFor(c, web), (await withApprovedPosts([c.id])).has(c.id));

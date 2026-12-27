@@ -53,6 +53,14 @@ export async function getApprovedView(web: WebActor, groupId: string): Promise<A
   };
 }
 
+/** Which of these connected apps made posts that are approved and still to go out (Settings says so). Only once the sign-in script has run. */
+export async function withApprovedPosts(ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const { data, error } = await supabaseAdmin.from("scheduled_posts").select("created_by_connection_id").in("created_by_connection_id", ids).eq("status", "scheduled").not("approved_at", "is", null);
+  if (error) throw new Error(`approved posts lookup failed: ${error.code ?? ""}`.trim());
+  return new Set(((data ?? []) as Array<{ created_by_connection_id: string }>).map((p) => p.created_by_connection_id));
+}
+
 /** Sends every one of them that is still only scheduled back to waiting for approval. One the publisher has just taken is left alone and shown as going out. */
 export async function stopApproved(web: WebActor, groupId: string): Promise<ApprovedView & { stopped: number }> {
   const { rows } = await ownPosts(web, groupId);
