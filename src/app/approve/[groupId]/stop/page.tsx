@@ -113,7 +113,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   return (
     <main className="min-h-screen bg-[#050505] px-4 py-8 text-white sm:py-12">
       <div className="mx-auto max-w-2xl space-y-5">
-        <h1 className="text-2xl font-semibold">Approved in a chat</h1>
+        <h1 className="text-2xl font-semibold">Approved posts</h1>
         {children}
       </div>
     </main>

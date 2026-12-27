@@ -463,6 +463,15 @@ test("before the script is run everything that exists keeps working, and nothing
   const pending = await toolCall(s.mcp, "create_post", create({ targets: [{ account_id: A.ig }], idempotency_key: "key-0002-abcdef" }), { key: RAW_KEY });
   const groupId = pending.structuredContent.group.group_id;
   assert.equal((await s.page("src/app/api/approvals/[groupId]/route.ts", "GET", { params: { groupId } })).body.data.created_by.key_name, "Test bot");
+  // The text edit that hands an automatic post to its editor, the box, its status, and the page that stops posts.
+  const scheduled = await toolCall(s.mcp, "create_post", create({ allow_duplicate: true, schedule: { type: "at", at: iso(NOW + 3 * HOUR) }, idempotency_key: "key-0003-abcdef" }), { key: RAW_KEY });
+  const edited = await toolCall(s.mcp, "update_post", { post_id: scheduled.structuredContent.group.posts[0].id, caption: "Edited" }, { key: RAW_KEY });
+  assert.notEqual(edited.isError, true, edited.content?.[0]?.text);
+  const box_id = (await toolCall(s.mcp, "open_post_box", {}, { key: RAW_KEY })).structuredContent.box_id;
+  assert.equal((await toolCall(s.mcp, "box_load", { box_id }, { key: RAW_KEY })).structuredContent.boards_in_box, false);
+  assert.equal((await toolCall(s.mcp, "box_submit", { box_id, upload_id: UP.ready, caption: "Box", targets: [{ account_id: A.x1 }], schedule: { type: "now" } }, { key: RAW_KEY })).structuredContent.box.state, "submitted");
+  assert.equal((await toolCall(s.mcp, "box_approve", { box_id, ticket: "x", content_version: "0".repeat(32) }, { key: RAW_KEY })).structuredContent.reason, "not_allowed");
+  assert.equal((await s.page("src/app/api/approvals/[groupId]/stop/route.ts", "GET", { params: { groupId: box_id } })).status, 200);
   assert.equal((await s.page("src/app/api/api-keys/[id]/route.ts", "DELETE", { params: { id: KEY.mine } })).status, 200);
   assert.deepEqual(refused, [], "none of these names a new table or column");
   // These look for connections to end, and carry on without the tables.

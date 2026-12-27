@@ -23,7 +23,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const { values: flags } = parseArgs({ options: {
   port: { type: "string", default: "8790" }, target: { type: "string" }, site: { type: "string" },
   // For the stand-in: the key's mode, every platform open, a hosted connection that may see board names, another video.
-  mode: { type: "string", default: "prepare" }, preview: { type: "boolean", default: false }, "private-data": { type: "boolean", default: false }, clip: { type: "string" },
+  mode: { type: "string", default: "prepare" }, preview: { type: "boolean", default: false }, "private-data": { type: "boolean", default: false },
+  // The stand-in with "Sign in with Clip Dash" instead of a key: an MCP client signs in through /oauth, then hands
+  // its access token to POST /demo-token, and the box works with that connection. Needs --site for the pages.
+  "sign-in": { type: "boolean", default: false }, clip: { type: "string" },
 } });
 const PORT = Number(flags.port);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
@@ -37,7 +40,7 @@ function localUrl(name) {
 }
 const target = localUrl("target");
 const site = localUrl("site");
-const demo = target ? null : await (await import("./demo.mjs")).startDemo({ origin: ORIGIN, mode: flags.mode, preview: flags.preview, privateData: flags["private-data"], clip: flags.clip });
+const demo = target ? null : await (await import("./demo.mjs")).startDemo({ origin: ORIGIN, mode: flags.mode, preview: flags.preview, privateData: flags["private-data"], signIn: flags["sign-in"], clip: flags.clip });
 
 const script = (await build({ entryPoints: [path.join(here, "page.mjs")], bundle: true, write: false, format: "esm", target: "es2022", logLevel: "warning" })).outputFiles[0].text;
 
@@ -57,6 +60,7 @@ async function answer(req, body) {
   if (PAGES[url.pathname] && req.method === "GET") return new Response(PAGES[url.pathname][1](), { headers: { "content-type": PAGES[url.pathname][0] } });
   if (url.pathname === "/mcp" && req.method === "POST") return mcp(req, body);
   const request = () => new Request(url, { method: req.method, headers: Object.entries(req.headers).filter(([k]) => !["host", "connection", "content-length", "transfer-encoding"].includes(k)), ...(body.length > 0 ? { body } : {}) });
+  // The chat apps' own servers and desktop apps send no Origin; a page's tools call goes through /mcp above.
   const own = demo && (await demo.handle(url, request));
   if (own) return own;
   if (site) return fetch(new URL(url.pathname + url.search, site), { method: req.method, headers: request().headers, redirect: "manual", ...(body.length > 0 ? { body } : {}) });

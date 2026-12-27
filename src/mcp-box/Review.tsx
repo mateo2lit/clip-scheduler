@@ -54,14 +54,23 @@ function Post({ post: p, hold, timeZone, locale }: { post: ReviewPost; hold: num
       <div class="grow tight">
         <p class="wrap"><span style={{ fontWeight: 600 }}>{PLATFORM_LABELS[p.platform]}</span> <span class="small soft">{p.account}</span></p>
         {p.finish_on_site && <p class="small warn">{p.finish_on_site}</p>}
-        {p.title && <p class="wrap" style={{ fontWeight: 600 }}>{p.title}</p>}
-        {p.caption ? <p class="wrap text">{p.caption}</p> : !p.title && <p class="small soft">No text</p>}
-        <dl class="small">
-          <div><dt>Goes out</dt><dd>{later ? formatLocalTime(p.scheduled_for, { timeZone, locale }) : `${hold} minutes after you approve`}</dd></div>
-          {p.settings.map((s) => <div key={s.label}><dt>{s.label}</dt><dd class="wrap">{s.value}</dd></div>)}
-        </dl>
+        {/* Not approved here, so its text and settings are for the approval page to show. */}
+        {!p.finish_on_site && <Details post={p} goesOut={later ? formatLocalTime(p.scheduled_for, { timeZone, locale }) : null} hold={hold} />}
       </div>
     </div>
+  );
+}
+
+function Details({ post: p, goesOut, hold }: { post: ReviewPost; goesOut: string | null; hold: number }) {
+  return (
+    <>
+      {p.title && <p class="wrap" style={{ fontWeight: 600 }}>{p.title}</p>}
+      {p.caption ? <p class="wrap text">{p.caption}</p> : !p.title && <p class="small soft">No text</p>}
+      <dl class="small">
+        <div><dt>Goes out</dt><dd>{goesOut ?? `${hold} minutes after you approve`}</dd></div>
+        {p.settings.map((s) => <div key={s.label}><dt>{s.label}</dt><dd class="wrap">{s.value}</dd></div>)}
+      </dl>
+    </>
   );
 }
 

@@ -443,7 +443,8 @@ function Outcome({ host, box, onBox, review, onReview, address, onAddress, loade
     );
   }
   const waiting = posts.some((p) => p.state === "waiting");
-  const title = box.state === "removed" || posts.every((p) => p.state === "removed") ? "Removed" : waiting ? "Ready for your approval" : posts.every((p) => p.state === "posted") ? "Posted" : "Your posts";
+  const stoppable = posts.filter((p) => p.state === "scheduled").length;
+  const title = box.state === "removed" || posts.every((p) => p.state === "removed") ? "Removed" : waiting ? (stoppable > 0 ? "Your posts" : "Ready for your approval") : posts.every((p) => p.state === "posted") ? "Posted" : "Your posts";
   // Something else approved, changed or removed them meanwhile: the list below says so.
   if (review && posts.every((p) => p.state === "waiting")) {
     return (
@@ -454,14 +455,13 @@ function Outcome({ host, box, onBox, review, onReview, address, onAddress, loade
     );
   }
   const onlyTikTok = posts.filter((p) => p.state === "waiting").every((p) => p.platform === "tiktok");
-  const stoppable = posts.filter((p) => p.state === "scheduled").length;
   const name = (p: BoxPost) => {
     const a = loaded.accounts.find((x) => x.id === p.account_id);
     return a ? (loaded.names[a.id] ?? a.display_name) : "";
   };
   return (
     <Frame title={title}>
-      {notice && (
+      {notice && (notice.tone === "warn" || stoppable > 0) && (
         <div class={`note tight ${notice.tone}`} role={notice.tone === "warn" ? "alert" : "status"}>
           <p>{notice.text}</p>
           {notice.detail && <p class="wrap">{notice.detail}</p>}
@@ -497,7 +497,7 @@ function Outcome({ host, box, onBox, review, onReview, address, onAddress, loade
       {waiting && box.approval_url && (
         <div class="tight">
           <div class="actions"><button type="button" class="button" onClick={() => void open(box.approval_url!)}>{onlyTikTok ? "Finish TikTok on Clip Dash" : "Approve on Clip Dash"}</button></div>
-          <p class="small soft">Nothing is posted until you approve. Posts not approved within 7 days are removed.</p>
+          <p class="small soft">{stoppable > 0 ? "The rest is posted only after you approve it." : "Nothing is posted until you approve."} Posts not approved within 7 days are removed.</p>
         </div>
       )}
       {stoppable > 0 && loaded.siteUrl && <div class="actions"><button type="button" class="plain" onClick={() => void open(`${loaded.siteUrl}/approve/${loaded.boxId}/stop`)}>{stoppable === 1 ? "See or stop this post" : "See or stop these posts"}</button></div>}
