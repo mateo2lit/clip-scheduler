@@ -403,7 +403,7 @@ async function pruneIdempotency(report: ApiCleanupReport): Promise<void> {
 }
 
 async function pruneAudit(report: ApiCleanupReport): Promise<void> {
-  const { count, error } = await supabaseAdmin.from("api_audit_log").delete({ count: "exact" }).lt("created_at", ago(AUDIT_KEEP_MS));
+  const { count, error } = await supabaseAdmin.from("api_audit_log").delete({ count: "exact" }).lt("created_at", ago(AUDIT_KEEP_MS)).neq("action", "ai_consent"); // proof of consent stays
   if (error) throw dbFailure("audit prune", error);
   report.audit_rows_pruned += count ?? 0;
 }

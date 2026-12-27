@@ -27,7 +27,8 @@ function seed() {
       post(2414, { group_id: id(2493), status: "posted", upload_id: id(2404) })],
     api_rate_counters: [{ actor: "k", bucket: "all", window_start: iso(NOW - 3 * DAY), count: 5 }, { actor: "k", bucket: "all", window_start: iso(NOW - HOUR), count: 5 }],
     api_idempotency: [{ id: id(2420), team_id: T.team, actor_id: "k", key: "a", request_hash: "h", status_code: 201, created_at: iso(NOW - 25 * HOUR) }, { id: id(2421), team_id: T.team, actor_id: "k", key: "b", request_hash: "h", status_code: 201, created_at: iso(NOW - HOUR) }],
-    api_audit_log: [{ id: id(2430), team_id: T.team, actor_kind: "api_key", action: "post_created", outcome: "ok", created_at: iso(NOW - 91 * DAY) }, { id: id(2431), team_id: T.team, actor_kind: "api_key", action: "post_created", outcome: "ok", created_at: iso(NOW - 10 * DAY) }],
+    api_audit_log: [{ id: id(2430), team_id: T.team, actor_kind: "api_key", action: "post_created", outcome: "ok", created_at: iso(NOW - 91 * DAY) }, { id: id(2431), team_id: T.team, actor_kind: "api_key", action: "post_created", outcome: "ok", created_at: iso(NOW - 10 * DAY) },
+      { id: id(2432), team_id: T.team, actor_kind: "web", action: "ai_consent", outcome: "ok", created_at: iso(NOW - 400 * DAY) }],
   }, { objects: objects(2401, 2403, 2404, 2405) });
 }
 
@@ -46,6 +47,7 @@ test("nightly API cleanup", async () => {
   assert.equal(db.tables.api_rate_counters.length, 1);
   assert.deepEqual(db.tables.api_idempotency.map((x) => x.id), [id(2421)]);
   assert.ok(!db.tables.api_audit_log.some((x) => x.id === id(2430)));
+  assert.ok(db.tables.api_audit_log.some((x) => x.id === id(2432)), "the proof that someone agreed to connect an app is kept");
   assert.deepEqual([report.tickets_expired, report.uploads_deleted, report.groups_expired, report.posts_expired, report.errors], [1, 1, 1, 2, []]);
   assert.deepEqual([report.rate_rows_pruned, report.idempotency_rows_pruned, report.audit_rows_pruned, report.tickets_swept], [1, 1, 1, 1]);
 });

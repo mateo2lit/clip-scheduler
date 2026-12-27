@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AI_CONSENT_VERSION } from "@/lib/aiConsent";
 
 export const PLATFORMS = ["youtube", "tiktok", "instagram", "facebook", "linkedin", "bluesky", "x", "pinterest"] as const;
 export const PlatformSchema = z.enum(PLATFORMS);
@@ -110,6 +111,8 @@ export const CreateApiKeyBody = z.strictObject({
   mode: z.enum(["read", "prepare", "auto"]).default("prepare"),
   allowed_account_ids: z.array(z.uuid()).max(100).nullable().default(null),
   expires_in_days: z.union([z.literal(30), z.literal(90), z.literal(365), z.null()]).default(null), // null = never (default)
+  // The version of the consent text the person ticked (src/lib/aiConsent.ts): a page still showing older text is refused.
+  consent_version: z.literal(AI_CONSENT_VERSION, { error: "tick the box to agree before creating a key; if you did, reload the page and try again" }),
 });
 export type CreateApiKeyInput = z.infer<typeof CreateApiKeyBody>;
 

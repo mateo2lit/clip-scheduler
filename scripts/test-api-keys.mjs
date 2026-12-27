@@ -3,7 +3,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { makeDb, loadService, webActor, plain, T, U, A, NOW, HOUR, iso, ENV, id } from "./apiFixtures.mjs";
+import { AI_CONSENT_VERSION, aiConsentText } from "../src/lib/aiConsent.ts";
 
+const CONSENT = AI_CONSENT_VERSION;
 const svc = (db, env) => loadService("src/lib/services/apiKeys.ts", db, env ? { env } : {});
 let nextKey = 200;
 const key = (over) => ({ id: id(nextKey++), team_id: T.team, user_id: U.me, name: "k", key_prefix: "cd_live_abcd",
@@ -20,7 +22,7 @@ test("generated keys are cd_live_ + 43 base64url chars and hashed with SHA-256",
 
 test("create stores only the hash and returns the key once", async () => {
   const db = makeDb();
-  const out = plain(await svc(db).createApiKey(webActor(), { name: "My bot", mode: "auto", allowed_account_ids: [A.bsky], expires_in_days: 90 }));
+  const out = plain(await svc(db).createApiKey(webActor(), { name: "My bot", mode: "auto", allowed_account_ids: [A.bsky], expires_in_days: 90, consent_version: CONSENT }));
   assert.match(out.key, /^cd_live_/);
   const row = db.tables.api_keys[0];
   assert.equal(row.key_hash, crypto.createHash("sha256").update(out.key).digest("hex"));
@@ -29,32 +31,32 @@ test("create stores only the hash and returns the key once", async () => {
   assert.equal(row.expires_at, iso(NOW + 90 * 24 * HOUR));
   assert.deepEqual([row.team_id, row.user_id, row.mode], [T.team, U.me, "auto"]);
   assert.equal(out.api_key.key_hash, undefined);
-  assert.equal(db.tables.api_audit_log[0].action, "key_created");
+  assert.deepEqual(db.tables.api_audit_log.map((x) => x.action), ["ai_consent", "key_created"]);
 });
 
 test("Creator allows 2 active keys; revoked and expired keys don't count; Team allows 10", async () => {
   const db = makeDb({ api_keys: [key({ key_hash: "h1" }), key({ key_hash: "h2" }), key({ key_hash: "h3", revoked_at: iso(NOW - HOUR) }), key({ key_hash: "h4", expires_at: iso(NOW - HOUR) })] });
-  await assert.rejects(svc(db).createApiKey(webActor(), { name: "third", mode: "prepare", allowed_account_ids: null, expires_in_days: null }),
+  await assert.rejects(svc(db).createApiKey(webActor(), { name: "third", mode: "prepare", allowed_account_ids: null, expires_in_days: null, consent_version: CONSENT }),
     (e) => e.code === "too_many_keys" && /2 active keys/.test(e.message));
   db.tables.teams[0].plan = "team";
-  await svc(db).createApiKey(webActor(), { name: "third", mode: "prepare", allowed_account_ids: null, expires_in_days: null });
+  await svc(db).createApiKey(webActor(), { name: "third", mode: "prepare", allowed_account_ids: null, expires_in_days: null, consent_version: CONSENT });
 });
 
 test("the allow-list may only name accounts this user connected in this team", async () => {
   for (const other of [A.mateBsky, A.foreignBsky]) {
-    await assert.rejects(svc(makeDb()).createApiKey(webActor(), { name: "k", mode: "prepare", allowed_account_ids: [other], expires_in_days: 30 }),
+    await assert.rejects(svc(makeDb()).createApiKey(webActor(), { name: "k", mode: "prepare", allowed_account_ids: [other], expires_in_days: 30, consent_version: CONSENT }),
       (e) => e.code === "account_not_allowed");
   }
 });
 
 test("creating a key needs the rollout flag", async () => {
-  await assert.rejects(svc(makeDb(), { ...ENV, API_ACCESS_TEAM_IDS: "" }).createApiKey(webActor(), { name: "k", mode: "prepare", allowed_account_ids: null, expires_in_days: 30 }),
+  await assert.rejects(svc(makeDb(), { ...ENV, API_ACCESS_TEAM_IDS: "" }).createApiKey(webActor(), { name: "k", mode: "prepare", allowed_account_ids: null, expires_in_days: 30, consent_version: CONSENT }),
     (e) => e.code === "api_access_disabled");
 });
 
 test("keys never expire unless the user picks an expiry", async () => {
   const { CreateApiKeyBody } = loadService("src/lib/apiV1/schemas.ts", makeDb());
-  const parsed = plain(CreateApiKeyBody.parse({ name: "Nightly bot" }));
+  const parsed = plain(CreateApiKeyBody.parse({ name: "Nightly bot", consent_version: CONSENT }));
   assert.deepEqual([parsed.expires_in_days, parsed.mode, parsed.allowed_account_ids], [null, "prepare", null]);
   const db = makeDb();
   await svc(db).createApiKey(webActor(), parsed);
@@ -138,7 +140,7 @@ test("a create that loses the race for the last slot is deleted and refused, wit
     });
   };
   const s = loadService("src/lib/services/apiKeys.ts", { ...db, client: { ...db.client, from } });
-  await assert.rejects(s.createApiKey(webActor(), { name: "late", mode: "prepare", allowed_account_ids: null, expires_in_days: null }),
+  await assert.rejects(s.createApiKey(webActor(), { name: "late", mode: "prepare", allowed_account_ids: null, expires_in_days: null, consent_version: CONSENT }),
     (e) => e.code === "too_many_keys");
   assert.deepEqual(db.tables.api_keys.map((k) => k.key_hash).sort(), ["h1", "racer"]);
   assert.equal(db.tables.api_audit_log.length, 0);
@@ -148,7 +150,7 @@ test("an empty allow-list is refused on create and on update; null means every a
   const isEmptyListError = (e) => e.code === "validation_failed" && e.details.issues[0].path === "allowed_account_ids"
     && /null/.test(e.message) && /at least one account/.test(e.message);
   const db = makeDb();
-  await assert.rejects(svc(db).createApiKey(webActor(), { name: "k", mode: "prepare", allowed_account_ids: [], expires_in_days: null }), isEmptyListError);
+  await assert.rejects(svc(db).createApiKey(webActor(), { name: "k", mode: "prepare", allowed_account_ids: [], expires_in_days: null, consent_version: CONSENT }), isEmptyListError);
   assert.equal(db.tables.api_keys.length, 0);
   const k = key({ key_hash: "h1", allowed_account_ids: [A.bsky] });
   db.tables.api_keys.push(k);
@@ -164,7 +166,7 @@ test("a user can create at most 10 keys an hour; the limiter being down refuses"
   const db = makeDb();
   db.tables.teams[0].plan = "team";
   const s = svc(db);
-  const make = (n) => s.createApiKey(webActor(), { name: `k${n}`, mode: "prepare", allowed_account_ids: null, expires_in_days: null });
+  const make = (n) => s.createApiKey(webActor(), { name: `k${n}`, mode: "prepare", allowed_account_ids: null, expires_in_days: null, consent_version: CONSENT });
   // Revoke as we go so the team's active-key limit is never what refuses.
   for (let n = 0; n < 10; n++) { await make(n); db.tables.api_keys.at(-1).revoked_at = iso(NOW); }
   await assert.rejects(make(10), (e) => e.code === "rate_limited" && e.details.bucket === "key_create");
@@ -172,11 +174,11 @@ test("a user can create at most 10 keys an hour; the limiter being down refuses"
   const counter = db.tables.api_rate_counters.find((r) => r.bucket === "key_create");
   assert.deepEqual([counter.actor, counter.count], [`user:${U.me}`, 10]);
   // Another user in the team has their own allowance.
-  await svc(db).createApiKey(webActor({ userId: U.mate, role: "member" }), { name: "mate", mode: "prepare", allowed_account_ids: null, expires_in_days: null });
+  await svc(db).createApiKey(webActor({ userId: U.mate, role: "member" }), { name: "mate", mode: "prepare", allowed_account_ids: null, expires_in_days: null, consent_version: CONSENT });
 
   const down = makeDb();
   down.client.rpc = async () => ({ data: null, error: { code: "57P01", message: "down" } });
-  await assert.rejects(svc(down).createApiKey(webActor(), { name: "k", mode: "prepare", allowed_account_ids: null, expires_in_days: null }),
+  await assert.rejects(svc(down).createApiKey(webActor(), { name: "k", mode: "prepare", allowed_account_ids: null, expires_in_days: null, consent_version: CONSENT }),
     (e) => e.code === "rate_limit_unavailable");
   assert.equal(down.tables.api_keys.length, 0);
 });
@@ -193,4 +195,33 @@ test("the list shows every key that is not revoked, and only the 20 most recentl
   assert.deepEqual(revoked.slice(20).map((k) => ids.includes(k.id)), Array(5).fill(false));
   const created = out.keys.map((k) => Date.parse(k.created_at));
   assert.deepEqual(created, [...created].sort((a, b) => b - a), "newest first");
+});
+
+test("creating a key records who agreed, when and to which text; without the current text there is no key", async () => {
+  const { CreateApiKeyBody } = loadService("src/lib/apiV1/schemas.ts", makeDb());
+  for (const consent of [{}, { consent_version: "2020-01-01" }, { consent_version: true }]) {
+    const r = CreateApiKeyBody.safeParse({ name: "k", ...consent });
+    assert.equal(r.success, false);
+    assert.match(r.error.issues[0].message, /tick the box/);
+  }
+  const db = makeDb();
+  const { api_key } = await svc(db).createApiKey(webActor(), { name: "k", mode: "prepare", allowed_account_ids: null, expires_in_days: null, consent_version: CONSENT });
+  const row = db.tables.api_audit_log.find((x) => x.action === "ai_consent");
+  assert.deepEqual([row.user_id, row.team_id, row.actor_kind, row.target_type, row.target_id, row.outcome, row.detail], [U.me, T.team, "web", "api_key", api_key.id, "ok", `text version ${CONSENT}`]);
+});
+
+test("when the agreement can't be recorded, the key is not created", async () => {
+  const db = makeDb();
+  const realFrom = db.client.from;
+  db.client.from = (table) => {
+    if (table !== "api_audit_log") return realFrom(table);
+    return { insert: async () => ({ error: { code: "57014" } }) };
+  };
+  await assert.rejects(svc(db).createApiKey(webActor(), { name: "k", mode: "prepare", allowed_account_ids: null, expires_in_days: null, consent_version: CONSENT }), /audit write failed/);
+  assert.equal(db.tables.api_keys.length, 0);
+});
+
+test("the consent text is the agreed wording, for a key and for a named app", () => {
+  assert.equal(aiConsentText("Claude"), "I allow Claude to see the accounts I picked, my uploads and my posts, and to prepare posts for me. Claude handles this data under its own privacy policy. I can remove access at any time.");
+  assert.match(aiConsentText(null), /^I allow the app that uses this key to see the accounts I picked, .* The app handles this data under its own privacy policy\. I can remove access at any time\.$/);
 });

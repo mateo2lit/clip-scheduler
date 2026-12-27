@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/app/login/supabaseClient";
 import { Modal } from "@/components/Modal";
+import { AI_CONSENT_VERSION, aiConsentText } from "@/lib/aiConsent";
 import { Check, Copy, Key, PencilSimple, Plus } from "@phosphor-icons/react/dist/ssr";
 import {
   EMPTY_KEYS,
@@ -509,7 +510,7 @@ export function ApiAccessTab() {
     setCreating(true);
     setCreateError(null);
     try {
-      const r = await apiFetch("/api/api-keys", { method: "POST", body: v.body });
+      const r = await apiFetch("/api/api-keys", { method: "POST", body: { ...v.body, consent_version: AI_CONSENT_VERSION } });
       if (!r) return;
       if (!r.json?.ok) {
         if (errorCode(r.json) === "account_not_allowed") setCreateForm((f) => withoutRefusedAccount(f, r.json));
@@ -804,6 +805,18 @@ export function ApiAccessTab() {
           />
           {createError && (
             <p className="text-xs text-red-400" role="alert">
+          <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-white/10 bg-white/[0.02] p-4">
+            <input
+              type="checkbox"
+              checked={createForm.consent}
+              onChange={(e) => {
+                setCreateForm({ ...createForm, consent: e.target.checked });
+                setCreateError(null);
+              }}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-white"
+            />
+            <span className="text-sm text-white/75">{aiConsentText(null)}</span>
+          </label>
               {createError}
             </p>
           )}
@@ -848,8 +861,8 @@ export function ApiAccessTab() {
         <h2 className={HEADING}>Activity</h2>
         <p className="text-xs text-white/60 mt-1 mb-4">
           {teamWide
-            ? "What every key and approval in this workspace did, newest first. Kept for 90 days."
-            : "What you and your keys did, newest first. Kept for 90 days. Changes a workspace owner or admin made to your keys are not listed here."}
+            ? "What every key and approval in this workspace did, newest first. Kept for 90 days; agreements to let an app use an account are kept longer."
+            : "What you and your keys did, newest first. Kept for 90 days; agreements to let an app use your account are kept longer. Changes a workspace owner or admin made to your keys are not listed here."}
         </p>
         <div className={`${CARD} divide-y divide-white/5`}>
           {activityLoad === "loading" && <p className="p-5 text-sm text-white/60">Loading…</p>}

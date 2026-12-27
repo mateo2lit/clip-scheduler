@@ -117,7 +117,7 @@ test("activity wording: every audit action, outcome and channel has plain words"
   const actions = [
     "request_denied", "key_created", "key_updated", "key_revoked", "upload_ticket_created", "upload_completed",
     "upload_rejected", "post_created", "post_updated", "post_cancelled", "post_retried", "group_approved",
-    "group_rejected", "group_expired", "approval_denied",
+    "group_rejected", "group_expired", "approval_denied", "ai_consent",
   ];
   for (const a of actions) {
     const label = m.actionLabel(a);
@@ -162,8 +162,11 @@ test("key state and account summary", () => {
 
 test("create form: trims the name, needs at least one picked account, builds the server's body", () => {
   const m = s();
-  const empty = plain(m.emptyKeyForm());
-  assert.deepEqual(empty, { name: "", mode: "prepare", allAccounts: true, accountIds: [], expiresInDays: null });
+  const unticked = plain(m.emptyKeyForm());
+  assert.equal(unticked.consent, false, "the consent box is never pre-ticked");
+  assert.match(m.validateKeyForm({ ...unticked, name: "Bot" }).error, /Tick the box/);
+  const empty = { ...unticked, consent: true };
+  assert.deepEqual(unticked, { name: "", mode: "prepare", allAccounts: true, accountIds: [], expiresInDays: null, consent: false });
   assert.deepEqual(plain(m.EXPIRY_OPTIONS).map((o) => o.value), [null, 30, 90, 365]);
 
   assert.equal(m.validateKeyForm({ ...empty, name: "   " }).ok, false);
@@ -176,7 +179,7 @@ test("create form: trims the name, needs at least one picked account, builds the
     body: { name: "My bot", mode: "prepare", allowed_account_ids: null, expires_in_days: null },
   });
   assert.deepEqual(
-    plain(m.validateKeyForm({ name: "Bot", mode: "auto", allAccounts: false, accountIds: ["a1", "a1", "a2"], expiresInDays: 90 })),
+    plain(m.validateKeyForm({ name: "Bot", mode: "auto", allAccounts: false, accountIds: ["a1", "a1", "a2"], expiresInDays: 90, consent: true })),
     { ok: true, body: { name: "Bot", mode: "auto", allowed_account_ids: ["a1", "a2"], expires_in_days: 90 } },
   );
   // A picked list is ignored when "All my accounts" is on: null, never [].
@@ -187,7 +190,7 @@ test("edit form: starts from the key, sends only what changed, never the expiry"
   const m = s();
   const k = key({ allowed_account_ids: ["a1"], mode: "read", expires_at: "2027-01-01T00:00:00.000Z" });
   const form = plain(m.formFromKey(k));
-  assert.deepEqual(form, { name: "Bot", mode: "read", allAccounts: false, accountIds: ["a1"], expiresInDays: null });
+  assert.deepEqual(form, { name: "Bot", mode: "read", allAccounts: false, accountIds: ["a1"], expiresInDays: null, consent: false });
   assert.match(m.keyUpdateBody(k, form).error, /nothing changed/i);
   assert.deepEqual(plain(m.keyUpdateBody(k, { ...form, name: " Bot 2 " })), { ok: true, body: { name: "Bot 2" } });
   assert.deepEqual(plain(m.keyUpdateBody(k, { ...form, mode: "prepare", allAccounts: true })), {

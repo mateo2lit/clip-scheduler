@@ -3,15 +3,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { callRoute } from "./harness.mjs";
 import { makeDb, loadService, T, U, ENV, NOW, iso, id, A } from "./apiFixtures.mjs";
+import { AI_CONSENT_VERSION } from "../src/lib/aiConsent.ts";
 
 const teamAuth = (ctx) => ({ "@/lib/teamAuth": { getTeamContext: async () => (ctx ? { ok: true, ctx } : { ok: false, error: Response.json({ ok: false, error: "Missing Authorization token" }, { status: 401 }) }) } });
 const owner = { userId: U.me, teamId: T.team, role: "owner" };
 const load = (db, rel, ctx = owner, env = ENV) => loadService(rel, db, { env, mocks: teamAuth(ctx) });
+const CONSENT = { consent_version: AI_CONSENT_VERSION };
 const OFF = { ...ENV, API_ACCESS_TEAM_IDS: "" };
 
 test("create returns the key once (201); list never shows it", async () => {
   const db = makeDb();
-  const created = await callRoute(load(db, "src/app/api/api-keys/route.ts").POST, { method: "POST", body: { name: "Bot", mode: "prepare" } });
+  const created = await callRoute(load(db, "src/app/api/api-keys/route.ts").POST, { method: "POST", body: { name: "Bot", mode: "prepare", ...CONSENT } });
   assert.equal(created.status, 201);
   assert.match(created.body.data.key, /^cd_live_/);
   const listed = await callRoute(load(db, "src/app/api/api-keys/route.ts").GET);
@@ -21,6 +23,8 @@ test("create returns the key once (201); list never shows it", async () => {
 
 test("bad body is validation_failed; a website login failure keeps the website's shape", async () => {
   const db = makeDb();
+  const unticked = await callRoute(load(db, "src/app/api/api-keys/route.ts").POST, { method: "POST", body: { name: "Bot" } });
+  assert.deepEqual([unticked.status, unticked.body.error.code, db.tables.api_keys.length], [400, "validation_failed", 0], "no key without the consent box");
   const bad = await callRoute(load(db, "src/app/api/api-keys/route.ts").POST, { method: "POST", body: { name: "", mode: "root" } });
   assert.deepEqual([bad.status, bad.body.error.code], [400, "validation_failed"]);
   const anon = await callRoute(load(db, "src/app/api/api-keys/route.ts", null).GET);
@@ -34,13 +38,13 @@ test("bad body is validation_failed; a website login failure keeps the website's
 test("flag off: GET says disabled, POST is refused", async () => {
   const db = makeDb();
   assert.equal((await callRoute(load(db, "src/app/api/api-keys/route.ts", owner, OFF).GET)).body.data.enabled, false);
-  const res = await callRoute(load(db, "src/app/api/api-keys/route.ts", owner, OFF).POST, { method: "POST", body: { name: "x" } });
+  const res = await callRoute(load(db, "src/app/api/api-keys/route.ts", owner, OFF).POST, { method: "POST", body: { name: "x", ...CONSENT } });
   assert.deepEqual([res.status, res.body.error.code], [403, "api_access_disabled"]);
 });
 
 test("PATCH edits your key while the flag is on and is refused while it is off; DELETE always works", async () => {
   const db = makeDb();
-  const created = await callRoute(load(db, "src/app/api/api-keys/route.ts").POST, { method: "POST", body: { name: "Bot" } });
+  const created = await callRoute(load(db, "src/app/api/api-keys/route.ts").POST, { method: "POST", body: { name: "Bot", ...CONSENT } });
   const keyId = created.body.data.api_key.id;
   const keyRoute = (env) => load(db, "src/app/api/api-keys/[id]/route.ts", owner, env);
 
@@ -66,12 +70,12 @@ test("PATCH edits your key while the flag is on and is refused while it is off; 
 
 test("revoke through DELETE /api/api-keys/{id}, then the activity shows it", async () => {
   const db = makeDb();
-  const created = await callRoute(load(db, "src/app/api/api-keys/route.ts").POST, { method: "POST", body: { name: "Bot" } });
+  const created = await callRoute(load(db, "src/app/api/api-keys/route.ts").POST, { method: "POST", body: { name: "Bot", ...CONSENT } });
   const keyId = created.body.data.api_key.id;
   const del = await callRoute(load(db, "src/app/api/api-keys/[id]/route.ts").DELETE, { method: "DELETE", params: { id: keyId } });
   assert.equal(del.status, 200);
   const act = await callRoute(load(db, "src/app/api/api-keys/activity/route.ts").GET);
-  assert.deepEqual(act.body.data.events.map((e) => e.action).sort(), ["key_created", "key_revoked"]); // same clock tick
+  assert.deepEqual(act.body.data.events.map((e) => e.action).sort(), ["ai_consent", "key_created", "key_revoked"]); // same clock tick
 });
 
 test("activity pages with limit and passes next_cursor back as before, across equal timestamps", async () => {

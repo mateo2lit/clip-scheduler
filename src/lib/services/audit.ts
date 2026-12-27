@@ -1,4 +1,4 @@
-// Audit log for the API and the key/approval pages (table api_audit_log, kept 90 days).
+// Audit log for the API and the key/approval pages (table api_audit_log, kept 90 days; ai_consent rows are kept).
 // Never stores or logs a key, a key hash or a token.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { MAX_PAGE_LIMIT, keysetPage } from "@/lib/apiV1/cursor";
@@ -20,7 +20,8 @@ export type AuditAction =
   | "group_approved"
   | "group_rejected"
   | "group_expired"
-  | "approval_denied";
+  | "approval_denied"
+  | "ai_consent";
 
 export type AuditEntry = {
   teamId: string;
@@ -29,7 +30,7 @@ export type AuditEntry = {
   keyId?: string | null;
   clientId?: string | null;
   action: AuditAction;
-  targetType?: "api_key" | "upload" | "post" | "post_group" | "request" | null;
+  targetType?: "api_key" | "oauth_client" | "upload" | "post" | "post_group" | "request" | null;
   targetId?: string | null;
   outcome: "ok" | "denied" | "error";
   detail?: string | null;
@@ -50,25 +51,30 @@ export type AuditView = {
   channel: "rest" | "mcp" | null;
 };
 
+/** Writes one row, or throws. For a record the request must not succeed without (ai_consent). */
+export async function writeAudit(entry: AuditEntry): Promise<void> {
+  const { error } = await supabaseAdmin.from("api_audit_log").insert({
+    team_id: entry.teamId,
+    user_id: entry.userId ?? null,
+    actor_kind: entry.actorKind,
+    key_id: entry.keyId ?? null,
+    client_id: entry.clientId ?? null,
+    action: entry.action,
+    target_type: entry.targetType ?? null,
+    target_id: entry.targetId ?? null,
+    outcome: entry.outcome,
+    detail: entry.detail ?? null,
+    channel: entry.channel ?? null,
+    ip: entry.ip ?? null,
+    user_agent: entry.userAgent ?? null,
+  });
+  if (error) throw new Error(`audit write failed: ${error.code ?? ""}`.trim());
+}
+
 /** Writes one row. Never throws: a failed audit write must not fail the request it describes. */
 export async function audit(entry: AuditEntry): Promise<void> {
   try {
-    const { error } = await supabaseAdmin.from("api_audit_log").insert({
-      team_id: entry.teamId,
-      user_id: entry.userId ?? null,
-      actor_kind: entry.actorKind,
-      key_id: entry.keyId ?? null,
-      client_id: entry.clientId ?? null,
-      action: entry.action,
-      target_type: entry.targetType ?? null,
-      target_id: entry.targetId ?? null,
-      outcome: entry.outcome,
-      detail: entry.detail ?? null,
-      channel: entry.channel ?? null,
-      ip: entry.ip ?? null,
-      user_agent: entry.userAgent ?? null,
-    });
-    if (error) console.error("[api-audit] write failed", error.code ?? "");
+    await writeAudit(entry);
   } catch (e) {
     console.error("[api-audit] write failed", e instanceof Error ? e.message : "");
   }

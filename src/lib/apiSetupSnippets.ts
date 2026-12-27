@@ -269,6 +269,7 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   group_rejected: "Posts rejected",
   group_expired: "Approval expired, posts removed",
   approval_denied: "Approval refused",
+  ai_consent: "Agreed to let an app use the account",
 };
 
 export function actionLabel(action: string): string {
@@ -366,6 +367,8 @@ export type KeyForm = {
   allAccounts: boolean;
   accountIds: string[];
   expiresInDays: 30 | 90 | 365 | null;
+  /** The consent box (creating only). Never pre-ticked. */
+  consent: boolean;
 };
 
 export type CreateKeyBody = {
@@ -378,7 +381,7 @@ export type UpdateKeyBody = { name?: string; mode?: KeyMode; allowed_account_ids
 
 const NAME_MAX = 60;
 
-export const emptyKeyForm = (): KeyForm => ({ name: "", mode: DEFAULT_MODE, allAccounts: true, accountIds: [], expiresInDays: null });
+export const emptyKeyForm = (): KeyForm => ({ name: "", mode: DEFAULT_MODE, allAccounts: true, accountIds: [], expiresInDays: null, consent: false });
 
 /**
  * The edit form for a key. With `mine` (the person's own accounts), allow-list ids that are no longer
@@ -392,6 +395,7 @@ export const formFromKey = (key: KeyView, mine?: KeyAccount[]): KeyForm => {
     allAccounts: key.allowed_account_ids === null,
     accountIds: key.allowed_account_ids ? key.allowed_account_ids.filter((id) => !known || known.has(id)) : [],
     expiresInDays: null,
+    consent: false,
   };
 };
 
@@ -426,9 +430,11 @@ function checkCommon(form: KeyForm): { ok: true; name: string; accounts: string[
   return { ok: true, name, accounts };
 }
 
+/** The create request, minus consent_version (the tab adds the version of the text it shows). */
 export function validateKeyForm(form: KeyForm): { ok: true; body: CreateKeyBody } | { ok: false; error: string } {
   const c = checkCommon(form);
   if (!c.ok) return c;
+  if (!form.consent) return { ok: false, error: "Tick the box to agree before creating a key." };
   return { ok: true, body: { name: c.name, mode: form.mode, allowed_account_ids: c.accounts, expires_in_days: form.expiresInDays } };
 }
 

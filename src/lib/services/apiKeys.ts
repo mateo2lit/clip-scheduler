@@ -15,6 +15,7 @@ import {
   type UpdateApiKeyInput,
 } from "@/lib/apiV1/schemas";
 import type { ActorMode, WebActor } from "@/lib/auth/actor";
+import { recordAiConsent } from "./aiConsent";
 import { API_KEY_LIMITS, enforce, rateLimit } from "./limits";
 import { audit, auditEntryFor, type AuditAction } from "./audit";
 
@@ -199,6 +200,13 @@ export async function createApiKey(web: WebActor, input: CreateApiKeyInput): Pro
   return { key, api_key: toView(data, web) };
 }
 
+  // No key without the record that its owner agreed to it (they ticked consent_version's text).
+  try {
+    await recordAiConsent(web, { type: "api_key", id: data.id });
+  } catch (e) {
+    await supabaseAdmin.from("api_keys").delete().eq("id", data.id).eq("team_id", web.teamId);
+    throw e;
+  }
 /** Only the key's own creator can change it, only while it is not revoked, and only while the team has API access. */
 export async function updateApiKey(web: WebActor, id: string, input: UpdateApiKeyInput): Promise<ApiKeyView> {
   if (!isApiEnabledForTeam(web.teamId)) throw apiError("api_access_disabled");
