@@ -7,10 +7,12 @@ const T1 = "00000000-0000-4000-8000-000000000001";
 const T2 = "00000000-0000-4000-8000-000000000002";
 const load = (env) => loadTs("src/lib/apiV1/rollout.ts", { env });
 
-test("API access: unset means nobody, * means everyone, otherwise the listed teams", () => {
+test("API access: unset means nobody, otherwise the listed teams; * waits for the legal pages", () => {
   assert.equal(load({}).isApiEnabledForTeam(T1), false);
   assert.equal(load({ API_ACCESS_TEAM_IDS: "" }).isApiEnabledForTeam(T1), false);
-  assert.equal(load({ API_ACCESS_TEAM_IDS: "*" }).isApiEnabledForTeam(T2), true);
+  const all = load({ API_ACCESS_TEAM_IDS: "*" });
+  assert.equal(all.isApiEnabledForTeam(T2), all.LEGAL_PAGES_COVER_AI_APPS);
+  assert.equal(load({ API_ACCESS_TEAM_IDS: `*,${T1}` }).isApiEnabledForTeam(T1), true, "a listed team keeps working next to *");
   const r = load({ API_ACCESS_TEAM_IDS: ` ${T1} , other ` });
   assert.deepEqual([r.isApiEnabledForTeam(T1), r.isApiEnabledForTeam(T2)], [true, false]);
 });
@@ -19,7 +21,8 @@ test("isApiEnabledForAnyone: true when the access list has any entry", () => {
   assert.equal(load({}).isApiEnabledForAnyone(), false);
   assert.equal(load({ API_ACCESS_TEAM_IDS: " , " }).isApiEnabledForAnyone(), false);
   assert.equal(load({ API_ACCESS_TEAM_IDS: T1 }).isApiEnabledForAnyone(), true);
-  assert.equal(load({ API_ACCESS_TEAM_IDS: "*" }).isApiEnabledForAnyone(), true);
+  const all = load({ API_ACCESS_TEAM_IDS: "*" });
+  assert.equal(all.isApiEnabledForAnyone(), all.LEGAL_PAGES_COVER_AI_APPS);
 });
 
 test("preview teams are listed explicitly; * does not mean everyone", () => {

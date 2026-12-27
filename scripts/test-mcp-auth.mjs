@@ -98,6 +98,6 @@ test("Origin: absent or the site's own origin is allowed; any other origin is 40
 test("the endpoint exists only while API_ACCESS_TEAM_IDS is set", () => {
   assert.equal(auth(mcpDb(), { ...ENV, API_ACCESS_TEAM_IDS: "" }).mcpEndpointEnabled(), false);
   assert.equal(auth(mcpDb(), { ...ENV, API_ACCESS_TEAM_IDS: "  " }).mcpEndpointEnabled(), false);
-  assert.equal(auth(mcpDb(), { ...ENV, API_ACCESS_TEAM_IDS: "*" }).mcpEndpointEnabled(), true);
+  assert.equal(auth(mcpDb(), { ...ENV, API_ACCESS_TEAM_IDS: "some-team" }).mcpEndpointEnabled(), true);
   assert.equal(auth(mcpDb()).mcpEndpointEnabled(), true);
 });

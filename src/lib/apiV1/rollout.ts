@@ -58,15 +58,31 @@ function idList(raw: string | undefined): string[] {
     .filter(Boolean);
 }
 
-/** API_ACCESS_TEAM_IDS: unset/empty = nobody, "*" = everyone, otherwise the listed team ids. */
-export function isApiEnabledForTeam(teamId: string): boolean {
+/**
+ * STOP before setting this to true: do every step in docs/open-ai-apps-to-customers.md first.
+ * The public Privacy Policy and Terms do not mention AI apps yet, and customers were promised 30 days'
+ * notice of such a change. While this is false, API_ACCESS_TEAM_IDS="*" lets nobody in; listed team ids work.
+ * scripts/test-ai-apps-legal.mjs fails when this is true and the two pages were not updated.
+ */
+export const LEGAL_PAGES_COVER_AI_APPS: boolean = false;
+
+/** The teams that may use the API. "*" counts only once the legal pages cover AI apps. */
+function accessList(): string[] {
   const ids = idList(process.env.API_ACCESS_TEAM_IDS);
+  if (LEGAL_PAGES_COVER_AI_APPS || !ids.includes("*")) return ids;
+  console.error('[api] API_ACCESS_TEAM_IDS="*" is ignored: see docs/open-ai-apps-to-customers.md');
+  return ids.filter((id) => id !== "*");
+}
+
+/** API_ACCESS_TEAM_IDS: unset/empty = nobody, "*" = everyone (see accessList), otherwise the listed team ids. */
+export function isApiEnabledForTeam(teamId: string): boolean {
+  const ids = accessList();
   return ids.includes("*") || ids.includes(teamId);
 }
 
 /** True when the access list has at least one entry (some team can use the API). */
 export function isApiEnabledForAnyone(): boolean {
-  return idList(process.env.API_ACCESS_TEAM_IDS).length > 0;
+  return accessList().length > 0;
 }
 
 /** API_PREVIEW_TEAM_IDS lists teams explicitly; "*" has no special meaning. */
