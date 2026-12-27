@@ -50,6 +50,11 @@ function splitTerms(expr) {
 /** or("col.op.val,col.not.op.val,…") → [{ col, test(row) }]. */
 function orTerms(expr) {
   return splitTerms(expr).map((term) => {
+    // One level of and(a,b) inside an or().
+    if (/^and\(.*\)$/.test(term)) {
+      const all = orTerms(term.slice(4, -1));
+      return { col: all[0].col, test: (row) => all.every((t) => t.test(row)) };
+    }
     const parts = term.split(".");
     const col = parts[0];
     const negate = parts[1] === "not";

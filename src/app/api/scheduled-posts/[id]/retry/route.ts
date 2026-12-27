@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
-import { ACCOUNT_REMOVED_MESSAGE, platformName, retryMode, retryNeedsConfirm } from "@/lib/postingRules";
+import { ACCOUNT_REMOVED_MESSAGE, checkCantPostTwice, platformName, retryMode, retryNeedsConfirm } from "@/lib/postingRules";
+import { retryForApproval, skippedApproval, type PostRow } from "@/lib/services/posts";
 
 export const runtime = "nodejs";
 
@@ -12,7 +13,8 @@ const conflict = (error: string, code: string) => NextResponse.json({ ok: false,
  *
  * Sends a failed post again. When the platform already holds the upload (it was still processing,
  * or we lost touch with it), the post goes back to "processing" and the video isn't uploaded again;
- * the answer then has `rechecking: true`.
+ * the answer then has `rechecking: true`. An API post that no person approved goes to approval
+ * instead; the answer then has `status: "pending_approval"`.
  * A post that may already be live could go out twice, so it is only retried when the body says
  * `{ "confirm": true }`; without that the answer is 409 with code "needs_confirm".
  */
@@ -25,11 +27,17 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     const { id } = params;
     if (!id) return NextResponse.json({ ok: false, error: "Missing post id" }, { status: 400 });
 
-    const { data: post } = await supabaseAdmin
+    // Every column: the approval columns may not be in this database yet, and naming a missing one
+    // fails the whole read. Without them every post reads as a website post (skippedApproval).
+    const { data: post, error: readError } = await supabaseAdmin
       .from("scheduled_posts")
       .select("*")
       .eq("id", id)
       .maybeSingle();
+    // 22P02: the id is not a uuid, so there is no such post.
+    if (readError && readError.code !== "22P02") {
+      return NextResponse.json({ ok: false, error: "Couldn't load the post. Try again in a moment." }, { status: 500 });
+    }
 
     if (!post) return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
     if (post.team_id !== teamId) return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
@@ -55,8 +63,12 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     }
 
     const recheck = retryMode(post) === "recheck";
+    // An API post that went out without a person approving it waits for approval this time. Not when
+    // YouTube, TikTok or Instagram already holds the video: it may be live, approving it would send
+    // it again, and all that is left is to ask the platform.
+    const toApproval = skippedApproval(post) && !(recheck && checkCantPostTwice(post.provider));
 
-    if (!recheck && post.post_type !== "text" && post.upload_id) {
+    if ((!recheck || toApproval) && post.post_type !== "text" && post.upload_id) {
       const { data: upload } = await supabaseAdmin
         .from("uploads")
         .select("storage_deleted")
@@ -68,6 +80,12 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
           { status: 410 }
         );
       }
+    }
+
+    if (toApproval) {
+      const moved = await retryForApproval(teamId, [post as PostRow]);
+      if (moved.length === 0) return conflict("This post is already being retried.", "not_failed");
+      return NextResponse.json({ ok: true, status: "pending_approval" });
     }
 
     const { data: updated, error } = await supabaseAdmin

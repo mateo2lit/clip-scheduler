@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { dispatchBurnWorkflow } from "@/lib/aiClipBurn";
 import { RENDER_FAILED_MESSAGE, RENDER_TIMEOUT_MS } from "@/lib/renderGate";
+import { NOT_SKIPPED_APPROVAL_FILTER, POST_COLUMNS, approvalColumnsMissing, isMissingColumn, retryForApproval, skippedApproval, type PostRow } from "@/lib/services/posts";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -56,6 +57,23 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       return NextResponse.json({ ok: false, error: "The source clip is no longer available." }, { status: 410 });
     }
 
+    // The posts that failed only because these captions failed, read before anything changes so a
+    // read error stops the retry cleanly. Without the approval columns themselves (migration not
+    // run yet) every post is a website post and the retry works as before; any other missing
+    // column is a 500, never a retry without the approval rule.
+    const waiting = await supabaseAdmin
+      .from("scheduled_posts")
+      .select(POST_COLUMNS)
+      .eq("upload_id", upload.id)
+      .eq("team_id", teamId)
+      .eq("status", "failed")
+      .eq("last_error", RENDER_FAILED_MESSAGE);
+    const legacy = isMissingColumn(waiting.error) && (await approvalColumnsMissing());
+    if (legacy) console.error("[burn retry] approval columns missing; plain retry");
+    else if (waiting.error) {
+      return NextResponse.json({ ok: false, error: "Couldn't load the posts for this video. Try again in a moment." }, { status: 500 });
+    }
+
     const burnJobId = crypto.randomUUID();
     const { error: insertErr } = await supabaseAdmin.from("ai_clip_burn_jobs").insert({
       id: burnJobId,
@@ -77,13 +95,26 @@ export async function POST(req: Request, { params }: { params: { id: string } })
 
     // Posts that failed only because these captions failed get another chance: they go back to
     // "scheduled" and the worker publishes them once the new render is ready.
-    await supabaseAdmin
+    const backToScheduled = supabaseAdmin
       .from("scheduled_posts")
       .update({ status: "scheduled", last_error: null })
       .eq("upload_id", upload.id)
       .eq("team_id", teamId)
       .eq("status", "failed")
       .eq("last_error", RENDER_FAILED_MESSAGE);
+    await (legacy ? backToScheduled : backToScheduled.or(NOT_SKIPPED_APPROVAL_FILTER));
+    // ...except API posts no person approved: those go to approval instead. No email now: the
+    // captions are still rendering, so the approval page cannot show the video yet. They wait on
+    // the Scheduled page ("Review and approve") like any other post waiting for approval.
+    const unapproved = legacy ? [] : ((waiting.data ?? []) as unknown as PostRow[]).filter(skippedApproval);
+    if (unapproved.length) {
+      try {
+        await retryForApproval(teamId, unapproved, { notify: false });
+      } catch (e: any) {
+        // They stay failed, with Retry on the Scheduled page; the render still restarts.
+        console.error("[burn retry] posts not sent back for approval:", e?.message || e);
+      }
+    }
 
     try {
       // IDs only: inputs are public. The workflow reads mode and title from the new burn job row.

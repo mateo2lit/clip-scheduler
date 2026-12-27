@@ -1,7 +1,7 @@
 // src/app/calendar/types.ts
 import { computeGroupStatus, groupScheduledFor, type GroupStatus } from "@/lib/postGroupStatus";
 
-export type PostStatus = "scheduled" | "posting" | "ig_processing" | "posted" | "failed";
+export type PostStatus = "scheduled" | "pending_approval" | "posting" | "ig_processing" | "posted" | "failed";
 
 export type ScheduledPost = {
   id: string;
@@ -41,6 +41,7 @@ export const PROVIDER_META: Record<string, { label: string; dotClass: string }> 
 export const STATUS_META: Record<string, { label: string; dotClass: string; badgeClass: string }> = {
   scheduled:     { label: "Scheduled",   dotClass: "bg-blue-400",  badgeClass: "bg-blue-500/20 text-blue-300"   },
   posting:       { label: "Posting",     dotClass: "bg-amber-400", badgeClass: "bg-amber-500/20 text-amber-300" },
+  pending_approval: { label: "Needs approval", dotClass: "bg-amber-400", badgeClass: "bg-amber-500/20 text-amber-300" },
   ig_processing: { label: "Processing",  dotClass: "bg-amber-400", badgeClass: "bg-amber-500/20 text-amber-300" },
   posted:        { label: "Posted",      dotClass: "bg-green-400", badgeClass: "bg-green-500/20 text-green-300" },
   failed:        { label: "Failed",      dotClass: "bg-red-400",   badgeClass: "bg-red-500/20 text-red-300"     },

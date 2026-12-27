@@ -32,7 +32,17 @@ export async function POST(req: NextRequest) {
     .from("scheduled_posts")
     .update({ thumbnail_path: thumbnailPath })
     .eq("upload_id", uploadId)
-    .eq("team_id", teamId);
+    .eq("team_id", teamId)
+    .neq("status", "pending_approval");
+  // The cover is part of what is approved: on posts waiting for approval a new cover also restarts
+  // pending_since, so an approval page opened before it can't approve the post. Done second, so a
+  // post approved in between keeps the cover its approver saw.
+  await supabaseAdmin
+    .from("scheduled_posts")
+    .update({ thumbnail_path: thumbnailPath, pending_since: new Date().toISOString() })
+    .eq("upload_id", uploadId)
+    .eq("team_id", teamId)
+    .eq("status", "pending_approval");
 
   return NextResponse.json({ ok: true });
 }

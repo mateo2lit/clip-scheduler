@@ -25,6 +25,7 @@ import { ONBOARDING_COOKIE, connectErrorMessage, onboardingReturnPath } from "@/
 import { signOut } from "@/lib/signOut";
 import { settingsTabFor, type SettingsTab } from "@/lib/settingsTabs";
 import { cleanBlueskyHandle } from "@/lib/blueskyHandle";
+import { ApiAccessTab } from "@/components/settings/ApiAccessTab";
 
 type ProviderKey = "youtube" | "tiktok" | "instagram" | "facebook" | "linkedin" | "bluesky" | "x" | "pinterest";
 const SPOTLIGHT_DISABLED_KEY = "clipdash:disable-hover-spotlight";
@@ -168,6 +169,7 @@ const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; subtitle: string }>
   { id: "notifications", label: "Notifications", subtitle: "Email alerts" },
   { id: "defaults", label: "Upload Defaults", subtitle: "Platform presets" },
   { id: "queue", label: "Queue", subtitle: "Posting schedule" },
+  { id: "api", label: "AI & API", subtitle: "Keys and activity" },
   { id: "danger", label: "Danger Zone", subtitle: "Sign out and delete" },
 ];
 
@@ -228,6 +230,7 @@ export default function SettingsPage() {
     return new URLSearchParams(window.location.search);
   }, []);
   const [activeTab, setActiveTab] = useState<SettingsTab>("account");
+  const [apiTabEnabled, setApiTabEnabled] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deleteLoading, setDeleteLoading] = useState(false);
@@ -776,6 +779,7 @@ export default function SettingsPage() {
     notify_post_success: true,
     notify_post_failed: true,
     notify_reconnect: true,
+    notify_approval_needed: true,
   });
   const [notifLoading, setNotifLoading] = useState(true);
   const [hoverSpotlightEnabled, setHoverSpotlightEnabled] = useState(true);
@@ -804,6 +808,7 @@ export default function SettingsPage() {
           notify_post_success: json.preferences.notify_post_success,
           notify_post_failed: json.preferences.notify_post_failed,
           notify_reconnect: json.preferences.notify_reconnect,
+          notify_approval_needed: json.preferences.notify_approval_needed !== false,
         });
       }
     } catch {}
@@ -920,6 +925,22 @@ export default function SettingsPage() {
     }
     init();
   }, [loadTeamInfo, loadPlanInfo, loadNotifPrefs, loadPlatformDefaults]);
+
+  // "AI & API" is listed only when the API is turned on for this workspace (GET /api/api-keys says so).
+  useEffect(() => {
+    (async () => {
+      try {
+        const { data: sess } = await supabase.auth.getSession();
+        const token = sess.session?.access_token;
+        if (!token) return;
+        const res = await fetch("/api/api-keys", { headers: { Authorization: `Bearer ${token}` } });
+        const json = await res.json().catch(() => null);
+        setApiTabEnabled(!!(json?.ok && json.data?.enabled));
+      } catch {
+        // the tab stays hidden
+      }
+    })();
+  }, []);
 
   const connectedCount = Object.values(accounts).filter((arr) => arr.length > 0).length;
 
@@ -1042,7 +1063,7 @@ export default function SettingsPage() {
 
         <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
           <aside ref={tabsRef} className="flex h-fit gap-1 overflow-x-auto lg:block rounded-3xl border border-white/10 bg-white/[0.03] p-2 shadow-[0_20px_70px_rgba(2,6,23,0.45)] lg:sticky lg:top-8">
-            {SETTINGS_TABS.map((tab) => (
+            {SETTINGS_TABS.filter((tab) => tab.id !== "api" || apiTabEnabled).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
@@ -1777,6 +1798,26 @@ export default function SettingsPage() {
                 </button>
               </div>
             </div>
+            {apiTabEnabled && (
+            <div className="p-5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="font-medium">Post needs your approval</div>
+                  <div className="text-sm text-white/60 mt-0.5">Get emailed when an API key or AI app prepares a post for you to approve</div>
+                </div>
+                <button
+                  role="switch"
+                  aria-checked={notifPrefs.notify_approval_needed}
+                  aria-label="Post needs your approval"
+                  onClick={() => updateNotifPref("notify_approval_needed", !notifPrefs.notify_approval_needed)}
+                  disabled={notifLoading}
+                  className={`relative w-11 h-6 rounded-full transition-colors ${notifPrefs.notify_approval_needed ? "bg-emerald-500" : "bg-white/10"}`}
+                >
+                  <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${notifPrefs.notify_approval_needed ? "translate-x-5" : "translate-x-0"}`} />
+                </button>
+              </div>
+            </div>
+            )}
           </div>
         </section>
         )}
@@ -2092,6 +2133,8 @@ export default function SettingsPage() {
             </div>
           </section>
         )}
+
+        {activeTab === "api" && <ApiAccessTab />}
 
         {activeTab === "danger" && (
         <section className="mt-0">

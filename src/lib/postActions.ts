@@ -61,6 +61,7 @@ export async function runPerPost(ids: string[], action: (id: string) => Promise<
 /**
  * Retry for several failed posts. A platform that already holds the upload is checked on instead
  * of being sent the video again (`rechecking`), so that post is processing, not waiting to post.
+ * An API post that no person approved goes to approval instead of being sent.
  *
  * The server doesn't retry a post that may already be live until its owner says so. With `ask`, the
  * others are sent first and then each of these is asked about: a yes sends it, a no leaves it alone.
@@ -70,14 +71,16 @@ export async function retryPosts(
   getToken: () => Promise<string | null>,
   ids: string[],
   ask?: (id: string) => boolean
-): Promise<PerPostResult & { statusOf: (id: string) => "scheduled" | "ig_processing" }> {
+): Promise<PerPostResult & { statusOf: (id: string) => "scheduled" | "ig_processing" | "pending_approval" }> {
   const rechecking = new Set<string>();
+  const toApproval = new Set<string>();
   const mayBeLive = new Set<string>();
   const send = (list: string[], body?: unknown) =>
     runPerPost(list, async (id) => {
       const r = await sendAction(getToken, `/api/scheduled-posts/${id}/retry`, "PATCH", body);
       if (!r.ok && r.code === "needs_confirm") mayBeLive.add(id);
       if (r.ok && r.body?.rechecking === true) rechecking.add(id);
+      if (r.ok && r.body?.status === "pending_approval") toApproval.add(id);
       return r;
     });
 
@@ -91,7 +94,7 @@ export async function retryPosts(
       result.failed.push(...again.failed);
     }
   }
-  return { ...result, statusOf: (id) => (rechecking.has(id) ? "ig_processing" : "scheduled") };
+  return { ...result, statusOf: (id) => (rechecking.has(id) ? "ig_processing" : toApproval.has(id) ? "pending_approval" : "scheduled") };
 }
 
 /** The question before a post that may already be live is sent again. */

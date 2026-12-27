@@ -11,14 +11,16 @@ import { fakeSupabase } from "./fakeSupabase.mjs";
 import { loadModule, loadTs, nextServer, root, teamAuthAs } from "./harness.mjs";
 
 async function ask(answer) {
-  const { exports } = loadModule("src/app/api/tiktok/creator-info/route.ts", {
+  const network = loadModule("src/lib/tiktokCreatorInfo.ts", {
     "next/server": nextServer,
     "@/lib/supabaseAdmin": { supabaseAdmin: fakeSupabase({ platform_accounts: [{ id: "a1", team_id: "t1", provider: "tiktok", refresh_token: "r" }] }).client },
-    "@/lib/teamAuth": teamAuthAs({ userId: "u", teamId: "t1", role: "owner" }),
     "@/lib/tiktok": { getTikTokAccessToken: () => {} },
     "@/lib/freshAccountToken": { freshAccountToken: async () => "tok" },
     "@/lib/postErrorMessages": loadTs("src/lib/postErrorMessages.ts"),
   }, { network: answer ? [answer] : [] });
+  const { exports } = loadModule("src/app/api/tiktok/creator-info/route.ts", {
+    "next/server": nextServer, "@/lib/teamAuth": teamAuthAs({ userId: "u", teamId: "t1", role: "owner" }), "@/lib/tiktokCreatorInfo": network.exports,
+  });
   const res = await exports.GET(new Request("https://clipdash.test/api/tiktok/creator-info?accountId=a1"));
   return { status: res.status, body: JSON.parse(JSON.stringify(await res.json())) };
 }

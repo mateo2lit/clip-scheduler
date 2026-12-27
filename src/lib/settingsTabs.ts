@@ -1,7 +1,7 @@
 /** Settings tabs and the links that open them. Import-free so it can be unit-tested. */
 
 export const SETTINGS_TAB_IDS = [
-  "account", "subscription", "connected", "team", "notifications", "defaults", "queue", "danger",
+  "account", "subscription", "connected", "team", "notifications", "defaults", "queue", "api", "danger",
 ] as const;
 
 export type SettingsTab = (typeof SETTINGS_TAB_IDS)[number];

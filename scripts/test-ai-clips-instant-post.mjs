@@ -108,6 +108,9 @@ function loadWorker(db) {
     "@/lib/postOptions": { blueskyExtras: () => ({}), tiktokPostInfoExtras: () => ({}), youtubeExtras: () => ({}), instagramContainerExtras: () => ({}), pinterestExtras: () => ({}) },
     "@/lib/blueskyUpload": {},
     "@/lib/renderGate": renderGateModule,
+    // These rows have no `source` (website rows), which the real check publishes without a query;
+    // it is tested in test-worker-claim-approval.mjs.
+    "@/lib/services/claimApproval": { approvalAtClaim: async () => "publish" },
   }, { env: { WORKER_SECRET: "s" } });
 }
 
@@ -188,6 +191,8 @@ function routeMocks(db, dispatched) {
     },
     "@/lib/renderGate": renderGateModule,
     "@/lib/activeJobs": activeJobs,
+    "@/lib/services/posts": { NOT_SKIPPED_APPROVAL_FILTER: "source.eq.web,approved_at.not.is.null", POST_COLUMNS: "*", retryForApproval: async () => [],
+      skippedApproval: () => false, isMissingColumn: (e) => e?.code === "42703" || e?.code === "PGRST204" },
   };
 }
 

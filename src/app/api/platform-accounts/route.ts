@@ -18,7 +18,7 @@ export async function GET(req: Request) {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;
 
-    const { teamId } = result.ctx;
+    const { teamId, userId } = result.ctx;
 
     const { data, error: dbError } = await supabaseAdmin
       .from("platform_accounts")
@@ -39,6 +39,8 @@ export async function GET(req: Request) {
         id: row.id, provider: row.provider, created_at: row.created_at, updated_at: row.updated_at, expiry: row.expiry,
         profile_name: row.profile_name, avatar_url: row.avatar_url, label: row.label,
         needs_reconnect: needsReconnect(row, now),
+        // The signed-in user connected it (only they approve its posts). user_id itself is never returned.
+        own: row.user_id === userId,
       };
       if (acct.provider === "facebook" && page_id) {
         return { ...acct, avatar_url: `https://graph.facebook.com/${page_id}/picture?type=large` };
@@ -92,7 +94,7 @@ export async function DELETE(req: Request) {
         .select("id", { count: "exact", head: true })
         .eq("team_id", teamId)
         .in("platform_account_id", accountIds)
-        .in("status", ["scheduled", "posting", "ig_processing"]);
+        .in("status", ["scheduled", "pending_approval", "posting", "ig_processing"]);
       if (countError) return jsonError(countError.message, 500);
 
       if (count && url.searchParams.get("confirm") !== "1") {
@@ -111,7 +113,7 @@ export async function DELETE(req: Request) {
         .update({ status: "failed", last_error: ACCOUNT_REMOVED_MESSAGE })
         .eq("team_id", teamId)
         .in("platform_account_id", accountIds)
-        .eq("status", "scheduled");
+        .in("status", ["scheduled", "pending_approval"]);
       if (holdError) return jsonError(holdError.message, 500);
     }
 

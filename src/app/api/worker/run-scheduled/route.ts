@@ -66,6 +66,8 @@ import {
   textPostBody,
   UPLOAD_STOPPED_MESSAGE,
 } from "@/lib/postingRules";
+import { approvalAtClaim } from "@/lib/services/claimApproval";
+import { skippedApproval } from "@/lib/services/postRows";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -1096,6 +1098,11 @@ async function runWorker(req: Request) {
       // Asked to retry failed posts: one the platform already holds is checked on, not sent again,
       // and one that may be live is left for its owner to decide.
       if (post.status === "failed") {
+        // An API post no person approved is not retried by this run: its owner's Retry decides.
+        if (skippedApproval(post)) {
+          results.push({ id: post.id, ok: true, skipped: true, reason: "left_failed" });
+          return;
+        }
         const maybePosted = mayBeLive(post.last_error);
         const recheck = !maybePosted && retryMode(post) === "recheck";
         if (recheck) {
@@ -1154,10 +1161,24 @@ async function runWorker(req: Request) {
         return;
       }
 
+      // How the row was before the claim (the claim overwrites these; `post` is updated in place).
+      const beforeClaim = {
+        status: post.status, last_error: post.last_error,
+        ig_container_id: post.ig_container_id, ig_container_created_at: post.ig_container_created_at,
+      };
       // Publish the row as it is now, including any edit made since the list was read.
       Object.assign(post, claimedRows[0]);
 
       onClaimed();
+
+      // An API post that skipped approval goes out on its own only while that is still allowed;
+      // otherwise it waits for a person (or, on a retryFailed run, stays failed). Website rows and
+      // approved rows always continue (no query).
+      const atClaim = await approvalAtClaim(post, beforeClaim, retryFailed);
+      if (atClaim !== "publish") {
+        results.push({ id: post.id, ok: true, skipped: true, reason: atClaim, ...(debugOut ? { debug: debugOut } : {}) });
+        return;
+      }
 
       if (await planEndedFor(post)) throw new Error(PLAN_ENDED_MESSAGE);
 

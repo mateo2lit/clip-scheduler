@@ -137,13 +137,20 @@ export function retryMode(post: {
 }
 
 /**
+ * True for the platforms that can say whether an upload they hold went out, so checking on it can't
+ * post a second time. With the others (X, Pinterest, Bluesky) the check makes the post.
+ */
+export const checkCantPostTwice = (provider: string | null | undefined) =>
+  ["youtube", "tiktok", "instagram"].includes(String(provider ?? ""));
+
+/**
  * True when Retry could publish a post that is already live, so its owner has to say yes first.
  * Asking YouTube, TikTok or Instagram about an upload they hold can't do that: they answer whether
  * it went out. X, Pinterest and Bluesky can't, so there Retry makes the post again.
  */
 export function retryNeedsConfirm(post: Parameters<typeof retryMode>[0]): boolean {
   if (!mayBeLive(post.last_error)) return false;
-  return retryMode(post) === "resend" || !["youtube", "tiktok", "instagram"].includes(String(post.provider ?? ""));
+  return retryMode(post) === "resend" || !checkCantPostTwice(post.provider);
 }
 
 /** Rows older than this are past the usual processing time and share a few checks per run. */
