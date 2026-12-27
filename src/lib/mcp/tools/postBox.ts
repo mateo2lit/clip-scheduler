@@ -1,20 +1,24 @@
 // The Clip Dash box in the chat. open_post_box is the assistant's tool: it reads nothing and creates
 // nothing, it only opens the box with what the person already said. The box_ tools are what the box
 // itself calls ("visibility: app"). That label is a request to the chat app, not a lock: this server
-// answers any caller with the right key. So nothing here may approve or publish, and what the
-// assistant may not know goes only through privateMeta below.
+// answers any caller with the right key. So nothing here may approve or publish (that is
+// postBoxApprove.ts, with its own conditions), and what the assistant may not know goes only through
+// privateMeta below.
 import { z } from "zod";
 import { accountList } from "@/lib/services/accounts";
 import { boxState, boxUploadLink, boxVideo, privateAccountNames, privateBoards, submitBox, type BoxState } from "@/lib/services/postBox";
+import { offerChatApproval } from "@/lib/services/chatApprovals";
 import { listUploads } from "@/lib/services/uploadTickets";
 import { CreatePostBody, PLATFORM_LABELS, PlatformSchema } from "@/lib/apiV1/schemas";
 import { IssueSchema, ListAccountsResponse, UploadViewSchema } from "@/lib/apiV1/responses";
 import { validationError } from "@/lib/apiV1/parse";
 import { siteUrl } from "@/lib/apiV1/urls";
 import { requireMode, type Actor } from "@/lib/auth/actor";
+import { chatApprovalAllowed } from "@/lib/oauth/chatApproval";
 import { OpenPostBoxInput, PostDraftSchema, normalizeDraft } from "@/lib/postBox/draft";
 import { newBoxId } from "@/lib/postBox/boxId";
 import { MCP_MAX_DATA_BYTES, jsonBytes } from "../result";
+import { issuesFor } from "../connectionErrors";
 import { defineTool, type AnyMcpTool } from "../types";
 import { mayShowPrivateData } from "@/lib/mcp/ui/trust";
 import { POST_BOX_URI } from "../ui/resource";
@@ -26,18 +30,18 @@ const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: 
 /** Where the box finds what is meant for it alone. */
 export const BOX_META_KEY = "clipdash/box";
 /** Tools the chat app offers to the box, not to the assistant. */
-const FOR_THE_BOX = { ui: { visibility: ["app"] } };
+export const FOR_THE_BOX = { ui: { visibility: ["app"] } };
 
 /**
  * The one way private platform data leaves this file: into _meta, and only for a connection that
  * mayShowPrivateData allows. Never put its values into `data` or `text`.
  */
-async function privateMeta(actor: Actor, read: () => Promise<Record<string, unknown> | null>): Promise<Record<string, unknown>> {
+export async function privateMeta(actor: Actor, read: () => Promise<Record<string, unknown> | null>): Promise<Record<string, unknown>> {
   return (await mayShowPrivateData(actor)) ? ((await read()) ?? {}) : {};
 }
-const boxMeta = (values: Record<string, unknown>) => (Object.keys(values).length > 0 ? { meta: { [BOX_META_KEY]: values } } : {});
+export const boxMeta = (values: Record<string, unknown>) => (Object.keys(values).length > 0 ? { meta: { [BOX_META_KEY]: values } } : {});
 
-const BoxId = z.uuid();
+export const BoxId = z.uuid();
 const BoxPostSchema = z.object({
   id: z.uuid(),
   platform: PlatformSchema,
@@ -47,7 +51,7 @@ const BoxPostSchema = z.object({
   post_url: z.string().nullable(),
   error: z.string().nullable(),
 });
-const BoxStateSchema = z.object({
+export const BoxStateSchema = z.object({
   state: z.enum(["open", "submitted", "removed", "expired"]),
   approval_url: z.string().nullable(),
   posts: z.array(BoxPostSchema),
@@ -59,7 +63,7 @@ const STATE_WORDS: Record<BoxState["state"], string> = {
   removed: "The posts this box made were removed.",
   expired: "This box is from an earlier chat and can make no posts. open_post_box opens a new one.",
 };
-function stateText(box: BoxState): string {
+export function stateText(box: BoxState): string {
   if (box.state !== "submitted") return STATE_WORDS[box.state];
   const lines = box.posts.map((p) => `${PLATFORM_LABELS[p.platform]}: ${p.state}${p.post_url ? ` ${p.post_url}` : ""}`);
   return `${count(box.posts.length, "post")}. ${lines.join("; ")}.${box.approval_url ? ` Nothing is published until the person approves at ${box.approval_url}.` : ""}`;
@@ -132,14 +136,17 @@ export const boxLoadTool = defineTool({
   }),
   errors: [],
   meta: FOR_THE_BOX,
-  run: async (actor, { box_id }) => {
+  run: async (actor, { box_id }, { drawsBoxes }) => {
     const id = box_id ?? newBoxId();
     const [box, list, page, boards_in_box, names] = await Promise.all([
       boxState(actor, id),
       accountList(actor),
       listUploads(actor, { limit: 12 }),
       mayShowPrivateData(actor),
-      privateMeta(actor, async () => ({ account_names: await privateAccountNames(actor) })),
+      privateMeta(actor, async () => {
+        const [account_names, approve_in_box] = await Promise.all([privateAccountNames(actor), drawsBoxes === true && chatApprovalAllowed(actor)]);
+        return { account_names, ...(approve_in_box ? { approve_in_box } : {}) };
+      }),
     ]);
     return {
       data: {
@@ -215,20 +222,27 @@ export const boxSubmitTool = defineTool({
   name: "box_submit",
   title: "Submit the post box",
   description:
-    "Used by the Clip Dash box on screen when the person presses its button: creates the posts they put together. Every post waits for approval on the Clip Dash website, whatever this key may do elsewhere; nothing is published by this call. One box makes its posts once: a repeated call returns the posts it already made.",
+    "Used by the Clip Dash box on screen when the person presses its button: creates the posts they put together. Every post waits for the person's approval, whatever this connection may do elsewhere; nothing is published by this call. One box makes its posts once: a repeated call returns the posts it already made.",
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   write: true,
   input: CreatePostBody.safeExtend({ box_id: BoxId }),
   output: z.object({ box: BoxStateSchema, problems: z.array(IssueSchema), busy: z.boolean() }),
   errors: ["rate_limit_unavailable", "forbidden_mode", "rate_limited"],
   meta: FOR_THE_BOX,
-  run: async (actor, { box_id, ...post }) => {
-    const r = await submitBox(actor, box_id, post);
+  run: async (actor, { box_id, ...post }, { drawsBoxes }) => {
+    const { created, ...made } = await submitBox(actor, box_id, post);
+    const r = { ...made, problems: issuesFor(actor, made.problems) };
+    // Only the press that made the posts may get what approving in the chat takes, and nobody gets it again.
+    const room = MCP_MAX_DATA_BYTES - jsonBytes(r) - 1_000;
+    const approval = created ? await privateMeta(actor, async () => {
+      const review = await offerChatApproval(actor, box_id, drawsBoxes, room);
+      return review && { approval: review };
+    }) : {};
     const text = r.problems.length > 0
       ? `Nothing was created: ${count(r.problems.length, "problem")} for the person to fix in the box.`
       : r.busy ? "An earlier press of the button is still being handled."
       : stateText(r.box);
-    return { data: r, text };
+    return { data: r, text, ...boxMeta(approval) };
   },
 });
 

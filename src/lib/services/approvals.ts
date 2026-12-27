@@ -33,7 +33,7 @@ import {
 } from "@/lib/apiV1/schemas";
 import { PLATFORM_SETTINGS_COLUMNS } from "@/lib/scheduledPostSettings";
 import { publishableTitle } from "@/lib/postingRules";
-import type { WebActor } from "@/lib/auth/actor";
+import type { Actor, WebActor } from "@/lib/auth/actor";
 import { platformDisabled } from "./accounts";
 import { audit, auditEntryFor } from "./audit";
 import { PENDING_APPROVAL_DAYS, checkAccountCap, checkYouTubeLimits, rateLimit } from "./limits";
@@ -112,7 +112,8 @@ export type ApprovalView = {
   /** The video every row posts. Null when the rows do not share one upload. */
   upload: ApprovalUpload | null;
   rows: ApprovalRowView[];
-  created_by: { source: "api" | "mcp" | "web"; key_name: string | null };
+  /** `app`: key_name is the name of a connected AI app, not of an API key. */
+  created_by: { source: "api" | "mcp" | "web"; key_name: string | null; app: boolean };
 };
 
 /** The stored video file a row posts, as far as content_version is concerned. */
@@ -473,11 +474,11 @@ async function createdBy(teamId: string, rows: ApprovalRow[]): Promise<ApprovalV
   if (!keyId) {
     // Made by a connected AI app: its name.
     const clientId = rows.map((r) => (r as { created_by_client_id?: string | null }).created_by_client_id).find((c): c is string => !!c);
-    return { source, key_name: clientId ? ((await appNames([clientId])).get(clientId) ?? null) : null };
+    return { source, key_name: clientId ? ((await appNames([clientId])).get(clientId) ?? null) : null, app: !!clientId };
   }
   const { data, error } = await supabaseAdmin.from("api_keys").select("id, name").eq("id", keyId).eq("team_id", teamId).maybeSingle<{ id: string; name: string }>();
   if (error) throw new Error(`approval key lookup failed: ${error.code ?? ""}`.trim());
-  return { source, key_name: data?.name ?? null };
+  return { source, key_name: data?.name ?? null, app: false };
 }
 
 /** The approval page's data: the approver's pending rows exactly as they will be sent, and the content_version to approve. */
@@ -637,6 +638,12 @@ export type ApproveResult = {
   remaining_content_version: string | null;
 };
 
+/**
+ * Only for an approval in a chat (services/chatApprovals.ts). `by`: the signed-in app it came through,
+ * for the activity log. `holdMs`: nothing goes out sooner than this after the approval, so it can still be stopped.
+ */
+export type ApproveOptions = { by?: Actor; holdMs?: number };
+
 type RowChoice = NonNullable<ApproveInput["choices"]>[string];
 type TikTokChoice = NonNullable<RowChoice["tiktok"]>;
 type Settings = Record<string, unknown>;
@@ -794,7 +801,7 @@ async function checkVideos(teamId: string, rows: ApprovalRow[]): Promise<void> {
  * account with the exact pending_since read here: false (something changed) is content_changed and
  * nothing is approved.
  */
-export async function approveGroup(web: WebActor, groupId: string, input: ApproveInput): Promise<ApproveResult> {
+export async function approveGroup(web: WebActor, groupId: string, input: ApproveInput, opts: ApproveOptions = {}): Promise<ApproveResult> {
   const body = parseValue(ApproveBody, input);
   const approvable = await loadApprovable(web, groupId, "approve");
   const { accounts, uploads } = approvable;
@@ -822,7 +829,7 @@ export async function approveGroup(web: WebActor, groupId: string, input: Approv
 
   // Each row's write: its account, its exact pending_since, the time it goes out, and the choices merged into its stored settings.
   const now = Date.now();
-  const nowIso = new Date(now).toISOString();
+  const soonest = now + (opts.holdMs ?? 0);
   const writes: Array<Record<string, unknown>> = [];
   const goesOutAt: Date[] = [];
   for (const row of rows) {
@@ -830,13 +837,13 @@ export async function approveGroup(web: WebActor, groupId: string, input: Approv
     const c = choices[row.id];
     const stored = rowSettings(row) ?? {};
     const scheduledMs = row.scheduled_for ? Date.parse(row.scheduled_for) : NaN;
-    const passed = Number.isNaN(scheduledMs) || scheduledMs <= now;
-    goesOutAt.push(new Date(passed ? now : scheduledMs));
+    const passed = Number.isNaN(scheduledMs) || scheduledMs <= soonest;
+    goesOutAt.push(new Date(passed ? soonest : scheduledMs));
     const write: Record<string, unknown> = {
       id: row.id,
       platform_account_id: account.id,
       pending_since: row.pending_since ?? null,
-      ...(passed ? { scheduled_for: nowIso } : {}),
+      ...(passed ? { scheduled_for: new Date(soonest).toISOString() } : {}),
     };
     if (c?.tiktok) {
       const duration = await videoDuration(web.teamId, row.upload_id ? uploads.get(row.upload_id) : undefined);
@@ -876,7 +883,8 @@ export async function approveGroup(web: WebActor, groupId: string, input: Approv
 
   const n = rows.length;
   const moved = rows.filter((_, i) => writes[i].scheduled_for !== undefined).length;
-  await audit(auditEntryFor(web, "group_approved", "ok", { type: "post_group", id: groupId }, `${n} post${n === 1 ? "" : "s"} approved${moved ? `, ${moved} to post now` : ""}`));
+  const detail = `${n} post${n === 1 ? "" : "s"} approved${opts.by ? " in the chat" : ""}${moved ? `, ${moved} to post ${opts.holdMs ? `in ${Math.round(opts.holdMs / 60_000)} minutes` : "now"}` : ""}`;
+  await audit(auditEntryFor(opts.by ?? web, "group_approved", "ok", { type: "post_group", id: groupId }, detail));
   return {
     group_id: groupId,
     approved: ids,

@@ -274,6 +274,7 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   group_approved: "Posts approved",
   group_rejected: "Posts rejected",
   group_expired: "Approval expired, posts removed",
+  group_stopped: "Approved posts stopped",
   approval_denied: "Approval refused",
   ai_consent: "Agreed to let an app use the account",
 };

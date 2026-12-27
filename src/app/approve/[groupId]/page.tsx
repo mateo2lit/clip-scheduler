@@ -389,7 +389,7 @@ export default function ApprovePage({ params }: { params: { groupId: string } })
             <p className="mt-2 text-sm text-white/60">
               {v.created_by.key_name ? (
                 <>
-                  Prepared by API key <span className="text-white/85">&ldquo;{v.created_by.key_name}&rdquo;</span>.{" "}
+                  Prepared by {v.created_by.app ? "" : "API key "}<span className="text-white/85">&ldquo;{v.created_by.key_name}&rdquo;</span>.{" "}
                 </>
               ) : v.created_by.source !== "web" ? (
                 "Prepared through the Clip Dash API. "

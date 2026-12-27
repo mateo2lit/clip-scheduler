@@ -27,6 +27,7 @@ export type AuditAction =
   | "group_approved"
   | "group_rejected"
   | "group_expired"
+  | "group_stopped"
   | "approval_denied";
 
 export type AuditEntry = {

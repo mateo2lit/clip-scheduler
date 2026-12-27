@@ -194,10 +194,11 @@ test("board names, real Pinterest and LinkedIn names and preview addresses are n
   }
 });
 
-test("today no connection may have private platform data: an API key never, a signed-in app not yet", async () => {
-  const { mayShowPrivateData } = loadMcp("src/lib/mcp/ui/trust.ts", mcpDb());
+test("private platform data: never with an API key, and that costs no lookup; signed-in apps: scripts/test-mcp-chat-approval.mjs", async () => {
+  const db = mcpDb();
+  const { mayShowPrivateData } = loadMcp("src/lib/mcp/ui/trust.ts", db, { env: { ...ENV, OAUTH_SIGN_IN: "on" } });
   assert.equal(await mayShowPrivateData(mcpActor()), false);
-  assert.equal(await mayShowPrivateData(mcpActor({ kind: "oauth", clientId: "https://claude.ai/oauth/mcp-oauth-client-metadata" })), false);
+  assert.equal(db.calls.length, 0);
 });
 
 test("another person's Pinterest account and another team's video are refused", async () => {
@@ -255,14 +256,15 @@ test("the box is announced, listed and served, with only the storage address all
   assert.deepEqual(db.calls, [], "the resource and the lists need no database");
 });
 
-test("the box's own tools are for the box, say so, and none of them can approve or publish", () => {
+test("the box's own tools are for the box, say so, and only box_approve can approve", () => {
   const { listTools, TOOLS } = loadMcp("src/lib/mcp/server.ts", mcpDb());
   const own = plain(listTools(TOOLS)).filter((t) => t.name.startsWith("box_"));
-  assert.deepEqual(own.map((t) => t.name), ["box_load", "box_video", "box_boards", "box_upload", "box_submit", "box_status"]);
+  assert.deepEqual(own.map((t) => t.name), ["box_load", "box_video", "box_boards", "box_upload", "box_submit", "box_status", "box_approve"]);
   for (const t of own) {
-    assert.deepEqual(t._meta, { ui: { visibility: ["app"] } }, t.name);
+    const approve = t.name === "box_approve";
+    assert.deepEqual(t._meta, { ui: { visibility: ["app"] }, ...(approve ? { "anthropic/requiresUserInteraction": true } : {}) }, t.name);
     assert.match(t.description, /^Used by the Clip Dash box on screen/, t.name);
-    assert.equal(t.annotations.openWorldHint, false, t.name);
+    assert.deepEqual([t.annotations.openWorldHint, t.annotations.destructiveHint], [approve, approve], t.name);
   }
   for (const file of ["src/lib/mcp/tools/postBox.ts", "src/lib/services/postBox.ts"]) {
     assert.doesNotMatch(fs.readFileSync(path.join(root, file), "utf8"), /from "\.\/approvals"|services\/approvals"|approveGroup\(|api_approve_rows/, file);

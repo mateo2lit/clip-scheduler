@@ -83,7 +83,7 @@ test("the setup steps lead with the address, for all seven apps, and hold no key
   assert.deepEqual(JSON.parse(steps.find((s) => s.id === "cursor").code.text), { mcpServers: { clipdash: { url: "https://clipdash.test/api/mcp" } } });
 });
 
-test("in Settings the connected apps come first, and the switch for the chat is not on any page yet", () => {
+test("in Settings the connected apps come first, and only there is the switch for the chat, off until pressed, with what it risks", () => {
   const read = (f) => fs.readFileSync(path.join(root, f), "utf8");
   const tab = read("src/components/settings/ApiAccessTab.tsx");
   assert.ok(tab.indexOf("<ConnectedApps ") > 0 && tab.indexOf("<ConnectedApps ") < tab.indexOf(">API keys</h2>"));
@@ -91,9 +91,13 @@ test("in Settings the connected apps come first, and the switch for the chat is 
   assert.match(tab, /Or set up an app with an API key/);
   for (const f of ["src/components/settings/ConnectedApps.tsx", "src/components/settings/AppAccessFields.tsx", "src/app/oauth/consent/ConsentClient.tsx"]) {
     const source = read(f);
-    assert.doesNotMatch(source, /allow_chat_approval|chat_approval/, f);
+    if (!f.endsWith("ConnectedApps.tsx")) assert.doesNotMatch(source, /allow_chat_approval|chat_approval/, f);
     assert.doesNotMatch(source, /localStorage|sessionStorage|dangerouslySetInnerHTML|console\./, f);
   }
+  const apps = read("src/components/settings/ConnectedApps.tsx");
+  assert.match(apps, /c\.chat_approval_possible && state\.list\.can_change && <ChatApprovalSwitch/);
+  assert.match(apps, /role="switch" aria-checked=\{on\}/);
+  assert.match(apps, /Clip Dash can&apos;t tell who presses it, so \{c\.app_name\} could press Approve itself\./);
 });
 
 test("Google Analytics is not loaded where someone connects an AI app, nor where the address still holds the request's id", async () => {

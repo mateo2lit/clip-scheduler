@@ -12,7 +12,7 @@ export const SIGN_IN_COLUMNS = {
     "consent_version", "consented_at", "scope", "resource", "activated_at", "last_used_at", "expires_at", "revoked_at", "revoked_reason", "created_at"],
   oauth_codes: ["code_hash", "connection_id", "client_id", "redirect_uri", "code_challenge", "resource", "expires_at", "used_at", "created_at"],
   oauth_tokens: ["token_hash", "kind", "connection_id", "parent_hash", "expires_at", "used_at", "rotated_at", "repeated_at", "next_hash", "next_salt", "created_at"],
-  oauth_chat_tickets: ["ticket_hash", "user_id", "team_id", "connection_id", "upload_id", "group_id", "expires_at", "used_at", "created_at"],
+  oauth_chat_tickets: ["ticket_hash", "user_id", "team_id", "connection_id", "upload_id", "group_id", "content_version", "expires_at", "used_at", "created_at"],
 };
 export const SIGN_IN_UNIQUE = {
   oauth_clients: [["client_id"]], oauth_requests: [["request_hash"]], oauth_codes: [["code_hash"]], oauth_tokens: [["token_hash"]], oauth_chat_tickets: [["ticket_hash"]],
@@ -120,14 +120,14 @@ export const SIGN_IN_RPCS = {
     },
   },
   oauth_chat_ticket_claim: {
-    required: ["p_ticket_hash", "p_user_id", "p_team_id", "p_connection_id", "p_upload_id", "p_group_id"],
+    required: ["p_ticket_hash", "p_user_id", "p_team_id", "p_connection_id", "p_upload_id", "p_group_id", "p_content_version"],
     optional: [],
     run(ctx, p) {
       const c = connectionOf(ctx, p.p_connection_id);
       if (!c || c.user_id !== p.p_user_id || c.team_id !== p.p_team_id || !c.allow_chat_approval || c.mode === "read" || c.revoked_at || past(c.expires_at, ctx.now())) return false;
       const t = ctx.rows("oauth_chat_tickets").find((r) => r.ticket_hash === p.p_ticket_hash);
       if (!t || t.user_id !== p.p_user_id || t.team_id !== p.p_team_id || t.connection_id !== p.p_connection_id || (t.upload_id ?? null) !== p.p_upload_id
-        || (t.group_id ?? null) !== p.p_group_id || t.used_at || past(t.expires_at, ctx.now())) return false;
+        || (t.group_id ?? null) !== p.p_group_id || t.content_version !== p.p_content_version || t.used_at || past(t.expires_at, ctx.now())) return false;
       t.used_at = ctx.iso();
       return true;
     },

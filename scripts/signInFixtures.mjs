@@ -39,13 +39,12 @@ export const challenge = (v = VERIFIER) => crypto.createHash("sha256").update(v)
 /**
  * @param o.env, o.seed (extra rows), o.documents (address -> document, or a function), o.db (another one's database, to look at it with other settings)
  */
-export function signIn({ env = ON, seed = {}, documents = DOCUMENTS, now = NOW, db: sharedDb = null } = {}) {
+export function signIn({ env = ON, seed = {}, documents = DOCUMENTS, now = NOW, db: sharedDb = null, emails = emailMock() } = {}) {
   const users = Object.fromEntries(Object.entries(U).map(([k, id]) => [id, { id, email: `${k}@example.test`, email_confirmed_at: iso(NOW) }]));
   const db = sharedDb ?? fakeSupabase(seedWorkspace(seed), {
     now, users, columns: { ...COLUMNS, api_audit_log: [...COLUMNS.api_audit_log, "connection_id"], ...SIGN_IN_COLUMNS }, unique: { ...UNIQUE, ...SIGN_IN_UNIQUE }, rpcs: SIGN_IN_RPCS,
     sessions: Object.fromEntries(Object.entries(SESSION).map(([k, t]) => [t, users[U[k]]])),
   });
-  const emails = emailMock();
   const fetched = [];
   const logs = [];
   const log = (...a) => logs.push(a.map(String).join(" "));

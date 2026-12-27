@@ -258,19 +258,25 @@ test("an API key is refused on every approval route, by the real sign-in check, 
   assert.deepEqual([row(db, 1).description, row(db, 1).status], ["Hello", "pending_approval"]);
 });
 
-test("nothing for API keys or MCP leads to the approval service", () => {
+test("nothing for API keys leads to the approval service, and MCP only through the one door for a person's own press in the chat", () => {
   const seen = new Set();
   const walk = (dir) => fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
-  const follow = (file) => {
+  const DOOR = "src/lib/services/chatApprovals.ts";
+  const doors = new Set();
+  const follow = (file, from) => {
+    if (file === DOOR) return void doors.add(from);
     if (seen.has(file)) return;
     seen.add(file);
     for (const [, spec] of fs.readFileSync(path.join(root, file), "utf8").matchAll(/from "(@\/[^"]+|\.\.?\/[^"]+)"/g)) {
       const base = spec.startsWith("@/") ? `src/${spec.slice(2)}` : path.posix.join(path.posix.dirname(file), spec);
       const found = [`${base}.ts`, `${base}.tsx`, base, `${base}/index.ts`].find((f) => fs.existsSync(path.join(root, f)) && fs.statSync(path.join(root, f)).isFile());
-      if (found) follow(found);
+      if (found) follow(found, file);
     }
   };
-  for (const file of [...walk("src/app/api/v1"), ...walk("src/app/api/mcp"), ...walk("src/lib/mcp")]) follow(file);
+  for (const file of walk("src/app/api/v1")) follow(file);
+  assert.deepEqual([...doors], []);
+  for (const file of [...walk("src/app/api/mcp"), ...walk("src/lib/mcp")]) follow(file);
+  assert.deepEqual([...doors].sort(), ["src/lib/mcp/tools/postBox.ts", "src/lib/mcp/tools/postBoxApprove.ts"]);
   assert.ok(seen.has("src/lib/services/posts.ts"), "the walk works");
   assert.ok(!seen.has("src/lib/services/approvals.ts"));
 });

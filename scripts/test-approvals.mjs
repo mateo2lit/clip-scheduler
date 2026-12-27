@@ -49,7 +49,7 @@ test("the view shows each pending row as it will be sent, the needed choices, wh
   // YouTube's and TikTok's privacy is the person's choice; elsewhere the column's default means nothing.
   assert.deepEqual(v.rows.map((x) => x.privacy_status), [null, null, null, null]);
   assert.deepEqual(v.rows.map((x) => x.posts_when_approved), ["at_time", "at_time", "at_time", "at_time"]);
-  assert.deepEqual(v.created_by, { source: "api", key_name: "Claude Desktop" });
+  assert.deepEqual(v.created_by, { source: "api", key_name: "Claude Desktop", app: false });
   assert.deepEqual(v.upload, { id: UP.ready, preview_url: `https://supabase.test/signed/clips/${T.team}/clip-41.mp4?expires=900`, preview_unavailable: null,
     duration_seconds: 12.5, width: 1080, height: 1920 });
   assert.ok(!JSON.stringify(v).includes("SECRET"));

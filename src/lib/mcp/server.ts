@@ -14,6 +14,7 @@ import { listUploadsTool, createUploadTool, completeUploadTool, getUploadTool } 
 import { listPostsTool, getPostTool, validatePostTool } from "./tools/postsRead";
 import { createPostTool, updatePostTool, cancelPostTool, retryPostTool } from "./tools/postsWrite";
 import { POST_BOX_TOOLS } from "./tools/postBox";
+import { boxApproveTool } from "./tools/postBoxApprove";
 
 export const SERVER_INFO: { name: "clipdash"; title: "Clip Dash"; version: "1.0.0-preview" } = {
   name: "clipdash",
@@ -40,6 +41,7 @@ export const TOOLS: readonly AnyMcpTool[] = [
   cancelPostTool,
   retryPostTool,
   ...POST_BOX_TOOLS,
+  boxApproveTool,
 ];
 
 export type ToolListing = {

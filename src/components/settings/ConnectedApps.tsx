@@ -105,6 +105,46 @@ function EditDialog({ connection, list, onClose, onSaved }: { connection: Connec
   );
 }
 
+/**
+ * "Let me approve in chat", off until the person switches it on here. Nothing an AI app can call changes
+ * it, and no tool speaks of it. The sentence says what it risks: we cannot see who presses a button in a chat.
+ */
+function ChatApprovalSwitch({ connection: c, onSaved }: { connection: ConnectionView; onSaved: () => Promise<void> }) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const on = c.allow_chat_approval;
+  async function toggle() {
+    setSaving(true);
+    setError(null);
+    try {
+      const r = await call(`${PATH}/${c.id}`, "PATCH", { allow_chat_approval: !on });
+      if (r?.json?.ok) await onSaved();
+      else if (r) setError(r.json?.error?.message ?? "Couldn't save the change. Please try again.");
+    } catch {
+      setError("Couldn't save the change. Please try again.");
+    }
+    setSaving(false);
+  }
+  return (
+    <div className="mt-4 flex items-start justify-between gap-4 rounded-2xl border border-white/10 bg-white/[0.02] px-4 py-3">
+      <div className="min-w-0">
+        <p id={`chat-${c.id}`} className="text-sm font-medium text-white/90">Let me approve in chat</p>
+        <p id={`chat-${c.id}-about`} className="mt-0.5 text-xs leading-relaxed text-white/60">
+          Adds an Approve button to the Clip Dash box in your {c.app_name} chats. Clip Dash can&apos;t tell who presses it, so {c.app_name} could press Approve itself.
+        </p>
+        <p className="mt-1 text-xs leading-relaxed text-white/60">You get an email each time, and at least 5 minutes to stop the posts. TikTok posts are always approved on Clip Dash.</p>
+        {error && <p className="mt-1 text-xs text-red-300" role="alert">{error}</p>}
+      </div>
+      <button
+        type="button" role="switch" aria-checked={on} aria-labelledby={`chat-${c.id}`} aria-describedby={`chat-${c.id}-about`} disabled={saving} onClick={() => void toggle()}
+        className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full border transition-colors disabled:opacity-40 ${on ? "border-emerald-400/60 bg-emerald-500/70" : "border-white/20 bg-white/10"}`}
+      >
+        <span className={`absolute left-0.5 top-0.5 h-[18px] w-[18px] rounded-full bg-white transition-transform ${on ? "translate-x-5" : ""}`} />
+      </button>
+    </div>
+  );
+}
+
 export function ConnectedApps({ state, reload, emails = {} }: { state: ConnectedAppsState; reload: () => Promise<void>; emails?: Record<string, string> }) {
   const [editing, setEditing] = useState<ConnectionView | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -167,6 +207,7 @@ export function ConnectedApps({ state, reload, emails = {} }: { state: Connected
                   <button type="button" className={DANGER} aria-label={`Disconnect ${c.app_name}`} onClick={() => { setConfirming(c.id); setError(null); }}>Disconnect</button>
                 </div>
               </div>
+              {c.chat_approval_possible && state.list.can_change && <ChatApprovalSwitch connection={c} onSaved={reload} />}
               {confirming === c.id && (
                 <div className="mt-4 rounded-2xl border border-red-500/20 bg-red-500/[0.05] p-4">
                   <p className="text-sm text-white/85">Disconnect this app? It stops working at once. Posts already approved still go out; posts that would go out without approval will wait for it.</p>

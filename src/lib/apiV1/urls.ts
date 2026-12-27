@@ -7,6 +7,11 @@ export function approvalUrl(groupId: string): string {
   return `${siteUrl()}/approve/${encodeURIComponent(groupId)}`;
 }
 
+/** Where posts approved in a chat can still be stopped. Opening it changes nothing. */
+export function stopUrl(groupId: string): string {
+  return `${approvalUrl(groupId)}/stop`;
+}
+
 /** The drop page's token rides in the fragment, so it never reaches server logs. */
 export function dropUrl(token: string): string {
   return `${siteUrl()}/drop#${token}`;

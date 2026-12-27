@@ -161,6 +161,14 @@ select.input option { color: #0b0f19; background: #ffffff; }
 .lines button:hover { background: var(--field); }
 .lines button:focus-visible { outline-offset: -2px; }
 
+.lines:focus { outline: none; }
+.lines .line.review { align-items: flex-start; padding: 12px; }
+.text { white-space: pre-wrap; }
+dl { margin: 0; display: grid; gap: 2px; }
+dl > div { display: flex; gap: 8px; }
+dt { flex: 0 0 116px; color: var(--soft); }
+dd { margin: 0; flex: 1 1 0; min-width: 0; }
+
 .toggle { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; min-height: 28px; }
 .toggle input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); flex: none; }
 .more { display: flex; align-items: center; gap: 6px; margin-left: -4px; }
@@ -172,6 +180,7 @@ select.input option { color: #0b0f19; background: #ffffff; }
 .bad { color: var(--bad); }
 .note.bad { background: var(--bad-soft); }
 .good { color: var(--good); }
+.note.good { background: var(--field); }
 .address { user-select: all; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

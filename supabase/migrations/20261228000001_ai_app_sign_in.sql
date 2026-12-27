@@ -102,7 +102,7 @@ create index if not exists idx_oauth_tokens_parent on public.oauth_tokens (paren
 create index if not exists idx_oauth_tokens_expires on public.oauth_tokens (expires_at);
 
 -- 6. One-use tickets for approving inside the chat. Each is bound to one person, workspace and
---    connection, and to a video, a post group, or both. Used by nothing yet: the box in the chat will.
+--    connection, to a video, a post group, or both, and to the exact content the person was shown.
 create table if not exists public.oauth_chat_tickets (
   ticket_hash   text primary key,
   user_id       uuid not null references auth.users(id) on delete cascade,
@@ -110,6 +110,7 @@ create table if not exists public.oauth_chat_tickets (
   connection_id uuid not null references public.oauth_connections(id) on delete cascade,
   upload_id     uuid references public.uploads(id) on delete cascade,
   group_id      uuid,                    -- scheduled_posts.group_id (a group has no table of its own)
+  content_version text not null check (content_version ~ '^[0-9a-f]{32}$'),  -- what the box showed (services/approvals.ts)
   expires_at    timestamptz not null default now() + interval '15 minutes',
   used_at       timestamptz,
   created_at    timestamptz not null default now(),
@@ -344,11 +345,11 @@ begin
 end;
 $$;
 
--- 12. Uses a chat ticket: true once, and only for the exact person, workspace, connection, video and
---     group it was made for, while the connection is live, may write, and the person still allows
---     approving in the chat. Every other call returns false and changes nothing.
+-- 12. Uses a chat ticket: true once, and only for the exact person, workspace, connection, video,
+--     group and content it was made for, while the connection is live, may write, and the person still
+--     allows approving in the chat. Every other call returns false and changes nothing.
 create or replace function public.oauth_chat_ticket_claim(
-  p_ticket_hash text, p_user_id uuid, p_team_id uuid, p_connection_id uuid, p_upload_id uuid, p_group_id uuid
+  p_ticket_hash text, p_user_id uuid, p_team_id uuid, p_connection_id uuid, p_upload_id uuid, p_group_id uuid, p_content_version text
 )
 returns boolean
 language plpgsql security definer set search_path = ''
@@ -369,6 +370,7 @@ begin
      and t.user_id = p_user_id and t.team_id = p_team_id and t.connection_id = p_connection_id
      and t.upload_id is not distinct from p_upload_id
      and t.group_id is not distinct from p_group_id
+     and t.content_version = p_content_version
      and t.used_at is null
      and t.expires_at > now();
   return found;
@@ -379,11 +381,11 @@ revoke all on function public.oauth_approve(text, text, uuid, uuid, text, text, 
 revoke all on function public.oauth_redeem_code(text, text, text, text, text, text, text, int, int, int) from public, anon, authenticated;
 revoke all on function public.oauth_refresh(text, text, text, text, text, int, int, int, int) from public, anon, authenticated;
 revoke all on function public.oauth_access(text) from public, anon, authenticated;
-revoke all on function public.oauth_chat_ticket_claim(text, uuid, uuid, uuid, uuid, uuid) from public, anon, authenticated;
+revoke all on function public.oauth_chat_ticket_claim(text, uuid, uuid, uuid, uuid, uuid, text) from public, anon, authenticated;
 grant execute on function public.oauth_approve(text, text, uuid, uuid, text, text, text, uuid[], text, text, int, int, int) to service_role;
 grant execute on function public.oauth_redeem_code(text, text, text, text, text, text, text, int, int, int) to service_role;
 grant execute on function public.oauth_refresh(text, text, text, text, text, int, int, int, int) to service_role;
 grant execute on function public.oauth_access(text) to service_role;
-grant execute on function public.oauth_chat_ticket_claim(text, uuid, uuid, uuid, uuid, uuid) to service_role;
+grant execute on function public.oauth_chat_ticket_claim(text, uuid, uuid, uuid, uuid, uuid, text) to service_role;
 
 commit;

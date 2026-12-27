@@ -7,13 +7,15 @@ import type { Issue } from "@/lib/apiV1/errors";
 import { PLATFORM_LABELS, type Platform } from "@/lib/apiV1/schemas";
 import { boxProblems, buildPost, chosenAccounts, initialForm, isDuplicate, serverProblems, type BoxAccount, type BoxContext, type BoxForm, type BoxProblem, type OffPlatform } from "@/lib/postBox/form";
 import { knownZone, zoneName } from "@/lib/postBox/zone";
+import type { ChatRefusal, ChatReview } from "@/lib/services/chatApprovals";
 import { Compose, type Boards, type UploadWait, type Video } from "./Compose";
 import type { Host, Start } from "./host";
 import { Line, Logo, PlatformIcon, Toggle } from "./parts";
+import { Review } from "./Review";
 
 type BoxPost = { id: string; platform: Platform; account_id: string | null; state: "waiting" | "scheduled" | "posting" | "posted" | "failed" | "removed"; scheduled_for: string | null; post_url: string | null; error: string | null };
 type BoxState = { state: "open" | "submitted" | "removed" | "expired"; approval_url: string | null; posts: BoxPost[] };
-type Loaded = { boxId: string; accounts: BoxAccount[]; off: OffPlatform[]; videos: Video[]; names: Record<string, string>; boardsInBox: boolean; canSubmit: boolean; siteUrl: string };
+type Loaded = { boxId: string; accounts: BoxAccount[]; off: OffPlatform[]; videos: Video[]; names: Record<string, string>; boardsInBox: boolean; canSubmit: boolean; siteUrl: string; approveHere: boolean };
 
 const APPROVE = "Review and approve";
 const VIDEO_CHECK_MS = 5_000;
@@ -35,6 +37,8 @@ export function Box({ host, start, context }: { host: Host; start: Start; contex
   const [attempt, setAttempt] = useState(0);
   // An address the app would not open; the person can copy it.
   const [address, setAddress] = useState<string | null>(null);
+  // What approving in the chat takes: only in memory, so a chat opened again goes through the website.
+  const [review, setReview] = useState<ChatReview | null>(null);
   const locale = typeof context.locale === "string" ? context.locale : undefined;
   const timeZone = useMemo(() => knownZone(context.timeZone, Intl.DateTimeFormat().resolvedOptions().timeZone), [context.timeZone]);
 
@@ -48,7 +52,7 @@ export function Box({ host, start, context }: { host: Host; start: Start; contex
       const d = r.data;
       const next: Loaded = {
         boxId: d.box_id, accounts: d.accounts ?? [], off: d.unavailable_platforms ?? [], videos: d.uploads ?? [], names: r.meta.account_names ?? {},
-        boardsInBox: d.boards_in_box === true, canSubmit: d.can_submit !== false, siteUrl: d.site_url ?? "",
+        boardsInBox: d.boards_in_box === true, canSubmit: d.can_submit !== false, siteUrl: d.site_url ?? "", approveHere: r.meta.approve_in_box === true,
       };
       const first = initialForm(start.draft, next.accounts, next.off, timeZone, Date.now());
       const kept = savedForm(host.saved(), next.boxId, first.form);
@@ -71,9 +75,9 @@ export function Box({ host, start, context }: { host: Host; start: Start; contex
   }
   if (!loaded || !form || !box) return <Frame><p class="soft" role="status">Loading your accounts…</p></Frame>;
   if (box.state === "open") {
-    return <Open host={host} context={context} loaded={loaded} setLoaded={setLoaded} form={form} setForm={setForm} notes={notes} timeZone={timeZone} locale={locale} onBox={setBox} onAddress={setAddress} />;
+    return <Open host={host} context={context} loaded={loaded} setLoaded={setLoaded} form={form} setForm={setForm} notes={notes} timeZone={timeZone} locale={locale} onBox={setBox} onAddress={setAddress} onReview={setReview} />;
   }
-  return <Outcome host={host} box={box} onBox={setBox} address={address} onAddress={setAddress} loaded={loaded} timeZone={timeZone} locale={locale} />;
+  return <Outcome host={host} box={box} onBox={setBox} review={review} onReview={setReview} address={address} onAddress={setAddress} loaded={loaded} timeZone={timeZone} locale={locale} />;
 }
 
 export function Frame({ children, title = "New post" }: { children: preact.ComponentChildren; title?: string }) {
@@ -98,9 +102,10 @@ function savedForm(saved: Record<string, unknown> | null, boxId: string, fresh: 
 type OpenProps = {
   host: Host; context: McpUiHostContext; loaded: Loaded; setLoaded: (l: Loaded) => void; form: BoxForm; setForm: (f: BoxForm) => void;
   notes: string[]; timeZone: string; locale?: string; onBox: (b: BoxState) => void; onAddress: (url: string | null) => void;
+  onReview: (r: ChatReview | null) => void;
 };
 
-function Open({ host, context, loaded, setLoaded, form, setForm, notes, timeZone, locale, onBox, onAddress }: OpenProps) {
+function Open({ host, context, loaded, setLoaded, form, setForm, notes, timeZone, locale, onBox, onAddress, onReview }: OpenProps) {
   const [all, setAll] = useState(false);
   const [showProblems, setShowProblems] = useState(false);
   const [refused, setRefused] = useState<{ problems: BoxProblem[]; duplicate: boolean; text: string | null } | null>(null);
@@ -184,10 +189,12 @@ function Open({ host, context, loaded, setLoaded, form, setForm, notes, timeZone
         return setRefused({ problems: found, duplicate: isDuplicate(issues), text: found.length > 0 ? null : "Clip Dash couldn't prepare this yet. Try again in a moment." });
       }
       if (context.displayMode === "fullscreen") void host.mode("inline");
+      const review = readReview(r.meta.approval);
+      onReview(review);
       onBox(next);
       if (next.state === "submitted" && next.approval_url) {
         void host.tell(preparedText(next, loaded.boxId, timeZone, locale));
-        onAddress((await host.open(next.approval_url)) ? null : next.approval_url);
+        if (!review) onAddress((await host.open(next.approval_url)) ? null : next.approval_url);
       }
     } finally {
       busy.current = false;
@@ -224,11 +231,16 @@ function Open({ host, context, loaded, setLoaded, form, setForm, notes, timeZone
           <button type="button" class="button" onClick={() => void submit()} disabled={sending || !loaded.canSubmit} aria-busy={sending}>{sending ? "Preparing…" : APPROVE}</button>
           <button type="button" class="plain" onClick={() => void (all ? showLess() : showAll())}>{all ? "Fewer options" : "All options"}</button>
         </div>
-        <p class="small soft">Opens Clip Dash with everything filled in. Nothing is posted until you approve there.</p>
+        <p class="small soft">{loaded.approveHere ? "Shows you the finished posts first. Nothing is posted until you approve." : "Opens Clip Dash with everything filled in. Nothing is posted until you approve there."}</p>
       </div>
     </Frame>
   );
 }
+
+const readReview = (v: unknown): ChatReview | null => {
+  const r = v as Partial<ChatReview> | null | undefined;
+  return r && typeof r.ticket === "string" && typeof r.content_version === "string" && Array.isArray(r.posts) && r.posts.length > 0 ? (r as ChatReview) : null;
+};
 
 /** What the assistant is told. Platform names and times only: never an account's real name. */
 function preparedText(box: BoxState, boxId: string, timeZone: string, locale?: string): string {
@@ -345,10 +357,23 @@ function useBoards(host: Host, loaded: Loaded, form: BoxForm): Record<string, Bo
 
 const STATE_WORDS: Record<BoxPost["state"], string> = { waiting: "Waiting for your approval", scheduled: "Scheduled", posting: "Posting now", posted: "Posted", failed: "Didn't go out", removed: "Removed" };
 
-function Outcome({ host, box, onBox, address, onAddress, loaded, timeZone, locale }: {
-  host: Host; box: BoxState; onBox: (b: BoxState) => void; address: string | null; onAddress: (url: string | null) => void; loaded: Loaded; timeZone: string; locale?: string;
+/** Shown when approving in the chat did not work. The posts still wait, and the button below opens the website. */
+const REFUSED: Record<ChatRefusal, string> = {
+  not_allowed: "Approving in the chat is switched off for this app. You can approve on Clip Dash.",
+  ticket: "This box can't approve these posts any more. You can approve them on Clip Dash.",
+  changed: "These posts changed since they were shown here. Check them on Clip Dash.",
+  refused: "Clip Dash couldn't approve these posts here. Finish them on Clip Dash.",
+};
+/** A little before the ticket itself runs out. */
+const REVIEW_FOR_MS = 14.5 * 60_000;
+
+function Outcome({ host, box, onBox, review, onReview, address, onAddress, loaded, timeZone, locale }: {
+  host: Host; box: BoxState; onBox: (b: BoxState) => void; review: ChatReview | null; onReview: (r: ChatReview | null) => void; address: string | null; onAddress: (url: string | null) => void; loaded: Loaded; timeZone: string; locale?: string;
 }) {
   const [paused, setPaused] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [notice, setNotice] = useState<{ tone: "good" | "warn"; text: string; detail?: string } | null>(null);
+  const pressed = useRef(false);
   // Every post seen so far, so one that is rejected or cancelled is shown as removed instead of vanishing.
   const seen = useRef(new Map<string, BoxPost>());
   for (const p of box.posts) seen.current.set(p.id, p);
@@ -379,6 +404,36 @@ function Outcome({ host, box, onBox, address, onAddress, loaded, timeZone, local
     return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", back); };
   }, [active, paused, refresh]);
 
+  useEffect(() => {
+    if (!review) return;
+    const t = setTimeout(() => {
+      onReview(null);
+      setNotice({ tone: "warn", text: REFUSED.ticket });
+    }, REVIEW_FOR_MS);
+    return () => clearTimeout(t);
+  }, [review]);
+
+  const approve = async () => {
+    if (!review || pressed.current) return;
+    pressed.current = true;
+    setApproving(true);
+    const r = await host.call("box_approve", { box_id: loaded.boxId, ticket: review.ticket, content_version: review.content_version });
+    setApproving(false);
+    // Used up, whatever came of it.
+    onReview(null);
+    if (!r.ok) {
+      setNotice({ tone: "warn", text: `${r.message} If your posts still wait below, approve them on Clip Dash.` });
+      return void refresh();
+    }
+    onBox(r.data.box as BoxState);
+    if (r.data.approved > 0) {
+      setNotice({ tone: "good", text: r.data.emailed ? "Approved. We emailed you a link to stop them until they go out." : "Approved. We couldn't email you, but you can stop them until they go out with the button below." });
+      void host.tell(`I approved ${r.data.approved === 1 ? "1 post" : `${r.data.approved} posts`} in the Clip Dash box. get_post with group_id ${loaded.boxId} shows the status.`);
+    } else {
+      setNotice({ tone: "warn", text: REFUSED[r.data.reason as ChatRefusal] ?? REFUSED.refused, detail: typeof r.meta.detail === "string" ? r.meta.detail : undefined });
+    }
+  };
+
   const open = async (url: string) => onAddress((await host.open(url)) ? null : url);
   if (box.state === "expired") {
     return (
@@ -389,12 +444,29 @@ function Outcome({ host, box, onBox, address, onAddress, loaded, timeZone, local
   }
   const waiting = posts.some((p) => p.state === "waiting");
   const title = box.state === "removed" || posts.every((p) => p.state === "removed") ? "Removed" : waiting ? "Ready for your approval" : posts.every((p) => p.state === "posted") ? "Posted" : "Your posts";
+  // Something else approved, changed or removed them meanwhile: the list below says so.
+  if (review && posts.every((p) => p.state === "waiting")) {
+    return (
+      <Frame title="Check and approve">
+        <Review review={review} timeZone={timeZone} locale={locale} busy={approving} onApprove={() => void approve()} onSite={() => void open(box.approval_url ?? loaded.siteUrl)} onOpen={(url) => void open(url)} />
+        {address && <p class="note tight" role="status"><span>Open this address in your browser:</span> <span class="address wrap">{address}</span></p>}
+      </Frame>
+    );
+  }
+  const onlyTikTok = posts.filter((p) => p.state === "waiting").every((p) => p.platform === "tiktok");
+  const stoppable = posts.filter((p) => p.state === "scheduled").length;
   const name = (p: BoxPost) => {
     const a = loaded.accounts.find((x) => x.id === p.account_id);
     return a ? (loaded.names[a.id] ?? a.display_name) : "";
   };
   return (
     <Frame title={title}>
+      {notice && (
+        <div class={`note tight ${notice.tone}`} role={notice.tone === "warn" ? "alert" : "status"}>
+          <p>{notice.text}</p>
+          {notice.detail && <p class="wrap">{notice.detail}</p>}
+        </div>
+      )}
       {posts.length === 0 && <p class="note">These posts were removed, so nothing goes out. Ask your assistant to open a new box to post again.</p>}
       {posts.length > 0 && (
         <ul class="lines" aria-live="polite">
@@ -424,10 +496,11 @@ function Outcome({ host, box, onBox, address, onAddress, loaded, timeZone, local
       {waiting && posts.some((p) => p.state === "waiting" && p.scheduled_for && Date.parse(p.scheduled_for) > Date.now()) && <p class="small soft">Times are in {zoneName(timeZone, locale)}.</p>}
       {waiting && box.approval_url && (
         <div class="tight">
-          <div class="actions"><button type="button" class="button" onClick={() => void open(box.approval_url!)}>Approve on Clip Dash</button></div>
+          <div class="actions"><button type="button" class="button" onClick={() => void open(box.approval_url!)}>{onlyTikTok ? "Finish TikTok on Clip Dash" : "Approve on Clip Dash"}</button></div>
           <p class="small soft">Nothing is posted until you approve. Posts not approved within 7 days are removed.</p>
         </div>
       )}
+      {stoppable > 0 && loaded.siteUrl && <div class="actions"><button type="button" class="plain" onClick={() => void open(`${loaded.siteUrl}/approve/${loaded.boxId}/stop`)}>{stoppable === 1 ? "See or stop this post" : "See or stop these posts"}</button></div>}
       {address && <p class="note tight" role="status"><span>Open this address in your browser:</span> <span class="address wrap">{address}</span></p>}
       {posts.some((p) => p.state === "failed") && <p class="small soft">You can see why and try again on the Scheduled page of Clip Dash.</p>}
       {paused && active && <div class="actions"><button type="button" class="plain" onClick={() => { void refresh(); setPaused(false); }}>Check again</button></div>}

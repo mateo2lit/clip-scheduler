@@ -337,7 +337,7 @@ test("the approval page and the email name the app", async () => {
   const c = await s.connect({ accounts });
   const made = await toolCall(s.mcp, "create_post", create(), { key: c.access });
   const v = await s.page("src/app/api/approvals/[groupId]/route.ts", "GET", { params: { groupId: made.structuredContent.group.group_id } });
-  assert.deepEqual(v.body.data?.created_by, { source: "mcp", key_name: "Claude" });
+  assert.deepEqual(v.body.data?.created_by, { source: "mcp", key_name: "Claude", app: true });
   assert.equal(s.emails.sent.at(-1).args[1].keyName, "Claude");
 });
 

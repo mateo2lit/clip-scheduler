@@ -766,6 +766,41 @@ export async function sendApprovalNeededEmail(
   }
 }
 
+/**
+ * Sent right after posts were approved in the chat of an AI app, so a person who did not press the
+ * button finds out while the posts can still be stopped. Always sent: it is a safety notice. The link
+ * only opens a page; nothing changes until a button there is pressed. True only when Resend accepted it.
+ */
+export async function sendApprovedInChatEmail(
+  to: string,
+  args: { appName: string; targets: Array<{ platform: string; account: string; goesOutAt: string }>; stopUrl: string }
+): Promise<boolean> {
+  if (!canSend()) return false;
+  const posts = args.targets.length === 1 ? "1 post" : `${args.targets.length} posts`;
+  const rows = args.targets
+    .map((t) => `<li style="margin:0 0 6px 0;"><strong>${escapeHtml(providerLabel(t.platform))}</strong> · ${escapeHtml(t.account)} · ${escapeHtml(formatUtc(t.goesOutAt) ?? "soon")}</li>`)
+    .join("");
+  try {
+    const rendered = renderEmail({
+      preview: `${posts} will go out. You can still stop ${args.targets.length === 1 ? "it" : "them"}.`,
+      theme: "warning",
+      heading: `Approved from ${args.appName}`,
+      bodyHtml: `
+        <p style="margin:0 0 12px 0;">${posts} ${args.targets.length === 1 ? "was" : "were"} approved in your ${escapeHtml(args.appName)} chat and will go out at:</p>
+        <ul style="margin:0 0 12px 0;padding-left:18px;">${rows}</ul>
+        <p style="margin:0;"><strong>Was this not you?</strong> Stop ${args.targets.length === 1 ? "it" : "them"} now, then turn off approving in the chat in Settings, under AI &amp; API.</p>
+      `,
+      primaryCtaLabel: args.targets.length === 1 ? "See or stop this post" : "See or stop these posts",
+      primaryCtaUrl: args.stopUrl,
+      footerNote: "We send this every time posts are approved in the chat of an AI app you connected.",
+    });
+    return await sendEmail(to, `Approved from ${args.appName}: ${posts}`, rendered);
+  } catch (e) {
+    console.error("Failed to send approved in chat email:", loggable(e));
+    return false;
+  }
+}
+
 const ACCESS_TEXT: Record<string, string> = {
   read: "It can look at these accounts, your uploads and your posts, and can't change anything.",
   prepare: "It can upload videos and prepare posts. Nothing is published until you approve it.",

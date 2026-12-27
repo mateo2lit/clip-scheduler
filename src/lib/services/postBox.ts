@@ -1,8 +1,8 @@
 // What the Clip Dash box in a chat does on the server (tools: src/lib/mcp/tools/postBox.ts).
 //
 // The box only ever prepares posts: submitBox makes them wait for approval, whatever the key's mode
-// and the platforms allow. Approving inside the chat is a later step; it would be a function of its
-// own next to these (see "In-chat approval" at the end), never a change to submitBox.
+// and the platforms allow. Approving them in the chat is a separate step with its own rules
+// (services/chatApprovals.ts); nothing here can do it.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getUploadsBucket } from "@/lib/uploadsBucket";
 import { apiError, isApiError, type Issue } from "@/lib/apiV1/errors";
@@ -86,6 +86,8 @@ export async function boxState(actor: Actor, boxId: string): Promise<BoxState> {
  * `busy` means an earlier click is still being handled (ask boxState again in a moment).
  */
 export type SubmitResult = { box: BoxState; problems: Issue[]; busy: boolean };
+/** `created`: this very call made the posts, so it is the one that may offer approving in the chat. */
+export type Submitted = SubmitResult & { created: boolean };
 
 const RUNNING_CODES = ["idempotency_in_progress", "idempotency_conflict"];
 
@@ -93,17 +95,18 @@ const RUNNING_CODES = ["idempotency_in_progress", "idempotency_conflict"];
  * Makes the box's posts, once, and always waiting for approval. A second click, a second copy of the
  * box or a reload gets the state of the posts already made.
  */
-export async function submitBox(actor: Actor, boxId: string, input: CreatePostInput): Promise<SubmitResult> {
+export async function submitBox(actor: Actor, boxId: string, input: CreatePostInput): Promise<Submitted> {
   requireMode(actor, "create posts");
-  const answer = (box: BoxState, over: Partial<SubmitResult> = {}): SubmitResult => ({ box, problems: [], busy: false, ...over });
+  const answer = (box: BoxState, over: Partial<Submitted> = {}): Submitted => ({ box, problems: [], busy: false, created: false, ...over });
   const before = await boxState(actor, boxId);
   if (before.state !== "open") return answer(before);
 
   // Every problem at once: createPost alone stops at the first.
   const check = await validatePost(actor, input);
   if (!check.valid) return answer(before, { problems: [...check.errors, ...check.targets.flatMap((t) => t.errors)] });
+  let replayed: boolean;
   try {
-    await createPost(actor, input, { idempotencyKey: `box:${boxId}`, source: "mcp", groupId: boxId, alwaysApproval: true });
+    ({ replayed } = await createPost(actor, input, { idempotencyKey: `box:${boxId}`, source: "mcp", groupId: boxId, alwaysApproval: true }));
   } catch (e) {
     if (!isApiError(e) || !RUNNING_CODES.includes(e.code)) throw e;
     // Another click with this box is creating them, with the same or other choices: the first one counts.
@@ -112,7 +115,7 @@ export async function submitBox(actor: Actor, boxId: string, input: CreatePostIn
   }
   const after = await boxState(actor, boxId);
   // Made by an earlier click and gone since: the stored answer says "created", the database says no.
-  return answer(after.state === "open" ? { state: "removed", ...NOTHING } : after);
+  return answer(after.state === "open" ? { state: "removed", ...NOTHING } : after, { created: !replayed && after.state === "submitted" });
 }
 
 // ---- The video ----
@@ -169,9 +172,3 @@ export async function privateBoards(actor: Actor, accountId: string): Promise<Bo
     return null;
   }
 }
-
-// ---- In-chat approval (not built) ----
-// box_approve would take { box_id, ticket, content_version, choices } and, after its own checks
-// (a signed-in app never an API key, the person's switch, a one-use ticket sent only in a result's
-// _meta), call approveGroup in approvals.ts for the group `box_id`. submitBox stays as it is: the
-// posts exist and wait first, so a refused or expired ticket always leaves the approval page.

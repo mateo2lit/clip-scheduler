@@ -25,7 +25,10 @@ export type ConnectionView = {
   is_mine: boolean;
   /** Set when it belongs to another workspace of this person: it can be disconnected here, not changed. */
   other_workspace: string | null;
+  /** "Let me approve in chat". */
   allow_chat_approval: boolean;
+  /** Whether that can be switched on: only for this person's own connections that live in Claude or ChatGPT and may prepare posts. */
+  chat_approval_possible: boolean;
 };
 
 export type ConnectionList = { connections: ConnectionView[]; accounts: AccountChoice[]; publish_modes: Record<string, string>; can_change: boolean };
@@ -33,7 +36,7 @@ export type ConnectionList = { connections: ConnectionView[]; accounts: AccountC
 const isAdmin = (web: WebActor) => web.role === "owner" || web.role === "admin";
 const NOT_FOUND = () => new PageError("connection_not_found", "That app is no longer connected. Reload the page to see the current list.", 404);
 
-const toView = (c: ConnectionRow, web: WebActor, workspaces: Map<string, string>): ConnectionView => ({
+const toView = (c: ConnectionRow, web: WebActor, workspaces: Map<string, string>, chat: boolean): ConnectionView => ({
   id: c.id,
   app_name: c.client_name,
   return_host: c.redirect_host,
@@ -46,7 +49,11 @@ const toView = (c: ConnectionRow, web: WebActor, workspaces: Map<string, string>
   is_mine: c.user_id === web.userId,
   other_workspace: c.team_id === web.teamId ? null : (workspaces.get(c.team_id) ?? "another workspace"),
   allow_chat_approval: c.allow_chat_approval,
+  chat_approval_possible: chat,
 });
+
+const chatFor = async (c: ConnectionRow, web: WebActor): Promise<boolean> =>
+  c.user_id === web.userId && c.team_id === web.teamId && c.mode !== "read" && (await chatApprovalPossible(c));
 
 /** The person's own live connections, in every workspace; owners and admins also see everyone's in this one. */
 export async function listConnections(web: WebActor): Promise<ConnectionList> {
@@ -65,8 +72,9 @@ export async function listConnections(web: WebActor): Promise<ConnectionList> {
     if (error) throw dbFailure("workspace names", error);
     for (const t of (data ?? []) as Array<{ id: string; name: string | null }>) if (t.name) names.set(t.id, t.name);
   }
+  const newest = [...rows.values()].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   return {
-    connections: [...rows.values()].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).map((c) => toView(c, web, names)),
+    connections: await Promise.all(newest.map(async (c) => toView(c, web, names, await chatFor(c, web)))),
     accounts,
     publish_modes: publishModes(web.teamId),
     can_change: isApiEnabledForTeam(web.teamId),
@@ -109,7 +117,7 @@ export async function updateConnection(web: WebActor, id: string, body: Record<s
     }
     if (body.allow_chat_approval !== c.allow_chat_approval) { patch.allow_chat_approval = body.allow_chat_approval; changed.push(`approving in the chat ${body.allow_chat_approval ? "on" : "off"}`); }
   }
-  if (changed.length === 0) return toView(c, web, new Map());
+  if (changed.length === 0) return toView(c, web, new Map(), await chatFor(c, web));
 
   const { data, error } = await supabaseAdmin.from("oauth_connections").update(patch).eq("id", id).eq("user_id", web.userId).eq("team_id", web.teamId).is("revoked_at", null).select(CONNECTION_COLUMNS).maybeSingle<ConnectionRow>();
   if (error) throw dbFailure("connection update", error);
@@ -124,7 +132,7 @@ export async function updateConnection(web: WebActor, id: string, body: Record<s
     const names = (await accountChoices(web).catch(() => [])).filter((a) => ids.includes(a.id)).map((a) => a.display_name);
     await tellAboutConnection({ userId: web.userId, appName: c.client_name, workspace: team?.name || "My Team", access: mode, accounts: names, changed: true });
   }
-  return toView(data, web, new Map());
+  return toView(data, web, new Map(), await chatFor(data, web));
 }
 
 /** A person can disconnect their own, in any workspace; owners and admins anyone's in theirs. Works even when AI & API is off. */

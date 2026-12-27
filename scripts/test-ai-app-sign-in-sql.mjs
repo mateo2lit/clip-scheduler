@@ -26,6 +26,7 @@ const REDIRECT = "https://claude.ai/api/mcp/auth_callback";
 const RESOURCE = "https://clipdash.test/api/mcp";
 const APP = "https://claude.ai/oauth/mcp-oauth-client-metadata";
 const CHALLENGE = "C".repeat(43);
+const SEEN = "a".repeat(32); // a content_version
 
 /** What the cases need from a database: rpc, insert, update, select, and the database's clock. */
 function memory() {
@@ -357,12 +358,12 @@ const CASES = {
     const db = await opened(make);
     const c = await db.connect();
     const other = await db.connect();
-    const ticket = async (hash, more = {}) => db.insert("oauth_chat_tickets", { ticket_hash: hash, user_id: ME, team_id: TEAM, connection_id: c.id, upload_id: UPLOAD, group_id: null, expires_at: await db.at(15 * MINUTE), ...more });
-    const claim = (hash, more = {}) => db.rpc("oauth_chat_ticket_claim", { p_ticket_hash: hash, p_user_id: ME, p_team_id: TEAM, p_connection_id: c.id, p_upload_id: UPLOAD, p_group_id: null, ...more });
+    const ticket = async (hash, more = {}) => db.insert("oauth_chat_tickets", { ticket_hash: hash, user_id: ME, team_id: TEAM, connection_id: c.id, upload_id: UPLOAD, group_id: null, content_version: SEEN, expires_at: await db.at(15 * MINUTE), ...more });
+    const claim = (hash, more = {}) => db.rpc("oauth_chat_ticket_claim", { p_ticket_hash: hash, p_user_id: ME, p_team_id: TEAM, p_connection_id: c.id, p_upload_id: UPLOAD, p_group_id: null, p_content_version: SEEN, ...more });
     await ticket("t1");
     assert.equal(await claim("t1"), false, "the person has not allowed approving in the chat");
     for (const id of [c.id, other.id]) await db.update("oauth_connections", { id }, { allow_chat_approval: true });
-    for (const wrong of [{ p_user_id: MATE }, { p_team_id: TEAM2 }, { p_connection_id: other.id }, { p_upload_id: UPLOAD2 }, { p_group_id: GROUP }, { p_upload_id: null }, { p_connection_id: uuid(99) }]) {
+    for (const wrong of [{ p_user_id: MATE }, { p_team_id: TEAM2 }, { p_connection_id: other.id }, { p_upload_id: UPLOAD2 }, { p_group_id: GROUP }, { p_upload_id: null }, { p_connection_id: uuid(99) }, { p_content_version: "b".repeat(32) }, { p_content_version: null }]) {
       assert.equal(await claim("t1", wrong), false, JSON.stringify(wrong));
     }
     assert.equal(await claim("t2"), false, "unknown");
@@ -414,11 +415,13 @@ test("on Postgres: rights, rules on the rows, and what goes when a login or a wo
   assert.ok(await db.access(c.access));
   await pg.exec("reset role");
 
-  await assert.rejects(pg.query("insert into public.oauth_chat_tickets (ticket_hash, user_id, team_id, connection_id) values ('x', $1, $2, $3)", [ME, TEAM, c.id]), /check constraint/, "bound to nothing");
-  await assert.rejects(pg.query("insert into public.oauth_chat_tickets (ticket_hash, user_id, team_id, connection_id, upload_id, expires_at) values ('x', $1, $2, $3, $4, now() + interval '2 hours')", [ME, TEAM, c.id, UPLOAD]), /check constraint/, "too long");
+  await assert.rejects(pg.query("insert into public.oauth_chat_tickets (ticket_hash, user_id, team_id, connection_id, content_version) values ('x', $1, $2, $3, $4)", [ME, TEAM, c.id, SEEN]), /check constraint/, "bound to nothing");
+  await assert.rejects(pg.query("insert into public.oauth_chat_tickets (ticket_hash, user_id, team_id, connection_id, upload_id, content_version, expires_at) values ('x', $1, $2, $3, $4, $5, now() + interval '2 hours')", [ME, TEAM, c.id, UPLOAD, SEEN]), /check constraint/, "too long");
   await assert.rejects(pg.query("update public.oauth_connections set allowed_account_ids = '{}'"), /check constraint/, "no accounts");
   await assert.rejects(pg.query("update public.oauth_connections set mode = 'all'"), /check constraint/);
-  await pg.query("insert into public.oauth_chat_tickets (ticket_hash, user_id, team_id, connection_id, upload_id) values ('x', $1, $2, $3, $4)", [ME, TEAM, c.id, UPLOAD]);
+  await assert.rejects(pg.query("insert into public.oauth_chat_tickets (ticket_hash, user_id, team_id, connection_id, upload_id) values ('x', $1, $2, $3, $4)", [ME, TEAM, c.id, UPLOAD]), /not-null constraint/, "without what was shown");
+  await assert.rejects(pg.query("insert into public.oauth_chat_tickets (ticket_hash, user_id, team_id, connection_id, upload_id, content_version) values ('x', $1, $2, $3, $4, 'v1')", [ME, TEAM, c.id, UPLOAD]), /check constraint/, "not a content version");
+  await pg.query("insert into public.oauth_chat_tickets (ticket_hash, user_id, team_id, connection_id, upload_id, content_version) values ('x', $1, $2, $3, $4, $5)", [ME, TEAM, c.id, UPLOAD, SEEN]);
   const { rows: [ticket] } = await pg.query("select expires_at - created_at = interval '15 minutes' as ok from public.oauth_chat_tickets");
   assert.equal(ticket.ok, true);
 
