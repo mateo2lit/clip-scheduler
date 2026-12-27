@@ -309,6 +309,10 @@ jobs:
 
       - name: Extract audio and transcribe with word timestamps
         run: |
+          # Bound the scene scan and overlap it with speech recognition.
+          timeout 65 ffmpeg -nostdin -threads 1 -skip_frame nokey -i /tmp/source.mp4 -an \
+            -vf "scale=160:-2,select='gt(scene,0.32)',showinfo" -f null - 2>/tmp/scenes.log &
+          SCAN=$!
           # Extract audio at 16kHz mono WAV for Whisper
           ffmpeg -i /tmp/source.mp4 \
             -vn -ar 16000 -ac 1 -f wav \
@@ -329,13 +333,13 @@ jobs:
           sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "scripts"))
           from ai_clips_words import normalize_text, normalize_words
 
-          print("Loading Whisper base model...", flush=True)
-          model = WhisperModel("base", device="cpu", compute_type="int8")
+          print("Loading speech model...", flush=True)
+          model = WhisperModel("small", device="cpu", compute_type="int8")
           print("Transcribing with word timestamps...", flush=True)
 
           segments, info = model.transcribe(
               "/tmp/audio.wav",
-              beam_size=5,
+              beam_size=1,
               language=None,
               vad_filter=True,
               word_timestamps=True,
@@ -365,6 +369,7 @@ jobs:
 
           print(f"Transcript: {len(transcript_lines)} segments, {len(all_words)} words", flush=True)
           PYEOF
+          wait "$SCAN" || true
 
       - name: Mark job as detecting
         env:
@@ -389,7 +394,7 @@ jobs:
           import subprocess
           import sys
           sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "scripts"))
-          from ai_clips_moments import build_prompt, parse_moments
+          from ai_clips_moments import build_prompt, parse_moments, refine, signal_notes, longest_clip
 
           # From a file, not env: GitHub prints env values in each step's log header
           try:
@@ -419,6 +424,12 @@ jobs:
           print(f"Video duration: {total_duration:.1f}s", flush=True)
 
           prompt, stats = build_prompt(transcript, settings, total_duration)
+          prompt += signal_notes("/tmp/audio.wav","/tmp/scenes.log")
+          try:
+              with open("/tmp/word_segments.json") as file:
+                  words = json.load(file)
+          except FileNotFoundError:
+              words = []
           print(f"Transcript: {stats['transcript_chars']} chars, sent {stats['sent_chars']}, "
                 f"sampled={stats['sampled']}", flush=True)
 
@@ -438,7 +449,7 @@ jobs:
               )
               # The reply can start with thinking blocks: read text blocks by type, never content[0].
               text = "" if msg.stop_reason == "refusal" else "".join(b.text for b in msg.content if b.type == "text")
-              validated = parse_moments(text, settings, total_duration)
+              validated = refine(parse_moments(text, settings, total_duration), words, longest_clip(settings["clip_length"]))
               print(f"Claude response {attempt}: {len(text)} chars, stop_reason={msg.stop_reason}, "
                     f"tokens in={msg.usage.input_tokens} out={msg.usage.output_tokens}, "
                     f"moments={len(validated)}", flush=True)

@@ -210,6 +210,75 @@ def parse_moments(reply, settings, duration):
     return moments[: s["clip_count"]]
 
 
+def refine(moments, words, longest):
+    """Prefer a pause or sentence boundary within 2.5 seconds, then keep distinct picks."""
+    words = [w for w in words if _number(w.get("start")) is not None and _number(w.get("end")) is not None]
+    starts, ends = [], []
+    for i, word in enumerate(words):
+        if i == 0 or float(word["start"]) - float(words[i-1]["end"]) >= .35 or \
+                str(words[i-1].get("word", "")).endswith((".", "!", "?")):
+            starts.append(float(word["start"]))
+            if i:
+                ends.append(float(words[i-1]["end"]))
+    if words:
+        ends.append(float(words[-1]["end"]))
+
+    def snap(t, options):
+        near = min(options, key=lambda v: abs(t-v), default=t)
+        return near if abs(t-near) <= 2.5 else t
+
+    chosen = []
+    for m in moments:
+        a, b = snap(m["start"], starts), snap(m["end"], ends)
+        if not MIN_CLIP_SECS <= b-a <= longest:
+            a, b = m["start"], m["end"]
+        if any((min(b,p["end"])-max(a,p["start"])) >= .55 * min(b-a,p["end"]-p["start"]) for p in chosen):
+            continue
+        chosen.append({**m, "start":a, "end":b})
+    return chosen
+
+
+def energy_peaks(samples, rate=16000):
+    import math
+    levels = []
+    while True:
+        block = samples.readframes(rate)
+        if not block:
+            break
+        values = memoryview(block).cast("h")[::16]
+        levels.append(math.sqrt(sum(x*x for x in values)/max(1, len(values))))
+    if not levels:
+        return []
+    floor = sorted(levels)[len(levels)//2]
+    peaks = []
+    for i in sorted(range(len(levels)), key=levels.__getitem__, reverse=True):
+        if levels[i] < max(350, floor*1.45) or len(peaks) >= 25:
+            break
+        if all(abs(i-p)>6 for p in peaks):
+            peaks.append(i)
+    return sorted(peaks)
+
+
+def signal_notes(wav, scenes):
+    import wave
+    try:
+        with wave.open(wav, "rb") as audio:
+            peaks = energy_peaks(audio,audio.getframerate())
+    except (OSError, wave.Error, EOFError):
+        peaks = []
+    try:
+        with open(scenes) as log:
+            cuts = [round(float(t),1) for t in re.findall(r"pts_time:([0-9.]+)",log.read())]
+            cuts = cuts[::max(1,math.ceil(len(cuts)/50))]
+    except OSError:
+        cuts = []
+    if not cuts and not peaks:
+        return ""
+    return (f"\nLoud moments in seconds: {peaks}. Visual changes in seconds: {cuts}. "
+            "Consider reactions and quiet action near these times. A change alone does not prove what "
+            "happened. Describe only what is supported, and include setup and payoff.")
+
+
 def main():
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
@@ -219,7 +288,8 @@ def main():
         prompt, stats = build_prompt(req.get("transcript") or "", req.get("settings"), duration)
         json.dump({"prompt": prompt, "stats": stats}, sys.stdout)
     elif req["op"] == "moments":
-        json.dump({"moments": parse_moments(req.get("reply"), req.get("settings"), duration)}, sys.stdout)
+        picks = parse_moments(req.get("reply"), req.get("settings"), duration)
+        json.dump({"moments": refine(picks, req.get("words") or [], longest_clip(_settings(req.get("settings"))["clip_length"]))}, sys.stdout)
     else:
         sys.exit("unknown op")
 

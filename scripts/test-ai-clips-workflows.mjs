@@ -191,8 +191,9 @@ test("large files use the length, genre, topic and hook the user chose", needsPy
   // One good answer gives one clip, not filler up to three
   assert.equal(done.clips_generated, 1);
   const [m] = done.result_moments_json;
-  assert.deepEqual([m.start_sec, m.end_sec, m.title, m.score], [20, 150, "Pricing", 80]);
-  assert.ok(m.subtitles_json.length > 30 && m.subtitles_json.every((w) => w.start >= 20 && w.end <= 150));
+  assert.deepEqual([m.start_sec, m.end_sec, m.title, m.score], [20, 149.5, "Pricing", 80]);
+  assert.ok(m.subtitles_json.length > 30 && m.subtitles_json.every((w) => w.start >= 16 && w.end <= 153.5));
+  assert.ok(m.subtitles_json.some(w=>w.start < m.start_sec) && m.subtitles_json.some(w=>w.end > m.end_sec));
   const log = r.out.stdout + r.out.stderr;
   assert.ok(!/w0x\d|pricing/i.test(log), "transcript, prompt and titles must not reach the log");
 });

@@ -95,6 +95,7 @@ def run(folder, storage, cut=encode):
         meta = {"index": len(results["result_upload_ids"]), "start_sec": start, "end_sec": end,
                 "title": m["title"], "hook_title": m.get("hook_title", ""),
                 "score": m.get("score", 50), "reason": m.get("reason", "")}
+        meta.update(media_start=start, media_end=end, start_sec=m["start"], end_sec=m["end"])
         results["result_moments_json"].append(meta)
         results["result_subtitles"].append([
             {"start": round(w["start"] - start, 3), "end": round(w["end"] - start, 3), "word": w["word"]}
@@ -103,12 +104,17 @@ def run(folder, storage, cut=encode):
         results["result_upload_ids"].append(uid)
         retry(lambda: storage.publish(results))
 
+    try:
+        duration = float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration",
+            "-of","csv=p=0",str(folder/"source.mp4")], stderr=subprocess.DEVNULL))
+    except (ValueError, OSError, subprocess.CalledProcessError):
+        duration = max(m["end"] for m in moments)
     pending = None
     with ThreadPoolExecutor(max_workers=1) as pool:
         for i, m in enumerate(moments):
             retry(storage.active)
             path = folder / f"clip_{i}.mp4"
-            start, end = m["start"], m["end"]
+            start, end = max(0, m["start"]-4), min(duration,m["end"]+4)
             try:
                 retry(lambda: cut(folder/"source.mp4", path, start, end))
             except Exception:

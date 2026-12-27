@@ -169,7 +169,7 @@ jobs:
               ? ""
               : resp.content.map((b) => (b.type === "text" ? b.text : "")).join("");
             // Best first, inside the video, never padded
-            moments = momentFinder({ op: "moments", settings, duration: durationSec, reply }).moments
+            moments = momentFinder({ op: "moments", settings, duration: durationSec, reply, words: merged.word_segments_json }).moments
               // A clip over a missing part would have no captions there
               .filter((m: any) => !gaps.some((gap) => m.start < gap.end && m.end > gap.start));
             console.log(`Claude ${attempt}: ${reply.length} chars, stop_reason=${resp.stop_reason}, tokens in=${resp.usage.input_tokens} out=${resp.usage.output_tokens}, moments=${moments.length}`);
@@ -189,7 +189,7 @@ jobs:
             score: m.score,
             reason: m.reason,
             subtitles_json: merged.word_segments_json.filter(
-              (w) => w.start >= m.start && w.end <= m.end
+              (w) => w.start >= m.start-4 && w.end <= m.end+4
             ),
           }));
 

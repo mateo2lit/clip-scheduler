@@ -43,7 +43,7 @@ class Pipeline(unittest.TestCase):
     @patch("scripts.ai_clips_cut.time.sleep")
     def test_order_overlap_and_retries(self, _):
         def cut(source, path, start, end):
-            if start == 10:
+            if start == 6:  # second clip begins four seconds before the chosen moment
                 self.assertTrue(self.store.saving.wait(3))
                 self.store.encoding.set()
             path.write_bytes(b"clip")
@@ -53,6 +53,8 @@ class Pipeline(unittest.TestCase):
         self.assertEqual([i for i,_ in self.store.ids], [0,0,1,1,1,2])
         self.assertEqual([m["index"] for m in r["result_moments_json"]], [0,1])
         self.assertEqual(r["result_subtitles"][0][0]["word"], "hi")
+        self.assertEqual(r["result_subtitles"][0][0]["start"],6)
+        self.assertEqual(r["result_moments_json"][0]["media_start"],16)
 
     def test_cancellation_stops_new_cuts(self):
         def closed():
