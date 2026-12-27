@@ -37,7 +37,8 @@ export const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource/api
 
 /**
  * The `resource` an app sent, as ours, or null when it names something else. Forgives only the case
- * of the host and one slash at the end. Missing (undefined) means ours: there is only one.
+ * of the host and one slash at the end. Missing means ours: the token route accepts that, because a code
+ * is tied to the address it was asked for; /oauth/authorize refuses it first (authorize.ts).
  */
 export function ownResource(sent: string | null | undefined): string | null {
   const ours = resourceUrl();

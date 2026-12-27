@@ -9,6 +9,9 @@ export const SIGN_IN_LIMITS = {
   // New registrations only: an app that is already registered with the same addresses gets the same answer again.
   oauth_register: { windowSeconds: 3600, max: 30, ifUnavailable: "refuse" }, // per address
   oauth_register_all: { windowSeconds: 86_400, max: 1000, ifUnavailable: "refuse" }, // everyone together
+  // ChatGPT's addresses for one connection each can be made up without end, so they have a day's number of
+  // their own: using it up cannot stop another app's first registration.
+  oauth_register_per_connection: { windowSeconds: 86_400, max: 1000, ifUnavailable: "refuse" },
   oauth_fetch: { windowSeconds: 3600, max: 60, ifUnavailable: "refuse" }, // per app host
   oauth_consent: { windowSeconds: 3600, max: 30, ifUnavailable: "refuse" }, // per person
   // Failed tries only. Never limit every token request by address: all of claude.ai shares a few.

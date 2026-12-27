@@ -135,9 +135,9 @@ export async function registerClient(uris: string[], ip: string): Promise<Regist
 
   const mine = await signInLimit(ip, "oauth_register");
   if (!mine.allowed) return { ok: false, reason: "busy", retryAfter: mine.retryAfter };
-  const all = await signInLimit("all", "oauth_register_all");
+  const all = await signInLimit("all", match.perConnection ? "oauth_register_per_connection" : "oauth_register_all");
   if (!all.allowed) {
-    console.error("[oauth] the daily number of new app registrations is used up");
+    console.error("[oauth] the daily number of new app registrations is used up", match.app.id);
     return { ok: false, reason: "busy", retryAfter: all.retryAfter };
   }
   await saveClient({ client_id: clientId, kind: "dcr", name: match.app.name, redirect_uris: stored, fetched_at: null, cache_until: null });

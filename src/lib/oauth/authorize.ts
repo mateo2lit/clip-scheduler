@@ -6,6 +6,7 @@ import { answerUrl, redirectAllowed } from "./addresses";
 import { resolveClient } from "./clients";
 import { issuer, ownResource } from "./config";
 import { clientIp, singleValues } from "./http";
+import { KNOWN_APPS } from "./knownApps";
 import { signInLimit } from "./limits";
 import { saveRequest } from "./requests";
 import type { ErrorReason } from "./errorTexts";
@@ -35,6 +36,10 @@ export async function authorize(req: Request): Promise<Response> {
   if (q.code_challenge_method !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(q.code_challenge ?? "")) {
     return tellApp("invalid_request", "PKCE with code_challenge_method S256 is required");
   }
+  // Which server the tokens are for (RFC 8707). Checked on 27 December 2026: Claude, Claude Code and ChatGPT
+  // say in their documentation that they send it, Codex and VS Code do in their source, and Cursor uses the
+  // MCP library that does.
+  if (!q.resource && !KNOWN_APPS.find((a) => a.id === client.appId)?.mayOmitResource) return tellApp("invalid_target", "resource is required");
   const resource = ownResource(q.resource);
   if (!resource) return tellApp("invalid_target", "resource is not this server");
 

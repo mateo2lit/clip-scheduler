@@ -255,6 +255,18 @@ test("flooding: the same registration is one row for ever, new ones are limited 
   assert.equal((await s.register([GROK], { headers: { "x-forwarded-for": "198.51.100.2" } })).status, 201, "an app that is registered already is not affected");
 });
 
+test("a flood of ChatGPT's one-address-per-connection registrations from many places stops only those, never another app's first registration", async () => {
+  const s = signIn();
+  const from = (i) => ({ headers: { "x-forwarded-for": `198.51.${Math.floor(i / 250)}.${i % 250}` } });
+  let last;
+  for (let i = 0; i < 1001; i++) last = await s.register([`https://chatgpt.com/connector/oauth/junk${i}`], from(i));
+  assert.deepEqual([last.status, last.body.error], [429, "temporarily_unavailable"]);
+  for (const uri of [GROK, "https://claude.ai/api/mcp/auth_callback", "http://localhost:4000/callback", "https://vscode.dev/redirect", "https://chatgpt.com/connector_platform_oauth_redirect"]) {
+    assert.equal((await s.register([uri], from(1002))).status, 201, uri);
+  }
+  assert.equal((await s.open({ client_id: CHATGPT, redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect" })).location.pathname, "/oauth/consent", "ChatGPT's usual way, its published document, is not affected");
+});
+
 test("Claude Code: any port on this computer, from its published document", async () => {
   const s = signIn();
   const app = { client_id: CLAUDE_CODE, redirect_uri: "http://localhost:49152/callback" };

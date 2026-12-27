@@ -23,9 +23,28 @@ test("a good request is saved and the browser goes to our page with a random id,
   assert.ok(!JSON.stringify(s.db.tables).includes(o.r), "the id itself is stored nowhere");
 });
 
-test("a missing resource means ours; other scopes and prompt=none change nothing: a person always decides", async () => {
+test("resource must be there, as every known app sends it; only Grok, which nobody has confirmed, may leave it out", async () => {
   const s = signIn();
-  const o = await s.open({ resource: undefined, scope: "openid offline_access admin", prompt: "none" });
+  const local = (await s.register(["http://localhost:1/callback"])).body.client_id;
+  const grokSelf = (await s.register(["https://grok.com/connectors-oauth-exchange-code/"])).body.client_id;
+  const grok = "https://grok.com/connectors-oauth-exchange-code/";
+  for (const resource of [undefined, ""]) {
+    for (const app of [{}, { client_id: CLAUDE_CODE, redirect_uri: "http://localhost:5/callback" }, { client_id: CHATGPT, redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect" }, { client_id: local, redirect_uri: "http://localhost:5/callback" },
+      { client_id: "https://cursor.com/oauth/mcp-client.json", redirect_uri: grok }, { client_id: "https://vscode.dev/oauth/client-metadata.json", redirect_uri: "https://vscode.dev/redirect" }, { client_id: "https://chatgpt.com/oauth/codex/client.json", redirect_uri: "http://127.0.0.1:5/callback" }]) {
+      const o = await s.open({ ...app, resource });
+      assert.deepEqual([o.location.searchParams.get("error"), o.location.searchParams.get("state")], ["invalid_target", "st-1"], `${app.client_id} ${resource}`);
+    }
+    for (const client_id of [grokSelf, "https://grok.com/oauth/mcp-client.json"]) {
+      assert.equal((await s.open({ client_id, redirect_uri: grok, resource })).location.pathname, "/oauth/consent");
+      assert.equal(s.rows("oauth_requests").at(-1).resource, RESOURCE);
+    }
+  }
+  assert.equal((await s.open({ client_id: grokSelf, redirect_uri: grok, resource: "https://other.example/api/mcp" })).location.searchParams.get("error"), "invalid_target", "a wrong one is refused for Grok too");
+});
+
+test("other scopes and prompt=none change nothing: a person always decides", async () => {
+  const s = signIn();
+  const o = await s.open({ scope: "openid offline_access admin", prompt: "none" });
   assert.equal(o.location.pathname, "/oauth/consent");
   assert.deepEqual([s.rows("oauth_requests")[0].resource, s.rows("oauth_requests")[0].scope], [RESOURCE, "clipdash"]);
 });

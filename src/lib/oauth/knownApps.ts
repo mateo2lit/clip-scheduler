@@ -18,6 +18,8 @@ export type KnownApp = {
   pattern?: RegExp;
   loopback: readonly string[];
   ignored?: RegExp;
+  /** We have no proof that it sends `resource`, which every other app here does (see authorize.ts). */
+  mayOmitResource?: true;
 };
 
 export const KNOWN_APPS: readonly KnownApp[] = [
@@ -78,6 +80,7 @@ export const KNOWN_APPS: readonly KnownApp[] = [
     hosts: ["grok.com", "console.x.ai"],
     redirects: ["https://grok.com/connectors-oauth-exchange-code/", "https://console.x.ai/connectors-oauth-exchange-code/"],
     loopback: ["/callback"],
+    mayOmitResource: true, // xAI's page on connectors does not say; take this out once a real sign-in shows it
   },
 ];
 
@@ -106,17 +109,18 @@ const ownRedirect = (app: KnownApp, uri: string) => app.redirects.includes(uri) 
 /**
  * The app a self-registration belongs to: every address must be one app's own (its https addresses,
  * its paths on this computer, or an address of it that we leave out). Null when any address is not, or
- * when none of them can be used. Addresses on this computer alone could be anybody's: LOCAL_APP.
+ * when none of them can be used. `perConnection`: it holds an address made for one connection, of which
+ * there can be any number (all other registrations together are a few dozen different ones). Addresses on this computer alone could be anybody's: LOCAL_APP.
  */
-export function matchRegistration(uris: readonly string[]): { app: Pick<KnownApp, "id" | "name">; redirectUris: string[] } | null {
+export function matchRegistration(uris: readonly string[]): { app: Pick<KnownApp, "id" | "name">; redirectUris: string[]; perConnection: boolean } | null {
   if (uris.length === 0) return null;
   if (uris.every((uri) => loopbackAddress(uri) !== null)) {
-    return uris.every((uri) => KNOWN_APPS.some((app) => localPath(app, uri))) ? { app: LOCAL_APP, redirectUris: [...uris] } : null;
+    return uris.every((uri) => KNOWN_APPS.some((app) => localPath(app, uri))) ? { app: LOCAL_APP, redirectUris: [...uris], perConnection: false } : null;
   }
   for (const app of KNOWN_APPS) {
     if (!uris.every((uri) => ownRedirect(app, uri) || localPath(app, uri) || app.ignored?.test(uri))) continue;
     const redirectUris = uris.filter((uri) => !app.ignored?.test(uri));
-    return redirectUris.length > 0 ? { app, redirectUris } : null;
+    return redirectUris.length > 0 ? { app, redirectUris, perConnection: redirectUris.some((uri) => app.pattern?.test(uri)) } : null;
   }
   return null;
 }
