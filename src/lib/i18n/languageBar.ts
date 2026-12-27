@@ -1,12 +1,15 @@
-// The "Ver en español" bar on English pages: who sees it, and its text. It only ever offers a
-// link. Nobody is sent to another language automatically.
+// The bar on English pages that offers the visitor's own language ("Ver en español"): who sees it, and
+// its text. It only ever offers a link. Nobody is sent to another language automatically.
 import { DEFAULT_LOCALE, isLocale, type Locale } from "./locales";
 
 export const LANGUAGE_BAR_KEY = "clipdash:language-bar-dismissed";
 
-/** Written in the language it offers, so it is short and lives apart from the page text. */
+/** Each written in the language it offers, so it is short and lives apart from the page text. */
 export const LANGUAGE_OFFERS: Record<Exclude<Locale, typeof DEFAULT_LOCALE>, { text: string; action: string; dismiss: string }> = {
   es: { text: "Esta página también está en español.", action: "Ver en español", dismiss: "Cerrar este aviso" },
+  pt: { text: "Esta página também está em português.", action: "Ver em português", dismiss: "Fechar este aviso" },
+  fr: { text: "Cette page existe aussi en français.", action: "Voir en français", dismiss: "Fermer ce message" },
+  de: { text: "Diese Seite gibt es auch auf Deutsch.", action: "Auf Deutsch ansehen", dismiss: "Hinweis schließen" },
 };
 
 export type OfferedLocale = keyof typeof LANGUAGE_OFFERS;

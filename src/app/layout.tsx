@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Script from "next/script";
-import { HtmlRoot, SoftwareSchema } from "@/components/public/RouteLanguage";
+import { HtmlRoot, OnEnglishPages } from "@/components/public/RouteLanguage";
+import { SoftwareSchema } from "@/components/public/SoftwareSchema";
 import { site } from "@/lib/i18n/messages/en/site";
 import { SignupSourceCapture } from "@/components/SignupSourceCapture";
 import "./globals.css";
@@ -66,7 +67,7 @@ export default function RootLayout({
             campaign_content: new URLSearchParams(window.location.search).get('utm_content') || undefined
           });
         `}</Script>
-        <SoftwareSchema />
+        <OnEnglishPages><SoftwareSchema locale="en" site={site} /></OnEnglishPages>
         <SignupSourceCapture />
         {children}
       </body>

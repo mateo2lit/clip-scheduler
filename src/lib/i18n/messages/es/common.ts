@@ -26,4 +26,12 @@ export const common: CommonMessages = {
     linkSuffix: "(en inglés)",
     signupNote: "Por ahora, el registro y la app están en inglés.",
   },
+  notFound: {
+    title: "Página no encontrada",
+    description: "La página que buscas no existe. Vuelve a Clip Dash para programar tus videos.",
+    heading: "No encontramos esta página",
+    text: "La página que buscas no existe o cambió de dirección.",
+    home: "Volver al inicio",
+    help: "Ir a Ayuda",
+  },
 };

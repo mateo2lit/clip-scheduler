@@ -2,35 +2,42 @@
 
 Read this before changing anything people see. It is for every AI and every person working here.
 
-## Every public page is in English and Spanish
+## Every public page is in five languages
 
-The home page, `/platforms`, each `/platforms/<name>` page and `/support` also exist in Spanish at `/es`.
-**Any change to one of them must be made in both languages, in the same change.** Don't wait to be asked.
+The home page, `/platforms`, each `/platforms/<name>` page and `/support` exist in English, Spanish (`/es`),
+Brazilian Portuguese (`/pt`), French (`/fr`) and German (`/de`).
+**Any change to one of them must be made in every language, in the same change.** Don't wait to be asked.
 
-- Text is in `src/lib/i18n/messages/en/` and `src/lib/i18n/messages/es/`, never in the components.
-- The pages are in `src/components/public/`. One component draws both languages.
-- Changed or added English text: write the Spanish too. TypeScript fails when it is missing, but it can't
-  tell when Spanish text is out of date, so check that yourself.
-- New public page: add its Spanish version. Copy how `/support` does it: a route in `src/app/`, one in
-  `src/app/es/`, the text in both languages, and the address in `TRANSLATED_PATHS`
-  (`src/lib/i18n/locales.ts`). The sitemap and language links then follow.
-- Links on public pages go through `localePath`, so Spanish pages link to Spanish pages.
-- Run `npm test -- i18n public-claims ui-basics`, and look at the page in both languages on a phone width.
+- Text is in `src/lib/i18n/messages/<language>/`, never in the components.
+- The pages are in `src/components/public/`. One component draws every language.
+- Changed or added English text: write the other languages too. TypeScript fails when one is missing, but
+  it can't tell when a translation is out of date, so check that yourself.
+- New public page: copy how `/support` does it: a function in `src/components/public/routes/`, a route
+  file in `src/app/` and in each language's folder, the text in every language, and the address in
+  `TRANSLATED_PATHS` (`src/lib/i18n/locales.ts`). The sitemap and language links then follow.
+- New language: the steps are at the top of `src/lib/i18n/locales.ts`.
+- Links on public pages go through `localePath`, so a page links to pages in its own language.
+- Prices come from `src/lib/planPrices.ts`, which also writes them the way each language does.
+- Run `npm test -- i18n public-claims ui-basics`, and look at the page in every language on a phone width.
 
 English only for now, on purpose: the app after login, login and sign-up, emails, the blog, Terms and
 Privacy. Don't translate the English blog posts. Translating Terms or Privacy is the owner's decision.
-When one of these gets a Spanish version, update the "(en inglés)" notes in `messages/es/common.ts`.
+When one of these gets a translation, update the "(in English)" notes in each language's `common.ts`.
 
-## How the Spanish should sound
+## How the translations should sound
 
-- Neutral Latin American Spanish that works in Mexico and the US. Always "tú", never "usted" or "vos".
-- Natural, short sentences, not word for word. No claims, numbers or features the English doesn't have.
-- publicar, programar, subir, cuenta, miniatura, link, prueba gratis, tarjeta. Shorts, Reels, Stories,
-  clips, streaming, hashtags, AI Clips, Creator and Team stay as they are.
-- Names of buttons inside the app stay in English with the Spanish in brackets:
-  "Settings → Connected Accounts (cuentas conectadas)".
-- Prices are in US dollars, written US$9.99.
-- Spanish runs longer. Check buttons, badges and the top bar on a phone.
+Natural, short sentences a creator would write, not word for word. No claims, numbers or features the
+English doesn't have. Shorts, Reels, Stories, clips, streaming, hashtags, AI Clips, Creator and Team stay as
+they are. Names of buttons inside the app stay in English with the translation in brackets:
+"Settings → Connected Accounts (cuentas conectadas)". Translations run longer than English: check buttons,
+badges and the top bar on a phone.
+
+| Language | Speaks to the reader as | Good to know |
+|---|---|---|
+| Spanish | tú, never usted or vos | Neutral Latin American, works in Mexico and the US |
+| Portuguese | você | Brazilian words only |
+| French | vous, never tu | Non-breaking space before : ; ! ? %. Write "vidéo sur X": "vidéo X" means porn |
+| German | du, never Sie | No very long words in headings and buttons. "Video auf X", never "X-Video" |
 
 ## Going live
 

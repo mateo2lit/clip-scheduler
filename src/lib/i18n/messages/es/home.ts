@@ -137,7 +137,6 @@ export const home: HomeMessages = {
       cancel: "Cancela cuando quieras",
       unlimited: "Programación ilimitada en los dos planes",
     },
-    currencySymbol: "US$",
     currencyNote: "Precios en dólares estadounidenses (USD).",
     perMonth: "/mes",
     billedMonthly: "Cobro mensual",

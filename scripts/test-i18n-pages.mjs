@@ -1,6 +1,6 @@
 // Run: node --test scripts/test-i18n-pages.mjs
 // The public pages in every language: same text on both sides, addresses that point at each other,
-// links that stay in the language, and the bar that offers Spanish.
+// links that stay in the language, and the bar that offers the visitor's own language.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -64,8 +64,14 @@ function route(locale, { file, params }) {
 test("every language has the same texts, with the same places to fill and the same numbers", () => {
   const english = new Map(leaves(getMessages("en")));
   // Notes that only make sense outside the English pages.
-  const extra = /^(common\.englishOnly|home\.pricing\.currencyNote)(\.|$)/;
-  const numbers = (text) => (text.replace(/(\d),(\d{3})/g, "$1$2").match(/\d+(?:[.:]\d+)?/g) ?? []).sort();
+  const extra = /^(common\.(englishOnly|notFound)|home\.pricing\.currencyNote)(\.|$)/;
+  // 1,000 / 1.000 / 1 000 are the same number.
+  const numbers = (text) => (text.replace(/(\d)[.,\u00a0\u202f](\d{3})(?!\d)/g, "$1$2").match(/\d+(?:[.:]\d+)?/g) ?? []).sort();
+  // "7–11pm" on the 24-hour clock most languages use. Spanish keeps a.m. and p.m.
+  const hour24 = (hour, half) => String((Number(hour) % 12) + (half === "pm" ? 12 : 0));
+  const clock24 = (text) => text
+    .replace(/(\d+)–(\d+)(am|pm)/g, (_, from, to, half) => `${hour24(from, half)}–${hour24(to, half)}`)
+    .replace(/(\d+)(am|pm)/g, (_, hour, half) => hour24(hour, half));
   const places = (text) => (text.match(/\{\w+\}/g) ?? []).sort();
   for (const locale of others) {
     const translated = new Map(leaves(getMessages(locale)));
@@ -78,7 +84,7 @@ test("every language has the same texts, with the same places to fill and the sa
       if (text === null) continue;
       assert.ok(text.trim(), `${locale} ${key} is empty`);
       assert.deepEqual(places(text), places(original), `${locale} ${key}`);
-      assert.deepEqual(numbers(text), numbers(original), `${locale} ${key}: ${text}`);
+      assert.deepEqual(numbers(text), numbers(locale === "es" ? original : clock24(original)), `${locale} ${key}: ${text}`);
     }
   }
 });
@@ -91,15 +97,38 @@ test("no sentence was left in English", () => {
   }
 });
 
-test("Spanish speaks to the reader as tú, in Latin American words", () => {
-  const wrong = /(^|[^\p{L}])(usted|ustedes|vosotros|vuestr[oa]s?|vos|tenés|podés|querés|vídeos?|ordenador(es)?|móvil(es)?)(?!\p{L})/iu;
-  assert.deepEqual(leaves(getMessages("es")).filter(([, text]) => text && wrong.test(text)), []);
+/**
+ * How each language must not sound: the wrong form of "you", or words of another country. Also "vidéo X"
+ * in French and "X-Video" in German, which mean porn: write "vidéo sur X" and "Video auf X".
+ */
+const WRONG_VOICE = {
+  es: /(^|[^\p{L}])(usted|ustedes|vosotros|vuestr[oa]s?|vos|tenés|podés|querés|vídeos?|ordenador(es)?|móvil(es)?)(?!\p{L})/iu,
+  pt: /(^|[^\p{L}])(tu|vós|teus?|tuas?|ficheiros?|telemóve(l|is)|utilizador(es)?|ecrãs?|subscri(?!ption)\p{L}*|partilh\p{L}*|registo)(?!\p{L})/iu,
+  fr: /(^|[^\p{L}])(tu|(?<!«\sPour\s)toi|(?<!(au|du|le|un)\s)ton|tes|vidéos? X)(?!\p{L})/iu, // « Pour toi » is TikTok's page, "le ton" is the tone
+  de: /(^|[^\p{L}])(Sie|Ihr|Ihre[mnrs]?|Ihnen|X-Videos?)(?!\p{L})/u,
+};
+
+test("each language speaks to the reader in its own way", () => {
+  assert.deepEqual(Object.keys(WRONG_VOICE).sort(), [...others].sort(), "Say here how the new language must not sound");
+  for (const locale of others) {
+    assert.deepEqual(leaves(getMessages(locale)).filter(([, text]) => text && WRONG_VOICE[locale].test(text)), [], locale);
+  }
 });
 
-test("Spanish prices say they are in US dollars", () => {
-  const { pricing } = getMessages("es").home;
-  assert.match(pricing.currencyNote, /dólares/);
-  assert.match(pricing.currencySymbol, /US\$/);
+test("French puts a space that doesn't break before : ; ! ? and %", () => {
+  const wrong = leaves(getMessages("fr")).filter(([, text]) => text && /[\p{L}\d)»}] ?[;!?%](?=\s|$|\*)|[\p{L})»] ?:(?=\s|$|\*)/u.test(text));
+  assert.deepEqual(wrong, []);
+});
+
+test("prices are written the way each language writes them, and say they are in US dollars", () => {
+  const { formatPrice } = loadTs("src/lib/planPrices.ts");
+  const written = Object.fromEntries(L.LOCALES.map((locale) => [locale, formatPrice(locale, "9.99").replaceAll("\u00a0", " ")]));
+  assert.deepEqual(written, { en: "$9.99", es: "US$9.99", pt: "US$ 9,99", fr: "9,99 $US", de: "9,99 $" });
+  for (const locale of others) {
+    assert.match(getMessages(locale).home.pricing.currencyNote, /USD/, locale);
+    const html = route(locale, ROUTES[0]).html();
+    assert.ok(html.includes(formatPrice(locale, "9.99")) && html.includes(formatPrice(locale, "19.99")), locale);
+  }
 });
 
 // ── Addresses ────────────────────────────────────────────────────────────────
@@ -122,7 +151,7 @@ test("the tests cover every translated page", () => {
 test("each page names its own address and links to every language, itself included, both ways", () => {
   for (const r of ROUTES) {
     const expected = { "x-default": r.path };
-    for (const locale of L.LOCALES) expected[L.LOCALE_INFO[locale].htmlLang] = L.localePath(locale, r.path);
+    for (const locale of L.LOCALES) expected[L.LOCALE_INFO[locale].hreflang] = L.localePath(locale, r.path);
     for (const locale of L.LOCALES) {
       const { alternates } = route(locale, r).metadata;
       assert.equal(alternates.canonical, L.localePath(locale, r.path), `${locale} ${r.path}`);
@@ -181,7 +210,7 @@ test("a new page is either translated or listed here as English only", () => {
   const hasPage = (dir) => fs.readdirSync(path.join(root, "src/app", dir), { recursive: true }).some((f) => /(^|[\\/])page\.(tsx|mdx)$/.test(f));
   const pages = fs.readdirSync(path.join(root, "src/app"), { withFileTypes: true }).filter((d) => d.isDirectory() && !skip.has(d.name) && hasPage(d.name));
   const missing = pages.map((d) => `/${d.name}`).filter((page) => !L.TRANSLATED_PATHS.includes(page));
-  assert.deepEqual(missing, [], "Public page without a Spanish version. Add one (AGENTS.md says how), or list it here if it stays in English.");
+  assert.deepEqual(missing, [], "Public page in English only. Add its translations (AGENTS.md says how), or list it here if it stays in English.");
 });
 
 // ── Pages ────────────────────────────────────────────────────────────────────
@@ -200,7 +229,11 @@ test("links on a translated page stay in its language wherever the page exists",
     for (const { href, lang } of found) {
       if (!href.startsWith("/")) continue; // Outside links, mail and anchors
       const [page] = href.split(/[?#]/);
-      if (lang) { assert.equal(href, L.localePath(lang, r.path), `${r.path}: language menu`); continue; }
+      if (lang) {
+        const other = L.LOCALES.find((l) => L.LOCALE_INFO[l].hreflang === lang);
+        assert.equal(href, L.localePath(other, r.path), `${r.path}: language menu`);
+        continue;
+      }
       const known = L.TRANSLATED_PATHS.some((p) => L.localePath(locale, p) === page);
       assert.ok(known || englishOnly.test(href), `${locale} ${r.path} links to ${href}`);
       // Coming back from the sign-in page keeps the language too.
@@ -213,27 +246,38 @@ test("links on a translated page stay in its language wherever the page exists",
 test("English pages link to English pages, apart from the language menu", () => {
   for (const r of ROUTES) {
     const found = links(route("en", r).html());
-    for (const { href, lang } of found) if (!lang) assert.doesNotMatch(href, /^\/es(\/|$)/, r.path);
+    for (const { href, lang } of found) if (!lang) assert.ok(!others.includes(href.split(/[/?#]/)[1]), `${r.path}: ${href}`);
   }
 });
 
 test("every page has a language menu that marks the current language", () => {
   for (const locale of L.LOCALES) for (const r of ROUTES) {
     const html = route(locale, r).html();
-    const menu = [...html.matchAll(/<nav aria-label="(?:Language|Idioma)"[\s\S]*?<\/nav>/g)];
+    const label = getMessages(locale).common.languageLabel;
+    const menu = [...html.matchAll(new RegExp(`<nav aria-label="${label}"[\\s\\S]*?</nav>`, "g"))];
     assert.equal(menu.length, 1, `${locale} ${r.path}`);
     assert.deepEqual(links(menu[0][0]).map((l) => l.href), plain(L.LOCALES.map((other) => L.localePath(other, r.path))));
-    assert.match(menu[0][0], new RegExp(`hrefLang="${locale}" aria-current="page"`, "i"));
+    assert.match(menu[0][0], new RegExp(`hrefLang="${L.LOCALE_INFO[locale].hreflang}" aria-current="page"`, "i"));
   }
 });
 
-test("Spanish pages say which links and buttons lead to English", () => {
-  const home = route("es", ROUTES[0]).html();
-  for (const page of ["blog", "terms", "privacy"]) {
-    assert.match(home, new RegExp(`<a [^>]*href="/${page}"[^>]*>[^<]*(<[^a/][^>]*>)?[^<]*\\(en inglés\\)`), page);
+test("translated pages say which links and buttons lead to English", () => {
+  for (const locale of others) {
+    const { linkSuffix, signupNote } = getMessages(locale).common.englishOnly;
+    const escape = (text) => text.replaceAll("'", "&#x27;");
+    const home = route(locale, ROUTES[0]).html();
+    for (const page of ["blog", "terms", "privacy"]) {
+      const link = new RegExp(`<a [^>]*href="/${page}"[^>]*>([\\s\\S]*?)</a>`).exec(home)[1];
+      assert.ok(link.includes(escape(linkSuffix)), `${locale} ${page}`);
+    }
+    for (const r of ROUTES.filter((x) => x.path !== "/support")) assert.ok(route(locale, r).html().includes(escape(signupNote)), `${locale} ${r.path}`);
   }
-  for (const r of ROUTES.filter((x) => x.path !== "/support")) {
-    assert.ok(route("es", r).html().includes(getMessages("es").common.englishOnly.signupNote), r.path);
+});
+
+test("the top bar's buttons are short enough for a phone", () => {
+  for (const locale of L.LOCALES) {
+    const { signIn, getStarted } = getMessages(locale).common;
+    assert.ok(signIn.length + getStarted.length <= 20, `${locale}: ${signIn} / ${getStarted}`);
   }
 });
 
@@ -247,15 +291,25 @@ test("the questions for search engines are in the language of the page", () => {
 });
 
 test("<html lang> and the product data follow the first part of the address", () => {
-  const { HtmlRoot, SoftwareSchema } = load("src/components/public/RouteLanguage.tsx");
-  const at = (value, component) => { segment = value; return renderToStaticMarkup(e(component)); };
-  assert.equal(at("es", HtmlRoot), '<html lang="es"></html>');
-  for (const other of [null, "platforms", "login", "estate"]) assert.equal(at(other, HtmlRoot), '<html lang="en"></html>');
-  assert.ok(at("es", SoftwareSchema).includes(getMessages("es").site.schemaDescription));
-  assert.ok(at(null, SoftwareSchema).includes(getMessages("en").site.schemaDescription));
-  segment = null;
+  const { HtmlRoot, OnEnglishPages } = load("src/components/public/RouteLanguage.tsx");
+  const at = (value, ...element) => { segment = value; try { return renderToStaticMarkup(e(...element)); } finally { segment = null; } };
+  for (const locale of others) {
+    assert.equal(at(locale, HtmlRoot), `<html lang="${L.LOCALE_INFO[locale].htmlLang}"></html>`);
+    assert.equal(at(locale, OnEnglishPages, null, "English"), "");
+    const layout = load(`src/app/${locale}/layout.tsx`).default;
+    const html = renderToStaticMarkup(e(layout, null, "PAGE"));
+    assert.ok(html.endsWith("PAGE"));
+    const data = JSON.parse(/<script [^>]*>([\s\S]*?)<\/script>/.exec(html)[1]);
+    assert.equal(data.description, getMessages(locale).site.schemaDescription);
+    assert.equal(data.offers.price, "9.99");
+  }
+  for (const other of [null, "platforms", "login", "estate", "ptah"]) {
+    assert.equal(at(other, HtmlRoot), '<html lang="en"></html>');
+    assert.equal(at(other, OnEnglishPages, null, "English"), "English");
+  }
   const layout = read("src/app/layout.tsx");
   assert.match(layout, /<HtmlRoot>/);
+  assert.match(layout, /<OnEnglishPages><SoftwareSchema locale="en"/);
   assert.doesNotMatch(layout, /headers\(|cookies\(|force-dynamic/); // These would make every page dynamic
 });
 
@@ -268,14 +322,19 @@ test("browser code never imports the text of every language at once", () => {
 
 // ── The bar ──────────────────────────────────────────────────────────────────
 
-test("the bar offers Spanish only on English pages, to browsers that put Spanish before English", () => {
+test("the bar offers a language only on English pages, to browsers that put it before English", () => {
   const { offeredLocale } = loadTs("src/lib/i18n/languageBar.ts");
   const ask = (browserLanguages, over = {}) => offeredLocale({ pageLocale: "en", browserLanguages, dismissed: false, ...over });
   assert.equal(ask(["es-MX", "es", "en-US"]), "es");
   assert.equal(ask(["ES"]), "es");
-  assert.equal(ask(["fr-FR", "es", "en"]), "es"); // French isn't offered, and Spanish comes before English
+  assert.equal(ask(["pt-BR", "pt", "en"]), "pt");
+  assert.equal(ask(["pt-PT"]), "pt");
+  assert.equal(ask(["fr-CA", "en-CA"]), "fr");
+  assert.equal(ask(["de-AT", "es", "en"]), "de");
+  assert.equal(ask(["it-IT", "es", "en"]), "es"); // We have no Italian, and Spanish comes before English
   assert.equal(ask(["en-US", "es-MX"]), null);
-  assert.equal(ask(["fr-FR", "de"]), null);
+  assert.equal(ask(["it-IT", "ja"]), null);
+  assert.equal(ask(["en-GB", "de"]), null);
   assert.equal(ask([]), null);
   assert.equal(ask(["es-MX"], { dismissed: true }), null);
   assert.equal(ask(["es-MX"], { pageLocale: "es" }), null);

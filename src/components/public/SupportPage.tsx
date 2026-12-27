@@ -13,7 +13,7 @@ import { DEFAULT_LOCALE, LOCALE_INFO, localePath, type Locale } from "@/lib/i18n
 import type { CommonMessages } from "@/lib/i18n/messages/en/common";
 import type { SupportMessages } from "@/lib/i18n/messages/en/support";
 import { fill } from "@/lib/i18n/text";
-import { PLAN_PRICES } from "@/lib/planPrices";
+import { formatPrice, PLAN_PRICES } from "@/lib/planPrices";
 
 const SUPPORT_EMAIL = "support@clipdash.org";
 
@@ -167,8 +167,8 @@ export function SupportPage({ locale, common, t }: { locale: Locale; common: Com
   );
   const signedOutText = tab === "tickets" ? t.signedOut.tickets : t.signedOut.submit;
   const prices = {
-    creatorPrice: t.currencySymbol + PLAN_PRICES.creator.monthly,
-    teamPrice: t.currencySymbol + PLAN_PRICES.team.monthly,
+    creatorPrice: formatPrice(locale, PLAN_PRICES.creator.monthly),
+    teamPrice: formatPrice(locale, PLAN_PRICES.team.monthly),
   };
 
   return (

@@ -70,7 +70,6 @@ export const support: SupportMessages = {
     in_progress: "En proceso",
     resolved: "Resuelto",
   },
-  currencySymbol: "US$",
   faq: {
     gettingStarted: {
       category: "Primeros pasos",

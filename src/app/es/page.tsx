@@ -1,11 +1,6 @@
-import { HomePage } from "@/components/public/HomePage";
-import { getMessages } from "@/lib/i18n/messages";
-import { pageMetadata } from "@/lib/i18n/metadata";
+import { homeRoute } from "@/components/public/routes/home";
 
-const { common, home, site } = getMessages("es");
+const route = homeRoute("es");
 
-export const metadata = pageMetadata("es", "/", site);
-
-export default function Page() {
-  return <HomePage locale="es" common={common} t={home} />;
-}
+export const metadata = route.metadata;
+export default route.Page;
