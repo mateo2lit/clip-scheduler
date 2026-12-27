@@ -14,6 +14,7 @@
 
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 
 const ROUTES = [
   "src/app/api/worker/run-scheduled/route", // adjust here if more routes need ffmpeg
@@ -69,4 +70,18 @@ async function patchTrace(routeKey) {
 
 (async () => {
   for (const r of ROUTES) await patchTrace(r);
+  if (process.env.VERCEL_ENV === "preview") {
+    // Exercise the installed video binary with a generated MOV. The test intercepts
+    // every provider and database call and never uses an account or a real upload.
+    const tracePath = ".next/server/app/api/worker/run-scheduled/route.js.nft.json";
+    const trace = JSON.parse(await fs.readFile(tracePath, "utf8"));
+    const binary = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
+    if (!trace.files.some(file => file.endsWith("/ffmpeg-static/" + binary))) {
+      throw new Error("Missing video tool in the posting worker");
+    }
+    execFileSync(process.execPath, ["--test", "--test-name-pattern=QuickTime", "scripts/test-bluesky-video.mjs"], {
+      stdio: "inherit",
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP },
+    });
+  }
 })();
