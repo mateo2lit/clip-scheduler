@@ -11,7 +11,44 @@ const row = (n, account, at, status = "scheduled") => ({ id: id(600 + n), team_i
 
 test("only accounts this user connected in this team, minus platforms that are off", async () => {
   const out = plain(await accounts(makeDb()).listAccounts(testActor()));
-  assert.deepEqual(out.map((a) => a.id).sort(), [A.bsky, A.x1, A.x2, A.ig, A.fb].sort());
+  assert.deepEqual(out.map((a) => a.id).sort(), [A.bsky, A.x1, A.x2, A.ig, A.fb, A.tt, A.tt2, A.pin, A.pin2].sort());
+});
+
+test("a platform that is off is named with the true reason, never its account; only when the key could use it", async () => {
+  const s = accounts(makeDb());
+  const out = plain(await s.accountList(testActor()));
+  assert.deepEqual(out.unavailable_platforms.map((u) => u.platform), ["youtube", "linkedin"]);
+  assert.match(out.unavailable_platforms[0].reason, /confirm with YouTube/);
+  assert.match(out.unavailable_platforms[1].reason, /LinkedIn's approval/);
+  assert.ok(!JSON.stringify(out).includes(A.yt) && !JSON.stringify(out).includes("linkedin 33"));
+  assert.deepEqual(plain(await s.accountList(testActor({ allowedAccountIds: [A.bsky] }))).unavailable_platforms, []);
+  assert.deepEqual(plain(await s.accountList(testActor({ allowedAccountIds: [] }))), { accounts: [], unavailable_platforms: [] });
+  await assert.rejects(s.requireActorAccounts(testActor(), [A.yt]), (e) => e.code === "platform_disabled" && e.message.startsWith(out.unavailable_platforms[0].reason));
+});
+
+test("Pinterest and LinkedIn accounts get a neutral, numbered name unless the person typed a label", async () => {
+  const db = makeDb();
+  const at = (aid, over) => Object.assign(db.tables.platform_accounts.find((a) => a.id === aid), over);
+  // Connecting stores the platform's name in both columns; the second one was connected first.
+  at(A.pin, { profile_name: "jane_real_name", label: "jane_real_name", created_at: "2026-03-02T00:00:00+00:00" });
+  at(A.pin2, { profile_name: "second_real_name", label: "Recipes", created_at: "2026-03-01T00:00:00+00:00" });
+  at(A.li, { profile_name: "Jane Real", label: "Jane Real" });
+  at(A.x1, { profile_name: "@jane", label: "@jane" });
+  const s = accounts(db, { ...ENV, API_PREVIEW_TEAM_IDS: T.team });
+  const byId = Object.fromEntries(plain(await s.listAccounts(testActor())).map((a) => [a.id, a]));
+  assert.deepEqual([byId[A.pin].display_name, byId[A.pin].label], ["Pinterest account 2", null]);
+  assert.deepEqual([byId[A.pin2].display_name, byId[A.pin2].label], ["Recipes", "Recipes"]);
+  assert.deepEqual([byId[A.li].display_name, byId[A.li].label], ["LinkedIn account 1", null]);
+  assert.equal(byId[A.x1].display_name, "@jane", "other platforms keep the profile's name");
+  assert.ok(!/real/i.test(JSON.stringify(byId)), "no Pinterest or LinkedIn profile name leaves");
+  // A key that may only use one of them sees the same number.
+  assert.equal(plain(await s.listAccounts(testActor({ allowedAccountIds: [A.pin] })))[0].display_name, "Pinterest account 2");
+});
+
+test("a database without platform_accounts.created_at still lists accounts", async () => {
+  const cols = ["id", "provider", "user_id", "team_id", "profile_name", "label", "expiry", "last_reconnect_email_at", "access_token", "refresh_token", "page_access_token"];
+  const db = makeDb({}, { columns: { platform_accounts: cols } });
+  assert.equal(plain(await accounts(db).loadActorAccounts(testActor())).length, 11);
 });
 
 test("preview teams also see YouTube, TikTok, LinkedIn and Pinterest, in approval mode", async () => {
@@ -126,7 +163,7 @@ test("accounts come back sorted by platform, then display name, then id", async 
     expiry: null, last_reconnect_email_at: null, access_token: "SECRET-ACCESS", refresh_token: null, page_access_token: null });
   const db = makeDb({ platform_accounts: [extra(id(36), "Alpha"), extra(id(35), "Alpha")] });
   const out = plain(await accounts(db).listAccounts(testActor()));
-  assert.deepEqual(out.map((a) => a.id), [A.bsky, A.fb, A.ig, id(35), id(36), A.x1, A.x2]);
+  assert.deepEqual(out.map((a) => a.id), [A.bsky, A.fb, A.ig, A.pin, A.pin2, A.tt, A.tt2, id(35), id(36), A.x1, A.x2]);
 });
 
 test("GET /api/v1/me and an unknown path", async () => {

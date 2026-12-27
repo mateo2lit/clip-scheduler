@@ -238,10 +238,10 @@ export function modeOptions(publishModes: Record<string, string>): Array<{ value
   ];
 }
 
-export function publishModeText(mode: string): string {
+export function publishModeText(mode: string, offReason?: string): string {
   if (mode === "auto") return "Publishes without approval with an Auto key";
   if (mode === "approval") return "Needs your approval";
-  return "Not available through the API yet";
+  return offReason ?? "Not available through the API right now";
 }
 
 export const EXPIRY_OPTIONS: ReadonlyArray<{ value: 30 | 90 | 365 | null; label: string }> = [

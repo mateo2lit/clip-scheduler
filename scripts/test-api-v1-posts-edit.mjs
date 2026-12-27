@@ -52,10 +52,10 @@ test("a website post whose text a key changes always goes back to approval, even
   assert.equal(plain(await svc(timed).updatePost(testActor({ mode: "auto" }), P, { scheduled_for: iso(NOW + 2 * HOUR) })).status, "scheduled");
 });
 
-test("a title-only edit through an Auto key on a website YouTube or LinkedIn row goes back to approval", async () => {
-  // Both platforms on auto, so only the website rule can send the row back to a person.
-  const env = { ...PREVIEW, API_PUBLISH_MODE_PREVIEW: "youtube=auto,linkedin=auto" };
+test("a title-only edit through an Auto key on a website Facebook, YouTube or LinkedIn row goes back to approval", async () => {
+  const env = { ...PREVIEW, API_PUBLISH_MODE_PREVIEW: "youtube=auto,linkedin=auto,facebook=auto" };
   const rows = [
+    row({ provider: "facebook", platform_account_id: A.fb, title: "Hello", description: "Body" }),
     row({ provider: "youtube", platform_account_id: A.yt, title: "My video", description: "d", privacy_status: "public", youtube_settings: { made_for_kids: false } }),
     row({ provider: "linkedin", platform_account_id: A.li, title: "Hello", description: "Body" }),
   ];
@@ -66,9 +66,10 @@ test("a title-only edit through an Auto key on a website YouTube or LinkedIn row
     const r = db.tables.scheduled_posts[0];
     assert.deepEqual([out.status, r.status, r.title, r.pending_since], ["pending_approval", "pending_approval", "New title", iso(NOW)], base.provider);
     assert.deepEqual(emails.sent.map((m) => m.name), ["sendApprovalNeededEmail"], base.provider);
-    // Control: the same edit on an API-created row stays scheduled, so the website rule is what decided.
+    // Control: on Facebook (which can be auto) the same edit on an API-created row stays scheduled, so
+    // the website rule is what decided. YouTube and LinkedIn can't be auto: a person sees every change.
     const api = makeDb({ scheduled_posts: [base] });
-    assert.equal(plain(await svc(api, emailMock(), env).updatePost(testActor({ mode: "auto" }), P, { title: "New title" })).status, "scheduled", base.provider);
+    assert.equal(plain(await svc(api, emailMock(), env).updatePost(testActor({ mode: "auto" }), P, { title: "New title" })).status, base.provider === "facebook" ? "scheduled" : "pending_approval", base.provider);
   }
 });
 

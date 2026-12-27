@@ -11,7 +11,7 @@ export const TOOL_HINTS: Partial<Record<ApiErrorCode, string>> = {
   rate_limit_unavailable: "Nothing was changed; the same call can be repeated in a few seconds.",
   forbidden_mode: "This key is read-only. The key's owner can create a key with mode prepare on the Clip Dash website.",
   account_not_allowed: "list_accounts returns the account ids this key can use.",
-  platform_disabled: "list_accounts lists only accounts on platforms available through this connector.",
+  platform_disabled: "list_accounts lists the accounts available through this connector, and under unavailable_platforms why a platform is not.",
   tiktok_choices_made_at_approval: "TikTok choices are made by a person on the approval page; leave them out of settings.",
   upload_not_found: "list_uploads lists usable uploads; create_upload starts a new one.",
   upload_not_ready: "get_upload with this upload_id shows when the video is ready: status completed and usable true.",

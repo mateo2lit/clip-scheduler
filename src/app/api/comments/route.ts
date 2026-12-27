@@ -83,7 +83,7 @@ export async function GET(req: Request) {
       }>
     ): Promise<UnifiedComment[]> {
       const r = await withDeadline(
-        load(a.profile_name || a.label || platformLabel),
+        load(a.label || a.profile_name || platformLabel),
         ACCOUNT_DEADLINE_MS,
         `${platformLabel} took too long to answer. Try again in a few minutes.`
       );

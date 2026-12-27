@@ -154,14 +154,19 @@ export async function PATCH(req: Request) {
     const ownerCheck = requireOwnerOrAdmin(role);
     if (ownerCheck) return ownerCheck;
 
-    const { id, profile_name } = await req.json().catch(() => ({}));
-    if (!id || typeof profile_name !== "string") {
-      return jsonError("Missing id or profile_name", 400);
+    // The person's own name for the account. profile_name is what the platform calls it and is left
+    // alone: a label that differs from it is how we know the person typed it (apiV1/accountNames.ts).
+    // The body's key is still "profile_name" on a page loaded before this change.
+    const body = await req.json().catch(() => ({}));
+    const id = body?.id;
+    const label = body?.label ?? body?.profile_name;
+    if (!id || typeof label !== "string") {
+      return jsonError("Missing id or label", 400);
     }
 
     const { error } = await supabaseAdmin
       .from("platform_accounts")
-      .update({ profile_name: profile_name.trim(), label: profile_name.trim(), updated_at: new Date().toISOString() })
+      .update({ label: label.trim() || null, updated_at: new Date().toISOString() })
       .eq("id", id)
       .eq("team_id", teamId);
 

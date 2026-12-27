@@ -16,7 +16,7 @@ import { decodeCursor, keysetPage } from "@/lib/apiV1/cursor";
 import { ApiError, apiError, isApiError, type Issue } from "@/lib/apiV1/errors";
 import { isUuid, validationError } from "@/lib/apiV1/parse";
 import { checkTargetSettings } from "@/lib/apiV1/platformSettings";
-import { publishModeFor } from "@/lib/apiV1/rollout";
+import { NEVER_AUTO_PLATFORMS, publishModeFor } from "@/lib/apiV1/rollout";
 import { checkScheduledFor, resolveScheduleTime } from "@/lib/apiV1/schedule";
 import { PLATFORM_LABELS, type CreatePostInput, type ListPostsInput, type Platform, type UpdatePostInput } from "@/lib/apiV1/schemas";
 import { GROUP_STATUSES, type Page, type PostGroupView, type PostValidation, type PostView } from "@/lib/apiV1/responses";
@@ -112,10 +112,10 @@ export function toGroupView(groupId: string, rows: PostRow[], warnings: Record<s
 /**
  * True when a post on `account` may skip approval: the platform's publish mode for the team is
  * `auto`, the key's mode is `auto`, the account is in the key's set, and nothing is left for a
- * person to choose. TikTok never qualifies. The same test is used at creation and at edit time.
+ * person to choose. TikTok, YouTube, LinkedIn and Pinterest never qualify. The same test is used at creation and at edit time.
  */
 export function isAutoEligible(actor: Actor, account: { id: string; provider: Platform }, needsChoices: string[]): boolean {
-  if (account.provider === "tiktok" || needsChoices.length > 0) return false;
+  if (NEVER_AUTO_PLATFORMS.includes(account.provider) || needsChoices.length > 0) return false;
   if (actor.mode !== "auto") return false;
   if (actor.allowedAccountIds !== null && !actor.allowedAccountIds.includes(account.id)) return false;
   return publishModeFor(account.provider, actor.teamId) === "auto";

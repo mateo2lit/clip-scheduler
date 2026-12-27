@@ -16,13 +16,14 @@ test("get_workspace: exactly Phase 1a's workspace (it has no plan fields), and a
   assert.doesNotMatch(JSON.stringify(out), /\b(plan|plan_status|upgrade|pricing)\b/i);
 });
 
-test("list_accounts: exactly what listAccounts returns", async () => {
+test("list_accounts: exactly what accountList returns, with why a platform is off", async () => {
   const db = mcpDb();
   const out = await tools(db)("list_accounts", {});
-  assert.deepEqual(out.structuredContent, { accounts: plain(await loadService("src/lib/services/accounts.ts", db).listAccounts(mcpActor())) });
+  assert.deepEqual(out.structuredContent, plain(await loadService("src/lib/services/accounts.ts", db).accountList(mcpActor())));
   assert.ok(!out.structuredContent.accounts.some((a) => a.id === A.mateBsky || a.id === A.foreignBsky));
-  // Platforms that are off for the team (YouTube, TikTok, LinkedIn, Pinterest outside preview) are not listed.
-  assert.ok(!out.structuredContent.accounts.some((a) => ["youtube", "tiktok", "linkedin", "pinterest"].includes(a.platform)));
+  // Accounts on platforms that are off for the team (YouTube and LinkedIn outside preview) are not listed; the reason is.
+  assert.ok(!out.structuredContent.accounts.some((a) => ["youtube", "linkedin"].includes(a.platform)));
+  assert.match(out.content[0].text, /^YouTube posting through AI apps and the API is not open yet: .+\nLinkedIn posting .+\n\d+ accounts available to this key:/);
 });
 
 test("two accounts on one platform: each has its own id and name in the text", async () => {

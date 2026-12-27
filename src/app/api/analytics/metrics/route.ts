@@ -129,7 +129,7 @@ export async function GET(req: Request) {
       errors.push(...r.errors);
       coverage.push({
         platform: a.provider,
-        accountName: a.profile_name || a.label || "",
+        accountName: a.label || a.profile_name || "",
         posts: r.metrics.length,
         truncated: r.truncated,
         oldest: r.oldest,
@@ -148,7 +148,7 @@ export async function GET(req: Request) {
         return await freshAccountToken(supabaseAdmin, a, refresh);
       } catch (e: any) {
         console.error(`[analytics] ${a.provider} login renewal failed for account ${a.id}:`, e?.message);
-        const name = a.profile_name || a.label;
+        const name = a.label || a.profile_name;
         throw new Error(
           `${LABELS[a.provider]}${name ? ` (${name})` : ""}: ClipDash couldn't sign in. If this keeps happening, reconnect the account in Settings.`
         );

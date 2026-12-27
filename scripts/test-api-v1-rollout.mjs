@@ -30,7 +30,7 @@ test("preview teams are listed explicitly; * does not mean everyone", () => {
 test("default modes for public/beta teams", () => {
   const r = load({});
   const got = Object.fromEntries(["bluesky", "instagram", "facebook", "x", "youtube", "tiktok", "linkedin", "pinterest"].map((p) => [p, r.publishModeFor(p, T1)]));
-  assert.deepEqual(got, { bluesky: "auto", instagram: "approval", facebook: "approval", x: "approval", youtube: "off", tiktok: "off", linkedin: "off", pinterest: "off" });
+  assert.deepEqual(got, { bluesky: "auto", instagram: "approval", facebook: "approval", x: "approval", youtube: "off", tiktok: "approval", linkedin: "off", pinterest: "approval" });
 });
 
 test("default modes for preview teams", () => {
@@ -44,7 +44,7 @@ test("env overrides apply per tier; TikTok auto and junk entries are ignored", (
   const r = load({ API_PUBLISH_MODE: "youtube=approval, bluesky=approval, tiktok=auto, snapchat=auto, x=sometimes", API_PREVIEW_TEAM_IDS: T2, API_PUBLISH_MODE_PREVIEW: "tiktok=auto,instagram=off" });
   assert.equal(r.publishModeFor("youtube", T1), "approval");
   assert.equal(r.publishModeFor("bluesky", T1), "approval");
-  assert.equal(r.publishModeFor("tiktok", T1), "off");
+  assert.equal(r.publishModeFor("tiktok", T1), "approval");
   assert.equal(r.publishModeFor("x", T1), "approval");
   assert.equal(r.publishModeFor("tiktok", T2), "approval");
   assert.equal(r.publishModeFor("instagram", T2), "off");
@@ -62,7 +62,7 @@ test("override parsing: case-insensitive; a typo on a known platform never leave
   assert.equal(mode("youtube=of", "youtube"), "off", "a default of off stays off (it is already stricter than approval)");
   assert.equal(mode("myspace=off,bluesky=approval"), "approval", "an unknown platform is ignored; the rest still applies");
   assert.equal(mode("myspace=off"), "auto", "an unknown platform changes nothing");
-  assert.equal(mode("tiktok=AUTO", "tiktok"), "off", "TikTok is never auto, whatever the case");
+  assert.equal(mode("tiktok=AUTO", "tiktok"), "approval", "TikTok is never auto, whatever the case");
   assert.equal(load({ API_PREVIEW_TEAM_IDS: T1, API_PUBLISH_MODE_PREVIEW: "tiktok=Auto" }).publishModeFor("tiktok", T1), "approval");
 });
 
@@ -93,4 +93,24 @@ test("override parsing: quotes and spaces around the whole value or an entry are
   // An unpaired quote at either end is dropped too (the entry would otherwise name no platform).
   assert.equal(mode('"bluesky=off'), "off");
   assert.equal(mode("bluesky=off'"), "off");
+});
+
+test("TikTok, YouTube, LinkedIn and Pinterest can never be set to auto, in either tier", () => {
+  const all = "tiktok=auto,youtube=auto,linkedin=auto,pinterest=auto,bluesky=auto";
+  const r = load({ API_PUBLISH_MODE: all, API_PUBLISH_MODE_PREVIEW: all, API_PREVIEW_TEAM_IDS: T2 });
+  assert.deepEqual([...r.NEVER_AUTO_PLATFORMS].sort(), ["linkedin", "pinterest", "tiktok", "youtube"]);
+  for (const p of r.NEVER_AUTO_PLATFORMS) {
+    assert.equal(r.publishModeFor(p, T1), r.DEFAULT_PUBLISH_MODES.public[p], p);
+    assert.equal(r.publishModeFor(p, T2), "approval", p);
+  }
+  assert.equal(r.publishModeFor("bluesky", T1), "auto");
+});
+
+test("the reason a platform is off is the true one: not open yet, or switched off", () => {
+  const { platformOffReason, DEFAULT_PUBLISH_MODES } = load({});
+  assert.match(platformOffReason("youtube"), /not open yet: Clip Dash first has to confirm with YouTube/);
+  assert.match(platformOffReason("linkedin"), /not open yet: LinkedIn limits automated posting/);
+  assert.match(platformOffReason("instagram"), /^Posting to Instagram through AI apps and the API is switched off at the moment\.$/);
+  // Every platform that is off by default has its own reason.
+  for (const [p, mode] of Object.entries(DEFAULT_PUBLISH_MODES.public)) assert.equal(/not open yet/.test(platformOffReason(p)), mode === "off", p);
 });

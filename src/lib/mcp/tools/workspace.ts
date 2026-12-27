@@ -1,6 +1,6 @@
 // get_workspace and list_accounts: Phase 1a's workspace and accounts, unchanged, plus a short text.
 import { z } from "zod";
-import { getWorkspace, listAccounts } from "@/lib/services/accounts";
+import { accountList, getWorkspace } from "@/lib/services/accounts";
 import { ListAccountsResponse, WorkspaceSchema } from "@/lib/apiV1/responses";
 import { PLATFORM_LABELS } from "@/lib/apiV1/schemas";
 import { defineTool, type AnyMcpTool } from "../types";
@@ -37,18 +37,20 @@ export const listAccountsTool = defineTool({
   name: "list_accounts",
   title: "List accounts",
   description:
-    "Lists the social media accounts this API key can post to: each account's id, platform, display name, whether new posts wait for approval or publish automatically, whether the account needs reconnecting, and how many more posts it can take in the next 24 hours. Only accounts connected by the key's own user are included.",
+    "Lists the social media accounts this API key can post to: each account's id, platform, display name, whether new posts wait for approval or publish automatically, whether the account needs reconnecting, and how many more posts it can take in the next 24 hours. unavailable_platforms names each connected platform that cannot be posted to here now, with the reason. Pinterest and LinkedIn accounts have a neutral name, such as Pinterest account 1, unless the person gave them a label on Clip Dash. Only accounts connected by the key's own user are included.",
   annotations: READ_ONLY,
   write: false,
   input: z.strictObject({}),
   output: ListAccountsResponse,
   errors: [],
   run: async (actor) => {
-    const accounts = await listAccounts(actor);
+    const data = await accountList(actor);
+    const { accounts } = data;
+    const off = data.unavailable_platforms.map((u) => `\n${u.reason}`).join("");
     if (accounts.length === 0) {
       return {
-        data: { accounts },
-        text: "No accounts are available to this key. Accounts are connected on the Clip Dash website, and a key reaches only accounts its own user connected.",
+        data,
+        text: `No accounts are available to this key. Accounts are connected on the Clip Dash website, and a key reaches only accounts its own user connected.${off}`,
       };
     }
     const lines = accounts.map((a) =>
@@ -56,7 +58,8 @@ export const listAccountsTool = defineTool({
       `${a.publish_mode === "auto" ? "publishes without approval" : "waits for approval"} · ${a.posts_remaining_today} more posts in 24 h` +
       `${a.needs_reconnect ? " · needs reconnecting on the Clip Dash website" : ""}`,
     );
-    return { data: { accounts }, text: listText(`${count(accounts.length, "account")} available to this key:`, lines, "accounts") };
+    // The reasons come first, so the text cap never drops them.
+    return { data, text: listText(`${off.trimStart()}${off ? "\n" : ""}${count(accounts.length, "account")} available to this key:`, lines, "accounts") };
   },
 });
 

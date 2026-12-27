@@ -905,7 +905,7 @@ export default function UploadsPage() {
           for (const row of paJson.data || []) {
             if (!row.provider || !row.id) continue;
             if (!lists[row.provider]) lists[row.provider] = [];
-            lists[row.provider].push({ id: row.id, profileName: row.profile_name || null, avatarUrl: row.avatar_url || null });
+            lists[row.provider].push({ id: row.id, profileName: row.label || row.profile_name || null, avatarUrl: row.avatar_url || null });
           }
           for (const [provider, provAccts] of Object.entries(lists)) {
             if (provAccts.length > 0) {

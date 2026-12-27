@@ -403,6 +403,7 @@ export function ApiAccessTab() {
   const [keys, setKeys] = useState<KeysState>(EMPTY_KEYS);
   const [accounts, setAccounts] = useState<KeyAccount[]>([]);
   const [publishModes, setPublishModes] = useState<Record<string, string>>({});
+  const [offReasons, setOffReasons] = useState<Record<string, string>>({});
   const [role, setRole] = useState<string | null>(null);
   const [emails, setEmails] = useState<Record<string, string>>({});
 
@@ -475,6 +476,7 @@ export function ApiAccessTab() {
       setKeys((prev) => keysReducer(prev, { type: "loaded", keys: d.keys ?? [], activeCount: d.active_count ?? 0, limit: d.limit ?? 0 }, Date.now()));
       setAccounts(d.accounts ?? []);
       setPublishModes(d.publish_modes ?? {});
+      setOffReasons(d.off_reasons ?? {});
       setLoad("ready");
       void loadTeam();
       void loadActivity();
@@ -803,8 +805,6 @@ export function ApiAccessTab() {
             showExpiry
             idPrefix="create"
           />
-          {createError && (
-            <p className="text-xs text-red-400" role="alert">
           <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-white/10 bg-white/[0.02] p-4">
             <input
               type="checkbox"
@@ -817,6 +817,8 @@ export function ApiAccessTab() {
             />
             <span className="text-sm text-white/75">{aiConsentText(null)}</span>
           </label>
+          {createError && (
+            <p className="text-xs text-red-400" role="alert">
               {createError}
             </p>
           )}
@@ -850,7 +852,7 @@ export function ApiAccessTab() {
             .map((p) => (
               <div key={p} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-sm">
                 <span className="text-white/80">{PLATFORM_NAMES[p]}</span>
-                <span className={publishModes[p] === "off" ? "text-white/60" : "text-white/60"}>{publishModeText(publishModes[p])}</span>
+                <span className="text-white/60">{publishModeText(publishModes[p], offReasons[p])}</span>
               </div>
             ))}
         </div>

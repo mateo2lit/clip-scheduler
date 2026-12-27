@@ -2,9 +2,10 @@
 // own team, narrowed by the key's allow-list. Tokens, avatars and page ids are never selected.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { apiError } from "@/lib/apiV1/errors";
-import { publishModeFor } from "@/lib/apiV1/rollout";
-import { PLATFORMS, PLATFORM_LABELS, accountDisplayName, type Platform } from "@/lib/apiV1/schemas";
-import type { ApiAccount, Workspace } from "@/lib/apiV1/responses";
+import { apiAccountNames, type ApiAccountName } from "@/lib/apiV1/accountNames";
+import { platformOffReason, publishModeFor } from "@/lib/apiV1/rollout";
+import { PLATFORMS, PLATFORM_LABELS, type Platform } from "@/lib/apiV1/schemas";
+import type { AccountList, ApiAccount, Workspace } from "@/lib/apiV1/responses";
 import type { Actor } from "@/lib/auth/actor";
 import {
   MAX_UPLOAD_BYTES,
@@ -14,6 +15,7 @@ import {
   postsRemainingToday,
   storageUsage,
 } from "./limits";
+import { isMissingColumn } from "./postRows";
 
 export type AccountRow = {
   id: string;
@@ -24,6 +26,7 @@ export type AccountRow = {
   label: string | null;
   expiry: string | null;
   last_reconnect_email_at: string | null;
+  created_at?: string | null;
 };
 
 const ACCOUNT_COLUMNS = "id, provider, user_id, team_id, profile_name, label, expiry, last_reconnect_email_at";
@@ -33,17 +36,24 @@ const EXPIRING_TOKEN_PROVIDERS: readonly string[] = ["instagram", "facebook", "l
 
 const isPlatform = (p: string): p is Platform => (PLATFORMS as readonly string[]).includes(p);
 
+/** Every account the actor's user connected in the actor's team, whatever the key's allow-list says. */
+async function loadOwnAccounts(actor: Actor): Promise<AccountRow[]> {
+  const read = (columns: string) => supabaseAdmin.from("platform_accounts").select(columns).eq("user_id", actor.userId).eq("team_id", actor.teamId);
+  // created_at only puts the accounts in order (apiAccountNames). No migration in this repo creates
+  // it, so a database without it still answers.
+  let { data, error } = await read(`${ACCOUNT_COLUMNS}, created_at`);
+  if (isMissingColumn(error)) ({ data, error } = await read(ACCOUNT_COLUMNS));
+  if (error) throw new Error(`account lookup failed: ${error.code ?? ""} ${error.message ?? ""}`.trim());
+  return ((data ?? []) as unknown as AccountRow[]).filter((a) => isPlatform(a.provider));
+}
+
+const allowedOnly = (actor: Actor, rows: AccountRow[]) =>
+  actor.allowedAccountIds === null ? rows : rows.filter((a) => actor.allowedAccountIds!.includes(a.id));
+
 /** Own accounts in the actor's team, narrowed by the allow-list (null = all, [] = none); every platform, even off ones. */
 export async function loadActorAccounts(actor: Actor): Promise<AccountRow[]> {
-  const allowed = actor.allowedAccountIds;
-  if (allowed && allowed.length === 0) return [];
-  const { data, error } = await supabaseAdmin
-    .from("platform_accounts")
-    .select(ACCOUNT_COLUMNS)
-    .eq("user_id", actor.userId)
-    .eq("team_id", actor.teamId);
-  if (error) throw new Error(`account lookup failed: ${error.code ?? ""} ${error.message ?? ""}`.trim());
-  return ((data ?? []) as AccountRow[]).filter((a) => isPlatform(a.provider) && (allowed === null || allowed.includes(a.id)));
+  if (actor.allowedAccountIds?.length === 0) return [];
+  return allowedOnly(actor, await loadOwnAccounts(actor));
 }
 
 /**
@@ -60,10 +70,14 @@ export async function requireActorAccounts(actor: Actor, ids: string[]): Promise
   });
 }
 
+/** platform_disabled for the account, with why its platform is off. */
+export const platformDisabled = (account: { id: string; provider: Platform }) =>
+  apiError("platform_disabled", { platform: PLATFORM_LABELS[account.provider], account_id: account.id, reason: platformOffReason(account.provider) });
+
 /** platform_disabled when the account's platform is off for the actor's team. */
 export function requirePlatformOn(actor: Actor, account: { id: string; provider: Platform }): void {
   if (publishModeFor(account.provider, actor.teamId) === "off") {
-    throw apiError("platform_disabled", { platform: PLATFORM_LABELS[account.provider], account_id: account.id });
+    throw platformDisabled(account);
   }
 }
 
@@ -98,26 +112,36 @@ const byPlatformNameId = (a: ApiAccount, b: ApiAccount) =>
 
 /**
  * The actor's accounts, minus platforms that are off for this team, sorted by platform, display
- * name, id. "auto" only when both the platform and the key are auto.
+ * name, id; and each platform the actor has an account on that is off, with the reason. "auto" only
+ * when both the platform and the key are auto. Names: apiAccountNames.
  */
-export async function listAccounts(actor: Actor): Promise<ApiAccount[]> {
+export async function accountList(actor: Actor): Promise<AccountList> {
+  if (actor.allowedAccountIds?.length === 0) return { accounts: [], unavailable_platforms: [] };
   const now = new Date();
-  const visible = (await loadActorAccounts(actor))
-    .map((account) => ({ account, mode: publishModeFor(account.provider, actor.teamId) }))
-    .filter(({ mode }) => mode !== "off");
+  const own = await loadOwnAccounts(actor);
+  const names = apiAccountNames(own);
+  const reachable = allowedOnly(actor, own).map((account) => ({ account, mode: publishModeFor(account.provider, actor.teamId) }));
   const accounts: ApiAccount[] = await Promise.all(
-    visible.map(async ({ account, mode }) => ({
-      id: account.id,
-      platform: account.provider,
-      display_name: accountDisplayName(account),
-      label: account.label ?? null,
-      needs_reconnect: needsReconnect(account, now.getTime()),
-      publish_mode: mode === "auto" && actor.mode === "auto" ? ("auto" as const) : ("approval" as const),
-      posts_remaining_today: await postsRemainingToday(account, now),
-    })),
+    reachable
+      .filter(({ mode }) => mode !== "off")
+      .map(async ({ account, mode }) => ({
+        id: account.id,
+        platform: account.provider,
+        ...(names.get(account.id) as ApiAccountName),
+        needs_reconnect: needsReconnect(account, now.getTime()),
+        publish_mode: mode === "auto" && actor.mode === "auto" ? ("auto" as const) : ("approval" as const),
+        posts_remaining_today: await postsRemainingToday(account, now),
+      })),
   );
-  return accounts.sort(byPlatformNameId);
+  const off = new Set(reachable.filter(({ mode }) => mode === "off").map(({ account }) => account.provider));
+  return {
+    accounts: accounts.sort(byPlatformNameId),
+    unavailable_platforms: PLATFORMS.filter((p) => off.has(p)).map((platform) => ({ platform, reason: platformOffReason(platform) })),
+  };
 }
+
+/** accountList's accounts alone. */
+export const listAccounts = async (actor: Actor): Promise<ApiAccount[]> => (await accountList(actor)).accounts;
 
 /** The workspace, its storage and this key's settings and limits. No plan or billing fields. */
 export async function getWorkspace(actor: Actor): Promise<Workspace> {

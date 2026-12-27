@@ -134,7 +134,7 @@ test("activity wording: every audit action, outcome and channel has plain words"
   assert.equal(m.channelLabel(null, "group_expired"), ""); // the nightly worker, not the website
   assert.equal(m.publishModeText("auto"), "Publishes without approval with an Auto key");
   assert.equal(m.publishModeText("approval"), "Needs your approval");
-  assert.equal(m.publishModeText("off"), "Not available through the API yet");
+  assert.equal(m.publishModeText("off"), "Not available through the API right now");
 });
 
 const key = (over = {}) => ({

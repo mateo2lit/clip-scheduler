@@ -6,7 +6,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getUploadsBucket } from "@/lib/uploadsBucket";
 import { apiError } from "@/lib/apiV1/errors";
 import { isUuid, validationError } from "@/lib/apiV1/parse";
-import { isApiEnabledForTeam, publishModeFor, type PublishMode } from "@/lib/apiV1/rollout";
+import { isApiEnabledForTeam, platformOffReason, publishModeFor, type PublishMode } from "@/lib/apiV1/rollout";
 import {
   PLATFORMS,
   accountDisplayName,
@@ -123,10 +123,13 @@ export async function listApiKeys(web: WebActor): Promise<{
   keys: ApiKeyView[];
   accounts: Array<{ id: string; platform: Platform; display_name: string }>;
   publish_modes: Record<Platform, PublishMode>;
+  /** Why each platform that is off is off. */
+  off_reasons: Partial<Record<Platform, string>>;
 }> {
   const publish_modes = Object.fromEntries(PLATFORMS.map((p) => [p, publishModeFor(p, web.teamId)])) as Record<Platform, PublishMode>;
+  const off_reasons = Object.fromEntries(PLATFORMS.filter((p) => publish_modes[p] === "off").map((p) => [p, platformOffReason(p)]));
   if (!isApiEnabledForTeam(web.teamId)) {
-    return { enabled: false, limit: 0, active_count: 0, keys: [], accounts: [], publish_modes };
+    return { enabled: false, limit: 0, active_count: 0, keys: [], accounts: [], publish_modes, off_reasons };
   }
 
   const keysQuery = () => {
@@ -158,6 +161,7 @@ export async function listApiKeys(web: WebActor): Promise<{
         display_name: accountDisplayName(a),
       })),
     publish_modes,
+    off_reasons,
   };
 }
 
@@ -196,10 +200,6 @@ export async function createApiKey(web: WebActor, input: CreateApiKeyInput): Pro
     throw apiError("too_many_keys", { count: after - 1 });
   }
 
-  await keyAudit(web, "key_created", data.id, `mode ${input.mode}`);
-  return { key, api_key: toView(data, web) };
-}
-
   // No key without the record that its owner agreed to it (they ticked consent_version's text).
   try {
     await recordAiConsent(web, { type: "api_key", id: data.id });
@@ -207,6 +207,10 @@ export async function createApiKey(web: WebActor, input: CreateApiKeyInput): Pro
     await supabaseAdmin.from("api_keys").delete().eq("id", data.id).eq("team_id", web.teamId);
     throw e;
   }
+  await keyAudit(web, "key_created", data.id, `mode ${input.mode}`);
+  return { key, api_key: toView(data, web) };
+}
+
 /** Only the key's own creator can change it, only while it is not revoked, and only while the team has API access. */
 export async function updateApiKey(web: WebActor, id: string, input: UpdateApiKeyInput): Promise<ApiKeyView> {
   if (!isApiEnabledForTeam(web.teamId)) throw apiError("api_access_disabled");

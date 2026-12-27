@@ -950,12 +950,12 @@ export default function SettingsPage() {
     await fetch("/api/platform-accounts", {
       method: "PATCH",
       headers: { Authorization: `Bearer ${data.session.access_token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ id: acctId, profile_name: name }),
+      body: JSON.stringify({ id: acctId, label: name }),
     });
     setAccounts((prev) => {
       const next = { ...prev };
       for (const key of Object.keys(next) as ProviderKey[]) {
-        next[key] = next[key].map((a) => a.id === acctId ? { ...a, profileName: name, label: name } : a);
+        next[key] = next[key].map((a) => a.id === acctId ? { ...a, label: name.trim() || undefined } : a);
       }
       return next;
     });

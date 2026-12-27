@@ -178,7 +178,7 @@ test("limiter down: undeclared POST/PATCH/DELETE get 503; GET/HEAD and write: fa
 });
 
 test("GET /api/v1/me and /api/v1/accounts stay reads (limiter down → 200)", async () => {
-  for (const [rel, svc] of [["src/app/api/v1/me/route.ts", { getWorkspace: async () => ({ me: 1 }) }], ["src/app/api/v1/accounts/route.ts", { listAccounts: async () => [] }]]) {
+  for (const [rel, svc] of [["src/app/api/v1/me/route.ts", { getWorkspace: async () => ({ me: 1 }) }], ["src/app/api/v1/accounts/route.ts", { accountList: async () => ({ accounts: [], unavailable_platforms: [] }) }]]) {
     const route = loadService(rel, downDb(), { mocks: { "@/lib/services/accounts": svc, "@/lib/auth/actor": { resolveActor: async () => testActor(), actorKey: (a) => `key:${a.keyId}`,
       requestMeta: () => ({ ip: null, userAgent: null, requestId: "r" }) } } });
     const res = await callRoute(route.GET);

@@ -88,13 +88,14 @@ test("identity fields in the arguments are refused", async () => {
   assert.equal(out.structuredContent.error.code, "validation_failed");
 });
 
-test("TikTok choices keep their own code; TikTok is off outside preview; read keys can't create", async () => {
+test("TikTok choices keep their own code; a platform that is off says why; read keys can't create", async () => {
   const preview = toolHarness(mcpDb(), "src/lib/mcp/tools/postsWrite.ts", "POST_WRITE_TOOLS", { env: { ...ENV, API_PREVIEW_TEAM_IDS: T.team } });
   const tt = await preview("create_post", args({ targets: [{ account_id: A.tt, settings: { privacy_level: "SELF_ONLY" } }] }));
   assert.equal(tt.structuredContent.error.code, "tiktok_choices_made_at_approval");
   assert.match(tt.content[0].text, /TikTok choices are made by a person on the approval page/);
-  const off = await tools(mcpDb())("create_post", args({ targets: [{ account_id: A.tt }] }));
+  const off = await tools(mcpDb())("create_post", args({ title: "T", targets: [{ account_id: A.yt }] }));
   assert.equal(off.structuredContent.error.code, "platform_disabled");
+  assert.match(off.structuredContent.error.message, /^YouTube posting through AI apps and the API is not open yet/);
   const ro = await tools(mcpDb())("create_post", args(), mcpActor({ mode: "read" }));
   assert.equal(ro.structuredContent.error.code, "forbidden_mode");
 });

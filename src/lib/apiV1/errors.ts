@@ -128,7 +128,7 @@ export const API_ERRORS = {
   platform_disabled: {
     status: 403,
     message: (d) =>
-      `Posting to ${d.platform} through the API is not available yet. Pick an account on another platform from GET /api/v1/accounts, or post this one from the Clip Dash website.`,
+      `${d.reason ?? `Posting to ${d.platform} through the API is not available right now.`} Pick an account on another platform from GET /api/v1/accounts, or post this one from the Clip Dash website.`,
   },
   validation_failed: {
     status: 400,

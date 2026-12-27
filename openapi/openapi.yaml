@@ -2574,8 +2574,30 @@
           "type": "array"
           "items":
             "$ref": "#/components/schemas/ApiAccount"
+        "unavailable_platforms":
+          "type": "array"
+          "items":
+            "type": "object"
+            "properties":
+              "platform":
+                "type": "string"
+                "enum":
+                  - "youtube"
+                  - "tiktok"
+                  - "instagram"
+                  - "facebook"
+                  - "linkedin"
+                  - "bluesky"
+                  - "x"
+                  - "pinterest"
+              "reason":
+                "type": "string"
+            "required":
+              - "platform"
+              - "reason"
       "required":
         - "accounts"
+        - "unavailable_platforms"
     "ApiAccount":
       "type": "object"
       "properties":

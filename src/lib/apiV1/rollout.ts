@@ -1,6 +1,6 @@
 // Rollout flags and per-platform publish modes for the API.
 // Env is read on every call (no module-level caching), so Vercel env changes and tests behave.
-import { PLATFORMS, type Platform } from "./schemas";
+import { PLATFORMS, PLATFORM_LABELS, type Platform } from "./schemas";
 
 export type PublishMode = "off" | "approval" | "auto";
 type ModeTable = Readonly<Record<Platform, PublishMode>>;
@@ -15,9 +15,9 @@ export const DEFAULT_PUBLISH_MODES: Readonly<{ public: ModeTable; preview: ModeT
     facebook: "approval",
     x: "approval",
     youtube: "off",
-    tiktok: "off",
+    tiktok: "approval",
     linkedin: "off",
-    pinterest: "off",
+    pinterest: "approval",
   }),
   preview: Object.freeze({
     bluesky: "auto",
@@ -30,6 +30,23 @@ export const DEFAULT_PUBLISH_MODES: Readonly<{ public: ModeTable; preview: ModeT
     pinterest: "approval",
   }),
 });
+
+/**
+ * Platforms whose rules want a person to agree to each post: they can be off or need approval, never
+ * auto, whatever the environment says.
+ */
+export const NEVER_AUTO_PLATFORMS: readonly Platform[] = Object.freeze(["tiktok", "youtube", "linkedin", "pinterest"] as Platform[]);
+
+/** Why a platform is off by default. True today: update it when the platform is opened. */
+const NOT_OPEN_YET: Partial<Record<Platform, string>> = {
+  youtube: "YouTube posting through AI apps and the API is not open yet: Clip Dash first has to confirm with YouTube that its rules allow it.",
+  linkedin: "LinkedIn posting through AI apps and the API is not open yet: LinkedIn limits automated posting, and Clip Dash needs LinkedIn's approval first.",
+};
+
+/** The reason to give when publishModeFor says a platform is off. */
+export function platformOffReason(platform: Platform): string {
+  return NOT_OPEN_YET[platform] ?? `Posting to ${PLATFORM_LABELS[platform]} through AI apps and the API is switched off at the moment.`;
+}
 
 const isPlatform = (p: string): p is Platform => (PLATFORMS as readonly string[]).includes(p);
 const isPublishMode = (m: string): m is PublishMode => (PUBLISH_MODES as readonly string[]).includes(m);
@@ -64,7 +81,7 @@ const unquote = (text: string) => text.replace(/^[\s"']+|[\s"']+$/g, "");
  * "platform=mode,platform=mode", case-insensitive; quotes and spaces around the whole value or an
  * entry are ignored. Unknown platforms are ignored. A known platform
  * whose entry is malformed or names no known mode gets the stricter of its default and "approval",
- * so a typo can never leave it on auto. TikTok can never be auto. Every ignored or downgraded
+ * so a typo can never leave it on auto. NEVER_AUTO_PLATFORMS ignore "auto". Every ignored or downgraded
  * entry is logged by platform name only (never the raw value).
  */
 export function parseModeOverrides(raw: string | undefined, defaults: ModeTable = DEFAULT_PUBLISH_MODES.public): Partial<Record<Platform, PublishMode>> {
@@ -84,8 +101,8 @@ export function parseModeOverrides(raw: string | undefined, defaults: ModeTable 
       out[platform] = downgraded;
       continue;
     }
-    if (platform === "tiktok" && mode === "auto") {
-      console.error("[api] TikTok cannot be auto; ignoring");
+    if (mode === "auto" && NEVER_AUTO_PLATFORMS.includes(platform)) {
+      console.error(`[api] ${PLATFORM_LABELS[platform]} cannot be auto; ignoring`);
       continue;
     }
     out[platform] = mode;

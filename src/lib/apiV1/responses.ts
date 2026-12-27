@@ -7,6 +7,8 @@ export const IssueSchema = z.object({ code: z.string(), message: z.string(), pat
 export const ApiAccountSchema = z.object({
   id: z.uuid(),
   platform: PlatformSchema,
+  // The person's own label, else the profile's name. On Pinterest and LinkedIn, whose rules keep the
+  // profile's name from other companies, a neutral name such as "Pinterest account 1".
   display_name: z.string(),
   label: z.string().nullable(),
   needs_reconnect: z.boolean(),
@@ -125,11 +127,16 @@ export const PostValidationSchema = z.object({
 
 export const ListUploadsResponse = z.object({ uploads: z.array(UploadViewSchema), next_cursor: z.string().nullable() });
 export const ListPostsResponse = z.object({ posts: z.array(PostViewSchema), next_cursor: z.string().nullable() });
-export const ListAccountsResponse = z.object({ accounts: z.array(ApiAccountSchema) });
+export const ListAccountsResponse = z.object({
+  accounts: z.array(ApiAccountSchema),
+  // Platforms the key has an account on that cannot be posted to through the API now, and why.
+  unavailable_platforms: z.array(z.object({ platform: PlatformSchema, reason: z.string() })),
+});
 export const DeletedPostSchema = z.object({ id: z.uuid(), deleted: z.literal(true) });
 
 
 export type ApiAccount = z.infer<typeof ApiAccountSchema>;
+export type AccountList = z.infer<typeof ListAccountsResponse>;
 export type Workspace = z.infer<typeof WorkspaceSchema>;
 export type UploadView = z.infer<typeof UploadViewSchema>;
 export type UploadTicketCreated = z.infer<typeof UploadTicketCreatedSchema>;
