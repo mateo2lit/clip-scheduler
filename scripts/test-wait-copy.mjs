@@ -25,14 +25,14 @@ test("generation estimates scale with video length and clip count (measured 2026
 
 test("renderLabel shows a real percent and an ETA once rendering", () => {
   const l = w.renderLabel({ stage: "rendering", pct: 50, elapsedSec: 30 });
-  assert.match(l.headline, /Adding captions · Rendering 50% · about 30 sec left/);
+  assert.match(l.headline, /Making your video · Rendering 50% · about 30 sec left/);
   assert.equal(l.slow, false);
 });
 
 test("renderLabel before rendering names the stage without a number", () => {
   const l = w.renderLabel({ stage: "preparing", pct: null, elapsedSec: 5 });
   assert.doesNotMatch(l.headline, /\d+%/);
-  assert.match(l.headline, /Adding captions/);
+  assert.match(l.headline, /Making your video/);
 });
 
 test("renderLabel flags slow renders past twice the ~60 s estimate", () => {

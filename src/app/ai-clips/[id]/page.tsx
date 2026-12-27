@@ -5,12 +5,10 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
 import { RENDER_WHY, UPLOAD_INSTEAD, isDownloadFailure } from "@/app/ai-clips/waitCopy";
-import {
-  SubtitleStyle, DEFAULT_SUBTITLE_STYLE, PRESETS, PresetKey,
-  type ConvertMode, CONVERT_MODE_OPTIONS,
-} from "@/app/ai-clips/types";
-import { MAX_SIZE, MIN_SIZE, applyPreset, changeForClip, changeStyle, sizeLabel, styleForClip } from "@/lib/captionStyle";
-import { LookButton, SubtitleStylePicker, WordsOnScreen } from "@/components/ai-clips/SubtitleStylePicker";
+import { SubtitleStyle, DEFAULT_SUBTITLE_STYLE, DEFAULT_CONVERT_MODE, type ConvertMode } from "@/app/ai-clips/types";
+import { changeForClip, styleForClip } from "@/lib/captionStyle";
+import { SubtitleStylePicker } from "@/components/ai-clips/SubtitleStylePicker";
+import { ClipStyleBox } from "@/components/ai-clips/ClipStyleBox";
 import { AppNav } from "@/components/AppNav";
 import { Modal } from "@/components/Modal";
 import { ClipCard, viralityTier, type DownloadInfo } from "@/components/ai-clips/ClipCard";
@@ -20,6 +18,7 @@ import { pollJob } from "@/lib/aiClips/pollJob";
 import { VolumeControl } from "@/components/ai-clips/VolumeControl";
 import { DEFAULT_PREVIEW_VOLUME, loadPreviewVolume, playerVolume, savePreviewVolume, type PreviewVolume } from "@/app/ai-clips/previewVolume";
 import { loadCaptionStyle, saveCaptionStyle } from "@/app/ai-clips/captionStylePref";
+import { loadHasDragged, loadVideoShape, saveHasDragged, saveVideoShape } from "@/app/ai-clips/clipPrefs";
 
 type AiClipJobStatus =
   | "pending" | "uploading" | "transcribing" | "detecting" | "cutting" | "done" | "failed";
@@ -68,119 +67,6 @@ function formatMinutes(minutes: number): string {
   return rem > 0 ? `${h}h ${rem}m` : `${h}h`;
 }
 
-// ── Subtitle quick bar ───────────────────────────────────────────────────────
-
-function SubtitleQuickBar({
-  style,
-  onChange,
-  convertMode,
-  onConvertMode,
-  expanded,
-  onToggleExpand,
-}: {
-  style: SubtitleStyle;
-  onChange: (s: SubtitleStyle) => void;
-  convertMode: ConvertMode;
-  onConvertMode: (m: ConvertMode) => void;
-  expanded: boolean;
-  onToggleExpand: () => void;
-}) {
-  const presets = Object.keys(PRESETS) as PresetKey[];
-
-  return (
-    <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-3">
-      {/* Row 1: Caption presets + words on screen + size slider */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-[10px] text-white/60 uppercase tracking-wider flex-shrink-0 w-16">Caption</span>
-        <div className="flex gap-1.5 flex-wrap">
-          {presets.map((key) => {
-            const isActive = style.preset === key || (key === "none" && style.animation === "none");
-            return (
-              <LookButton key={key} look={key} active={isActive} onClick={() => { if (style.preset !== key) onChange(applyPreset(style, key)); }} />
-            );
-          })}
-        </div>
-        {style.animation !== "none" && (
-          <div className="flex items-center justify-end gap-x-4 gap-y-2 flex-wrap ml-auto">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-white/60">Words on screen</span>
-              <WordsOnScreen
-                style={style}
-                onPick={(n) => onChange(changeStyle(style, "words", n))}
-                buttonClass={(active) => `px-2 py-0.5 rounded-md text-[11px] font-medium transition-all border ${
-                  active
-                    ? "bg-white text-black border-white"
-                    : "bg-white/5 text-white/60 border-white/10 hover:border-white/25 hover:text-white/90"
-                }`}
-              />
-            </div>
-            <div className="flex items-center gap-1.5 flex-shrink-0">
-              <input
-                aria-label="Caption size"
-                aria-valuetext={`Capital letters ${sizeLabel(style.fontSize)} of the video height`}
-                type="range" min={MIN_SIZE} max={MAX_SIZE} step={1} value={style.fontSize}
-                onChange={(e) => onChange(changeStyle(style, "fontSize", Number(e.target.value)))}
-                className="w-32 accent-violet-400"
-              />
-              <span className="text-[11px] text-white/60 w-8 tabular-nums text-right">{sizeLabel(style.fontSize)}</span>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Row 2: Mode selector + Title toggle + More */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-[10px] text-white/60 uppercase tracking-wider flex-shrink-0 w-16">Format</span>
-
-        {/* Output format pills */}
-        <div className="flex rounded-lg overflow-hidden border border-white/10">
-          {CONVERT_MODE_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              onClick={() => onConvertMode(opt.value)}
-              title={opt.hint}
-              className={`px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                convertMode === opt.value
-                  ? "bg-violet-500 text-white"
-                  : "bg-white/[0.04] text-white/60 hover:text-white/90"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Title toggle */}
-        <button
-          onClick={() => onChange({ ...style, titleEnabled: !(style.titleEnabled ?? true) })}
-          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all border flex-shrink-0 ${
-            (style.titleEnabled ?? true)
-              ? "bg-violet-500/20 text-violet-300 border-violet-500/30"
-              : "bg-white/5 text-white/60 border-white/10 hover:text-white/90"
-          }`}
-        >
-          Title
-        </button>
-
-        {/* More button */}
-        <button
-          onClick={onToggleExpand}
-          className="ml-auto flex-shrink-0 text-[11px] text-white/60 hover:text-white/90 transition-colors"
-        >
-          {expanded ? "Less ▲" : "More ▼"}
-        </button>
-      </div>
-
-      {/* Expanded full picker */}
-      {expanded && (
-        <div className="border-t border-white/[0.06] pt-3">
-          <SubtitleStylePicker style={style} onChange={onChange} />
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** The current sign-in token. Supabase renews it about hourly, so long jobs ask again each time. */
 async function freshToken(fallback: string): Promise<string> {
   const { data } = await supabase.auth.getSession();
@@ -218,8 +104,13 @@ export default function AiClipProjectPage() {
   const [volume, setVolumeState] = useState<PreviewVolume>(DEFAULT_PREVIEW_VOLUME);
   useEffect(() => { setVolumeState(loadPreviewVolume()); }, []);
   const setVolume = useCallback((next: PreviewVolume) => { setVolumeState(next); savePreviewVolume(next); }, []);
-  const [expandedCaption, setExpandedCaption] = useState(false);
-  const [convertMode, setConvertMode] = useState<ConvertMode>("portrait_auto");
+  const [convertMode, setConvertModeState] = useState<ConvertMode>(DEFAULT_CONVERT_MODE);
+  useEffect(() => { setConvertModeState(loadVideoShape()); }, []);
+  const setConvertMode = useCallback((next: ConvertMode) => { setConvertModeState(next); saveVideoShape(next); }, []);
+  // Until the captions have been dragged once in this browser, the first clip says they can be
+  const [hasDragged, setHasDragged] = useState(true);
+  useEffect(() => { setHasDragged(loadHasDragged()); }, []);
+  const rememberDragged = useCallback(() => { setHasDragged(true); saveHasDragged(); }, []);
   const [previewClipIndex, setPreviewClipIndex] = useState<number | null>(null);
   // Tracks last non-null previewClipIndex so modal ClipCard stays mounted during close (preserves download state)
   const [modalIndex, setModalIndex] = useState(0);
@@ -524,15 +415,7 @@ export default function AiClipProjectPage() {
         {/* Small-path clips */}
         {job.status === "done" && !!job.result_upload_ids?.length && authToken && (
           <>
-            {/* Subtitle quick controls + format selector */}
-            <SubtitleQuickBar
-              style={subtitleStyle}
-              onChange={setSubtitleStyle}
-              convertMode={convertMode}
-              onConvertMode={setConvertMode}
-              expanded={expandedCaption}
-              onToggleExpand={() => setExpandedCaption((v) => !v)}
-            />
+            <ClipStyleBox style={subtitleStyle} onChange={setSubtitleStyle} shape={convertMode} onShape={setConvertMode} />
 
             <div className="flex justify-end">
               <VolumeControl volume={volume} onChange={setVolume} />
@@ -555,6 +438,8 @@ export default function AiClipProjectPage() {
                   convertMode={convertMode}
                   onScheduled={handleScheduled}
                   onStyleChange={(updates) => setSubtitleStyle((s) => ({ ...s, ...updates }))}
+                  dragHint={i === 0 && !hasDragged}
+                  onDragged={rememberDragged}
                   onExpand={() => setPreviewClipIndex(i)}
                   volume={playerVolume(volume)}
                 />
@@ -605,8 +490,9 @@ export default function AiClipProjectPage() {
                   jobId={job.id}
                   token={authToken}
                   convertMode={convertMode}
-                  onScheduled={(uid, t) => { handleScheduled(uid, t); setPreviewClipIndex(null); }}
+                  onScheduled={(uid, t, render) => { handleScheduled(uid, t, render); setPreviewClipIndex(null); }}
                   onStyleChange={(updates) => setSubtitleStyle((s) => ({ ...s, ...updates }))}
+                  onDragged={rememberDragged}
                   onDownloadChange={setDownloadInfo}
                   cardWidth={320}
                   visible={previewClipIndex !== null}

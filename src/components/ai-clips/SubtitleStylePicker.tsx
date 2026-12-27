@@ -3,9 +3,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { SubtitleStyle, PRESETS, PRESET_LABELS, type PresetKey } from "@/app/ai-clips/types";
-import { MAX_OUTLINE, MAX_SIZE, MAX_WORDS, MIN_SIZE, applyPreset as withPreset, changeStyle, clipTitle, cssWeight, sizeLabel, upgradeCaptionStyle, wordsPerCaption } from "@/lib/captionStyle";
+import { MAX_OUTLINE, MAX_SIZE, MAX_WORDS, MIN_SIZE, applyPreset as withPreset, changeStyle, clipTitle, sizeLabel, upgradeCaptionStyle, wordsPerCaption } from "@/lib/captionStyle";
 import { SubtitlePreview, TitlePreview, captionTextStyle } from "@/components/ai-clips/SubtitlePreview";
-import { Prohibit } from "@phosphor-icons/react/dist/ssr";
+import { Check, Prohibit } from "@phosphor-icons/react/dist/ssr";
 import { supabase } from "@/app/login/supabaseClient";
 import {
   LEGACY_STORAGE_KEYS,
@@ -20,7 +20,7 @@ import {
 /** Width in px of the 9:16 preview over the video. */
 const PREVIEW_WIDTH = 180;
 
-type Tab = "presets" | "font" | "effects" | "title";
+type Tab = "looks" | "font" | "effects" | "title";
 
 // ── Custom preset storage ─────────────────────────────────────────────────────
 
@@ -74,7 +74,7 @@ function ColorInput({
 
 // ── Toggle ────────────────────────────────────────────────────────────────────
 
-function Toggle({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
+export function Toggle({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
   return (
     <button
       type="button"
@@ -125,7 +125,7 @@ function NumInput({
   );
 }
 
-// ── Words on screen ───────────────────────────────────────────────────────────
+// ── Words at a time ───────────────────────────────────────────────────────────
 
 /** One button per number of words. `buttonClass` gives them the look of the buttons around them. */
 export function WordsOnScreen({ style, onPick, buttonClass }: {
@@ -135,7 +135,7 @@ export function WordsOnScreen({ style, onPick, buttonClass }: {
 }) {
   const current = wordsPerCaption(style);
   return (
-    <div role="group" aria-label="Words on screen" className="flex gap-1">
+    <div role="group" aria-label="Words at a time" className="flex gap-1">
       {Array.from({ length: MAX_WORDS }, (_, i) => i + 1).map((n) => (
         <button key={n} type="button" onClick={() => onPick(n)} aria-pressed={current === n} className={buttonClass(current === n)}>
           {n}
@@ -145,68 +145,64 @@ export function WordsOnScreen({ style, onPick, buttonClass }: {
   );
 }
 
-// ── Preset preview card text ──────────────────────────────────────────────────
+// ── Look cards ────────────────────────────────────────────────────────────────
 
-function PresetCardText({ preset }: { preset: SubtitleStyle }) {
-  if (preset.animation === "none") {
-    return (
-      <div className="flex flex-col items-center justify-center gap-1.5">
-        <Prohibit className="w-6 h-6 text-white/25" weight="regular" />
-        <span className="text-[10px] text-white/60">No captions</span>
-      </div>
-    );
-  }
-
-  const baseTextStyle: React.CSSProperties = {
-    ...captionTextStyle(preset, { fontSize: 15, outline: (15 * 0.7 * preset.strokeWidth) / 100 }),
-    textTransform: preset.uppercase ? "uppercase" : "none",
-    lineHeight: 1.3,
-  };
-
-  if (preset.animation === "word_highlight") {
-    return (
-      <p style={baseTextStyle} className="text-center px-1 leading-snug">
-        <span style={{ color: preset.highlightColor }}>Caption </span>
-        <span style={{ color: preset.primaryColor }}>Style</span>
-      </p>
-    );
-  }
-
+/** A few words drawn in a look's own font, case, outline and colors. Bigger looks are bigger here too. */
+function LookSample({ look }: { look: SubtitleStyle }) {
+  if (look.animation === "none") return <Prohibit className="h-6 w-6 text-white/60" />;
+  const capital = look.fontSize * 0.15;
+  const words = wordsPerCaption(look) === 1 ? ["Like"] : ["Like", "this"];
   return (
-    <p style={{ ...baseTextStyle, color: preset.primaryColor }} className="text-center px-1 leading-snug">
-      {wordsPerCaption(preset) === 1 ? "Caption" : "Caption Style"}
-    </p>
+    <span
+      aria-hidden="true"
+      className="px-1 text-center"
+      style={{
+        ...captionTextStyle(look, { fontSize: capital * 1.4, outline: (capital * look.strokeWidth) / 100 }),
+        textTransform: look.uppercase ? "uppercase" : "none",
+        lineHeight: 1.15,
+        color: look.primaryColor,
+      }}
+    >
+      {words[0]}
+      {words[1] && <> <span style={{ color: look.animation === "word_highlight" ? look.highlightColor : undefined }}>{words[1]}</span></>}
+    </span>
   );
 }
 
-/** The caption row's button for a look: its name as the look draws it. */
-export function LookButton({ look, active, onClick }: { look: PresetKey; active: boolean; onClick: () => void }) {
-  const preset = PRESETS[look];
-  const off = preset.animation === "none";
+/** One of the built-in looks: a picture of it with its name. */
+export function LookCard({ look, active, onClick, className = "" }: { look: PresetKey; active: boolean; onClick: () => void; className?: string }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      aria-label={PRESET_LABELS[look]}
       aria-pressed={active}
-      className={`h-7 px-2.5 rounded-md whitespace-nowrap leading-none transition-all border ${off ? "text-[11px] font-medium text-white/60" : "text-[13px]"} ${
-        active ? "bg-black border-white ring-1 ring-white" : "bg-black/50 border-white/10 hover:border-white/40"
-      }`}
-      style={off ? undefined : {
-        fontFamily: `'${preset.fontFamily}', sans-serif`,
-        fontWeight: cssWeight(preset.fontFamily, preset.fontWeight),
-        textTransform: preset.uppercase ? "uppercase" : "none",
-        color: preset.animation === "word_highlight" ? preset.highlightColor : preset.primaryColor,
-      }}
+      className={`relative overflow-hidden rounded-xl border bg-[#0d0d14] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-300 ${
+        active ? "border-violet-400 ring-1 ring-violet-400" : "border-white/10 hover:border-white/30"
+      } ${className}`}
     >
-      {PRESET_LABELS[look]}
+      <span className="flex h-[60px] items-center justify-center">
+        <LookSample look={PRESETS[look]} />
+      </span>
+      <span className={`block border-t border-white/[0.06] px-1 py-1.5 text-xs font-medium ${active ? "text-violet-200" : "text-white/70"}`}>
+        {PRESET_LABELS[look]}
+      </span>
+      {active && <SelectedMark />}
     </button>
   );
 }
 
-// ── Presets tab ───────────────────────────────────────────────────────────────
+export function SelectedMark() {
+  return (
+    <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-violet-600 text-white">
+      <Check className="h-2.5 w-2.5" weight="bold" />
+    </span>
+  );
+}
 
-function PresetsTab({
+// ── Looks tab ───────────────────────────────────────────────────────────────
+
+function LooksTab({
+  builtIn,
   style,
   onSelect,
   customPresets,
@@ -216,6 +212,8 @@ function PresetsTab({
   onClaimLegacy,
   onDismissLegacy,
 }: {
+  /** false: only the looks this person saved */
+  builtIn: boolean;
   style: SubtitleStyle;
   onSelect: (key: string, customStyle?: SubtitleStyle) => void;
   customPresets: CustomPreset[];
@@ -228,8 +226,6 @@ function PresetsTab({
   const [showSave, setShowSave] = useState(false);
   const [saveName, setSaveName] = useState("");
 
-  const keys = Object.keys(PRESETS) as Array<keyof typeof PRESETS>;
-
   function handleSave() {
     if (!saveName.trim()) return;
     onSaveCustom(saveName.trim());
@@ -239,43 +235,24 @@ function PresetsTab({
 
   return (
     <div className="space-y-5">
-      {/* Built-in presets */}
-      <div className="grid grid-cols-2 gap-2">
-        {keys.map((key) => {
-          const preset = PRESETS[key];
-          const isSelected = style.preset === key;
-          return (
-            <button
-              key={key}
-              onClick={() => onSelect(key)}
-              className={`rounded-xl overflow-hidden border-2 transition-all text-left ${
-                isSelected ? "border-violet-400" : "border-white/10 hover:border-white/30"
-              }`}
-            >
-              <div className="bg-gradient-to-b from-[#0d0d1a] to-[#111120] h-20 flex items-center justify-center px-2">
-                <PresetCardText preset={preset} />
-              </div>
-              <div className="py-1.5 px-2 bg-[#111116] text-center">
-                <span className={`text-[11px] font-medium ${isSelected ? "text-violet-300" : "text-white/60"}`}>{PRESET_LABELS[key]}</span>
-              </div>
-            </button>
-          );
-        })}
-      </div>
+      {builtIn && (
+        <div className="grid grid-cols-2 gap-2 border-b border-white/[0.06] pb-5">
+          {(Object.keys(PRESETS) as PresetKey[]).map((key) => (
+            <LookCard key={key} look={key} active={style.preset === key} onClick={() => onSelect(key)} />
+          ))}
+        </div>
+      )}
 
-      {/* Divider */}
-      <div className="border-t border-white/[0.06]" />
-
-      {/* Custom presets section */}
+      {/* Looks this person saved */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <p className="text-xs text-white/60 font-medium">Custom Presets</p>
+          <p className="text-xs text-white/60 font-medium">{builtIn ? "Your saved looks" : "Save the look you have now and use it again later."}</p>
           {!showSave && (
             <button
               onClick={() => { setShowSave(true); setSaveName(""); }}
               className="text-[11px] text-violet-400 hover:text-violet-300 transition-colors flex items-center gap-0.5"
             >
-              <span className="text-base leading-none">+</span> Save current
+              <span className="text-base leading-none">+</span> Save current look
             </button>
           )}
         </div>
@@ -287,8 +264,8 @@ function PresetsTab({
               type="text"
               value={saveName}
               onChange={(e) => setSaveName(e.target.value)}
-              placeholder="Name this preset…"
-              aria-label="Preset name"
+              placeholder="Name this look…"
+              aria-label="Look name"
               autoFocus
               onKeyDown={(e) => {
                 if (e.key === "Enter") handleSave();
@@ -316,9 +293,9 @@ function PresetsTab({
         {legacyCount > 0 && (
           <div className="mb-2 rounded-lg bg-white/[0.05] p-2.5">
             <p className="text-xs text-white/80">
-              {legacyCount} saved {legacyCount === 1 ? "preset" : "presets"} found in this browser
+              {legacyCount} saved {legacyCount === 1 ? "look" : "looks"} found in this browser
             </p>
-            <p className="mt-0.5 text-[11px] text-white/60">Saved before presets were tied to accounts, possibly by another account.</p>
+            <p className="mt-0.5 text-[11px] text-white/60">Saved before looks were tied to accounts, possibly by another account.</p>
             <div className="mt-2 flex gap-2">
               <button type="button" onClick={onClaimLegacy} className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium text-black hover:bg-white/90">
                 Add to this account
@@ -332,7 +309,7 @@ function PresetsTab({
 
         {/* Empty state */}
         {customPresets.length === 0 && !showSave && legacyCount === 0 && (
-          <p className="text-[11px] text-white/60 italic">No saved presets yet — tweak any style and save it here.</p>
+          <p className="text-[11px] text-white/60 italic">No saved looks yet.</p>
         )}
 
         {/* Custom preset list */}
@@ -359,9 +336,9 @@ function PresetsTab({
                 <button
                   type="button"
                   onClick={() => onDeleteCustom(cp.id)}
-                  aria-label={`Delete preset ${cp.name}`}
+                  aria-label={`Delete look ${cp.name}`}
                   className="px-2.5 py-2 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-visible:opacity-100 text-white/60 hover:text-red-400 transition-all text-xs leading-none flex-shrink-0"
-                  title="Delete preset"
+                  title="Delete look"
                 >
                   ✕
                 </button>
@@ -602,8 +579,8 @@ function EffectsTab({
             <button
               key={p}
               onClick={() => onUpdate("position", p)}
-              aria-pressed={style.position === p}
-              className={segBtn(style.position === p)}
+              aria-pressed={style.customCaptionY == null && style.position === p}
+              className={segBtn(style.customCaptionY == null && style.position === p)}
             >
               {p.charAt(0).toUpperCase() + p.slice(1)}
             </button>
@@ -628,10 +605,10 @@ function EffectsTab({
         </select>
       </div>
 
-      {/* Words on screen */}
+      {/* Words at a time */}
       {style.animation !== "none" && (
         <div className="space-y-2">
-          <p className="text-xs text-white/60">Words on screen</p>
+          <p className="text-xs text-white/60">Words at a time</p>
           <WordsOnScreen style={style} onPick={(n) => onUpdate("words", n)} buttonClass={segBtn} />
         </div>
       )}
@@ -786,14 +763,17 @@ export function SubtitleStylePicker({
   style,
   onChange,
   hideTitleTab = false,
+  savedLooksOnly = false,
   sourceFile = null,
 }: {
   style: SubtitleStyle;
   onChange: (s: SubtitleStyle) => void;
   hideTitleTab?: boolean;
+  /** For under a row of the built-in looks: leaves those out and starts on the fonts. */
+  savedLooksOnly?: boolean;
   sourceFile?: File | null;
 }) {
-  const [tab, setTab] = useState<Tab>("presets");
+  const [tab, setTab] = useState<Tab>(savedLooksOnly ? "font" : "looks");
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>([]);
   const [legacyPresets, setLegacyPresets] = useState<CustomPreset[]>([]);
   const [userId, setUserId] = useState<string | null>(null);
@@ -892,13 +872,17 @@ export function SubtitleStylePicker({
         : "text-white/60 hover:text-white/90 border-b-2 border-transparent"
     }`;
 
+  const looksTab = (
+    <button className={tabCls("looks")} onClick={() => setTab("looks")}>
+      {savedLooksOnly ? "Saved looks" : "Looks"}
+    </button>
+  );
+
   return (
     <div className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
       {/* Tabs */}
       <div className="flex border-b border-white/10">
-        <button className={tabCls("presets")} onClick={() => setTab("presets")}>
-          Presets
-        </button>
+        {!savedLooksOnly && looksTab}
         <button className={tabCls("font")} onClick={() => setTab("font")}>
           Font
         </button>
@@ -910,11 +894,13 @@ export function SubtitleStylePicker({
             Title
           </button>
         )}
+        {savedLooksOnly && looksTab}
       </div>
 
       <div className="p-4">
-        {tab === "presets" && (
-          <PresetsTab
+        {tab === "looks" && (
+          <LooksTab
+            builtIn={!savedLooksOnly}
             style={style}
             onSelect={applyPreset}
             customPresets={customPresets}
