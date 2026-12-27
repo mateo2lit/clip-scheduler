@@ -33,6 +33,8 @@ export function Box({ host, start, context }: { host: Host; start: Start; contex
   const [notes, setNotes] = useState<string[]>([]);
   const [failed, setFailed] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // An address the app would not open; the person can copy it.
+  const [address, setAddress] = useState<string | null>(null);
   const locale = typeof context.locale === "string" ? context.locale : undefined;
   const timeZone = useMemo(() => knownZone(context.timeZone, Intl.DateTimeFormat().resolvedOptions().timeZone), [context.timeZone]);
 
@@ -69,9 +71,9 @@ export function Box({ host, start, context }: { host: Host; start: Start; contex
   }
   if (!loaded || !form || !box) return <Frame><p class="soft" role="status">Loading your accounts…</p></Frame>;
   if (box.state === "open") {
-    return <Open host={host} context={context} loaded={loaded} setLoaded={setLoaded} form={form} setForm={setForm} notes={notes} timeZone={timeZone} locale={locale} onBox={setBox} />;
+    return <Open host={host} context={context} loaded={loaded} setLoaded={setLoaded} form={form} setForm={setForm} notes={notes} timeZone={timeZone} locale={locale} onBox={setBox} onAddress={setAddress} />;
   }
-  return <Outcome host={host} box={box} onBox={setBox} loaded={loaded} timeZone={timeZone} locale={locale} />;
+  return <Outcome host={host} box={box} onBox={setBox} address={address} onAddress={setAddress} loaded={loaded} timeZone={timeZone} locale={locale} />;
 }
 
 export function Frame({ children, title = "New post" }: { children: preact.ComponentChildren; title?: string }) {
@@ -95,10 +97,10 @@ function savedForm(saved: Record<string, unknown> | null, boxId: string, fresh: 
 
 type OpenProps = {
   host: Host; context: McpUiHostContext; loaded: Loaded; setLoaded: (l: Loaded) => void; form: BoxForm; setForm: (f: BoxForm) => void;
-  notes: string[]; timeZone: string; locale?: string; onBox: (b: BoxState) => void;
+  notes: string[]; timeZone: string; locale?: string; onBox: (b: BoxState) => void; onAddress: (url: string | null) => void;
 };
 
-function Open({ host, context, loaded, setLoaded, form, setForm, notes, timeZone, locale, onBox }: OpenProps) {
+function Open({ host, context, loaded, setLoaded, form, setForm, notes, timeZone, locale, onBox, onAddress }: OpenProps) {
   const [all, setAll] = useState(false);
   const [showProblems, setShowProblems] = useState(false);
   const [refused, setRefused] = useState<{ problems: BoxProblem[]; duplicate: boolean; text: string | null } | null>(null);
@@ -185,7 +187,7 @@ function Open({ host, context, loaded, setLoaded, form, setForm, notes, timeZone
       onBox(next);
       if (next.state === "submitted" && next.approval_url) {
         void host.tell(preparedText(next, loaded.boxId, timeZone, locale));
-        await host.open(next.approval_url);
+        onAddress((await host.open(next.approval_url)) ? null : next.approval_url);
       }
     } finally {
       busy.current = false;
@@ -199,7 +201,7 @@ function Open({ host, context, loaded, setLoaded, form, setForm, notes, timeZone
     <Frame title={all ? "All options" : "New post"}>
       <Compose form={form} set={set} ctx={ctx} off={loaded.off} notes={notes} names={loaded.names} videos={loaded.videos} video={video} preview={preview} onPreviewError={onPreviewError}
         upload={upload} uploadError={uploadError} onUpload={startUpload} onUploadAgain={openAgain} boards={boards} problems={problems} showProblems={showProblems} all={all} onAll={showAll} locale={locale} />
-      <div class="stack" style={{ gap: "10px" }}>
+      <div class="stack notices">
         {showProblems && problems.length > 0 && (
           <div class="note warn" role="alert">
             <p style={{ fontWeight: 600 }}>Before you can go on:</p>
@@ -216,7 +218,9 @@ function Open({ host, context, loaded, setLoaded, form, setForm, notes, timeZone
         )}
         {(refused?.duplicate || form.allowDuplicate) && <Toggle label="Post it again anyway" checked={form.allowDuplicate} onChange={(allowDuplicate) => set((f) => ({ ...f, allowDuplicate }))} />}
         {!loaded.canSubmit && <p class="note warn">This connection can only read, so it can't prepare posts. You can change that in Settings on Clip Dash.</p>}
-        <div class="actions foot">
+      </div>
+      <div class="foot tight">
+        <div class="actions">
           <button type="button" class="button" onClick={() => void submit()} disabled={sending || !loaded.canSubmit} aria-busy={sending}>{sending ? "Preparing…" : APPROVE}</button>
           <button type="button" class="plain" onClick={() => void (all ? showLess() : showAll())}>{all ? "Fewer options" : "All options"}</button>
         </div>
@@ -341,8 +345,9 @@ function useBoards(host: Host, loaded: Loaded, form: BoxForm): Record<string, Bo
 
 const STATE_WORDS: Record<BoxPost["state"], string> = { waiting: "Waiting for your approval", scheduled: "Scheduled", posting: "Posting now", posted: "Posted", failed: "Didn't go out", removed: "Removed" };
 
-function Outcome({ host, box, onBox, loaded, timeZone, locale }: { host: Host; box: BoxState; onBox: (b: BoxState) => void; loaded: Loaded; timeZone: string; locale?: string }) {
-  const [address, setAddress] = useState<string | null>(null);
+function Outcome({ host, box, onBox, address, onAddress, loaded, timeZone, locale }: {
+  host: Host; box: BoxState; onBox: (b: BoxState) => void; address: string | null; onAddress: (url: string | null) => void; loaded: Loaded; timeZone: string; locale?: string;
+}) {
   const [paused, setPaused] = useState(false);
   // Every post seen so far, so one that is rejected or cancelled is shown as removed instead of vanishing.
   const seen = useRef(new Map<string, BoxPost>());
@@ -374,7 +379,7 @@ function Outcome({ host, box, onBox, loaded, timeZone, locale }: { host: Host; b
     return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", back); };
   }, [active, paused, refresh]);
 
-  const open = async (url: string) => setAddress((await host.open(url)) ? null : url);
+  const open = async (url: string) => onAddress((await host.open(url)) ? null : url);
   if (box.state === "expired") {
     return (
       <Frame>

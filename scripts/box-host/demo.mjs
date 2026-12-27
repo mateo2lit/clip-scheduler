@@ -10,7 +10,9 @@ import { loadTs, nextServer, root } from "../harness.mjs";
 
 const require = createRequire(import.meta.url);
 const KEY = `cd_live_${"D".repeat(43)}`;
-const TEAM = id(1), ME = id(11), SESSION = "demo-session";
+const TEAM = id(1), ME = id(11);
+/** Shaped like a login token, as the website's own check wants; it means something only to this stand-in. */
+const SESSION = [{ alg: "none" }, { sub: id(11), role: "authenticated" }, "demo"].map((part) => Buffer.from(JSON.stringify(part)).toString("base64url")).join(".");
 const STORE = "https://supabase.test"; // the stand-in's own address for files
 const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
 

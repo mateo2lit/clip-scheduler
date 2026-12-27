@@ -80,6 +80,8 @@ ul { list-style: none; }
 .full.wide .box { max-width: 1040px; }
 .full.wide .columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .stack { display: grid; gap: 14px; min-width: 0; }
+.notices { gap: 10px; }
+.notices:empty { display: none; }
 .tight { display: grid; gap: 6px; min-width: 0; }
 .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .grow { flex: 1 1 0; min-width: 0; }

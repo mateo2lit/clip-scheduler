@@ -127,6 +127,7 @@ async function ask(text, args) {
 const tomorrow = () => new Date(Date.now() + 864e5).toLocaleDateString("en-CA", { timeZone: opts.zone });
 const example = { caption: "Three edits that doubled our watch time. Which one would you try first?", platforms: ["instagram", "x"], time: `${tomorrow()}T17:00` };
 
+if (q.has("text")) $("text").value = q.get("text");
 $("args").value = JSON.stringify(q.has("args") ? JSON.parse(q.get("args")) : example, null, 1);
 $("send").onclick = async () => {
   sessionStorage.removeItem(CHAT);

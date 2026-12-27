@@ -49,3 +49,9 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## The box in AI chats
+
+Claude, ChatGPT and other apps draw a Clip Dash box in the chat to choose a post's options (`open_post_box`).
+Its source is `src/mcp-box`; `npm run box` builds it into one file, and build, dev, test and typecheck do that by themselves.
+`npm run box:host` shows it in a small local chat with made-up accounts: http://127.0.0.1:8790/. Options are at the top of `scripts/box-host/server.mjs` and `page.mjs`.

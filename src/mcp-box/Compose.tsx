@@ -183,11 +183,14 @@ function CaptionPart({ form, set, platforms, all, problems, showProblems }: Comp
     .sort((a, b) => b.count.length / b.count.max - a.count.length / a.count.max)
     // The small card names the platforms closest to their limit.
     .slice(0, all ? undefined : 3);
+  // As on the website: these have no title of their own.
+  const inFront = platforms.filter((x) => !hasOwnTitle(x));
   const tooLong = problems.filter((x) => x.platform !== null && x.field === "caption" && shared.includes(x.platform));
   return (
     <section class="tight" aria-label="Caption">
       {(all || platforms.includes("youtube")) && (
         <Field label={platforms.includes("youtube") ? "Title" : "Title (optional)"} count={platforms.includes("youtube") && !form.ownText.youtube ? textCount(form, "youtube", "title") : null}
+          hint={form.title.trim() && inFront.length > 0 ? `Goes in front of the caption on ${inFront.map((x) => PLATFORM_LABELS[x]).join(", ")}.` : undefined}
           problem={showProblems || form.title !== "" ? (problems.find((x) => x.platform === "youtube" && x.field === "title" && !form.ownText.youtube)?.message ?? null) : null}>
           {(f) => <input {...f} type="text" maxLength={300} value={form.title} onInput={(e) => { const title = e.currentTarget.value; set((x) => ({ ...x, title })); }} />}
         </Field>
@@ -232,7 +235,7 @@ function Summary({ form, ctx, platforms, problems, onAll }: ComposeProps & { pla
               <PlatformIcon platform={platform} />
               <span class="grow">
                 <span style={{ fontWeight: 600 }}>{PLATFORM_LABELS[platform]}</span>{" "}
-                <span class={`small ${mine.length > 0 ? "warn" : "soft"}`}>{mine.length > 0 ? mine[0].message + (mine.length > 1 ? ` (+${mine.length - 1})` : "") : left ?? summaryOf(form, platform)}</span>
+                <span class={`small ${mine.length > 0 ? "warn" : "soft"}`}>{mine.length > 0 ? mine[0].message + (mine.length > 1 ? ` (+${mine.length - 1})` : "") : left?.split(". ")[0] ?? summaryOf(form, platform)}</span>
               </span>
               <Line name="caret" />
             </button>
