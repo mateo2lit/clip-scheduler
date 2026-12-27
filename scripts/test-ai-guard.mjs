@@ -4,8 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as input from "../src/lib/aiInput.ts";
-import * as engagement from "../src/lib/engagement.ts";
-import { loadModule, fakeDb, nextServer, teamAuthAs } from "./harness.mjs";
+import { loadModule, loadTs, fakeDb, nextServer, teamAuthAs } from "./harness.mjs";
 
 const CTX = { userId: "user-1", teamId: "team-1", role: "member" };
 const MISSING = { data: null, error: { code: "PGRST202", message: "Could not find the function" } };
@@ -20,16 +19,15 @@ function server({ status = "active", rpc = () => MISSING } = {}) {
     "@/lib/teamAuth": teamAuthAs(CTX), "@/lib/aiInput": input,
   }).exports;
   const prompts = [];
-  let reply = "{}";
+  // The caption and hashtag tools ask for an answer that says whether there was enough to go on.
+  let reply = JSON.stringify({ what_i_see: "", enough_evidence: true, question: "",
+    captions: [{ angle: "a", text: "Big win." }], hashtags: [{ tag: "win", reason: "" }] });
   const Anthropic = class { messages = { create: async (p) => { prompts.push(p); return { stop_reason: "end_turn", content: [{ type: "text", text: reply }] }; } }; };
-  const claudeText = (m) => m.content[0].text;
-  const insights = loadModule("src/lib/aiInsightsPrompt.ts", { "@/lib/aiInput": input, "@/lib/engagement": engagement }).exports;
+  const mocks = { "next/server": nextServer, "@anthropic-ai/sdk": { __esModule: true, default: Anthropic },
+    "@/lib/aiGuard": guard, "@/lib/supabaseAdmin": { supabaseAdmin: db } };
   const call = async (route, body, headers = {}) => {
-    const mod = loadModule(`src/app/api/ai/${route}/route.ts`, {
-      "next/server": nextServer, "@anthropic-ai/sdk": { __esModule: true, default: Anthropic }, "@/lib/aiGuard": guard,
-      "@/lib/aiInput": input, "@/lib/claudeText": { claudeText }, "@/lib/aiInsightsPrompt": insights,
-    }, { env: { ANTHROPIC_API_KEY: "k" } });
-    const res = await mod.exports.POST(new Request(`https://x/api/ai/${route}`, {
+    const { POST } = loadTs(`src/app/api/ai/${route}/route.ts`, { mocks, env: { ANTHROPIC_API_KEY: "k" } });
+    const res = await POST(new Request(`https://x/api/ai/${route}`, {
       method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) }));
     return { status: res.status, body: await res.json() };
   };
@@ -63,7 +61,7 @@ test("on a plan or trial every AI route answers", async () => {
       assert.equal(res.status, 200, `${route}: ${JSON.stringify(res.body)}`);
       assert.equal(res.body.ok, true);
       assert.equal(s.prompts.length, 1);
-      assert.ok(s.prompts[0].max_tokens <= 4096, "answers have a length limit too");
+      assert.ok(s.prompts[0].max_tokens <= 8000, "answers have a length limit too");
     }
   }
 });
@@ -72,8 +70,8 @@ test("long input is cut, not refused, before it reaches Claude", async () => {
   const long = "x".repeat(20_000);
   const list = Array(500).fill("y".repeat(300));
   const bodies = {
-    caption: { title: long, context: long, platform: long, tone: long, existingDescription: long },
-    suggest: { title: long, description: long, platforms: list, filename: long, existingHashtags: list, context: long },
+    caption: { title: long, description: long, platforms: list, filename: long, existingHashtags: list, note: long, tone: long },
+    suggest: { title: long, description: long, platforms: list, filename: long, existingHashtags: list, note: long },
     score: { title: long, description: long, platform: long, hashtags: list, scheduledTime: long },
     insights: { metrics: Array(3000).fill({ ...POST, title: long, platform: long }), totals: TOTALS, prevTotals: TOTALS, range: long },
   };
@@ -82,20 +80,37 @@ test("long input is cut, not refused, before it reaches Claude", async () => {
     const s = server();
     const res = await s.call(route, body);
     assert.equal(res.status, 200, route);
-    assert.ok(s.prompts[0].messages[0].content.length < 20_000, `${route}: ${s.prompts[0].messages[0].content.length}`);
+    const { content } = s.prompts[0].messages[0];
+    const length = typeof content === "string" ? content.length : content.reduce((sum, part) => sum + part.text.length, 0);
+    assert.ok(length < 20_000, `${route}: ${length}`);
   }
 });
 
-test("a request over the size limit is refused", async () => {
+test("a request over the size limit is refused; only the tools that get stills accept a larger one", async () => {
+  const half = "x".repeat(input.MAX_AI_BODY_BYTES);
+  for (const route of ["score", "insights"]) {
+    const s = server();
+    const res = await s.call(route, { ...BODIES[route], extra: half });
+    assert.equal(res.status, 413, route);
+    assert.match(res.body.error, /too much to send at once/);
+    assert.equal(s.prompts.length, 0);
+  }
+  for (const route of ["caption", "suggest"]) {
+    const s = server();
+    assert.equal((await s.call(route, { ...BODIES[route], extra: half })).status, 200, route);
+    const res = await s.call(route, { ...BODIES[route], extra: "x".repeat(input.MAX_AI_STILLS_BODY_BYTES) });
+    assert.equal(res.status, 413, route);
+    assert.equal(s.prompts.length, 1);
+  }
   const s = server();
-  const res = await s.call("caption", { title: "x".repeat(input.MAX_AI_BODY_BYTES) });
-  assert.equal(res.status, 413);
-  assert.equal(s.prompts.length, 0);
+  const declared = await s.call("score", BODIES.score, { "content-length": String(input.MAX_AI_BODY_BYTES + 1) });
+  assert.equal(declared.status, 413, "refused from the header, before reading");
 });
 
 test("values of the wrong type don't break a route", async () => {
   const s = server();
-  assert.equal((await s.call("caption", { title: { a: 1 }, context: ["x"] })).status, 400, "nothing usable to write about");
+  const nothing = await s.call("caption", { title: { a: 1 }, note: ["x"], frames: "x", platforms: 3 });
+  assert.equal(nothing.body.needsContext, true, "nothing usable to write about");
   assert.equal((await s.call("suggest", { title: 5, platforms: "youtube", existingHashtags: { a: 1 } })).status, 200);
   assert.equal((await s.call("score", { title: "a", hashtags: "x", scheduledTime: "never" })).status, 200);
   assert.equal((await s.call("insights", { metrics: [null, 3, { views: "a" }], totals: null })).status, 200);
@@ -114,7 +129,10 @@ test("the daily limit is per person and per tool, and says when it starts over",
 
 test("a request with nothing to work on doesn't use up the limit", async () => {
   const s = server();
-  await s.call("caption", {});
+  for (const route of ["caption", "suggest"]) {
+    const res = await s.call(route, { title: "clip 0412", filename: "clip_0412.mp4" });
+    assert.deepEqual([res.status, res.body.ok, res.body.needsContext], [200, false, true], route);
+  }
   await s.call("insights", { metrics: [] });
   assert.equal(s.rpcCalls.length, 0);
 });

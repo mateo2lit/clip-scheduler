@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { BURN_MODES, dispatchBurnWorkflow } from "@/lib/aiClipBurn";
-import { ACTIVE_JOB_LIMIT_MESSAGE, atActiveJobLimit, closeJobOverLimit } from "@/lib/activeJobs";
+import {
+  ACTIVE_JOB_LIMIT_MESSAGE, VIDEO_REMOVED_MESSAGE, atActiveJobLimit, closeJobOverLimit, closeJobWithoutVideo,
+} from "@/lib/activeJobs";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -117,6 +119,10 @@ export async function POST(req: Request, { params }: { params: { id: string } })
 
     if (await closeJobOverLimit(supabaseAdmin, "ai_clip_burn_jobs", teamId, burnJobId)) {
       return NextResponse.json({ ok: false, error: ACTIVE_JOB_LIMIT_MESSAGE.ai_clip_burn_jobs }, { status: 429 });
+    }
+
+    if (await closeJobWithoutVideo(supabaseAdmin, "ai_clip_burn_jobs", teamId, burnJobId, uploadId)) {
+      return NextResponse.json({ ok: false, error: VIDEO_REMOVED_MESSAGE, code: "file_removed" }, { status: 410 });
     }
 
     // Reserve the captioned upload now, so the user can schedule it while it renders.
