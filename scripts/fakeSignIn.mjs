@@ -11,7 +11,7 @@ export const SIGN_IN_COLUMNS = {
   oauth_connections: ["id", "team_id", "user_id", "client_id", "client_name", "redirect_host", "mode", "allowed_account_ids", "allow_chat_approval",
     "consent_version", "consented_at", "scope", "resource", "activated_at", "last_used_at", "expires_at", "revoked_at", "revoked_reason", "created_at"],
   oauth_codes: ["code_hash", "connection_id", "client_id", "redirect_uri", "code_challenge", "resource", "expires_at", "used_at", "created_at"],
-  oauth_tokens: ["token_hash", "kind", "connection_id", "parent_hash", "expires_at", "used_at", "rotated_at", "next_hash", "next_salt", "created_at"],
+  oauth_tokens: ["token_hash", "kind", "connection_id", "parent_hash", "expires_at", "used_at", "rotated_at", "repeated_at", "next_hash", "next_salt", "created_at"],
   oauth_chat_tickets: ["ticket_hash", "user_id", "team_id", "connection_id", "upload_id", "group_id", "expires_at", "used_at", "created_at"],
 };
 export const SIGN_IN_UNIQUE = {
@@ -21,7 +21,7 @@ export const SIGN_IN_UNIQUE = {
 const token = (ctx, kind, hash, connection, ms, parent = null) => ({
   token_hash: hash, kind, connection_id: connection.id, parent_hash: parent,
   expires_at: new Date(Math.min(ctx.now() + ms, Date.parse(connection.expires_at))).toISOString(),
-  used_at: null, rotated_at: null, next_hash: null, next_salt: null, created_at: ctx.iso(),
+  used_at: null, rotated_at: null, repeated_at: null, next_hash: null, next_salt: null, created_at: ctx.iso(),
 });
 const connectionOf = (ctx, id) => ctx.rows("oauth_connections").find((c) => c.id === id);
 
@@ -89,8 +89,13 @@ export const SIGN_IN_RPCS = {
         return [{ result: "ok", connection_id: c.id, scope: c.scope, salt: p.p_salt }];
       }
       const age = ctx.now() - Date.parse(t.rotated_at);
+      const recent = ctx.now() - Date.parse(t.repeated_at ?? t.rotated_at) < p.p_grace_seconds * SECOND;
       const used = tokens.some((r) => r.parent_hash === p.p_old_hash && (r.used_at || r.rotated_at));
-      if (age < p.p_grace_seconds * SECOND || (age < p.p_lost_hours * HOUR && !used)) {
+      if (recent || (age < p.p_lost_hours * HOUR && !used)) {
+        if (!recent) {
+          for (let i = tokens.length - 1; i >= 0; i--) if (tokens[i].parent_hash === p.p_old_hash && tokens[i].kind === "access") tokens.splice(i, 1);
+          t.repeated_at ??= ctx.iso();
+        }
         tokens.push(access());
         return [{ result: "repeat", connection_id: c.id, scope: c.scope, salt: t.next_salt }];
       }

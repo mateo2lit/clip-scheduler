@@ -92,6 +92,7 @@ create table if not exists public.oauth_tokens (
   expires_at    timestamptz not null,
   used_at       timestamptz,             -- access: first use
   rotated_at    timestamptz,             -- refresh: when it was exchanged
+  repeated_at   timestamptz,             -- refresh: the first late repeat (see oauth_refresh); its short window counts from here
   next_hash     text,                    -- refresh: the token it was exchanged for
   next_salt     text,                    -- refresh: with the OLD token, re-creates that same next token
   created_at    timestamptz not null default now()
@@ -255,6 +256,10 @@ $$;
 --     A repeat counts as honest when it comes within p_grace_seconds, or within p_lost_hours while
 --     nothing issued by that exchange has been used (the answer never arrived). Any other repeat is
 --     theft: the connection is revoked.
+--     A late repeat also takes back the access tokens given out before it: if the first request was a
+--     thief's, waiting quietly with an unused token, that token stops here. The app may send its late
+--     repeat twice at almost the same moment, so the short window counts once more from the first late
+--     repeat; once only, or a thief who keeps asking could hold it open.
 --     result: ok | repeat (use the returned salt) | invalid | reused
 create or replace function public.oauth_refresh(
   p_old_hash text, p_client_id text, p_new_hash text, p_salt text, p_access_hash text,
@@ -267,6 +272,7 @@ declare
   t public.oauth_tokens%rowtype;
   c public.oauth_connections%rowtype;
   honest boolean;
+  recent boolean;
 begin
   select * into t from public.oauth_tokens x where x.token_hash = p_old_hash and x.kind = 'refresh' for update;
   if not found then
@@ -289,13 +295,18 @@ begin
     return;
   end if;
 
-  honest := t.rotated_at > now() - make_interval(secs => p_grace_seconds)
+  recent := coalesce(t.repeated_at, t.rotated_at) > now() - make_interval(secs => p_grace_seconds);
+  honest := recent
             or (t.rotated_at > now() - make_interval(hours => p_lost_hours)
                 and not exists (
                   select 1 from public.oauth_tokens x
                    where x.parent_hash = p_old_hash
                      and (x.used_at is not null or x.rotated_at is not null)));
   if honest then
+    if not recent then
+      delete from public.oauth_tokens x where x.parent_hash = p_old_hash and x.kind = 'access';
+      update public.oauth_tokens x set repeated_at = coalesce(x.repeated_at, now()) where x.token_hash = p_old_hash;
+    end if;
     insert into public.oauth_tokens (token_hash, kind, connection_id, parent_hash, expires_at) values
       (p_access_hash, 'access', c.id, p_old_hash, least(now() + make_interval(secs => p_access_seconds), c.expires_at));
     return query select 'repeat'::text, c.id, c.scope, t.next_salt;

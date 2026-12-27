@@ -3,9 +3,12 @@
 // The cases below run on the in-memory version (scripts/fakeSignIn.mjs) that the route tests use. To run
 // the same cases on the real SQL in a real Postgres, install @electric-sql/pglite outside the repo and:
 //   PGLITE=/path/to/node_modules/@electric-sql/pglite/dist/index.js node --test scripts/test-ai-app-sign-in-sql.mjs
+// PGlite runs one statement at a time. For calls that really run at the same moment, use a Postgres server
+// (a throwaway one: it makes databases and roles) and the pg package, also outside the repo:
+//   PG_URL=postgres://admin:pw@localhost:5433/postgres PG_MODULE=/path/to/node_modules/pg/lib/index.js node --test ...
 // Do that after every change to the SQL file: reading it is not enough (the script before it had a mistake
 // that only a real Postgres noticed).
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -66,6 +69,11 @@ async function postgres() {
   await pg.exec(fs.readFileSync(path.join(root, "supabase/migrations/20261209_api_v1.sql"), "utf8"));
   await pg.exec(sql());
   await pg.exec(sql()); // safe to run twice
+  return onDatabase(pg);
+}
+
+/** `pg`: anything with query(text, values), which PGlite and the pg package's pool both have. */
+function onDatabase(pg) {
   const plain = (row) => row && Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v instanceof Date ? v.toISOString() : v]));
   const list = (o, from = 1) => Object.keys(o).map((k, i) => `${k} = $${i + from}`);
   return {
@@ -89,7 +97,37 @@ async function postgres() {
   };
 }
 
-const engines = [["in memory", memory], ...(process.env.PGLITE ? [["on Postgres", postgres]] : [])];
+/**
+ * A new database on a real server. The scripts run as "app_owner", which is no superuser (as on Supabase),
+ * the second time with Windows line endings; the calls go over 30 connections as service_role.
+ */
+let servers = 0;
+const open = [];
+async function server() {
+  const { default: pgLib } = await import(pathToFileURL(path.resolve(process.env.PG_MODULE)).href);
+  const name = `sign_in_${process.pid}_${++servers}`;
+  const url = (database, user) => { const u = new URL(process.env.PG_URL); u.pathname = `/${database}`; if (user) { u.username = user; u.password = "local-only"; } return u.href; };
+  const run = async (connectionString, ...texts) => { const c = new pgLib.Client({ connectionString }); await c.connect(); try { for (const t of texts) await c.query(t); } finally { await c.end(); } };
+  const role = (r, more) => `do $x$ begin create role ${r} ${more}; exception when duplicate_object or unique_violation then null; end $x$`;
+  await run(process.env.PG_URL, role("anon", ""), role("authenticated", ""), role("service_role", "login bypassrls password 'local-only'"), role("app_owner", "login nosuperuser createrole password 'local-only'"),
+    "grant anon, authenticated, service_role to app_owner", `create database ${name} owner app_owner`);
+  const [rolesLine, ...rest] = BASE.trim().split("\n");
+  assert.match(rolesLine, /create role anon/);
+  const isAuth = (l) => /auth\.users|schema if not exists auth/.test(l) && !/uploads values/.test(l);
+  await run(url(name), ...rest.filter(isAuth), "grant usage on schema auth to app_owner, service_role", "grant select, references on auth.users to app_owner", "alter schema public owner to app_owner");
+  const first = fs.readFileSync(path.join(root, "supabase/migrations/20261209_api_v1.sql"), "utf8");
+  await run(url(name, "app_owner"), rest.filter((l) => !isAuth(l)).join("\n"), first.replace(/\r\n/g, "\n"), sql().replace(/\r\n/g, "\n"), sql().replace(/\r?\n/g, "\r\n"));
+  await run(url(name), "do $x$ begin if (select rolsuper from pg_roles where rolname = 'app_owner') then raise exception 'app_owner is a superuser'; end if; end $x$");
+  const pool = new pgLib.Pool({ connectionString: url(name, "service_role"), max: 30, idleTimeoutMillis: 0 });
+  // Cases run one after another; one case makes two databases, so the one before stays open.
+  open.push(pool);
+  if (open.length > 2) await open.shift().end();
+  await Promise.all(Array.from({ length: 30 }, () => pool.query("select pg_sleep(0.05)"))); // all thirty are connected before a case starts
+  return onDatabase(pool);
+}
+after(() => Promise.all(open.map((p) => p.end())));
+
+const engines = [["in memory", memory], ...(process.env.PGLITE ? [["on Postgres", postgres]] : []), ...(process.env.PG_URL ? [["on a Postgres server", server]] : [])];
 
 /** One app, one opened permission page. */
 async function opened(make, over = {}) {
@@ -197,16 +235,17 @@ const CASES = {
     for (const id of made) reasons.push((await db.connection(id)).revoked_reason);
     assert.deepEqual(reasons, ["replaced", null, null, null, null]);
   },
-  "refresh: a new token each time; twelve at once all get the same next one": async (make) => {
+  "refresh: a new token each time; thirty at once all get the same next one": async (make) => {
     const db = await opened(make);
     const c = await db.connect();
-    const results = await Promise.all(Array.from({ length: 12 }, (_, i) => db.refresh(c.refresh, `r${i}`)));
-    assert.deepEqual(results.map((r) => r.result).sort(), ["ok", ...Array(11).fill("repeat")].sort());
+    const results = await Promise.all(Array.from({ length: 30 }, (_, i) => db.refresh(c.refresh, `r${i}`)));
+    assert.deepEqual(results.map((r) => r.result).sort(), ["ok", ...Array(29).fill("repeat")].sort());
     assert.equal(new Set(results.map((r) => r.salt)).size, 1, "one salt, so one next token");
     const next = (await db.select("oauth_tokens", { kind: "refresh" })).filter((t) => t.token_hash !== c.refresh);
     assert.equal(next.length, 1);
     assert.equal(next[0].token_hash, `refresh-${results[0].salt.slice(5)}`);
     assert.equal((await db.connection(c.id)).revoked_at, null);
+    for (let i = 0; i < 30; i++) assert.ok(await db.access(`access-r${i}`), "every one of the thirty answers works");
   },
   "refresh: a lost answer can be asked for again for a day, but not once something from it was used": async (make) => {
     const db = await opened(make);
@@ -214,9 +253,56 @@ const CASES = {
     await db.refresh(c.refresh, "n1");
     await db.update("oauth_tokens", { token_hash: c.refresh }, { rotated_at: await db.at(-20 * HOUR) });
     assert.deepEqual(await db.refresh(c.refresh, "n2").then((r) => [r.result, r.salt]), ["repeat", "salt-n1"]);
-    await db.access("access-n1");
+    assert.ok(await db.access("access-n2"));
+    await db.update("oauth_tokens", { token_hash: c.refresh }, { repeated_at: await db.at(-2 * MINUTE) });
     assert.equal((await db.refresh(c.refresh, "n3")).result, "reused");
     assert.deepEqual([(await db.connection(c.id)).revoked_reason, (await db.refresh("refresh-n1", "n4")).result], ["token_reuse", "invalid"]);
+  },
+  "refresh: a thief who refreshed first and keeps quiet loses the token when the real app comes back, and the app carries on": async (make) => {
+    const db = await opened(make);
+    const c = await db.connect();
+    assert.equal((await db.refresh(c.refresh, "thief")).result, "ok"); // never used, so nothing gives it away
+    await db.update("oauth_tokens", { token_hash: c.refresh }, { rotated_at: await db.at(-50 * MINUTE) });
+    assert.deepEqual(await db.refresh(c.refresh, "app").then((r) => [r.result, r.salt]), ["repeat", "salt-thief"]);
+    assert.equal(await db.access("access-thief"), undefined, "the thief's token is refused");
+    assert.ok(await db.access("access-app"), "the app's works");
+    // The thief can only go on with a refresh token whose successor the app is using, which ends the connection.
+    await db.update("oauth_tokens", { token_hash: c.refresh }, { rotated_at: await db.at(-55 * MINUTE), repeated_at: await db.at(-5 * MINUTE) });
+    assert.equal((await db.refresh(c.refresh, "thief2")).result, "reused");
+  },
+  "refresh: after a lost answer, two windows of the app that ask together both keep working": async (make) => {
+    const db = await opened(make);
+    const c = await db.connect();
+    await db.refresh(c.refresh, "lost");
+    await db.update("oauth_tokens", { token_hash: c.refresh }, { rotated_at: await db.at(-18 * MINUTE) });
+    assert.equal((await db.refresh(c.refresh, "w1")).result, "repeat");
+    assert.ok(await db.access("access-w1"));
+    assert.equal((await db.refresh(c.refresh, "w2")).result, "repeat", "a moment later, with the first answer already in use");
+    for (const w of ["w1", "w2"]) assert.ok(await db.access(`access-${w}`), w);
+    assert.equal((await db.connection(c.id)).revoked_at, null);
+    const both = await opened(make);
+    const d = await both.connect();
+    await both.refresh(d.refresh, "lost");
+    await both.update("oauth_tokens", { token_hash: d.refresh }, { rotated_at: await both.at(-18 * MINUTE) });
+    const at = await Promise.all(Array.from({ length: 10 }, (_, i) => both.refresh(d.refresh, `p${i}`)));
+    assert.deepEqual(at.map((r) => r.result), Array(10).fill("repeat"));
+    for (let i = 0; i < 10; i++) assert.ok(await both.access(`access-p${i}`), `asked at the same moment: ${i}`);
+    assert.equal(await both.access("access-lost"), undefined);
+  },
+  "refresh: a thief who keeps asking cannot keep the short window open until the app comes back": async (make) => {
+    const db = await opened(make);
+    const c = await db.connect();
+    await db.refresh(c.refresh, "t0");
+    const later = async (ms) => {
+      const [t] = await db.select("oauth_tokens", { token_hash: c.refresh });
+      const back = (v) => v && new Date(Date.parse(v) - ms).toISOString();
+      await db.update("oauth_tokens", { token_hash: c.refresh }, { rotated_at: back(t.rotated_at), repeated_at: back(t.repeated_at) });
+    };
+    for (let i = 1; i <= 40; i++) { await later(50 * SECOND); assert.equal((await db.refresh(c.refresh, `t${i}`)).result, "repeat"); }
+    await later(30 * SECOND);
+    assert.equal((await db.refresh(c.refresh, "app")).result, "repeat");
+    for (let i = 0; i <= 40; i++) assert.equal(await db.access(`access-t${i}`), undefined, `t${i}`);
+    assert.ok(await db.access("access-app"));
   },
   "refresh: an old token after its successor was used, or after a day, is theft": async (make) => {
     for (const prepare of [
