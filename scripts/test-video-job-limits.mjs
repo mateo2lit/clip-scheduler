@@ -209,3 +209,56 @@ test("a burn job that died is closed, so it can't block the team's next one", as
   assert.ok(minutes > 40 && minutes < 50, "longer than a job can run");
   assert.ok(check.ops.includes("limit"), "closing comes before the running-job check");
 });
+
+test("a video deleted while its job is being created: the job is closed and nothing starts", async () => {
+  for (const [file, table, body] of [
+    ["conversions", "vertical_conversions", { upload_id: "up1" }],
+    ["overlay-burn", "overlay_burn_jobs", { sourceUploadId: "up1", overlayConfig: {} }],
+    ["ai-clips/[id]/burn-clip", "ai_clip_burn_jobs", { clip_index: 0 }],
+  ]) {
+    for (const second of ["deleted", "still there", "unreadable"]) {
+      const started = [];
+      const answers = {
+        teams: () => ({ data: { plan: "creator", plan_status: "active" }, error: null }),
+        ai_clip_jobs: () => ({ data: { id: "src", team_id: "t", status: "done", result_upload_ids: ["up1"], result_subtitles: [[]] }, error: null }),
+        "storage:createSignedUrl": () => ({ data: { signedUrl: "s" }, error: null }),
+        // The first look finds the video; the deletion marks it just before the job is stored.
+        uploads: (q) => {
+          if (isInsert(q)) return { data: null, error: null };
+          if (q.ops.includes("maybeSingle")) {
+            assert.ok(db.queries.some((x) => x.table === table && isInsert(x)), "the second look comes after the job is stored");
+            assert.deepEqual(q.args.filter(([op]) => op === "eq"), [["eq", "id", "up1"], ["eq", "team_id", "t"]]);
+            return second === "unreadable" ? { data: null, error: { message: "timeout" } } : { data: { storage_deleted: second === "deleted" }, error: null };
+          }
+          return { data: q.ops.includes("single") ? { id: "up1", file_path: "t/a.mp4", bucket: "clips", storage_deleted: false } : [], error: null };
+        },
+        [table]: (q) => (isInsert(q) ? { data: { id: "job-1" }, error: null } : { data: [], error: null }),
+      };
+      const db = fakeDb(answers);
+      const route = loadModule(`src/app/api/${file}/route.ts`, {
+        "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db }, "@/lib/activeJobs": jobs,
+        "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "u", role: "member" }),
+        "@/lib/storageLimits": { storageLimitBytes: () => 1e12 }, "@/lib/ownership": { isOwnStoragePath: () => true },
+        "@/lib/aiClipBurn": { BURN_MODES: ["landscape"], dispatchBurnWorkflow: async () => { started.push(1); } },
+      }, { env, network: [{ status: 204, inspect: () => started.push(1) }] });
+      const quiet = console.error; console.error = () => {};
+      let res;
+      try {
+        res = await route.exports.POST(new Request("https://x", { method: "POST", body: JSON.stringify(body) }), { params: { id: "src" } });
+      } finally { console.error = quiet; }
+      const name = `${file}, ${second}`;
+      const closed = db.queries.filter((q) => q.table === table && q.ops.includes("update") && q.args.some(([op, c]) => op === "eq" && c === "id"));
+      if (second !== "deleted") {
+        assert.equal(res.status, 200, name);
+        assert.equal(started.length, 1, name);
+        assert.equal(closed.length, 0, name);
+        continue;
+      }
+      assert.equal(res.status, 410, name);
+      assert.equal((await res.json()).code, "file_removed", name);
+      assert.equal(started.length, 0, name);
+      assert.deepEqual(closed.map((q) => q.payload.status), ["failed"], name);
+      assert.ok(!db.queries.some((q) => q.table === "uploads" && isInsert(q)), "no captioned upload is reserved");
+    }
+  }
+});

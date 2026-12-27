@@ -3,6 +3,8 @@
 
 import { useMemo, useRef } from "react";
 import { OverlayConfig, OverlayLayer, TitleLayer, TextLayer, ImageLayer } from "@/types/overlayBurn";
+import { SubtitlePreview, TitlePreview } from "@/components/ai-clips/SubtitlePreview";
+import { cssWeight, frameScale, googleFontsUrl, titleLayout, type Title } from "@/lib/captionStyle";
 
 interface VideoOverlayPreviewProps {
   config: OverlayConfig;
@@ -16,8 +18,6 @@ interface VideoOverlayPreviewProps {
   /** When provided, text/image layers become draggable and images get a resize handle. */
   onLayerUpdate?: (index: number, updates: Partial<OverlayLayer>) => void;
 }
-
-const SAMPLE_WORDS = ["These", "are", "your", "captions"];
 
 const FONT_STACK: Record<string, string> = {
   "Montserrat": "'Montserrat', sans-serif",
@@ -49,7 +49,7 @@ export function VideoOverlayPreview({
   const playResY = mode === "landscape" ? (videoHeight ?? 1080) : 1920;
   const aspectRatio = playResX / playResY;
   const previewWidth = Math.round(previewHeight * aspectRatio);
-  const scale = previewHeight / playResY;
+  const scale = frameScale(previewWidth, previewHeight);
 
   const fontsNeeded = useMemo(() => {
     const fonts = new Set<string>();
@@ -57,19 +57,16 @@ export function VideoOverlayPreview({
     config.layers.forEach((l) => {
       if (l.type === "title" || l.type === "text") fonts.add(l.font);
     });
-    fonts.delete("Arial");
     return Array.from(fonts);
   }, [config]);
 
-  const googleFontsUrl = fontsNeeded.length > 0
-    ? `https://fonts.googleapis.com/css2?${fontsNeeded.map(f => `family=${encodeURIComponent(f)}:wght@400;700;900`).join("&")}&display=swap`
-    : null;
+  const fontsUrl = googleFontsUrl(fontsNeeded);
 
   return (
     <div style={{ position: "relative" }}>
-      {googleFontsUrl && (
+      {fontsUrl && (
         // eslint-disable-next-line @next/next/no-page-custom-font
-        <link rel="stylesheet" href={googleFontsUrl} />
+        <link rel="stylesheet" href={fontsUrl} />
       )}
       <div
         ref={containerRef}
@@ -105,7 +102,7 @@ export function VideoOverlayPreview({
         {/* Overlay layers */}
         {config.layers.map((layer, i) => {
           if (layer.type === "title") return (
-            <TitleLayerPreview key={i} layer={layer} layerIndex={i} scale={scale} containerRef={containerRef} onLayerUpdate={onLayerUpdate} />
+            <TitleLayerPreview key={i} layer={layer} layerIndex={i} width={previewWidth} height={previewHeight} containerRef={containerRef} onLayerUpdate={onLayerUpdate} />
           );
           if (layer.type === "text") return (
             <TextLayerPreview
@@ -125,7 +122,7 @@ export function VideoOverlayPreview({
 
         {/* Caption sample */}
         {config.captions.enabled && (
-          <CaptionSamplePreview style={config.captions.style} scale={scale} playResX={playResX} playResY={playResY} />
+          <SubtitlePreview style={config.captions.style} width={previewWidth} height={previewHeight} />
         )}
       </div>
       <p style={{ marginTop: 6, fontSize: 10, color: "rgba(255,255,255,0.6)", textAlign: "center" }}>
@@ -165,38 +162,24 @@ function startDrag(
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 
-function TitleLayerPreview({ layer, layerIndex, scale, containerRef, onLayerUpdate }: {
+function TitleLayerPreview({ layer, layerIndex, width, height, containerRef, onLayerUpdate }: {
   layer: TitleLayer;
   layerIndex: number;
-  scale: number;
+  width: number;
+  height: number;
   containerRef: React.RefObject<HTMLDivElement>;
   onLayerUpdate?: (index: number, updates: Partial<OverlayLayer>) => void;
 }) {
-  if (!layer.text.trim()) return null;
-
-  const fontSize = layer.fontSize * scale;
-  const marginV = 25 * scale;
-  const font = FONT_STACK[layer.font] ?? "sans-serif";
-  const bg = layer.background;
-  const stroke = layer.stroke;
   const draggable = !!onLayerUpdate;
-
-  let top: string | undefined;
-  let bottom: string | undefined;
-  let transform = "translateX(-50%)";
-
-  if (layer.customY != null) {
-    top = `${layer.customY * 100}%`;
-    transform = "translate(-50%, -50%)";
-  } else if (layer.position === "top") {
-    top = `${marginV}px`;
-  } else {
-    bottom = `${marginV}px`;
-  }
+  const title: Title = {
+    text: layer.text, family: layer.font, bold: layer.bold, size: layer.fontSize, color: layer.color,
+    box: layer.background.enabled && layer.background.opacity > 0 ? layer.background.color : null, boxOpacity: layer.background.opacity,
+    strokeColor: layer.stroke.color, stroke: layer.stroke.width, position: layer.position, customY: layer.customY,
+  };
 
   function handlePointerDown(e: React.PointerEvent) {
     if (!onLayerUpdate) return;
-    const startY = layer.customY ?? (layer.position === "top" ? marginV / containerRef.current!.clientHeight : 1 - marginV / containerRef.current!.clientHeight);
+    const startY = layer.customY ?? (titleLayout(title, width, height)?.y ?? 0) / height;
     startDrag(e, containerRef, (_dx, dy) => {
       onLayerUpdate(layerIndex, {
         customY: Math.max(0.02, Math.min(0.98, startY + dy)),
@@ -205,25 +188,20 @@ function TitleLayerPreview({ layer, layerIndex, scale, containerRef, onLayerUpda
   }
 
   return (
-    <div
+    <TitlePreview
+      title={title}
+      width={width}
+      height={height}
       onPointerDown={handlePointerDown}
       style={{
-        position: "absolute", left: "50%", top, bottom, transform,
-        fontFamily: font, fontSize, fontWeight: layer.bold ? "900" : "400",
-        color: layer.color, whiteSpace: "nowrap",
-        padding: bg.enabled ? `${2 * scale}px ${6 * scale}px` : 0,
-        background: bg.enabled ? hexAlpha(bg.color, bg.opacity) : "transparent",
-        WebkitTextStroke: stroke.width > 0 ? `${stroke.width * scale}px ${stroke.color}` : undefined,
-        lineHeight: 1.2, zIndex: 10,
+        zIndex: 10,
         cursor: draggable ? "grab" : "default",
         // Without this a finger drag scrolls the page instead of moving the layer.
         touchAction: draggable ? "none" : undefined,
         outline: draggable ? "1px dashed rgba(255,255,255,0.25)" : "none",
         outlineOffset: 2,
       }}
-    >
-      {layer.text}
-    </div>
+    />
   );
 }
 
@@ -260,9 +238,9 @@ function TextLayerPreview({ layer, layerIndex, scale, containerRef, onLayerUpdat
         top: `${layer.y * 100}%`,
         transform: "translate(-50%, -50%)",
         fontFamily: font, fontSize,
-        fontWeight: layer.bold ? "700" : "400",
-        color: layer.color, whiteSpace: "nowrap",
-        padding: bg.enabled ? `${2 * scale}px ${5 * scale}px` : 0,
+        fontWeight: cssWeight(layer.font, layer.bold ? "Bold" : "Regular"),
+        color: layer.color, textAlign: "center", textWrap: "balance", boxSizing: "content-box", width: "max-content", maxWidth: `calc(100% - ${20 * scale}px)`,
+        padding: bg.enabled ? "0.4em 0.25em" : 0,
         background: bg.enabled ? hexAlpha(bg.color, bg.opacity) : "transparent",
         zIndex: 9,
         cursor: draggable ? "grab" : "default",
@@ -338,53 +316,6 @@ function ImageLayerPreview({ layer, layerIndex, previewWidth, previewHeight, con
           }}
         />
       )}
-    </div>
-  );
-}
-
-function CaptionSamplePreview({ style, scale, playResX, playResY }: {
-  style: import("@/app/ai-clips/types").SubtitleStyle;
-  scale: number; playResX: number; playResY: number;
-}) {
-  const font = FONT_STACK[style.fontFamily] ?? "sans-serif";
-  const fontSize = style.fontSize * scale;
-  const strokeWidth = style.strokeWidth * scale;
-  const marginV = 30 * scale;
-
-  let top: string | undefined;
-  let bottom: string | undefined;
-
-  if (style.customCaptionY != null) {
-    top = `${style.customCaptionY * 100}%`;
-  } else if (style.position === "top") {
-    top = `${marginV}px`;
-  } else if (style.position === "middle") {
-    top = "50%";
-  } else {
-    bottom = `${marginV}px`;
-  }
-
-  return (
-    <div style={{
-      position: "absolute", left: "50%", top, bottom,
-      transform: (top === "50%" || style.customCaptionY != null) ? "translate(-50%, -50%)" : "translateX(-50%)",
-      display: "flex", gap: `${4 * scale}px`, flexWrap: "wrap",
-      justifyContent: "center", zIndex: 11, pointerEvents: "none",
-    }}>
-      {SAMPLE_WORDS.map((word, i) => (
-        <span key={i} style={{
-          fontFamily: font, fontSize,
-          fontWeight: style.fontWeight === "Black" ? "900" : style.fontWeight === "Bold" ? "700" : "400",
-          fontStyle: style.italic ? "italic" : "normal",
-          textDecoration: style.underline ? "underline" : "none",
-          textTransform: style.uppercase ? "uppercase" : "none",
-          color: i === 1 ? style.highlightColor : style.primaryColor,
-          WebkitTextStroke: strokeWidth > 0 ? `${strokeWidth}px ${style.strokeColor}` : undefined,
-          whiteSpace: "nowrap",
-        }}>
-          {style.uppercase ? word.toUpperCase() : word}
-        </span>
-      ))}
     </div>
   );
 }

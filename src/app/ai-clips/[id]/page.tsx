@@ -6,16 +6,19 @@ import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
 import { RENDER_WHY, UPLOAD_INSTEAD, isDownloadFailure } from "@/app/ai-clips/waitCopy";
 import {
-  SubtitleStyle, DEFAULT_SUBTITLE_STYLE, PRESETS, PRESET_LABELS, PresetKey,
+  SubtitleStyle, DEFAULT_SUBTITLE_STYLE, PRESETS, PresetKey,
   type ConvertMode, CONVERT_MODE_OPTIONS,
 } from "@/app/ai-clips/types";
-import { SubtitleStylePicker } from "@/components/ai-clips/SubtitleStylePicker";
+import { MAX_SIZE, MIN_SIZE, applyPreset, changeForClip, changeStyle, sizeLabel, styleForClip } from "@/lib/captionStyle";
+import { LookButton, SubtitleStylePicker, WordsOnScreen } from "@/components/ai-clips/SubtitleStylePicker";
 import { AppNav } from "@/components/AppNav";
 import { Modal } from "@/components/Modal";
 import { ClipCard, viralityTier, type DownloadInfo } from "@/components/ai-clips/ClipCard";
 import { CaretLeft, CaretRight, X as XIcon } from "@phosphor-icons/react/dist/ssr";
 import type { FinishProgress } from "@/lib/aiClips/finishLargeJob";
 import { pollJob } from "@/lib/aiClips/pollJob";
+import { VolumeControl } from "@/components/ai-clips/VolumeControl";
+import { DEFAULT_PREVIEW_VOLUME, loadPreviewVolume, playerVolume, savePreviewVolume, type PreviewVolume } from "@/app/ai-clips/previewVolume";
 import { loadCaptionStyle, saveCaptionStyle } from "@/app/ai-clips/captionStylePref";
 
 type AiClipJobStatus =
@@ -86,36 +89,41 @@ function SubtitleQuickBar({
 
   return (
     <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-3">
-      {/* Row 1: Caption presets + size slider */}
+      {/* Row 1: Caption presets + words on screen + size slider */}
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-[10px] text-white/60 uppercase tracking-wider flex-shrink-0 w-16">Caption</span>
-        <div className="flex gap-1 flex-wrap">
+        <div className="flex gap-1.5 flex-wrap">
           {presets.map((key) => {
             const isActive = style.preset === key || (key === "none" && style.animation === "none");
             return (
-              <button
-                key={key}
-                onClick={() => onChange({ ...PRESETS[key], titleEnabled: style.titleEnabled ?? true, titleText: style.titleText, titlePosition: style.titlePosition, titleBg: style.titleBg, titleBgColor: style.titleBgColor, titleBgOpacity: style.titleBgOpacity, titleFontFamily: style.titleFontFamily, titleFontSize: style.titleFontSize, titleColor: style.titleColor, titleBold: style.titleBold })}
-                className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-all border ${
-                  isActive
-                    ? "bg-white text-black border-white"
-                    : "bg-white/5 text-white/60 border-white/10 hover:border-white/25 hover:text-white/90"
-                }`}
-              >
-                {PRESET_LABELS[key]}
-              </button>
+              <LookButton key={key} look={key} active={isActive} onClick={() => { if (style.preset !== key) onChange(applyPreset(style, key)); }} />
             );
           })}
         </div>
         {style.animation !== "none" && (
-          <div className="flex items-center gap-1.5 ml-auto flex-shrink-0">
-            <input
-              aria-label="Caption size"
-              type="range" min={8} max={120} step={2} value={style.fontSize}
-              onChange={(e) => onChange({ ...style, fontSize: Number(e.target.value), preset: "custom" })}
-              className="w-32 accent-violet-400"
-            />
-            <span className="text-[11px] text-white/60 w-6 tabular-nums text-right">{style.fontSize}</span>
+          <div className="flex items-center justify-end gap-x-4 gap-y-2 flex-wrap ml-auto">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-white/60">Words on screen</span>
+              <WordsOnScreen
+                style={style}
+                onPick={(n) => onChange(changeStyle(style, "words", n))}
+                buttonClass={(active) => `px-2 py-0.5 rounded-md text-[11px] font-medium transition-all border ${
+                  active
+                    ? "bg-white text-black border-white"
+                    : "bg-white/5 text-white/60 border-white/10 hover:border-white/25 hover:text-white/90"
+                }`}
+              />
+            </div>
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <input
+                aria-label="Caption size"
+                aria-valuetext={`Capital letters ${sizeLabel(style.fontSize)} of the video height`}
+                type="range" min={MIN_SIZE} max={MAX_SIZE} step={1} value={style.fontSize}
+                onChange={(e) => onChange(changeStyle(style, "fontSize", Number(e.target.value)))}
+                className="w-32 accent-violet-400"
+              />
+              <span className="text-[11px] text-white/60 w-8 tabular-nums text-right">{sizeLabel(style.fontSize)}</span>
+            </div>
           </div>
         )}
       </div>
@@ -199,6 +207,17 @@ export default function AiClipProjectPage() {
       return style;
     });
   }, []);
+  // Titles picked for one clip. The shared style's title text is for the clips that have none of their own.
+  const [clipTitles, setClipTitles] = useState<Record<number, string>>({});
+  const clipStyle = (i: number) => styleForClip(subtitleStyle, clipTitles[i]);
+  const changeClipStyle = (i: number, next: SubtitleStyle) => {
+    const { shared, ownTitle } = changeForClip(subtitleStyle, clipTitles[i], next);
+    if (ownTitle !== undefined) setClipTitles((t) => ({ ...t, [i]: ownTitle }));
+    setSubtitleStyle(shared);
+  };
+  const [volume, setVolumeState] = useState<PreviewVolume>(DEFAULT_PREVIEW_VOLUME);
+  useEffect(() => { setVolumeState(loadPreviewVolume()); }, []);
+  const setVolume = useCallback((next: PreviewVolume) => { setVolumeState(next); savePreviewVolume(next); }, []);
   const [expandedCaption, setExpandedCaption] = useState(false);
   const [convertMode, setConvertMode] = useState<ConvertMode>("portrait_auto");
   const [previewClipIndex, setPreviewClipIndex] = useState<number | null>(null);
@@ -515,6 +534,10 @@ export default function AiClipProjectPage() {
               onToggleExpand={() => setExpandedCaption((v) => !v)}
             />
 
+            <div className="flex justify-end">
+              <VolumeControl volume={volume} onChange={setVolume} />
+            </div>
+
             {/* Clips grid */}
             <div className="grid justify-items-center gap-5 sm:justify-items-start" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(185px, 1fr))" }}>
               {job.result_upload_ids.map((uploadId, i) => (
@@ -526,13 +549,14 @@ export default function AiClipProjectPage() {
                   score={momentFor(i)?.score}
                   reason={momentFor(i)?.reason}
                   subtitleWords={job.result_subtitles?.[i] ?? []}
-                  subtitleStyle={subtitleStyle}
+                  subtitleStyle={clipStyle(i)}
                   jobId={job.id}
                   token={authToken}
                   convertMode={convertMode}
                   onScheduled={handleScheduled}
                   onStyleChange={(updates) => setSubtitleStyle((s) => ({ ...s, ...updates }))}
                   onExpand={() => setPreviewClipIndex(i)}
+                  volume={playerVolume(volume)}
                 />
               ))}
             </div>
@@ -577,7 +601,7 @@ export default function AiClipProjectPage() {
                   score={momentFor(mi)?.score}
                   reason={momentFor(mi)?.reason}
                   subtitleWords={job.result_subtitles?.[mi] ?? []}
-                  subtitleStyle={subtitleStyle}
+                  subtitleStyle={clipStyle(mi)}
                   jobId={job.id}
                   token={authToken}
                   convertMode={convertMode}
@@ -585,7 +609,10 @@ export default function AiClipProjectPage() {
                   onStyleChange={(updates) => setSubtitleStyle((s) => ({ ...s, ...updates }))}
                   onDownloadChange={setDownloadInfo}
                   cardWidth={320}
+                  visible={previewClipIndex !== null}
+                  volume={playerVolume(volume)}
                 />
+                <VolumeControl volume={volume} onChange={setVolume} />
 
                 {/* Why this clip scored what it did, plus the AI's suggested hook */}
                 {(() => {
@@ -614,13 +641,7 @@ export default function AiClipProjectPage() {
                             <p className="text-[11px] font-medium text-white/75 break-words">{moment.hook_title}</p>
                           </div>
                           <button
-                            onClick={() =>
-                              setSubtitleStyle((s) => ({
-                                ...s,
-                                titleEnabled: true,
-                                titleText: moment.hook_title!,
-                              }))
-                            }
+                            onClick={() => changeClipStyle(mi, { ...clipStyle(mi), titleEnabled: true, titleText: moment.hook_title! })}
                             className="flex-shrink-0 rounded-md border border-violet-400/30 bg-violet-500/15 px-2 py-1 text-[10px] font-medium text-violet-200 hover:bg-violet-500/25 transition-colors"
                           >
                             Use as title
@@ -657,7 +678,7 @@ export default function AiClipProjectPage() {
 
               {/* Right: settings panel */}
               <div className="w-full md:w-80 md:max-h-[calc(100dvh-6rem)] flex-shrink-0 md:overflow-y-auto">
-                <SubtitleStylePicker style={subtitleStyle} onChange={setSubtitleStyle} />
+                <SubtitleStylePicker style={clipStyle(mi)} onChange={(next) => changeClipStyle(mi, next)} />
               </div>
             </div>
           </Modal>
