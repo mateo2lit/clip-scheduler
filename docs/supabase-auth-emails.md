@@ -33,7 +33,7 @@ links keep working through `/auth/callback` until the templates are changed.
 ## Redirect URLs (Authentication → URL Configuration)
 
 Supabase only sends people back to addresses on this list. Anything else falls back to
-the Site URL root (`https://clipdash.org/?code=...`); the middleware now forwards that to
+the Site URL root (`https://clipdash.org/?code=...`); `src/proxy.ts` now forwards that to
 `/auth/callback`, but a `?code=` link opened on a different site than the one that asked
 for it still can't work.
 

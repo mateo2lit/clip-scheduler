@@ -1,27 +1,34 @@
 export type SubtitleStyle = {
-  preset: "none" | "karaoke" | "beasty" | "deep_diver" | "youshaei" | "pod_p" | "custom";
+  // 2: sizes as described below. Missing: saved before that, see upgradeCaptionStyle in src/lib/captionStyle.ts.
+  styleVersion?: number;
+  preset: PresetKey | "deep_diver" | "youshaei" | "custom";
   animation: "word_highlight" | "line" | "none";
   // Font
   fontFamily: "Montserrat" | "Oswald" | "Arial" | "Anton" | "Bebas Neue" | "Poppins" | "Rubik";
-  fontSize: number;
+  fontSize: number;       // height of a capital letter, px on a 1080x1920 frame (77 = 4% of the height)
   fontWeight: "Regular" | "Bold" | "Black";
   italic: boolean;
   underline: boolean;
   uppercase: boolean;
   // Stroke
   strokeColor: string;  // hex e.g. "#000000"
-  strokeWidth: number;  // px
+  strokeWidth: number;  // width around the letters, % of the capital letter height
   // Shadow
   shadowEnabled: boolean;
   shadowX: number;
   shadowY: number;
-  shadowBlur: number;
+  shadowBlur: number;     // distances in px on a 1080x1920 frame
   // Colors
   primaryColor: string;    // hex, main text
   highlightColor: string;  // hex, active/highlighted word
   // Effects
   position: "auto" | "top" | "middle" | "bottom";
-  lines: 1 | 3;
+  words?: number;         // most words on screen at once, 1 to 6
+  lines: 1 | 3;           // styles saved before `words`: 1 is up to three words, 3 up to six
+  // Picked by the user, so choosing a preset keeps them
+  sizeChosen?: boolean;
+  positionChosen?: boolean;
+  wordsChosen?: boolean;
   // Title overlay (optional — workflow and UI default if absent)
   titleEnabled?: boolean;
   titlePosition?: "top" | "bottom";
@@ -30,7 +37,7 @@ export type SubtitleStyle = {
   titleBgColor?: string;
   titleBgOpacity?: number;
   titleFontFamily?: "Montserrat" | "Oswald" | "Arial" | "Anton" | "Bebas Neue" | "Poppins" | "Rubik";
-  titleFontSize?: number;
+  titleFontSize?: number; // CSS px on a 1080x1920 frame
   titleColor?: string;
   titleBold?: boolean;
   // Custom drag positions (0–1, fraction of video height from top; overrides position/titlePosition)
@@ -41,143 +48,74 @@ export type SubtitleStyle = {
   titleStrokeWidth?: number;
 };
 
-export type PresetKey = "none" | "karaoke" | "beasty" | "deep_diver" | "youshaei" | "pod_p";
+/** The looks in the picker, in this order. "deep_diver" and "youshaei" left it; styles saved with them still work. */
+export type PresetKey = "none" | "beasty" | "one_word" | "yellow" | "karaoke" | "orange" | "clean" | "pod_p";
 
+// What the looks have in common
+const LOOK = {
+  styleVersion: 2,
+  italic: false,
+  underline: false,
+  uppercase: true,
+  strokeColor: "#000000",
+  shadowEnabled: true,
+  shadowX: 4,
+  shadowY: 4,
+  shadowBlur: 4,
+  primaryColor: "#FFFFFF",
+  position: "bottom",
+  lines: 1,
+} as const;
+
+// Anton has only a Regular weight, which is heavy already
 export const PRESETS: Record<PresetKey, SubtitleStyle> = {
   none: {
-    preset: "none",
-    animation: "none",
-    fontFamily: "Montserrat",
-    fontSize: 40,
-    fontWeight: "Black",
-    italic: false,
-    underline: false,
-    uppercase: true,
-    strokeColor: "#000000",
-    strokeWidth: 8,
-    shadowEnabled: false,
-    shadowX: 2,
-    shadowY: 2,
-    shadowBlur: 2,
-    primaryColor: "#FFFFFF",
-    highlightColor: "#04F827",
-    position: "bottom",
-    lines: 1,
-  },
-  karaoke: {
-    preset: "karaoke",
-    animation: "word_highlight",
-    fontFamily: "Montserrat",
-    fontSize: 40,
-    fontWeight: "Black",
-    italic: false,
-    underline: false,
-    uppercase: true,
-    strokeColor: "#000000",
-    strokeWidth: 8,
-    shadowEnabled: true,
-    shadowX: 2,
-    shadowY: 2,
-    shadowBlur: 2,
-    primaryColor: "#FFFFFF",
-    highlightColor: "#04F827",
-    position: "bottom",
-    lines: 1,
+    ...LOOK, preset: "none", animation: "none", fontFamily: "Montserrat", fontWeight: "Black", fontSize: 77,
+    strokeWidth: 8, shadowEnabled: false, highlightColor: "#04F827",
   },
   beasty: {
-    preset: "beasty",
-    animation: "word_highlight",
-    fontFamily: "Montserrat",
-    fontSize: 44,
-    fontWeight: "Black",
-    italic: false,
-    underline: false,
-    uppercase: true,
-    strokeColor: "#000000",
-    strokeWidth: 6,
-    shadowEnabled: false,
-    shadowX: 2,
-    shadowY: 2,
-    shadowBlur: 2,
-    primaryColor: "#FFFFFF",
-    highlightColor: "#FFFD03",
-    position: "bottom",
-    lines: 1,
+    ...LOOK, preset: "beasty", animation: "word_highlight", fontFamily: "Montserrat", fontWeight: "Black", fontSize: 72,
+    strokeWidth: 10, highlightColor: "#FFE000", words: 3,
   },
-  deep_diver: {
-    preset: "deep_diver",
-    animation: "word_highlight",
-    fontFamily: "Montserrat",
-    fontSize: 36,
-    fontWeight: "Bold",
-    italic: false,
-    underline: false,
-    uppercase: false,
-    strokeColor: "#000000",
-    strokeWidth: 4,
-    shadowEnabled: false,
-    shadowX: 2,
-    shadowY: 2,
-    shadowBlur: 2,
-    primaryColor: "#FFFFFF",
-    highlightColor: "#00FFFF",
-    position: "middle",
-    lines: 3,
+  one_word: {
+    ...LOOK, preset: "one_word", animation: "line", fontFamily: "Anton", fontWeight: "Regular", fontSize: 120,
+    strokeWidth: 10, highlightColor: "#FFFFFF", words: 1,
   },
-  youshaei: {
-    preset: "youshaei",
-    animation: "word_highlight",
-    fontFamily: "Oswald",
-    fontSize: 48,
-    fontWeight: "Bold",
-    italic: false,
-    underline: false,
-    uppercase: true,
-    strokeColor: "#000000",
-    strokeWidth: 8,
-    shadowEnabled: true,
-    shadowX: 2,
-    shadowY: 2,
-    shadowBlur: 2,
-    primaryColor: "#04F827",
-    highlightColor: "#FFFD03",
-    position: "bottom",
-    lines: 1,
+  yellow: {
+    ...LOOK, preset: "yellow", animation: "line", fontFamily: "Anton", fontWeight: "Regular", fontSize: 100,
+    strokeWidth: 10, primaryColor: "#FFE81A", highlightColor: "#FFE81A", words: 2,
+  },
+  karaoke: {
+    ...LOOK, preset: "karaoke", animation: "word_highlight", fontFamily: "Montserrat", fontWeight: "Black", fontSize: 72,
+    strokeWidth: 10, highlightColor: "#04F827", words: 3,
+  },
+  orange: {
+    ...LOOK, preset: "orange", animation: "word_highlight", fontFamily: "Anton", fontWeight: "Regular", fontSize: 96,
+    strokeWidth: 8, highlightColor: "#FF9F1A", words: 3,
+  },
+  clean: {
+    ...LOOK, preset: "clean", animation: "line", fontFamily: "Poppins", fontWeight: "Bold", fontSize: 64, uppercase: false,
+    strokeWidth: 5, highlightColor: "#FFFFFF", words: 4,
   },
   pod_p: {
-    preset: "pod_p",
-    animation: "line",
-    fontFamily: "Montserrat",
-    fontSize: 38,
-    fontWeight: "Bold",
-    italic: false,
-    underline: false,
-    uppercase: false,
-    strokeColor: "#000000",
-    strokeWidth: 4,
-    shadowEnabled: false,
-    shadowX: 2,
-    shadowY: 2,
-    shadowBlur: 2,
-    primaryColor: "#FFFFFF",
-    highlightColor: "#FFFFFF",
-    position: "bottom",
-    lines: 3,
+    ...LOOK, preset: "pod_p", animation: "line", fontFamily: "Montserrat", fontWeight: "Bold", fontSize: 62, uppercase: false,
+    strokeWidth: 7, highlightColor: "#FFFFFF", words: 6,
   },
 };
 
 export const PRESET_LABELS: Record<PresetKey, string> = {
   none: "No captions",
-  karaoke: "Karaoke",
-  beasty: "Beasty",
-  deep_diver: "Deep Diver",
-  youshaei: "Youshaei",
-  pod_p: "Pod P",
+  beasty: "Gold",
+  one_word: "One Word",
+  yellow: "All Yellow",
+  karaoke: "Green",
+  orange: "Orange",
+  clean: "Clean",
+  pod_p: "Podcast",
 };
 
 export const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
-  ...PRESETS.karaoke,
-  fontSize: 80,
+  ...PRESETS.beasty,
   titleEnabled: true,
   titlePosition: "top",
   titleText: "",
