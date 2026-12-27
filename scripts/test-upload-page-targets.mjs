@@ -209,6 +209,30 @@ test("save and connect keeps the video and draft text, even with no account or v
   assert.equal(editor.location.href, "/settings?tab=connected");
 });
 
+test("the submit handler checks both audiences before any post and still allows a TikTok draft", async () => {
+  const focused = [];
+  const state = {
+    selectedPlatforms: ["tiktok", "youtube"], selectedAccountIds: { tiktok: ["tt"], youtube: ["yt"] },
+    connectedAccounts: { tiktok: [{ id: "tt" }], youtube: [{ id: "yt" }] }, focusPostField: (id) => focused.push(id),
+    ttValidationError: "Confirm your content rights to continue", ttProblem: { action: { target: "tt-rights" } },
+  };
+  for (const over of [{}, { ytVisibilityProblem: null }, { ytVisibilityProblem: null, ttProblem: { message: "Cannot post" } }]) {
+    const editor = composer({ ...state, ...over });
+    await editor.submit();
+    assert.deepEqual(editor.requests, []);
+  }
+  assert.deepEqual(focused, ["yt-visibility", "tt-rights"]);
+  const draft = composer({
+    ...state, selectedPlatforms: ["tiktok"], ttPrivacyLevel: "", ttCreatorInfoMap: {}, ttAllowComments: false,
+    ttAllowDuet: false, ttAllowStitch: false, ttBrandOrganic: false, ttBrandContent: false,
+    ttCoverSeconds: "", videoDuration: 10, secondsToMs() {},
+  });
+  await draft.submit(true);
+  assert.deepEqual(draft.alerts, []);
+  assert.equal(draft.requests[0].body.status, "draft");
+  assert.equal(draft.requests[0].body.tiktok_settings.privacy_level, "");
+});
+
 test("plain draft saves keep their destination and a failed save never leaves for Settings", async () => {
   const text = composer({ postMode: "text", selectedPlatforms: ["facebook"] });
   await text.submit(true);

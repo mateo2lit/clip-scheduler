@@ -13,14 +13,11 @@ export function GettingStarted({ steps, plan, isOwner, onDismiss }: {
   isOwner: boolean;
   onDismiss: () => void;
 }) {
-  const next = steps.find((s) => !s.done);
+  const next = steps.find((s) => s.retry) ?? steps.find((s) => !s.done);
   return (
     <section aria-labelledby="getting-started-title" className="mb-6 rounded-3xl border border-white/10 bg-white/[0.03] p-5 sm:p-6">
       <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 id="getting-started-title" className="text-xl font-semibold tracking-tight text-white sm:text-[22px]">Get your first post out</h2>
-          <p className="mt-2 text-sm text-white/65">{steps.filter((s) => s.done).length} of {steps.length} done</p>
-        </div>
+        <h2 id="getting-started-title" className="text-lg font-semibold tracking-tight text-white sm:text-xl">Get your first post out</h2>
         <button
           type="button"
           onClick={onDismiss}
@@ -32,12 +29,12 @@ export function GettingStarted({ steps, plan, isOwner, onDismiss }: {
       </div>
 
       <ol className="mt-4 space-y-1">
-        {steps.map((step, i) => {
+        {steps.map((step) => {
           if (step !== next) {
             return (
               <li key={step.key} className="flex min-h-11 items-center gap-3 px-4 text-sm text-white/65">
-                <span className="flex w-8 shrink-0 justify-center tabular-nums">
-                  {step.done ? <Check className="h-5 w-5 text-emerald-300" weight="bold" /> : i + 1}
+                <span aria-hidden="true" className="flex w-5 shrink-0 justify-center">
+                  {step.done ? <Check className="size-5 text-emerald-300" weight="bold" /> : <span className="size-2 rounded-full bg-white/30" />}
                 </span>
                 <span>{step.label}{step.done && <span className="sr-only"> (done)</span>}</span>
                 {step.waiting && step.href && (
@@ -50,9 +47,6 @@ export function GettingStarted({ steps, plan, isOwner, onDismiss }: {
           }
           const row = (
             <>
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-blue-400 to-purple-400 text-sm font-semibold text-black">
-                {i + 1}
-              </span>
               <span className="min-w-0 flex-1">
                 <span className="block text-base font-semibold text-white">{step.label}</span>
                 <span className="mt-1 block text-sm text-white/75">{step.hint}</span>

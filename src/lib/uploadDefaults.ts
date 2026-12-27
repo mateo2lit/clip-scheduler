@@ -151,3 +151,42 @@ export function startVisibility(remembered: string | null, past: PastPost[] | nu
 export function visibilityProblem(opts: { isVideo: boolean; platforms: string[]; visibility: string }): string | null {
   return opts.isVideo && opts.platforms.includes("youtube") && !isYouTubeVisibility(opts.visibility) ? CHOOSE_VISIBILITY_MESSAGE : null;
 }
+
+type PostAction =
+  | { kind: "settings"; tab: "connected" | "subscription"; label: string }
+  | { kind: "billing" | "wait"; label: string }
+  | { kind: "focus"; target: string; label: string };
+
+/** The next step in the editor. Publishing still has to pass every check. */
+export function nextPostAction(opts: {
+  planBlocked: boolean;
+  checkingPlan: boolean;
+  planPastDue: boolean;
+  canStartTrial: boolean;
+  teamLoading: boolean;
+  role: string | null;
+  disconnected: string[];
+  noAccounts: boolean;
+  unpicked: string[];
+  selectedPlatforms: string[];
+  ytVisibilityProblem: string | null;
+  tikTokAction?: { target: string; label: string };
+}): PostAction | null {
+  if (opts.planBlocked) {
+    if (opts.checkingPlan || opts.teamLoading) return { kind: "wait", label: "Checking plan..." };
+    if (opts.role && opts.role !== "owner") return { kind: "focus", target: "plan-help", label: "View plan details" };
+    if (opts.planPastDue) return { kind: "billing", label: "Update card" };
+    return { kind: "settings", tab: "subscription", label: opts.canStartTrial ? "Start free trial" : "See plans" };
+  }
+  const missing = opts.disconnected[0];
+  if (missing || opts.noAccounts) {
+    if (opts.teamLoading) return { kind: "wait", label: "Checking accounts..." };
+    if (opts.role === "member") return { kind: "focus", target: "connect-help", label: "View connection details" };
+    return { kind: "settings", tab: "connected", label: missing ? `Connect ${platformName(missing)}` : "Connect account" };
+  }
+  if (!opts.selectedPlatforms.length) return { kind: "focus", target: "publish-to", label: "Choose where to post" };
+  if (opts.unpicked.length) return { kind: "focus", target: `accounts-${opts.unpicked[0]}`, label: "Choose an account" };
+  if (opts.ytVisibilityProblem) return { kind: "focus", target: "yt-visibility", label: "Choose who can see it" };
+  if (opts.tikTokAction) return { kind: "focus", ...opts.tikTokAction };
+  return null;
+}

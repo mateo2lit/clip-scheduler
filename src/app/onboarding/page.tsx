@@ -8,9 +8,9 @@ import { comingSoonNotice } from "@/lib/platformAvailability";
 import { ONBOARDING_COOKIE, connectErrorMessage } from "@/lib/connectMessages";
 import { setupAccounts, setupAccountName, type SetupAccount } from "@/lib/setupAccounts";
 import { PLATFORM_LABELS, PlatformIcon } from "@/components/PlatformIcon";
-import { PlanChargeNote } from "@/components/PlanChargeNote";
+import { PlanCards } from "@/components/PlanCards";
 import { track } from "@/lib/funnel";
-import { TRIAL_DAYS, annualSavingsPercent, planPrice, trialAvailable, type BillingPeriod, type PlanKey } from "@/lib/plans";
+import { TRIAL_DAYS, trialAvailable, type BillingPeriod, type PlanKey } from "@/lib/plans";
 
 /** The whole path to a first post. The last step is the upload page. */
 const STEPS = ["Connect", "Plan", "Post"];
@@ -21,46 +21,6 @@ const CONNECTING_KEY = "onboarding_connecting";
 function platformLabel(provider: string) {
   return provider === "x" ? "X (Twitter)" : PLATFORM_LABELS[provider];
 }
-
-const PLANS = [
-  {
-    key: "creator",
-    name: "Creator",
-    description: "For creators who post on their own.",
-    features: [
-      "Unlimited uploads and scheduled posts",
-      "All 8 platforms",
-      "Multiple accounts per platform",
-      "AI tag suggestions",
-      "One inbox for comments",
-      "Analytics dashboard",
-    ],
-  },
-  {
-    key: "team",
-    name: "Team",
-    description: "For up to 5 people who post together.",
-    features: [
-      "Everything in Creator",
-      "Up to 5 team members",
-      "Shared accounts and scheduling",
-      "Permissions by role",
-      "Shared uploads and comments inbox",
-      "Priority email support",
-    ],
-  },
-] as const;
-
-const PRICE_IDS: Record<PlanKey, Record<BillingPeriod, string>> = {
-  creator: {
-    monthly: process.env.NEXT_PUBLIC_STRIPE_CREATOR_PRICE_ID || "",
-    annual: process.env.NEXT_PUBLIC_STRIPE_CREATOR_ANNUAL_PRICE_ID || "",
-  },
-  team: {
-    monthly: process.env.NEXT_PUBLIC_STRIPE_TEAM_PRICE_ID || "",
-    annual: process.env.NEXT_PUBLIC_STRIPE_TEAM_ANNUAL_PRICE_ID || "",
-  },
-};
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -79,8 +39,6 @@ export default function OnboardingPage() {
   const [showBlueskyForm, setShowBlueskyForm] = useState(false);
   const [blueskyHandle, setBlueskyHandle] = useState("");
   const [blueskyPassword, setBlueskyPassword] = useState("");
-  const [blueskyConnecting, setBlueskyConnecting] = useState(false);
-  const [blueskyError, setBlueskyError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState<string | null>(null);
   // platform is null when the browser no longer knows which one it was
   const [connectError, setConnectError] = useState<{ platform: string | null; message: string } | null>(null);
@@ -121,10 +79,12 @@ export default function OnboardingPage() {
         track("connect_done", { platform: connectedParam });
         window.history.replaceState({}, "", "/onboarding");
       }
-      const failed = connectErrorMessage(params.get("error"));
-      if (failed) {
-        let platform: string | null = null;
+      let platform: string | null = null;
+      if (params.has("error")) {
         try { platform = sessionStorage.getItem(CONNECTING_KEY); } catch {}
+      }
+      const failed = connectErrorMessage(params.get("error"), platform ? platformLabel(platform) : undefined);
+      if (failed) {
         track("connect_failed", { platform: platform ?? "unknown", reason: params.get("error") ?? "unknown" });
         setShowMore(true);
         setConnectError({ platform, message: failed });
@@ -206,12 +166,12 @@ export default function OnboardingPage() {
   }
 
   async function connectBluesky() {
-    setBlueskyConnecting(true);
-    setBlueskyError(null);
+    setConnecting("bluesky");
+    setConnectError(null);
     track("connect_started", { platform: "bluesky" });
-    const { data } = await supabase.auth.getSession();
-    if (!data.session) { setBlueskyConnecting(false); return; }
     try {
+      const { data } = await supabase.auth.getSession();
+      if (!data.session) return;
       const res = await fetch("/api/auth/bluesky/connect", {
         method: "POST",
         headers: {
@@ -223,7 +183,7 @@ export default function OnboardingPage() {
       const json = await res.json();
       track(json.ok ? "connect_done" : "connect_failed", { platform: "bluesky" });
       if (!json.ok) {
-        setBlueskyError(json.error || "Failed to connect Bluesky.");
+        setConnectError({ platform: "bluesky", message: json.error || "Bluesky didn’t connect. Check your handle and app password and try again." });
       } else {
         setBlueskyHandle("");
         setBlueskyPassword("");
@@ -232,14 +192,13 @@ export default function OnboardingPage() {
         setShowMore(false);
       }
     } catch {
-      setBlueskyError("Something went wrong. Please try again.");
+      setConnectError({ platform: "bluesky", message: "Bluesky didn’t connect. Check your internet and try again." });
     } finally {
-      setBlueskyConnecting(false);
+      setConnecting(null);
     }
   }
 
-  async function handleCheckout(plan: PlanKey) {
-    const priceId = PRICE_IDS[plan][billingPeriod];
+  async function handleCheckout(plan: PlanKey, priceId: string) {
     if (!priceId) return;
     setCheckoutLoading(plan);
     track("checkout_started", { plan, period: billingPeriod });
@@ -293,14 +252,13 @@ export default function OnboardingPage() {
   const slideClass = animating
     ? direction === "forward" ? "opacity-0 translate-x-6" : "opacity-0 -translate-x-6"
     : "opacity-100 translate-x-0";
-  const errorClass = "rounded-xl border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm text-red-200";
-  const errorByRow = choices.some(({ provider }) => provider === connectError?.platform);
+  const connectedHeading = connected.length > 1 ? "Your accounts are connected" : "Your account is connected";
   const fieldClass = "mt-1.5 h-12 w-full rounded-xl border border-white/15 bg-white/5 px-3 text-base text-white placeholder:text-white/55";
 
   return (
     <div className="min-h-screen overflow-x-clip bg-[#050505] text-white [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-4 [&_:focus-visible]:outline-blue-300">
       <header className="grid grid-cols-2 grid-rows-[56px_60px] items-center border-b border-white/10 px-4 md:grid-cols-[1fr_auto_1fr] md:grid-rows-[80px] md:px-8">
-        <img src="/logo.svg" alt="Clip Dash" className="h-auto w-28 md:w-40" />
+        <img src="/logo.svg" alt="ClipDash" className="h-auto w-28 md:w-40" />
         <ol aria-label="Steps to your first post" className="col-span-2 row-start-2 flex items-start justify-center gap-2 md:col-span-1 md:col-start-2 md:row-start-1">
           {STEPS.map((label, i) => {
             const current = i + 1 === step;
@@ -334,10 +292,10 @@ export default function OnboardingPage() {
         </button>
       </header>
 
-      <main className="px-4 pb-12 pt-8 sm:px-6 md:pt-12">
+      <main className={`px-4 pb-12 sm:px-6 ${step === 1 && hasAccount && !showMore ? "pt-[clamp(3rem,13svh,8rem)]" : "pt-8 md:pt-12"}`}>
         <div className={`mx-auto w-full motion-safe:transition-[opacity,translate] motion-safe:duration-200 ${slideClass} ${step === 2 ? "max-w-4xl" : "max-w-2xl"}`}>
           <h1 ref={heading} tabIndex={-1} className="text-balance text-center text-[28px] font-semibold leading-tight tracking-tight outline-none sm:text-4xl">
-            {step === 2 ? "Choose your plan" : hasAccount ? "Your account is connected" : "Connect one account"}
+            {step === 2 ? "Choose your plan" : hasAccount ? connectedHeading : "Connect one account"}
           </h1>
           {step === 1 ? (
             <>
@@ -377,20 +335,23 @@ export default function OnboardingPage() {
                 </div>
               ) : (
                 <p className="mx-auto mt-2 max-w-lg text-balance text-center text-[15px] text-white/70 sm:text-base">
-                  Choose the account you post to most. You can add more later.
+                  Choose the account you post to most. <span className="block sm:inline">You can add more later.</span>
                 </p>
               )}
 
-              {connectError && !errorByRow && (
-                <p role="alert" className={`mt-4 ${errorClass}`}>Your account didn&apos;t connect. {connectError.message}</p>
-              )}
               <div id="platform-choices" hidden={hasAccount && !showMore}>
-                <div className="mt-6 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="mt-6 grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-2.5">
+                  {connectError && (
+                    <p id="connect-error" role="alert" className="col-span-full rounded-xl border border-red-400/30 bg-red-400/10 px-4 py-3 text-pretty text-sm text-red-200 [overflow-wrap:anywhere]">
+                      {connectError.message}
+                    </p>
+                  )}
                   {choices.map(({ provider, reconnect }) => {
                     const name = platformLabel(provider);
                     const isBluesky = provider === "bluesky";
+                    const active = connecting === provider;
                     const failed = connectError?.platform === provider;
-                    const action = connecting === provider ? "Connecting…"
+                    const action = active ? "Connecting…"
                       : isBluesky && showBlueskyForm ? "Cancel"
                       : failed ? "Try again"
                       : reconnect.length ? "Reconnect" : "Connect";
@@ -399,25 +360,32 @@ export default function OnboardingPage() {
                       <div key={provider} className="min-w-0">
                         <button
                           type="button"
-                          onClick={() => isBluesky ? setShowBlueskyForm((open) => !open) : connectPlatform(provider)}
-                          disabled={connecting !== null || blueskyConnecting}
-                          aria-label={`${failed ? "Try again to connect" : action} ${name}${names ? ` (${names})` : ""}`}
+                          onClick={() => {
+                            if (!isBluesky) return connectPlatform(provider);
+                            setConnectError(null);
+                            setShowBlueskyForm((open) => !open);
+                          }}
+                          disabled={connecting !== null}
+                          aria-busy={active}
+                          aria-describedby={failed ? "connect-error" : undefined}
+                          aria-label={`${action === "Try again" ? "Try again to connect" : action} ${name}${names ? ` (${names})` : ""}`}
                           aria-expanded={isBluesky ? showBlueskyForm : undefined}
-                          className="group flex min-h-[60px] w-full items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-left hover:border-white/20 hover:bg-white/[0.06] motion-safe:transition-colors disabled:opacity-60"
+                          className={`group flex min-h-[52px] w-full items-center gap-3 rounded-xl border px-4 py-3 text-left motion-safe:transition-colors sm:min-h-[60px] ${
+                            active ? "border-blue-400/60 bg-blue-400/10" : "border-white/10 bg-white/[0.03] enabled:hover:border-white/20 enabled:hover:bg-white/[0.06] disabled:opacity-60"
+                          }`}
                         >
                           <PlatformIcon provider={provider} className="size-6 shrink-0 text-white/80 group-hover:text-white" />
                           <span className="min-w-0 flex-1 font-medium text-white/90">
                             {name}
                             {names && <span className="block text-sm font-normal text-white/70 [overflow-wrap:anywhere]">{names}</span>}
                           </span>
-                          <span className={`flex items-center gap-1 text-sm font-medium ${reconnect.length ? "text-amber-300" : "text-blue-300"}`}>
+                          <span className={`flex items-center gap-1 text-sm font-medium ${reconnect.length && !active ? "text-amber-300" : "text-blue-300"}`}>
                             {action}
-                            <CaretRight aria-hidden="true" size={14} weight="bold" className={isBluesky && showBlueskyForm ? "rotate-90" : ""} />
+                            {active
+                              ? <span aria-hidden="true" className="ml-1 size-4 rounded-full border-2 border-blue-300/25 border-t-blue-300 motion-safe:animate-spin" />
+                              : <CaretRight aria-hidden="true" size={14} weight="bold" className={isBluesky && showBlueskyForm ? "rotate-90" : ""} />}
                           </span>
                         </button>
-                        {failed && (
-                          <p role="alert" className={`mt-2 ${errorClass}`}>{name} didn&apos;t connect. {connectError.message}</p>
-                        )}
                         {isBluesky && showBlueskyForm && (
                           <form
                             onSubmit={(event) => { event.preventDefault(); connectBluesky(); }}
@@ -448,13 +416,13 @@ export default function OnboardingPage() {
                                 className={fieldClass}
                               />
                             </label>
-                            {blueskyError && <p role="alert" className="text-sm text-red-300">{blueskyError}</p>}
                             <button
                               type="submit"
-                              disabled={blueskyConnecting || !blueskyHandle || !blueskyPassword}
+                              disabled={connecting !== null || !blueskyHandle || !blueskyPassword}
+                              aria-describedby={failed ? "connect-error" : undefined}
                               className="min-h-11 w-full rounded-full border border-white/15 text-sm font-medium hover:bg-white/5 disabled:opacity-60"
                             >
-                              {blueskyConnecting ? "Connecting…" : "Connect Bluesky"}
+                              {active ? "Connecting…" : "Connect Bluesky"}
                             </button>
                           </form>
                         )}
@@ -480,80 +448,13 @@ export default function OnboardingPage() {
                   ? `Try it free for ${TRIAL_DAYS} days. Cancel anytime in Settings.`
                   : "A card is needed to start. Cancel anytime in Settings."}
               </p>
-              <div role="group" aria-label="Billing period" className="mx-auto my-6 flex w-fit rounded-full border border-white/10 bg-white/[0.03] p-1 text-sm">
-                {(["monthly", "annual"] as const).map((period) => (
-                  <button
-                    key={period}
-                    type="button"
-                    onClick={() => setBillingPeriod(period)}
-                    disabled={checkoutLoading !== null}
-                    aria-pressed={billingPeriod === period}
-                    className={`min-h-11 min-w-28 rounded-full px-5 font-medium motion-safe:transition-colors ${
-                      billingPeriod === period ? "bg-white text-black" : "text-white/70 hover:text-white"
-                    }`}
-                  >
-                    {period === "monthly" ? "Monthly" : "Annual"}
-                  </button>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-1 gap-6 md:grid-cols-2 md:gap-y-4">
-                {PLANS.map(({ key, name, description, features }) => {
-                  const price = planPrice(key, billingPeriod);
-                  const annual = billingPeriod === "annual";
-                  const buttonText = checkoutLoading === key ? "Loading…" : trial === true ? "Start free trial" : "Continue to checkout";
-                  return (
-                    <section
-                      key={key}
-                      aria-labelledby={`plan-${key}`}
-                      className={`grid min-w-0 gap-4 rounded-3xl border border-white/10 bg-white/[0.03] p-5 sm:p-6 md:row-span-4 md:grid-rows-subgrid ${
-                        key === "creator" ? "shadow-[inset_0_80px_120px_-75px_rgba(167,139,250,0.18)]" : ""
-                      }`}
-                    >
-                      <div>
-                        <h2 id={`plan-${key}`} className="text-lg font-semibold tracking-tight sm:text-xl">{name}</h2>
-                        <p className="mt-2 text-[15px] text-white/70 sm:text-base">{description}</p>
-                      </div>
-                      <div>
-                        <p className="text-base text-white/70">
-                          <span className="text-[40px] font-semibold leading-tight tracking-tight text-white">{price.charge}</span>
-                          {annual ? "/year" : "/month"}
-                        </p>
-                        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm text-white/70">
-                          <span>{annual ? `About ${price.perMonth} a month` : "Billed monthly"}</span>
-                          <span className="font-medium text-blue-300">
-                            Save {annualSavingsPercent(key)}%{!annual && " annually"}
-                          </span>
-                        </div>
-                      </div>
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => handleCheckout(key)}
-                          disabled={checkoutLoading !== null || !PRICE_IDS[key][billingPeriod]}
-                          aria-label={`${buttonText} for ${name}`}
-                          className={`h-12 w-full rounded-full px-5 font-semibold disabled:cursor-not-allowed disabled:opacity-60 ${
-                            key === "creator"
-                              ? "bg-gradient-to-r from-blue-400 to-purple-400 text-black hover:brightness-110"
-                              : "border border-white/15 text-white hover:bg-white/5"
-                          }`}
-                        >
-                          {buttonText}
-                        </button>
-                        <PlanChargeNote plan={key} period={billingPeriod} trial={trial} />
-                      </div>
-                      <ul className="mt-2 space-y-3 border-t border-white/10 pt-5 text-sm text-white/80">
-                        {features.map((feature) => (
-                          <li key={feature} className="flex items-start gap-2">
-                            <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-white/65" weight="bold" />
-                            {feature}
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
-                  );
-                })}
-              </div>
+              <PlanCards
+                billingPeriod={billingPeriod}
+                onPeriodChange={setBillingPeriod}
+                trial={trial}
+                checkoutLoading={checkoutLoading}
+                onCheckout={handleCheckout}
+              />
               <button
                 type="button"
                 onClick={() => goTo(1, "back")}

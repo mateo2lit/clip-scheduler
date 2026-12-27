@@ -68,6 +68,8 @@ test("the page posts a first post now, and keeps the next full hour for everyone
 
 test("TikTok's own choices still start empty", () => {
   assert.match(page, /const \[ttPrivacyLevel, setTtPrivacyLevel\] = useState\(""\)/);
+  assert.doesNotMatch(page, /setTtPrivacyLevel\(s\.privacy_level\)/);
+  assert.match(page, /setTtPrivacyLevel\(""\);\s*setTtConsentChecked\(false\);\s*setTtContentRightsChecked\(false\);\s*}, \[selectedTtAccountIdsKey\]/);
   for (const name of ["AllowComments", "AllowDuet", "AllowStitch", "CommercialToggle", "BrandOrganic", "BrandContent", "ConsentChecked", "ContentRightsChecked"]) {
     assert.match(page, new RegExp(`setTt${name}\\] = useState\\(false\\)`), name);
   }
@@ -112,9 +114,30 @@ test("the three native radios start empty and describe the selected audience", (
   assert.equal(page.match(/<YouTubeVisibility /g)?.length, 1);
   assert.ok(page.indexOf("Publish to</h2>") < page.indexOf("<YouTubeVisibility "));
   assert.ok(page.indexOf("<YouTubeVisibility ") < page.indexOf('htmlFor="video-title"'));
-  assert.match(page, /chooseVisibility \? "Choose who can see it"/);
-  assert.match(page, /onClick=\{chooseVisibility \? focusVisibility/);
-  assert.match(page, /onClick=\{focusVisibility\} aria-controls="yt-visibility"/);
+  assert.doesNotMatch(page, /Who can see it\?|onClick=\{focusVisibility\}/);
+});
+
+test("TikTok asks under the accounts, shows only returned choices and never defaults to the first one", () => {
+  const { TikTokVisibility } = loadTs("src/components/uploads/TikTokVisibility.tsx", { mocks: { "react/jsx-runtime": require("react/jsx-runtime") } });
+  const render = (props) => require("react-dom/server").renderToStaticMarkup(require("react").createElement(TikTokVisibility, {
+    options: ["FOLLOWER_OF_CREATOR", "SELF_ONLY"], value: "", onChange() {}, ...props,
+  }));
+  const empty = render({});
+  assert.match(empty, /for="tt-visibility"[^>]*>Who can watch this on TikTok\?/);
+  assert.match(empty, /<select id="tt-visibility" required=""/);
+  assert.match(empty, /<option value=""[^>]*selected=""/);
+  assert.match(empty, />Followers</);
+  assert.doesNotMatch(empty, /Friends|Everyone/);
+  assert.match(render({ value: "FOLLOWER_OF_CREATOR" }), /value="FOLLOWER_OF_CREATOR"[^>]*selected=""/);
+  assert.match(render({ value: "PUBLIC_TO_EVERYONE" }), /<option value=""[^>]*selected=""/);
+  assert.match(render({ branded: true }), /value="SELF_ONLY" disabled=""[^>]*>Private — unavailable for branded content/);
+  const loading = render({ options: [], loading: true });
+  assert.match(loading, /<select[^>]*disabled=""/);
+  assert.doesNotMatch(loading, /Everyone|Friends|Followers|Private/);
+  assert.equal(page.match(/<TikTokVisibility/g)?.length, 1);
+  assert.ok(page.indexOf("<YouTubeVisibility ") < page.indexOf("<TikTokVisibility"));
+  assert.ok(page.indexOf("<TikTokVisibility") < page.indexOf('htmlFor="video-title"'));
+  assert.match(page, /options=\{ttCreatorLoading \? \[\] : ttAggregate\?\.privacyOptions \?\? \[\]\}/);
 });
 
 test("only a successful account load can tell us a destination needs connecting", () => {
@@ -187,7 +210,7 @@ test("post errors identify the destination once", () => {
 });
 
 // Render a section of the editor with the same JSX used on the page.
-function section(start, end, scope) {
+function sectionView(start, end, scope) {
   const from = page.indexOf(start);
   const to = page.indexOf(end, from);
   assert.ok(from > 0 && to > from, start);
@@ -195,15 +218,105 @@ function section(start, end, scope) {
   const js = ts.transpileModule(source, { fileName: "section.tsx", compilerOptions: {
     target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React,
   } }).outputText;
-  const view = new Function("React", ...Object.keys(scope), `${js}\nreturn view;`)(require("react"), ...Object.values(scope));
-  return require("react-dom/server").renderToStaticMarkup(view);
+  return new Function("React", ...Object.keys(scope), `${js}\nreturn view;`)(require("react"), ...Object.values(scope));
 }
+
+function section(start, end, scope) {
+  return require("react-dom/server").renderToStaticMarkup(sectionView(start, end, scope));
+}
+
+test("the main action resolves plan, connections, account choices and both audiences in order", () => {
+  const state = {
+    planBlocked: true, checkingPlan: false, teamLoading: false, role: "owner", planPastDue: false, canStartTrial: true,
+    noAccounts: false, disconnected: ["youtube"], unpicked: ["facebook"], selectedPlatforms: ["tiktok", "youtube", "facebook"],
+    ytVisibilityProblem: "Choose who can see it", tikTokAction: { target: "tt-visibility", label: "Choose who can watch" },
+  };
+  const next = (over) => plain(lib.nextPostAction({ ...state, ...over }));
+  assert.equal(next({ checkingPlan: true }).kind, "wait");
+  assert.deepEqual(next(), { kind: "settings", tab: "subscription", label: "Start free trial" });
+  assert.equal(next({ role: "member" }).target, "plan-help");
+  assert.equal(next({ planPastDue: true }).kind, "billing");
+  state.planBlocked = false;
+  assert.deepEqual(next(), { kind: "settings", tab: "connected", label: "Connect YouTube" });
+  assert.equal(next({ disconnected: ["tiktok"] }).label, "Connect TikTok");
+  assert.equal(next({ role: "member" }).target, "connect-help");
+  state.disconnected = [];
+  assert.equal(next().target, "accounts-facebook");
+  state.unpicked = [];
+  assert.deepEqual(next(), { kind: "focus", target: "yt-visibility", label: "Choose who can see it" });
+  state.ytVisibilityProblem = null;
+  assert.deepEqual(next(), { kind: "focus", ...state.tikTokAction });
+  state.tikTokAction = undefined;
+  assert.equal(next(), null);
+  assert.equal(next({ selectedPlatforms: [] }).target, "publish-to");
+  assert.equal(next({ selectedPlatforms: [], noAccounts: true }).label, "Connect account");
+});
+
+test("the bottom bar guides the user without publishing or repeating the visibility warning", () => {
+  const React = require("react");
+  const icon = () => null;
+  const clicks = [];
+  const render = (over) => {
+    const view = sectionView("{/* Action Buttons */}", "\n          </div>\n\n          {widePreview", {
+      ...lib, ...loadTs("src/lib/uploadPageRules.ts"), actionBarRef: null, scheduling: false, teamLoading: false, role: "owner",
+      planBlocked: false, checkingPlan: false, planPastDue: false, canStartTrial: false, openingPortal: false,
+      selectedPlatforms: ["youtube"], disconnected: [], noAccounts: false, unpicked: [], accountProblem: null,
+      verticalEnabled: false, conversionStatus: "idle", burnJobId: null, burnStatus: "idle", scheduleType: "now",
+      ttProblem: null, ttValidationError: null, ytVisibilityProblem: "Choose a YouTube audience", captionProblem: null,
+      pinBoardProblem: null, scheduleTimePassed: false, Clock: icon, CaretDown: icon, Eye: icon, Warning: icon, Lock: icon,
+      settingsLink: (tab) => ({ href: `/settings?tab=${tab}`, target: "_blank" }),
+      focusPostField: (id) => clicks.push(id), handleSchedule: (draft) => clicks.push(draft), ...over,
+    });
+    const html = require("react-dom/server").renderToStaticMarkup(view);
+    const buttons = [];
+    function visit(node) {
+      if (!React.isValidElement(node)) return;
+      if (node.type === "button" || node.type === "a") buttons.push(node.props);
+      React.Children.forEach(node.props.children, visit);
+    }
+    visit(view);
+    return { html, main: buttons.at(-1) };
+  };
+  const connect = render({ disconnected: ["youtube"], accountProblem: "Connect YouTube" });
+  assert.match(connect.html, /Connect YouTube/);
+  assert.equal(connect.main.href, "/settings?tab=connected");
+  assert.equal(connect.main.target, "_blank");
+  const yt = render({ captionProblem: "Too long" });
+  assert.equal(yt.main.disabled, false);
+  assert.match(yt.html, /role="status"[^>]*><span class="sr-only">Choose a YouTube audience/);
+  assert.doesNotMatch(yt.html, /Too long|Who can see it\?/);
+  assert.equal(yt.main["aria-controls"], "yt-visibility");
+  yt.main.onClick();
+  for (const target of ["tt-visibility", "tt-consent", "tt-rights"]) {
+    const tt = render({ ytVisibilityProblem: null, selectedPlatforms: ["tiktok"], ttValidationError: "Required",
+      ttProblem: { action: { target, label: "Continue" } } });
+    assert.equal(tt.main.disabled, false);
+    assert.equal(tt.main["aria-controls"], target);
+    tt.main.onClick();
+  }
+  assert.equal(render({ scheduling: true }).main.disabled, true);
+  assert.equal(render({ ytVisibilityProblem: null, ttValidationError: "Daily limit" }).main.disabled, true);
+  const ready = render({ ytVisibilityProblem: null });
+  assert.equal(ready.main.disabled, false);
+  ready.main.onClick();
+  assert.deepEqual(clicks, ["yt-visibility", "tt-visibility", "tt-consent", "tt-rights", false]);
+});
+
+test("a selected file hides URL and cloud import until removed, and a plan only disables import", () => {
+  const render = (file, planBlocked) => section("{!file && (\n              <>", "            <details className=", {
+    file, planBlocked, accessToken: "test", CLOUD_IMPORT_SOURCE_COUNT: 1, LinkSimple: () => null,
+    CloudImportButtons: () => "Cloud import", setCloudImport() {},
+  });
+  assert.equal(render({}, false), "");
+  assert.match(render(null, false), /Import from URL[^]*Cloud import/);
+  assert.match(render(null, true), /<button disabled=""[^>]*disabled:opacity-50 disabled:pointer-events-none/);
+});
 
 test("plan prompts reflect eligibility, team role and failed payments", () => {
   const { TRIAL_DAYS } = loadTs("src/lib/plans.ts");
   const render = (over) => section("{planActive === false && planPastDue", "{/* Upload Step */}", {
     teamLoading: false, planActive: false, planPastDue: false, role: "owner", canStartTrial: true,
-    TRIAL_DAYS, Link: "a", openingPortal: false, openBillingPortal() {}, ...over,
+    TRIAL_DAYS, Link: "a", step: "upload", settingsLink: (tab) => ({ href: `/settings?tab=${tab}` }), openingPortal: false, openBillingPortal() {}, ...over,
   });
   assert.match(page, /setCanStartTrial\(trialAvailable\(json\) === true\)/);
   assert.ok(render({}).includes(`Start your ${TRIAL_DAYS}-day free trial to upload and post.`));

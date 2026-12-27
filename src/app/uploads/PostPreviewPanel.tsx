@@ -83,7 +83,7 @@ function TikTokPreview({ title, description, hashtags, videoPreviewUrl, thumbnai
   const tags = hashtags.slice(0, 4).map((t) => `#${t}`).join(" ");
 
   return (
-    <div className="relative w-full overflow-hidden rounded-2xl bg-black shadow-2xl" style={{ aspectRatio: "9/16" }}>
+    <div className="relative w-full overflow-hidden rounded-2xl bg-black shadow-2xl lg:mx-auto lg:max-w-[clamp(240px,calc(56.25dvh_-_192px),100%)]" style={{ aspectRatio: "9/16" }}>
       {/* Media background */}
       {videoPreviewUrl ? (
         <video src={videoPreviewUrl} className="absolute inset-0 h-full w-full object-cover" autoPlay muted loop playsInline />
@@ -179,7 +179,7 @@ function YouTubePreview({ title, thumbnailPreview, videoPreviewUrl, profileName,
 
   if (isShort) {
     return (
-      <div className="relative w-full overflow-hidden rounded-2xl bg-black shadow-2xl" style={{ aspectRatio: "9/16" }}>
+      <div className="relative w-full overflow-hidden rounded-2xl bg-black shadow-2xl lg:mx-auto lg:max-w-[clamp(240px,calc(56.25dvh_-_192px),100%)]" style={{ aspectRatio: "9/16" }}>
         {/* Media background */}
         {videoPreviewUrl ? (
           <video src={videoPreviewUrl} className="absolute inset-0 h-full w-full object-cover" autoPlay muted loop playsInline />
@@ -748,7 +748,7 @@ export default function PostPreviewPanel({
   const description = descriptionOverrides[activePlatform]?.trim() || sharedDescription;
 
   return (
-    <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-3 sm:p-4">
+    <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5 sm:p-6">
       <h2 className="mb-4 hidden text-sm font-semibold lg:block">Post preview</h2>
       {selectedPlatforms.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-14 text-center">

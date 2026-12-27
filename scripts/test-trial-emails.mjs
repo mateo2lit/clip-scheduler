@@ -89,6 +89,8 @@ test("a started trial: the owner is told the amount, the date and how to cancel,
   assert.match(mail.html, /text-decoration:underline[^>]*>See or cancel your plan/);
   assert.match(mail.html, /<strong>Creator<\/strong>/);
   assert.match(mail.html, /You haven't been charged/);
+  assert.match(mail.html, /until you\u00a0cancel\./);
+  assert.match(mail.html, /started a free\u00a0trial\./);
   assert.match(mail.html, /https:\/\/clipdash\.test\/settings\?tab=subscription/);
 });
 

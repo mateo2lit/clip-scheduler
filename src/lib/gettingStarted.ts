@@ -10,12 +10,22 @@ export type ChecklistFacts = {
   /** Posts on their way out. */
   waiting: number | null;
   waitingGroupId?: string | null;
+  failed?: number;
+  failedGroupId?: string | null;
   accounts: number | null;
   hasUpload: boolean | null;
   canConnect: boolean;
 };
 
-export type ChecklistStep = { key: "connect" | "upload" | "publish"; label: string; hint: string; done: boolean; href: string | null; waiting?: boolean };
+export type ChecklistStep = {
+  key: "connect" | "upload" | "publish";
+  label: string;
+  hint: string;
+  done: boolean;
+  href: string | null;
+  waiting?: boolean;
+  retry?: boolean;
+};
 
 /**
  * The three steps, or null when the checklist must not show: while loading, once something has been
@@ -26,8 +36,9 @@ export function gettingStarted(f: ChecklistFacts): ChecklistStep[] | null {
   if (f.loading || f.dismissed) return null;
   if (f.posted === null || f.waiting === null || f.accounts === null || f.hasUpload === null) return null;
   if (f.posted > 0) return null;
-  // A waiting post has its video (or is a text post, which needs none).
-  const uploaded = f.hasUpload || f.waiting > 0;
+  const samePost = f.waiting === 1 && !!f.failedGroupId && f.failedGroupId === f.waitingGroupId;
+  const retry = samePost || (f.waiting === 0 && (!!f.failedGroupId || (f.failed ?? 0) > 0));
+  const uploaded = f.hasUpload || f.waiting > 0 || retry;
   return [
     {
       key: "connect",
@@ -37,21 +48,30 @@ export function gettingStarted(f: ChecklistFacts): ChecklistStep[] | null {
       href: f.canConnect ? "/settings?tab=connected" : null,
     },
     { key: "upload", label: "Upload a video", hint: "Pick a clip from this device, or paste a link.", done: uploaded, href: "/uploads" },
-    f.waiting > 0
+    retry
       ? {
           key: "publish",
-          label: "Your post is on its way",
-          waiting: true,
-          hint: "View post",
+          label: "Try your post again",
+          retry: true,
+          hint: "See what went wrong and how to fix it.",
           done: false,
-          href: f.waiting === 1 && f.waitingGroupId ? `/uploads/done?group=${encodeURIComponent(f.waitingGroupId)}` : "/scheduled",
+          href: f.failedGroupId ? `/uploads/done?group=${encodeURIComponent(f.failedGroupId)}` : "/scheduled",
         }
-      : {
-          key: "publish",
-          label: "Publish it",
-          hint: f.hasUpload ? "Your video is saved. Pick it up from Drafts." : "Post it right away, or pick a time.",
-          done: false,
-          href: f.hasUpload ? "/drafts" : "/uploads",
-        },
+      : f.waiting > 0
+        ? {
+            key: "publish",
+            label: "Your post is on its way",
+            waiting: true,
+            hint: "View post",
+            done: false,
+            href: f.waiting === 1 && f.waitingGroupId ? `/uploads/done?group=${encodeURIComponent(f.waitingGroupId)}` : "/scheduled",
+          }
+        : {
+            key: "publish",
+            label: "Publish it",
+            hint: f.hasUpload ? "Your video is saved. Pick it up from Drafts." : "Post it right away, or pick a time.",
+            done: false,
+            href: f.hasUpload ? "/drafts" : "/uploads",
+          },
   ];
 }

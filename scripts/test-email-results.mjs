@@ -83,10 +83,11 @@ test("failure emails give the plain reason, not the platform's raw answer", asyn
   }
 });
 
-test("a failure email keeps Clip Dash's own warning whole", async () => {
+test("a failure email keeps ClipDash's own warning whole", async () => {
   const { email, sent } = mailer([]);
   const own = "This post may have been published, but Clip Dash couldn't save that. Check the platform before retrying, or it may post twice.";
   await email.sendPostFailedEmail("user@example.test", "T", "x", own);
+  assert.match(sent[0].html, /but ClipDash couldn/);
   assert.match(sent[0].html, /Check the platform before retrying, or it may post twice\./);
 });
 

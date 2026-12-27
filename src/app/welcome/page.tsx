@@ -88,14 +88,14 @@ export default function WelcomePage() {
       <div className="w-full max-w-md rounded-3xl border border-white/10 bg-white/[0.03] p-5 text-center sm:p-6">
         <div role="status">
           {confirmed ? (
-            <div className="mx-auto flex size-14 items-center justify-center rounded-full bg-gradient-to-r from-blue-400 to-purple-400 text-black">
+            <div className="mx-auto flex size-14 items-center justify-center rounded-full bg-emerald-400/15 text-emerald-300">
               <Check aria-hidden="true" size={30} weight="bold" />
             </div>
           ) : (
             <Clock aria-hidden="true" size={56} className="mx-auto text-white/70" />
           )}
-          <h1 className="mt-6 text-balance text-[28px] font-semibold leading-tight tracking-tight sm:text-4xl">
-            {confirmed ? "You're in!" : "We're checking your plan"}
+          <h1 className={`mt-6 text-balance text-[28px] font-semibold leading-tight tracking-tight ${confirmed ? "sm:text-4xl" : "sm:text-[30px]"}`}>
+            {confirmed ? "You're in" : "We're checking your plan"}
           </h1>
           <p className="mt-2 text-pretty text-[15px] text-white/75 sm:text-base">
             {confirmed ? planMessage(confirmed) : "You don’t need to subscribe again."}

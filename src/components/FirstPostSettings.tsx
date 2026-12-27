@@ -5,7 +5,7 @@ import { CheckCircle } from "@phosphor-icons/react/dist/ssr";
 import { formatMoney } from "@/lib/plans";
 
 const primary = "inline-flex min-h-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-blue-400 to-purple-400 px-5 text-sm font-semibold text-black hover:from-blue-300 hover:to-purple-300 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-300 disabled:opacity-60";
-const secondary = "min-h-11 rounded-full border border-white/15 px-5 text-sm font-medium text-white hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-300 disabled:opacity-60";
+const secondary = "min-h-11 rounded-full border border-white/15 px-5 text-sm text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-300 disabled:opacity-60";
 
 type Destination = {
   id: string;
@@ -81,18 +81,18 @@ export function CurrentPlan({ plan, trial, trialEndsAt, renewalDate, cancelsAt, 
       ) : (
         <>
           {day && <p className="mt-2 text-[15px] leading-[22px] sm:text-base">{trial ? "Your trial ends" : "Your plan renews on"} {day}.</p>}
-          {price && <p className="mt-2 text-sm text-white/75">
+          {price && <p className="mt-2 text-pretty text-sm text-white/75">
             {trial ? <>Your first charge is <strong className="text-white">{price}</strong>, then {price} each {interval}.</> : <>{price} each {interval}</>}
           </p>}
         </>
       )}
       {owner && (
         <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-          <button type="button" onClick={() => onManage()} disabled={busy} className={primary}>
+          <button type="button" onClick={() => onManage()} disabled={busy} className={cancelsAt ? primary : `${secondary} bg-white/5 font-semibold hover:bg-white/10`}>
             {busy ? "Opening…" : cancelsAt ? "Resume plan" : "Manage or cancel plan"}
           </button>
           {plan === "creator" && (
-            <button type="button" onClick={() => onManage("change_plan")} disabled={busy} className={secondary}>
+            <button type="button" onClick={() => onManage("change_plan")} disabled={busy} className={`${secondary} font-medium hover:bg-white/5`}>
               Upgrade to Team
             </button>
           )}

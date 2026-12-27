@@ -206,7 +206,7 @@ function renderTrialEmail(d: TrialEmailDetails, ending: boolean) {
   const subject = ending ? `Your free trial ends on ${d.chargeDate}` : "Your free trial has started";
   const amount = d.amount ? `${d.amount}${d.hasDiscount ? " (less your discount)" : ""}` : "Your plan's price";
   const date = `${d.chargeDate} at ${d.chargeTime}`;
-  const renewal = `Your plan renews every ${d.every} until you cancel.`;
+  const renewal = `Your plan renews every ${d.every} until you\u00a0cancel.`;
   const intro = ending ? "will renew automatically." : "is on a free trial. You haven't been charged.";
   const cancel = "Cancel in Settings before then and you won't be charged.";
   const preview = `Your first charge${d.amount ? ` of ${amount}` : ""} is on ${date}. ${cancel}`;
@@ -214,7 +214,7 @@ function renderTrialEmail(d: TrialEmailDetails, ending: boolean) {
   const planUrl = appUrl("/settings?tab=subscription");
   const button = ending ? manage : "Post your first video";
   const href = ending ? planUrl : appUrl("/uploads");
-  const footer = "You're receiving this because you started a free trial.";
+  const footer = "You're receiving this because you started a free\u00a0trial.";
 
   const html = `<!doctype html>
   <html lang="en">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react";
 import { supabase } from "@/app/login/supabaseClient";
 import Link from "next/link";
 import { ComingSoonBadge, ComingSoonNote } from "@/components/ComingSoonBadge";
@@ -21,9 +21,9 @@ import { Modal } from "@/components/Modal";
 import { ConnectedNotice, CurrentPlan, latestConnection } from "@/components/FirstPostSettings";
 import { isFirstPost, readPastPosts } from "@/lib/uploadDefaults";
 import { PastDueBanner } from "@/components/PastDueBanner";
-import { PlanChargeNote } from "@/components/PlanChargeNote";
+import { PlanCards } from "@/components/PlanCards";
 import { track } from "@/lib/funnel";
-import { TRIAL_DAYS, planPrice, trialAvailable, type PlanKey } from "@/lib/plans";
+import { trialAvailable, type BillingPeriod, type PlanKey } from "@/lib/plans";
 import { ONBOARDING_COOKIE, connectErrorMessage, onboardingReturnPath } from "@/lib/connectMessages";
 import { signOut } from "@/lib/signOut";
 import { settingsTabFor, type SettingsTab } from "@/lib/settingsTabs";
@@ -174,6 +174,75 @@ const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; subtitle: string }>
   { id: "danger", label: "Danger Zone", subtitle: "Sign out and delete" },
 ];
 
+function SettingsTabs({ activeTab, setActiveTab }: {
+  activeTab: SettingsTab;
+  setActiveTab: (tab: SettingsTab) => void;
+}) {
+  const tabsRef = useRef<HTMLElement>(null);
+  const [fade, setFade] = useState(false);
+
+  function updateFade(row: HTMLElement) {
+    setFade(row.scrollWidth - row.clientWidth - row.scrollLeft > 1);
+  }
+
+  useLayoutEffect(() => {
+    const row = tabsRef.current;
+    const tab = row?.querySelector<HTMLElement>("[aria-current=page]");
+    if (!row || !tab) return;
+    const centerTab = () => {
+      if (row.scrollWidth > row.clientWidth) {
+        const offset = tab.getBoundingClientRect().left - row.getBoundingClientRect().left;
+        row.scrollLeft += offset - (row.clientWidth - tab.offsetWidth) / 2;
+      }
+      updateFade(row);
+    };
+    centerTab();
+    window.addEventListener("resize", centerTab);
+    return () => window.removeEventListener("resize", centerTab);
+  }, [activeTab]);
+
+  return (
+    <aside
+      ref={tabsRef}
+      onScroll={(event) => updateFade(event.currentTarget)}
+      className={`flex h-fit gap-1 overflow-x-auto rounded-3xl border border-white/10 bg-white/[0.03] p-2 shadow-[0_20px_70px_rgba(2,6,23,0.45)] lg:sticky lg:top-8 lg:block ${
+        fade ? "max-lg:[mask-image:linear-gradient(to_right,black_calc(100%_-_24px),transparent)]" : ""
+      }`}
+    >
+      {SETTINGS_TABS.map((tab) => (
+        <button
+          key={tab.id}
+          type="button"
+          onClick={() => {
+            setActiveTab(tab.id);
+            if (typeof window !== "undefined") {
+              const url = new URL(window.location.href);
+              url.searchParams.set("tab", tab.id);
+              window.history.replaceState({}, "", url.toString());
+            }
+          }}
+          aria-current={activeTab === tab.id ? "page" : undefined}
+          className={`shrink-0 whitespace-nowrap rounded-xl px-4 py-3 text-left motion-safe:transition-colors focus-visible:outline-2 focus-visible:outline-blue-300 lg:w-full lg:whitespace-normal ${
+            activeTab === tab.id
+              ? "bg-white/10 text-white"
+              : "text-white/75 hover:bg-white/5 hover:text-white/90"
+          }`}
+        >
+          <div className="text-sm font-medium">{tab.label}</div>
+          <div className="hidden text-xs text-white/60 lg:block">{tab.subtitle}</div>
+        </button>
+      ))}
+      <a
+        href="/support"
+        className="block shrink-0 whitespace-nowrap rounded-xl px-4 py-3 text-left motion-safe:transition-colors focus-visible:outline-2 focus-visible:outline-blue-300 text-white/75 hover:bg-white/5 hover:text-white/90 lg:w-full lg:whitespace-normal"
+      >
+        <div className="text-sm font-medium">Support</div>
+        <div className="hidden text-xs text-white/60 lg:block">Help & tickets</div>
+      </a>
+    </aside>
+  );
+}
+
 export default function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
@@ -202,7 +271,8 @@ export default function SettingsPage() {
   const [planBillingInterval, setPlanBillingInterval] = useState<"month" | "year" | null>(null);
   const [planPriceAmount, setPlanPriceAmount] = useState<number | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
-  const [billingPeriod, setBillingPeriod] = useState<"monthly" | "annual">("monthly");
+  const [checkoutLoading, setCheckoutLoading] = useState<PlanKey | null>(null);
+  const [billingPeriod, setBillingPeriod] = useState<BillingPeriod>("monthly");
   // Whether the next checkout starts with a free trial; null until it is known
   const [trial, setTrial] = useState<boolean | null>(null);
 
@@ -229,10 +299,7 @@ export default function SettingsPage() {
   const [queueLoadFailed, setQueueLoadFailed] = useState(false);
   const [newSlotTime, setNewSlotTime] = useState("12:00");
 
-  const query = useMemo(() => {
-    if (typeof window === "undefined") return new URLSearchParams();
-    return new URLSearchParams(window.location.search);
-  }, []);
+  const [query, setQuery] = useState<URLSearchParams | null>(null);
   const [activeTab, setActiveTab] = useState<SettingsTab>("account");
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
@@ -241,6 +308,7 @@ export default function SettingsPage() {
   const visiblePlatforms = PLATFORMS;
 
   const banner = useMemo(() => {
+    if (!query) return null;
     const conn = query.get("connected");
     if (conn === "youtube") return { kind: "success" as const, text: "YouTube connected successfully" };
     if (conn === "tiktok") return { kind: "success" as const, text: "TikTok connected successfully" };
@@ -268,14 +336,17 @@ export default function SettingsPage() {
     const connectError = connectErrorMessage(error);
     if (connectError) return { kind: "error" as const, text: connectError };
     const checkout = query.get("checkout");
-    if (checkout === "success") return { kind: "success" as const, text: "Subscription activated! Welcome to ClipDash." };
+    if (checkout === "success") return { kind: "success" as const, text: "Subscription activated. Welcome to ClipDash." };
     if (checkout === "canceled") return { kind: "info" as const, text: "Checkout was canceled. You can try again anytime." };
     return null;
   }, [query, accounts.facebook]);
 
   // A connect started during onboarding that failed belongs back there. Otherwise a leftover
   // marker is dropped, so connects started here come back here.
+  const handledReturn = useRef(false);
   useEffect(() => {
+    if (handledReturn.current) return;
+    handledReturn.current = true;
     const params = new URLSearchParams(window.location.search);
     const back = onboardingReturnPath(params.get("error"), document.cookie);
     document.cookie = `${ONBOARDING_COOKIE}=; path=/; max-age=0; SameSite=Lax`;
@@ -283,25 +354,11 @@ export default function SettingsPage() {
       window.location.replace(back); // that page records it
       return;
     }
+    setActiveTab(settingsTabFor(params, window.location.hash) ?? "account");
+    setQuery(params);
     if (params.get("connected")) track("connect_done", { platform: params.get("connected")! });
     else if (connectErrorMessage(params.get("error"))) track("connect_failed", { platform: "unknown", reason: params.get("error")! });
   }, []);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const tab = settingsTabFor(query, window.location.hash);
-    if (tab) setActiveTab(tab);
-  }, [query]);
-
-  // On phones the tabs are a row that scrolls sideways: a link to a later one must not open with it out of sight.
-  const tabsRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const row = tabsRef.current;
-    const tab = row?.querySelector<HTMLElement>("[aria-current=page]");
-    if (!row || !tab || row.scrollWidth <= row.clientWidth) return;
-    const offset = tab.getBoundingClientRect().left - row.getBoundingClientRect().left;
-    row.scrollLeft += offset - (row.clientWidth - tab.offsetWidth) / 2;
-  }, [activeTab]);
 
   async function loadConnectedAccounts(connected?: string | null) {
     setLoading(true);
@@ -412,7 +469,7 @@ export default function SettingsPage() {
 
   async function handleCheckout(plan: PlanKey, priceId: string) {
     track("checkout_started", { plan, period: billingPeriod });
-    setPlanLoading(true);
+    setCheckoutLoading(plan);
     try {
       const { data: sess } = await supabase.auth.getSession();
       const token = sess.session?.access_token;
@@ -436,7 +493,7 @@ export default function SettingsPage() {
     } catch (e: any) {
       alert(e?.message || "Failed to start checkout");
     } finally {
-      setPlanLoading(false);
+      setCheckoutLoading(null);
     }
   }
 
@@ -933,13 +990,15 @@ export default function SettingsPage() {
   }
 
   useEffect(() => {
+    if (!query) return;
+    const connected = query.get("connected");
     async function init() {
       const { data: sess } = await supabase.auth.getSession();
       if (!sess.session) {
         window.location.href = "/login";
         return;
       }
-      loadConnectedAccounts(query.get("connected"));
+      loadConnectedAccounts(connected);
       loadTeamInfo();
       loadPlanInfo();
       loadNotifPrefs();
@@ -1048,17 +1107,17 @@ export default function SettingsPage() {
     <main className="min-h-screen bg-[#050505] text-white relative overflow-x-clip">
       <AppNav />
 
-      <div className="relative z-10 mx-auto max-w-6xl px-6 pt-10 pb-16">
+      <div className="relative z-10 mx-auto max-w-6xl px-4 pt-10 pb-16 sm:px-6">
         {/* Header */}
         <div className="flex items-center gap-3 mb-2">
           <div>
-            <h1 className="text-lg font-semibold tracking-tight">Settings</h1>
-            <p className="text-sm text-white/60">Manage your account and preferences</p>
+            <h1 className="text-[28px] font-semibold leading-tight tracking-tight sm:text-4xl">Settings</h1>
+            <p className="mt-2 text-[15px] text-white/60 sm:text-base">Manage your account and preferences</p>
           </div>
         </div>
 
         {/* Banner */}
-        {banner && !(banner.kind === "success" && connectedName && activeTab === "connected") && (
+        {banner && !(loading && query?.get("connected")) && !(banner.kind === "success" && connectedName && activeTab === "connected") && (
           <div role={banner.kind === "error" ? "alert" : "status"} className={`mt-6 rounded-xl px-4 py-3 text-sm ${banner.kind === "error" ? "border border-red-500/20 bg-red-500/10 text-red-400" : banner.kind === "warning" ? "border border-amber-500/20 bg-amber-500/10 text-amber-300" : "border border-emerald-500/20 bg-emerald-500/10 text-emerald-400"}`}>
             {banner.text}
           </div>
@@ -1070,42 +1129,11 @@ export default function SettingsPage() {
         )}
 
         <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
-          <aside ref={tabsRef} className="flex h-fit gap-1 overflow-x-auto lg:block rounded-3xl border border-white/10 bg-white/[0.03] p-2 shadow-[0_20px_70px_rgba(2,6,23,0.45)] lg:sticky lg:top-8">
-            {SETTINGS_TABS.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(tab.id);
-                  if (typeof window !== "undefined") {
-                    const url = new URL(window.location.href);
-                    url.searchParams.set("tab", tab.id);
-                    window.history.replaceState({}, "", url.toString());
-                  }
-                }}
-                aria-current={activeTab === tab.id ? "page" : undefined}
-                className={`shrink-0 whitespace-nowrap rounded-2xl px-4 py-3 text-left transition-colors lg:w-full lg:whitespace-normal ${
-                  activeTab === tab.id
-                    ? "bg-white/10 text-white"
-                    : "text-white/75 hover:bg-white/5 hover:text-white/90"
-                }`}
-              >
-                <div className="text-sm font-medium">{tab.label}</div>
-                <div className="hidden text-xs text-white/60 lg:block">{tab.subtitle}</div>
-              </button>
-            ))}
-            <a
-              href="/support"
-              className="block shrink-0 whitespace-nowrap rounded-2xl px-4 py-3 text-left transition-colors text-white/75 hover:bg-white/5 hover:text-white/90 lg:w-full lg:whitespace-normal"
-            >
-              <div className="text-sm font-medium">Support</div>
-              <div className="hidden text-xs text-white/60 lg:block">Help & tickets</div>
-            </a>
-          </aside>
+          {query && <SettingsTabs activeTab={activeTab} setActiveTab={setActiveTab} />}
 
           <div>
 
-        {activeTab === "account" && (
+        {query && activeTab === "account" && (
         <section className="mt-0">
           <h2 className="text-sm font-medium text-white/60 uppercase tracking-wider mb-4">Account</h2>
           <div className="rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] divide-y divide-white/5">
@@ -1184,76 +1212,14 @@ export default function SettingsPage() {
 
           {/* No plan — show plan picker */}
           {(plan === "none" && !["active", "trialing", "canceled"].includes(planStatus)) && (
-            <div>
-              {/* Billing period toggle */}
-              <div className="flex justify-center mb-5">
-                <div className="flex rounded-full border border-white/10 bg-white/[0.03] p-0.5 text-sm">
-                  <button
-                    aria-pressed={billingPeriod === "monthly"}
-                    onClick={() => setBillingPeriod("monthly")}
-                    className={`rounded-full px-4 py-1.5 font-medium transition-colors ${billingPeriod === "monthly" ? "bg-white text-black" : "text-white/60 hover:text-white/90"}`}
-                  >
-                    Monthly
-                  </button>
-                  <button
-                    aria-pressed={billingPeriod === "annual"}
-                    onClick={() => setBillingPeriod("annual")}
-                    className={`rounded-full px-4 py-1.5 font-medium transition-colors ${billingPeriod === "annual" ? "bg-white text-black" : "text-white/60 hover:text-white/90"}`}
-                  >
-                    Annual <span className={`ml-1 text-xs font-semibold ${billingPeriod === "annual" ? "text-emerald-600" : "text-emerald-400"}`}>Save 17%</span>
-                  </button>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="rounded-2xl border border-blue-500/30 bg-blue-500/[0.04] p-6 flex flex-col relative">
-                  <div className="absolute -top-3 left-1/2 -translate-x-1/2 rounded-full bg-gradient-to-r from-blue-500 to-purple-500 px-3 py-0.5 text-xs font-semibold">
-                    Most Popular
-                  </div>
-                  <h3 className="text-lg font-semibold">Creator</h3>
-                  <div className="mt-2 mb-4">
-                    <span className="text-3xl font-bold">{planPrice("creator", billingPeriod).perMonth}</span>
-                    <span className="text-white/60 text-sm ml-1">/month</span>
-                    {billingPeriod === "annual" && <div className="text-xs text-white/60 mt-0.5">{planPrice("creator", "annual").charge} billed annually</div>}
-                  </div>
-                  <ul className="space-y-2 text-sm text-white/60 mb-6 flex-1">
-                    <li className="flex items-center gap-2"><Check className="w-4 h-4 text-blue-400 shrink-0" weight="bold" />Unlimited uploads</li>
-                    <li className="flex items-center gap-2"><Check className="w-4 h-4 text-blue-400 shrink-0" weight="bold" />All 8 platforms</li>
-                    <li className="flex items-center gap-2"><Check className="w-4 h-4 text-blue-400 shrink-0" weight="bold" />25 GB storage</li>
-                    <li className="flex items-center gap-2"><Check className="w-4 h-4 text-blue-400 shrink-0" weight="bold" />1 team member (solo)</li>
-                  </ul>
-                  <button
-                    onClick={() => handleCheckout("creator", billingPeriod === "annual" ? (process.env.NEXT_PUBLIC_STRIPE_CREATOR_ANNUAL_PRICE_ID || "") : (process.env.NEXT_PUBLIC_STRIPE_CREATOR_PRICE_ID || ""))}
-                    disabled={planLoading}
-                    className="rounded-full bg-white px-6 py-3 text-sm font-semibold text-black hover:bg-white/90 transition-colors disabled:opacity-50"
-                  >
-                    {planLoading ? "Loading..." : trial === true ? `Start ${TRIAL_DAYS}-day free trial` : "Subscribe to Creator"}
-                  </button>
-                  <PlanChargeNote plan="creator" period={billingPeriod} trial={trial} />
-                </div>
-                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 flex flex-col">
-                  <h3 className="text-lg font-semibold">Team</h3>
-                  <div className="mt-2 mb-4">
-                    <span className="text-3xl font-bold">{planPrice("team", billingPeriod).perMonth}</span>
-                    <span className="text-white/60 text-sm ml-1">/month</span>
-                    {billingPeriod === "annual" && <div className="text-xs text-white/60 mt-0.5">{planPrice("team", "annual").charge} billed annually</div>}
-                  </div>
-                  <ul className="space-y-2 text-sm text-white/60 mb-6 flex-1">
-                    <li className="flex items-center gap-2"><Check className="w-4 h-4 text-white/30 shrink-0" weight="bold" />Unlimited uploads</li>
-                    <li className="flex items-center gap-2"><Check className="w-4 h-4 text-white/30 shrink-0" weight="bold" />All 8 platforms</li>
-                    <li className="flex items-center gap-2"><Check className="w-4 h-4 text-white/30 shrink-0" weight="bold" />50 GB storage</li>
-                    <li className="flex items-center gap-2"><Check className="w-4 h-4 text-white/30 shrink-0" weight="bold" />Up to 5 team members</li>
-                  </ul>
-                  <button
-                    onClick={() => handleCheckout("team", billingPeriod === "annual" ? (process.env.NEXT_PUBLIC_STRIPE_TEAM_ANNUAL_PRICE_ID || "") : (process.env.NEXT_PUBLIC_STRIPE_TEAM_PRICE_ID || ""))}
-                    disabled={planLoading}
-                    className="rounded-full border border-white/10 bg-white/5 px-6 py-3 text-sm font-semibold text-white/70 hover:bg-white/10 transition-colors disabled:opacity-50"
-                  >
-                    {planLoading ? "Loading..." : trial === true ? `Start ${TRIAL_DAYS}-day free trial` : "Subscribe to Team"}
-                  </button>
-                  <PlanChargeNote plan="team" period={billingPeriod} trial={trial} />
-                </div>
-              </div>
-            </div>
+            <PlanCards
+              heading="h3"
+              billingPeriod={billingPeriod}
+              onPeriodChange={setBillingPeriod}
+              trial={trial}
+              checkoutLoading={checkoutLoading}
+              onCheckout={handleCheckout}
+            />
           )}
 
           {plan && (planStatus === "trialing" || planStatus === "active") && (
@@ -1792,7 +1758,7 @@ export default function SettingsPage() {
                     placeholder="Comma-separated, e.g. warzone, gaming highlights"
                     className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder-white/50 outline-none focus:border-white/20"
                   />
-                  <p className="mt-1 text-xs text-white/60">Filled in on every new YouTube post (Shorts too). YouTube Studio&apos;s own upload defaults don&apos;t apply to videos posted through Clip Dash, so set them here.</p>
+                  <p className="mt-1 text-xs text-white/60">Filled in on every new YouTube post (Shorts too). YouTube Studio&apos;s own upload defaults don&apos;t apply to videos posted through ClipDash, so set them here.</p>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-sm">Notify subscribers</span>
@@ -1878,7 +1844,7 @@ export default function SettingsPage() {
                 {defaultsSaving ? "Saving..." : "Save defaults"}
               </button>
               {defaultsSaved && (
-                <span role="status" className="text-sm text-emerald-400">Saved!</span>
+                <span role="status" className="text-sm text-emerald-400">Saved</span>
               )}
             </div>
           </div>
@@ -2058,11 +2024,11 @@ export default function SettingsPage() {
         </div>
 
         {/* Footer */}
-        <div className="mt-16 pt-8 border-t border-white/5 text-center">
-          <p className="text-xs text-white/60">
-            Clip Dash v0.1.0
-          </p>
-        </div>
+        {query && (
+          <div className="mt-16 border-t border-white/5 pt-8 text-center">
+            <p className="text-[13px] text-white/60">ClipDash v0.1.0</p>
+          </div>
+        )}
       </div>
 
       {/* Delete account modal */}

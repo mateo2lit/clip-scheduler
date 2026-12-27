@@ -21,6 +21,13 @@ test("only known codes are shown, never text from the address", () => {
   for (const bad of ["<b>x</b>", "constructor", "", null, undefined]) assert.equal(connectErrorMessage(bad), null);
 });
 
+test("connection errors explain the next step without repeating the failure", () => {
+  assert.equal(connectErrorMessage("token_exchange", "YouTube"), "YouTube returned an error. Try connecting again.");
+  assert.match(connectErrorMessage("token_exchange"), /The platform returned an error.*again/);
+  assert.match(connectErrorMessage("no_refresh_token"), /ClipDash.*Google Account.*reconnect/);
+  assert.doesNotMatch(connectErrorMessage("no_refresh_token"), /Clip Scheduler|refresh token/);
+});
+
 test("a failed connect started in onboarding goes back to onboarding", () => {
   assert.equal(onboardingReturnPath("auth_denied", "a=b; clip-onboarding=1; c=d"), "/onboarding?error=auth_denied");
   assert.equal(onboardingReturnPath("auth_denied", "a=b"), null, "started in Settings");

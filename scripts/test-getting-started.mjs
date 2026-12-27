@@ -30,6 +30,15 @@ test("the steps follow what is really there", () => {
   assert.equal(publish({ hasUpload: true }).href, "/drafts");
 });
 
+test("a failed first post leads to its result even when the video is no longer in Drafts", () => {
+  const publish = (over) => gettingStarted(facts({ accounts: 1, failed: 1, failedGroupId: "g/1", ...over })).at(-1);
+  assert.equal(publish().label, "Try your post again");
+  assert.equal(publish({ hasUpload: true }).href, "/uploads/done?group=g%2F1");
+  assert.equal(publish({ failedGroupId: null }).href, "/scheduled");
+  assert.equal(publish({ waiting: 1, waitingGroupId: "new" }).label, "Your post is on its way");
+  assert.equal(publish({ waiting: 1, waitingGroupId: "g/1" }).label, "Try your post again");
+});
+
 test("it is hidden while loading, after a failed load, once closed, and once something is published", () => {
   assert.equal(gettingStarted(facts({ loading: true })), null);
   for (const missing of ["posted", "waiting", "accounts", "hasUpload"]) assert.equal(gettingStarted(facts({ [missing]: null })), null, missing);
@@ -48,7 +57,8 @@ test("the dashboard starts with nothing known, so the checklist can't flash", ()
   assert.match(page, /useState<number \| null>\(null\);\n\s*const \[hasUpload, setHasUpload\] = useState<boolean \| null>\(null\)/);
   assert.match(page, /setChecklistDismissed\] = useState\(true\)/);
   assert.match(page, /setAccountCount\(json\.data\.filter\(.*!a\.needs_reconnect\)\.length\)/);
-  assert.match(page, /!checklist \|\| \(counts\.scheduled \?\? 0\) > 0/);
+  assert.match(page, /Stats row \*\/\}\s*\{!checklist && \([^]*?Views [^]*?Posted[^]*?Scheduled/);
+  assert.match(page, /setFailedGroupId\(failedRes\.data\?\.\[0\]\?\.group_id/);
   assert.match(page, /Upload CTA[^]*?!checklist && \([^]*?Upload a new video/);
   assert.match(page, /checklist && card\.count === 0/);
   assert.match(page, /if \(postedRows\?\.length === 0\) \{\n\s*fetch\("\/api\/uploads"/);
@@ -62,7 +72,8 @@ test("the checklist shows what is done, links to the rest, and says a plan is ne
   } });
   const render = (over, plan = null, isOwner = true) => require("react-dom/server").renderToStaticMarkup(React.createElement(GettingStarted, { steps: gettingStarted(facts(over)), plan, isOwner, onDismiss() {} }));
   const html = render({ accounts: 1 }, "trial");
-  assert.match(html, /1 of 3 done/);
+  assert.doesNotMatch(html, /of 3 done|>\d<\/span>/);
+  assert.match(html, /size-2 rounded-full bg-white\/30/);
   assert.match(html, /Connect an account<span[^>]*> \(done\)/);
   assert.doesNotMatch(html, /href="\/settings\?tab=connected"/);
   assert.equal(html.match(/href="\/uploads"/g)?.length, 1, "only the next step links to Uploads");
@@ -71,6 +82,11 @@ test("the checklist shows what is done, links to the rest, and says a plan is ne
   const waiting = render({ accounts: 1, waiting: 1, waitingGroupId: "g1" });
   assert.match(waiting, /href="\/uploads\/done\?group=g1"[^]*Your post is on its way[^]*View post/);
   assert.doesNotMatch(waiting, /Publish it/);
+  for (const accounts of [0, 1]) {
+    const failed = render({ accounts, failed: 1, failedGroupId: "g1" });
+    assert.match(failed, /aria-current="step".*href="\/uploads\/done\?group=g1".*Try your post again/);
+    assert.doesNotMatch(failed, /Drafts/);
+  }
   assert.match(render({ accounts: 0, waiting: 1 }), /Your post is on its way[^]*View post/);
   assert.match(html, /aria-label="Hide this checklist"/);
   assert.match(html, new RegExp(`Start your ${plans.TRIAL_DAYS}-day free trial`));
@@ -115,8 +131,8 @@ test("prices and trial length match the home page and what the checkout asks Str
   }
   assert.match(home, new RegExp(`${plans.TRIAL_DAYS}-day free trial`));
   assert.match(read("src/app/api/stripe/checkout/route.ts"), /trial_period_days: TRIAL_DAYS/);
-  const settings = read("src/app/settings/page.tsx");
-  assert.equal(settings.match(/<PlanChargeNote plan="(creator|team)" period=\{billingPeriod\} trial=\{trial\} \/>/g).length, 2);
+  for (const page of ["settings", "onboarding"]) assert.match(read(`src/app/${page}/page.tsx`), /<PlanCards/);
+  assert.match(read("src/components/PlanCards.tsx"), /<PlanChargeNote plan=\{key\} period=\{billingPeriod\} trial=\{trial\} \/>/);
 });
 
 // ── Onboarding ───────────────────────────────────────────────────────────────

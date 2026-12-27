@@ -45,9 +45,10 @@ export function PostResult({ rows, accountNames, now, stalled, checkFailed, retr
   const posted = rows.some((r) => r.status === "posted");
   const scheduled = rows.some((r) => r.status !== "posted");
   const direct = lines.length === 1 && lines[0].url ? lines[0] : null;
-  const recovery = lines.find((l) => l.action);
+  const recovery = lines.find((l) => l.action && !l.dailyLimit);
   const check = stalled || checkFailed;
-  const mainList = !direct && !recovery && !check;
+  const publishing = states.includes("processing");
+  const mainList = !direct && !lines.some((l) => l.action) && !check && !publishing;
   const create = !states.some((s) => s === "failed" || s === "unknown" || s === "unconfirmed");
 
   return (
@@ -74,7 +75,7 @@ export function PostResult({ rows, accountNames, now, stalled, checkFailed, retr
           const account = accountNames?.get(rows[index].platform_account_id ?? "");
           const failed = line.state === "failed";
           const done = line.state === "live" || line.state === "only_you";
-          const actionStyle = `w-full sm:w-auto ${!check && recovery === line ? primary : secondary}`;
+          const actionStyle = `w-full sm:w-auto ${!publishing && !check && recovery === line ? primary : secondary}`;
           return (
             <li key={line.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 py-4">
               <div className="flex min-w-0 flex-1 basis-48 items-start gap-3">
@@ -82,7 +83,9 @@ export function PostResult({ rows, accountNames, now, stalled, checkFailed, retr
                 <div className="min-w-0 [overflow-wrap:anywhere]">
                   <p className="text-[15px] font-semibold sm:text-base">{name}</p>
                   {account && <p className="text-sm text-white/65">{account}</p>}
-                  <p className={`mt-2 flex items-start gap-1.5 text-sm leading-5 ${done ? "text-emerald-300" : "text-white/90"}`}>
+                  <p className={`mt-2 flex items-start gap-1.5 ${
+                    failed ? "text-[15px] font-medium leading-[22px] text-white" : done ? "text-sm leading-5 text-emerald-300" : "text-sm leading-5 text-white/90"
+                  }`}>
                     {failed ? <Warning aria-label="Failed" className="mt-0.5 h-4 w-4 shrink-0 text-red-300" weight="fill" />
                       : done ? <CheckCircle aria-hidden className="mt-0.5 h-4 w-4 shrink-0" weight="fill" />
                       : line.state === "processing" && !stalled && !line.moved
@@ -98,7 +101,7 @@ export function PostResult({ rows, accountNames, now, stalled, checkFailed, retr
               )}
               {line.action === "retry" && (
                 <button type="button" onClick={() => onRetry([line.id])} disabled={retrying} className={actionStyle}>
-                  {retrying ? "Trying again" : "Try again"} on {name}
+                  {retrying ? "Trying again" : "Try again"}{!line.dailyLimit && ` on ${name}`}
                 </button>
               )}
             </li>
@@ -112,7 +115,7 @@ export function PostResult({ rows, accountNames, now, stalled, checkFailed, retr
       </div>
 
       <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-        {check && <button type="button" onClick={onCheckAgain} className={primary}>Check again</button>}
+        {check && <button type="button" onClick={onCheckAgain} className={publishing ? secondary : primary}>Check again</button>}
         {direct?.url && <PostLink url={direct.url} name={PLATFORM_LABELS[direct.provider] ?? direct.provider} className={check ? secondary : primary} />}
         {mainList && (scheduled
           ? <Link href="/scheduled" className={primary}>Scheduled posts</Link>

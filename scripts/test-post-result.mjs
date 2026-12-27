@@ -29,7 +29,7 @@ function render(rows, over = {}) {
 }
 
 test("live needs the platform's confirmation: no other status says so", () => {
-  assert.match(render([row()]), /<h1[^>]*>Your first post is live!<\/h1>/);
+  assert.match(render([row()]), /<h1[^>]*>Your first post is live<\/h1>/);
   for (const status of ["scheduled", "posting", "ig_processing", "failed", "draft", "something_new"]) {
     const html = render([row({ status, last_error: status === "failed" ? "Unknown error" : null })]);
     assert.doesNotMatch(html, /\blive\b/i, status);
@@ -69,7 +69,7 @@ test("a failure shows the plain reason and Retry; nothing else does", () => {
 
 test("the first live post leads with the post itself and celebrates once", () => {
   const html = render([row()], { accountNames: new Map([["a", "My channel"]]) });
-  assert.match(html, /<canvas.*Your first post is live!.*i\.ytimg\.com.*My clip.*My channel/);
+  assert.match(html, /<canvas.*Your first post is live.*i\.ytimg\.com.*My clip.*My channel/);
   assert.match(html, /See it on YouTube.*Create another post.*Posted videos/);
   assert.equal(html.match(/See it on YouTube/g).length, 1);
   assert.doesNotMatch(html, /Scheduled posts/);
@@ -112,14 +112,17 @@ test("several accounts have their own links and only affected platforms get retr
   assert.match(all, /See it on YouTube.*See it on X.*Posted videos/);
 });
 
-test("daily limits and disconnected accounts have a better way forward than retrying", () => {
+test("daily limits offer a secondary retry and disconnected accounts lead to Settings", () => {
   const failure = (last_error) => render([row({ status: "failed", last_error })]);
   for (const reason of [rules.DAILY_LIMIT_FAILED_MESSAGE, "uploadLimitExceeded", "quotaExceeded"]) {
     const html = failure(reason);
     assert.match(html, /YouTube&#x27;s daily upload limit has been reached. Try again later./);
-    assert.match(html, /Scheduled posts/);
-    assert.doesNotMatch(html, /<button|Create another post|quotaExceeded/);
+    assert.match(html, /text-\[15px\] font-medium leading-\[22px\] text-white/);
+    assert.match(html, /<button[^>]*border-white\/15[^>]*>Try again<\/button>.*Scheduled posts/);
+    assert.doesNotMatch(html, /bg-gradient|Create another post|quotaExceeded/);
   }
+  const busy = render([row({ status: "failed", last_error: "quotaExceeded" })], { retrying: true });
+  assert.match(busy, /<button[^>]*disabled=""[^>]*>Trying again<\/button>/);
   for (const reason of ["invalid_grant", rules.ACCOUNT_REMOVED_MESSAGE, rules.reconnectToConfirmMessage("youtube")]) {
     const html = failure(reason);
     assert.match(html, /href="\/settings\?tab=connected"[^>]*>Reconnect your YouTube account/);
@@ -129,9 +132,28 @@ test("daily limits and disconnected accounts have a better way forward than retr
   assert.match(failure("ECONNRESET"), /We couldn&#x27;t finish posting your video/);
   assert.match(failure("503"), /We couldn&#x27;t finish posting your video.*Try again on YouTube/);
   assert.match(failure(rules.MAYBE_POSTED_MESSAGE), /twice/);
-  const moved = row({ status: "scheduled", scheduled_for: at(300), last_error: rules.DAILY_LIMIT_MOVED_MESSAGE });
-  assert.match(render([moved]), /rescheduled.*daily upload limit.*moved this post.*(Today|Tomorrow).*\d+:\d\d/);
+});
+
+test("a moved post explains the new local day and time in one sentence", () => {
+  const now = new Date(2026, 11, 27, 1).getTime();
+  const moved = row({ status: "scheduled", scheduled_for: new Date(2026, 11, 28, 2, 5).toISOString(), last_error: rules.DAILY_LIMIT_MOVED_MESSAGE });
+  const line = (minutes) => lib.resultLine(moved, now + minutes * 60_000);
+  const time = new Date(moved.scheduled_for).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  assert.equal(line(0).text, `YouTube's daily upload limit was reached, so ClipDash moved this post to tomorrow at ${time}.`);
+  assert.ok(line(1440).text.endsWith(`today at ${time}.`));
+  assert.ok(line(-1440).text.endsWith(`28 at ${time}.`));
+  assert.match(render([moved], { now }), /rescheduled.*daily upload limit.*moved this post to tomorrow at/);
   assert.doesNotMatch(render([moved]), /time you picked|<canvas/);
+});
+
+test("publishing keeps Scheduled posts a plain link, even across several platforms", () => {
+  const busy = row({ status: "posting" });
+  for (const rows of [[busy], [busy, row({ id: "p2", provider: "tiktok", status: "ig_processing" })], [busy, row({ id: "p2", status: "failed" })]]) {
+    const html = render(rows);
+    assert.doesNotMatch(html, /bg-gradient/);
+    assert.match(html, /href="\/scheduled" class="[^"]*hover:underline[^"]*">Scheduled posts/);
+    assert.equal(html.match(/href="\/scheduled"/g).length, 1);
+  }
 });
 
 test("a post set for later says when", () => {

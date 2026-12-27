@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { EnvelopeSimple } from "@phosphor-icons/react/dist/ssr";
@@ -11,6 +11,7 @@ import { track } from "@/lib/funnel";
 import { authCallbackUrl, INVITES_PATH, loginModeFromParams, loginRedirectFromParams } from "@/lib/signInFlow";
 
 type Mode = "login" | "signup" | "forgot";
+const RESEND_SECONDS = 60;
 
 export default function LoginClient() {
   const params = useSearchParams();
@@ -21,6 +22,9 @@ export default function LoginClient() {
   const [mode, setMode] = useState<Mode>(() => loginModeFromParams(params));
   const [msg, setMsg] = useState<string | null>(null);
   const [confirmationEmail, setConfirmationEmail] = useState<string | null>(null);
+  const [resendIn, setResendIn] = useState(0);
+  const [resendStatus, setResendStatus] = useState<"sent" | "failed" | null>(null);
+  const resendAt = useRef(0);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -29,6 +33,42 @@ export default function LoginClient() {
     if (error) setMsg(decodeURIComponent(error));
     else if (message) setMsg(decodeURIComponent(message));
   }, [params]);
+
+  function startCooldown() {
+    resendAt.current = Date.now() + RESEND_SECONDS * 1000;
+    setResendIn(RESEND_SECONDS);
+  }
+
+  useEffect(() => {
+    if (!resendIn) return;
+    const timer = setTimeout(() => {
+      setResendIn(Math.max(0, Math.ceil((resendAt.current - Date.now()) / 1000)));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [resendIn]);
+
+  async function resendConfirmation() {
+    if (!confirmationEmail || loading || resendIn > 0) return;
+    setLoading(true);
+    setResendStatus(null);
+    try {
+      const { error } = await supabase.auth.resend({
+        type: "signup",
+        email: confirmationEmail,
+        options: { emailRedirectTo: authCallbackUrl(window.location.origin, redirectTo) },
+      });
+      if (error) {
+        setResendStatus("failed");
+      } else {
+        setResendStatus("sent");
+        startCooldown();
+      }
+    } catch {
+      setResendStatus("failed");
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -65,6 +105,7 @@ export default function LoginClient() {
       } else {
         setPassword("");
         setConfirmationEmail(email);
+        startCooldown();
       }
     } else if (mode === "forgot") {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
@@ -143,13 +184,30 @@ export default function LoginClient() {
           </div>
 
           {confirmationEmail ? (
-            <button
-              type="button"
-              onClick={() => { setEmail(""); setConfirmationEmail(null); }}
-              className="mt-6 min-h-11 w-full rounded-full border border-white/15 text-sm font-medium hover:bg-white/5"
-            >
-              Use a different email
-            </button>
+            <div className="mt-6 text-center text-sm">
+              <p className="text-white/75">Can&apos;t find it? Check your spam folder.</p>
+              <button
+                type="button"
+                onClick={resendConfirmation}
+                disabled={loading || resendIn > 0}
+                className="min-h-11 px-2 font-medium text-blue-300 underline-offset-4 enabled:hover:underline disabled:text-white/60"
+              >
+                {loading ? "Sending…" : "Send it again"}
+                {resendIn > 0 && <span className="tabular-nums"> ({resendIn}s)</span>}
+              </button>
+              <div role="status">
+                {resendStatus === "sent" && <p className="text-emerald-300">We sent another link.</p>}
+                {resendStatus === "failed" && <p className="text-red-300">We couldn&apos;t send the email. Please try again.</p>}
+              </div>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => { setEmail(""); setConfirmationEmail(null); setResendIn(0); setResendStatus(null); }}
+                className="mt-4 min-h-11 w-full rounded-full border border-white/15 font-medium hover:bg-white/5 disabled:opacity-60"
+              >
+                Use a different email
+              </button>
+            </div>
           ) : (
             <>
               <h1 className={headingClass}>{heading}</h1>
@@ -232,10 +290,10 @@ export default function LoginClient() {
               </form>
 
               {mode === "signup" && (
-                <p className="mt-4 text-pretty text-center text-[13px] leading-5 text-white/60">
+                <p className="mt-4 text-balance text-center text-[13px] leading-5 text-white/60">
                   By creating an account, you agree to our{" "}
-                  <Link href="/terms" className="underline hover:text-white motion-safe:transition-colors">Terms of Service</Link> and{" "}
-                  <Link href="/privacy" className="underline hover:text-white motion-safe:transition-colors">Privacy Policy</Link>.
+                  <Link href="/terms" className="whitespace-nowrap underline hover:text-white motion-safe:transition-colors">Terms of Service</Link> and{" "}
+                  <Link href="/privacy" className="whitespace-nowrap underline hover:text-white motion-safe:transition-colors">Privacy Policy</Link>.
                 </p>
               )}
 

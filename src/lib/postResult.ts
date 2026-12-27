@@ -54,6 +54,12 @@ export function resultState(row: ResultRow, now: number): ResultState {
   }
 }
 
+function movedTo(iso: string, now: number) {
+  return whenLabel(iso, new Date(now))
+    .replace(/^(Today|Tomorrow)/, (day) => day.toLowerCase())
+    .replace(/, ([^,]+)$/, " at $1");
+}
+
 export function resultLine(row: ResultRow, now: number) {
   const provider = (row.provider ?? "").toLowerCase();
   const state = resultState(row, now);
@@ -63,7 +69,7 @@ export function resultLine(row: ResultRow, now: number) {
   const failure = state === "failed" ? resultFailure(provider, row.last_error, row.upload_id === null) : null;
   const moved = row.status === "scheduled" && row.last_error === DAILY_LIMIT_MOVED_MESSAGE;
   const text =
-    moved ? `YouTube's daily upload limit was reached. ClipDash moved this post. ${whenLabel(row.scheduled_for, new Date(now))}.`
+    moved ? `YouTube's daily upload limit was reached, so ClipDash moved this post to ${movedTo(row.scheduled_for, now)}.`
     : state === "live" ? (provider === "youtube" && row.privacy_status === "unlisted" ? "Only people with the link can watch it." : "Live")
     : state === "unconfirmed" ? "Uploaded to YouTube. We couldn't confirm that processing finished."
     : state === "only_you" ? "Posted. Only you can see it."
@@ -71,7 +77,7 @@ export function resultLine(row: ResultRow, now: number) {
     : state === "scheduled" ? whenLabel(row.scheduled_for, new Date(now))
     : state === "processing" ? "Publishing"
     : "Check Scheduled posts for an update.";
-  return { id: row.id, provider, state, text, url, action: failure?.action ?? null, moved };
+  return { id: row.id, provider, state, text, url, action: failure?.action ?? null, dailyLimit: !!failure?.dailyLimit, moved };
 }
 
 export function canCelebrate(rows: ResultRow[], now: number) {
@@ -86,7 +92,7 @@ export function canCelebrate(rows: ResultRow[], now: number) {
 export function resultHeading(states: ResultState[], celebrate: boolean, moved: boolean) {
   const has = (s: ResultState) => states.includes(s);
   const every = (...s: ResultState[]) => states.length > 0 && states.every((x) => s.includes(x));
-  if (celebrate) return { title: "Your first post is live!", detail: "" };
+  if (celebrate) return { title: "Your first post is live", detail: "" };
   if (every("live", "only_you")) return { title: "It's posted", detail: "" };
   if (every("failed")) return { title: "Your post didn't go through", detail: "" };
   if (moved && every("processing", "scheduled")) return { title: "Your post was rescheduled", detail: "" };

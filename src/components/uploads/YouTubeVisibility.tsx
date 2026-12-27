@@ -27,7 +27,7 @@ export function YouTubeVisibility({ value, onChange }: { value: Visibility | "";
               aria-describedby="yt-visibility-hint"
               className="peer sr-only"
             />
-            <span className="flex h-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-sm font-medium text-white/80 transition-colors hover:border-blue-300/40 peer-checked:border-blue-400/50 peer-checked:bg-blue-400/20 peer-checked:text-blue-200 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue-300">
+            <span className="flex h-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-sm font-medium text-white/80 motion-safe:transition-colors hover:border-blue-300/40 peer-checked:border-blue-400/50 peer-checked:bg-blue-400/20 peer-checked:text-blue-200 peer-focus:outline-2 peer-focus:outline-offset-2 peer-focus:outline-blue-300">
               {option.label}
             </span>
           </label>

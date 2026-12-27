@@ -57,6 +57,7 @@ export default function DashboardPage() {
   const [totals, setTotals] = useState<AnalyticsTotals | null>(null);
   const [totalsLoading, setTotalsLoading] = useState(true);
   const [failedCount, setFailedCount] = useState(0);
+  const [failedGroupId, setFailedGroupId] = useState<string | null>(null);
   const [pastDue, setPastDue] = useState(false);
   const [isOwner, setIsOwner] = useState(false);
   const [canManageAccounts, setCanManageAccounts] = useState(false);
@@ -160,7 +161,8 @@ export default function DashboardPage() {
           .select("id, group_id")
           .eq("team_id", teamId)
           .eq("status", "failed")
-          .gte("scheduled_for", failedSince),
+          .gte("scheduled_for", failedSince)
+          .order("scheduled_for", { ascending: false }),
         supabase
           .from("scheduled_posts")
           .select("id, group_id, title, provider, scheduled_for, thumbnail_path")
@@ -180,6 +182,7 @@ export default function DashboardPage() {
         drafts: draftRows && countPostGroups(draftRows),
       });
       setFailedCount(countPostGroups(failedRes.data));
+      setFailedGroupId(failedRes.data?.[0]?.group_id ?? null);
       setUpcoming(nextPosts(upcomingRes.data, UPCOMING_SHOWN));
       setLoading(false);
 
@@ -247,21 +250,24 @@ export default function DashboardPage() {
     posted: counts.posted,
     waiting: counts.scheduled,
     waitingGroupId,
+    failed: failedCount,
+    failedGroupId,
     accounts: accountCount,
     hasUpload,
     canConnect: canManageAccounts,
   });
+  const retryHref = failedCount === 1 ? checklist?.find((step) => step.retry)?.href : null;
 
   return (
     <main className="min-h-screen bg-[#050505] text-white relative overflow-hidden">
       <AppNav />
 
-      <div className="relative z-10 mx-auto max-w-6xl px-6 pt-10 pb-16">
+      <div className="relative z-10 mx-auto max-w-6xl px-4 pt-10 pb-16 sm:px-6">
         {pastDue && <PastDueBanner isOwner={isOwner} className="mb-4" />}
 
         {failedCount > 0 && (
           <Link
-            href="/scheduled"
+            href={retryHref ?? "/scheduled"}
             className="group mb-4 flex items-center justify-between gap-3 rounded-2xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm text-red-300 transition-colors hover:bg-red-500/15"
           >
             <span className="flex items-center gap-2">
@@ -308,8 +314,8 @@ export default function DashboardPage() {
         )}
 
         {/* Stats row */}
-        <div className={checklist ? "flex gap-4 [&>div]:flex-1" : "grid grid-cols-3 gap-2 sm:gap-4"}>
-          {(!checklist || (totals?.views ?? 0) > 0) && (
+        {!checklist && (
+          <div className="grid grid-cols-3 gap-2 sm:gap-4">
             <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
               <p className="text-[10px] sm:text-xs text-white/60 uppercase tracking-normal sm:tracking-wider">Views <span className="normal-case tracking-normal text-white/60">· 30d</span></p>
               <div className="flex flex-wrap items-end gap-x-2 mt-1.5">
@@ -334,9 +340,6 @@ export default function DashboardPage() {
                 )}
               </div>
             </div>
-          )}
-
-          {!checklist && (
             <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
               <p className="text-[10px] sm:text-xs text-white/60 uppercase tracking-normal sm:tracking-wider">Posted</p>
               <p className="text-xl sm:text-3xl font-bold mt-1.5 tabular-nums text-emerald-400">
@@ -347,9 +350,6 @@ export default function DashboardPage() {
                 )}
               </p>
             </div>
-          )}
-
-          {(!checklist || (counts.scheduled ?? 0) > 0) && (
             <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
               <p className="text-[10px] sm:text-xs text-white/60 uppercase tracking-normal sm:tracking-wider">Scheduled</p>
               <p className="text-xl sm:text-3xl font-bold mt-1.5 tabular-nums text-blue-400">
@@ -360,8 +360,8 @@ export default function DashboardPage() {
                 )}
               </p>
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Upload CTA */}
         {!checklist && (
@@ -520,64 +520,71 @@ export default function DashboardPage() {
               color: "amber",
               icon: <PencilSimple className="w-5 h-5" weight="bold" />,
             },
-          ].map((card) => (
-            <Link
-              key={card.href}
-              href={card.href}
-              className={`group rounded-3xl border p-6 transition-all ${
-                card.color === "blue"
-                  ? "border-blue-500/[0.12] bg-blue-500/[0.02] shadow-[0_0_40px_rgba(59,130,246,0.04)] hover:bg-blue-500/[0.04] hover:border-blue-400/20"
-                  : card.color === "emerald"
-                  ? "border-emerald-500/[0.12] bg-emerald-500/[0.02] shadow-[0_0_40px_rgba(16,185,129,0.04)] hover:bg-emerald-500/[0.04] hover:border-emerald-400/20"
-                  : "border-amber-500/[0.12] bg-amber-500/[0.02] shadow-[0_0_40px_rgba(245,158,11,0.04)] hover:bg-amber-500/[0.04] hover:border-amber-400/20"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <div
-                  className={`inline-flex rounded-xl p-3 ${
-                    card.color === "blue"
-                      ? "bg-blue-500/10 text-blue-400"
-                      : card.color === "emerald"
-                      ? "bg-emerald-500/10 text-emerald-400"
-                      : "bg-amber-500/10 text-amber-400"
-                  }`}
-                >
-                  {card.icon}
-                </div>
-                <span
-                  className={`text-3xl font-bold tabular-nums ${
-                    card.color === "blue"
-                      ? "text-blue-300/80"
-                      : card.color === "emerald"
-                      ? "text-emerald-300/80"
-                      : "text-amber-300/80"
-                  }`}
-                >
-                  {checklist && card.count === 0 ? null : loading ? (
-                    <span className="inline-block w-8 h-8 rounded bg-white/[0.06] animate-pulse" />
-                  ) : (
-                    card.count ?? "—"
-                  )}
-                </span>
-              </div>
-              <div className="mt-5">
-                <h3 className="font-semibold text-white/90">{card.label}</h3>
-                <p className="text-sm text-white/60 mt-0.5">{card.desc}</p>
-              </div>
-              <div
-                className={`mt-5 pt-4 border-t border-white/5 flex items-center text-sm text-white/60 transition-colors ${
+          ].map((card) => {
+            const compact = checklist && card.count === 0;
+            return (
+              <Link
+                key={card.href}
+                href={card.href}
+                className={`group rounded-3xl border motion-safe:transition-colors focus-visible:outline-2 focus-visible:outline-blue-300 ${compact ? "flex items-center self-start gap-4 p-4" : "p-5 sm:p-6"} ${
                   card.color === "blue"
-                    ? "group-hover:text-blue-400/70"
+                    ? "border-blue-500/[0.12] bg-blue-500/[0.02] shadow-[0_0_40px_rgba(59,130,246,0.04)] hover:bg-blue-500/[0.04] hover:border-blue-400/20"
                     : card.color === "emerald"
-                    ? "group-hover:text-emerald-400/70"
-                    : "group-hover:text-amber-400/70"
+                    ? "border-emerald-500/[0.12] bg-emerald-500/[0.02] shadow-[0_0_40px_rgba(16,185,129,0.04)] hover:bg-emerald-500/[0.04] hover:border-emerald-400/20"
+                    : "border-amber-500/[0.12] bg-amber-500/[0.02] shadow-[0_0_40px_rgba(245,158,11,0.04)] hover:bg-amber-500/[0.04] hover:border-amber-400/20"
                 }`}
               >
-                View all
-                <CaretRight className="w-4 h-4 ml-1 group-hover:translate-x-0.5 transition-transform" weight="bold" />
-              </div>
-            </Link>
-          ))}
+                <div className="flex items-center justify-between">
+                  <div
+                    className={`inline-flex rounded-xl p-3 ${
+                      card.color === "blue"
+                        ? "bg-blue-500/10 text-blue-400"
+                        : card.color === "emerald"
+                        ? "bg-emerald-500/10 text-emerald-400"
+                        : "bg-amber-500/10 text-amber-400"
+                    }`}
+                  >
+                    {card.icon}
+                  </div>
+                  <span
+                    className={`text-3xl font-bold tabular-nums ${
+                      card.color === "blue"
+                        ? "text-blue-300/80"
+                        : card.color === "emerald"
+                        ? "text-emerald-300/80"
+                        : "text-amber-300/80"
+                    }`}
+                  >
+                    {compact ? null : loading ? (
+                      <span className="inline-block w-8 h-8 rounded bg-white/[0.06] animate-pulse" />
+                    ) : (
+                      card.count ?? "—"
+                    )}
+                  </span>
+                </div>
+                <div className={compact ? "" : "mt-5"}>
+                  <h3 className="font-semibold text-white/90">{card.label}</h3>
+                  <p className="text-sm text-white/60 mt-0.5">{card.desc}</p>
+                </div>
+                {compact ? (
+                  <CaretRight aria-hidden="true" className="ml-auto size-4 shrink-0 text-white/60 group-hover:text-white" weight="bold" />
+                ) : (
+                  <div
+                    className={`mt-5 pt-4 border-t border-white/5 flex items-center text-sm text-white/60 transition-colors ${
+                      card.color === "blue"
+                        ? "group-hover:text-blue-400/70"
+                        : card.color === "emerald"
+                        ? "group-hover:text-emerald-400/70"
+                        : "group-hover:text-amber-400/70"
+                    }`}
+                  >
+                    View all
+                    <CaretRight className="w-4 h-4 ml-1 motion-safe:group-hover:translate-x-0.5 motion-safe:transition-transform" weight="bold" />
+                  </div>
+                )}
+              </Link>
+            );
+          })}
         </div>
       </div>
 

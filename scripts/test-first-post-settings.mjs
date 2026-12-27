@@ -34,6 +34,8 @@ test("the success panel points to the saved video when there is one", () => {
 });
 
 test("trial dates and the real charge come before the owner controls", () => {
+  assert.doesNotMatch(plan(), /bg-gradient/);
+  assert.match(plan(), /text-pretty.*border-white\/15[^>]*>Manage or cancel plan/);
   assert.match(plan(), /Creator plan.*Free trial.*January 3, 2027.*first charge.*\$12\.34.*each month.*Manage or cancel plan.*Upgrade to Team/);
   const yearly = plan({ trial: false, plan: "team", interval: "year", amount: 4200 });
   assert.match(yearly, /Team plan.*renews on February 4, 2027.*\$42 each year/);
