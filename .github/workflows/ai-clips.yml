@@ -76,6 +76,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: |
+            scripts/ai_clips_cut.py
             scripts/ai_clips_notify.py
             scripts/ai_clips_words.py
             scripts/ai_clips_moments.py
@@ -183,6 +184,13 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: python3 -I scripts/ai_clips_allowance.py left /tmp/minutes_left.txt
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/huggingface/hub
+          key: ai-clips-v2-${{ runner.os }}-${{ hashFiles('.github/requirements/ai-clips.txt') }}
 
       - name: Install dependencies
         run: |
@@ -471,166 +479,14 @@ jobs:
           JOB_ID: ${{ inputs.job_id }}
         run: |
           python3 - <<'PYEOF'
-          import json
-          import os
-          import subprocess
-          import uuid
-          import urllib.request
-          import urllib.error
-
-          supabase_url = os.environ["SUPABASE_URL"]
-          service_key = os.environ["SERVICE_KEY"]
-          team_id = os.environ["TEAM_ID"]
-          user_id = os.environ["USER_ID"]
-          job_id = os.environ["JOB_ID"]
-
-          with open("/tmp/moments.json") as f:
-              moments = json.load(f)
-
-          with open("/tmp/word_segments.json") as f:
-              all_words = json.load(f)
-
-          result_upload_ids = []
-          result_titles = []
-          result_subtitles = []
-          result_moments = []
-
-          for i, moment in enumerate(moments):
-              start = moment["start"]
-              end = moment["end"]
-              title = moment["title"]
-              duration = end - start
-              out_path = f"/tmp/clip_{i}.mp4"
-
-              print(f"\nCutting clip {i+1}/{len(moments)}: {start:.1f}s-{end:.1f}s ({duration:.1f}s)", flush=True)
-
-              # FFmpeg cut + transcode (same flags as import-clip.yml)
-              proc = subprocess.run([
-                  "ffmpeg",
-                  "-ss", str(start),
-                  "-i", "/tmp/source.mp4",
-                  "-t", str(duration),
-                  "-map", "0:v:0",
-                  "-map", "0:a:0?",
-                  "-c:v", "libx264",
-                  "-preset", "fast",
-                  "-crf", "23",
-                  "-pix_fmt", "yuv420p",
-                  "-r", "30",
-                  "-c:a", "aac",
-                  "-b:a", "128k",
-                  "-ar", "48000",
-                  "-ac", "2",
-                  "-movflags", "+faststart",
-                  out_path, "-y"
-              ], capture_output=True, text=True)
-
-              if proc.returncode != 0:
-                  print(f"FFmpeg error: {proc.stderr[-500:]}", flush=True)
-                  raise RuntimeError(f"FFmpeg cut failed for clip {i+1}")
-
-              if not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
-                  raise RuntimeError(f"Output missing for clip {i+1}")
-
-              file_size = os.path.getsize(out_path)
-              print(f"  Output: {file_size:,} bytes", flush=True)
-
-              # Upload to Supabase Storage
-              storage_path = f"{team_id}/ai_{job_id}_{i}.mp4"
-              storage_url = f"{supabase_url}/storage/v1/object/clips/{storage_path}"
-
-              with open(out_path, "rb") as f:
-                  data = f.read()
-
-              req = urllib.request.Request(
-                  storage_url,
-                  data=data,
-                  method="POST",
-                  headers={
-                      "Authorization": f"Bearer {service_key}",
-                      "apikey": service_key,
-                      "Content-Type": "video/mp4",
-                  }
-              )
-              try:
-                  with urllib.request.urlopen(req) as resp:
-                      upload_status = resp.status
-              except urllib.error.HTTPError as e:
-                  upload_status = e.code
-                  print(f"  Storage upload response: {e.read()[:200]}", flush=True)
-
-              if upload_status not in (200, 201):
-                  raise RuntimeError(f"Storage upload failed (HTTP {upload_status}) for clip {i+1}")
-
-              # Create uploads row
-              upload_id = str(uuid.uuid4())
-              uploads_url = f"{supabase_url}/rest/v1/uploads"
-              payload = json.dumps({
-                  "id": upload_id,
-                  "user_id": user_id,
-                  "team_id": team_id,
-                  "bucket": "clips",
-                  "file_path": storage_path,
-                  "file_size": file_size,
-                  "storage_deleted": False,
-              }).encode()
-
-              req2 = urllib.request.Request(
-                  uploads_url,
-                  data=payload,
-                  method="POST",
-                  headers={
-                      "Authorization": f"Bearer {service_key}",
-                      "apikey": service_key,
-                      "Content-Type": "application/json",
-                      "Prefer": "return=minimal",
-                  }
-              )
-              try:
-                  with urllib.request.urlopen(req2) as resp:
-                      row_status = resp.status
-              except urllib.error.HTTPError as e:
-                  row_status = e.code
-                  print(f"  Uploads row response: {e.read()[:200]}", flush=True)
-
-              if row_status not in (200, 201):
-                  raise RuntimeError(f"Failed to create uploads row (HTTP {row_status}) for clip {i+1}")
-
-              # Extract per-clip word segments (relative timestamps)
-              clip_words = [
-                  {"start": round(w["start"] - start, 3),
-                   "end": round(w["end"] - start, 3),
-                   "word": w["word"]}
-                  for w in all_words
-                  if w["start"] >= start and w["end"] <= end
-              ]
-
-              result_upload_ids.append(upload_id)
-              result_titles.append(title)
-              result_subtitles.append(clip_words)
-              result_moments.append({
-                  "index": i,
-                  "start_sec": start,
-                  "end_sec": end,
-                  "title": title,
-                  "hook_title": moment.get("hook_title", ""),
-                  "score": moment.get("score", 50),
-                  "reason": moment.get("reason", ""),
-              })
-
-              print(f"  Created upload {upload_id} ({len(clip_words)} subtitle words)", flush=True)
-              os.remove(out_path)
-
-          # Save results for the done step
-          with open("/tmp/ai_clips_results.json", "w") as f:
-              json.dump({
-                  "result_upload_ids": result_upload_ids,
-                  "result_titles": result_titles,
-                  "result_subtitles": result_subtitles,
-                  "result_moments_json": result_moments,
-              }, f)
-
-          print(f"\nAll {len(result_upload_ids)} clips created successfully", flush=True)
+          import sys, os
+          from pathlib import Path
+          sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "scripts"))
+          from ai_clips_cut import Storage, run
+          try:
+              run(Path("/tmp"), Storage(os.environ))
+          except Exception:
+              sys.exit("Clip processing stopped")
           PYEOF
 
       - name: Delete source video from Storage

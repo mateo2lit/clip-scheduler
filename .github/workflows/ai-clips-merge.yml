@@ -23,6 +23,7 @@ jobs:
         with:
           # package.json requires 24; supabase-js's realtime client also needs a global WebSocket (Node 22+)
           node-version: 24
+          cache: npm
 
       - name: Install minimal deps
         # The exact versions in package-lock.json, the ones the website runs, and no install scripts:
