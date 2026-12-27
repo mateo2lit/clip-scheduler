@@ -6,20 +6,20 @@ import { supabase } from "@/app/login/supabaseClient";
 
 /**
  * The Clip Dash logo in the top-left nav. Goes to the dashboard when the
- * visitor is signed in, and to the homepage otherwise.
+ * visitor is signed in, and to the homepage (`homeHref`, for pages in another language) otherwise.
  */
-export function LogoLink({ className = "flex items-center" }: { className?: string }) {
-  const [href, setHref] = useState("/");
+export function LogoLink({ className = "flex items-center", homeHref = "/" }: { className?: string; homeHref?: string }) {
+  const [href, setHref] = useState(homeHref);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       if (data.session) setHref("/dashboard");
     });
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      setHref(session ? "/dashboard" : "/");
+      setHref(session ? "/dashboard" : homeHref);
     });
     return () => sub.subscription.unsubscribe();
-  }, []);
+  }, [homeHref]);
 
   return (
     <Link href={href} className={className}>

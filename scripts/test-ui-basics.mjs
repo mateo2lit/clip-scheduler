@@ -79,24 +79,30 @@ test("full-screen overlays use the shared dialog", () => {
 });
 
 test("signed-in pages use the shared menu instead of their own header", () => {
-  const pages = ["dashboard", "uploads", "scheduled", "posted", "drafts", "calendar", "settings", "competitors", "comments", "analytics", "link-in-bio", "ai-clips", "ai-clips/[id]", "support"];
-  for (const p of pages) {
-    const s = fs.readFileSync(path.join(root, "src/app", p, "page.tsx"), "utf8");
+  const pages = ["dashboard", "uploads", "scheduled", "posted", "drafts", "calendar", "settings", "competitors", "comments", "analytics", "link-in-bio", "ai-clips", "ai-clips/[id]"].map((p) => `src/app/${p}/page.tsx`);
+  for (const p of [...pages, "src/components/public/SupportPage.tsx"]) {
+    const s = fs.readFileSync(path.join(root, p), "utf8");
     assert.match(s, /<AppNav/, p);
     assert.doesNotMatch(s, /Back to dashboard/, p);
   }
 });
 
 test("platform pages quote no audience or performance figures", () => {
-  for (const f of ["src/app/platforms/page.tsx", "src/app/platforms/[platform]/page.tsx"]) {
+  for (const f of [
+    "src/components/public/PlatformsPage.tsx", "src/components/public/PlatformDetailPage.tsx",
+    "src/lib/i18n/messages/en/platforms.ts", "src/lib/i18n/messages/es/platforms.ts",
+  ]) {
     const s = fs.readFileSync(path.join(root, f), "utf8");
     assert.doesNotMatch(s, /\d[\d,.]*\+?\s*(million|billion|% |[×x] more)|per day|fastest-growing|most visited/i, f);
+    assert.doesNotMatch(s, /\d[\d,.]*\+?\s*(mil\s|mil(lón|lones)|veces más)|(al|por) día|de (más rápido|mayor) crecimiento|más visitad/i, f);
   }
 });
 
 test("the homepage states the bio link limit that is enforced", () => {
   const limit = fs.readFileSync(path.join(root, "src/lib/bioPages.ts"), "utf8").match(/MAX_BIO_LINKS = (\d+)/)[1];
-  const home = fs.readFileSync(path.join(root, "src/app/page.tsx"), "utf8");
-  assert.doesNotMatch(home, /unlimited links/i);
-  assert.equal(home.match(new RegExp(`up to ${limit} links`, "gi")).length, 2);
+  for (const [locale, stated, unlimited] of [["en", `up to ${limit} links`, /unlimited links/i], ["es", `hasta ${limit} links`, /links ilimitados/i]]) {
+    const home = fs.readFileSync(path.join(root, `src/lib/i18n/messages/${locale}/home.ts`), "utf8");
+    assert.doesNotMatch(home, unlimited);
+    assert.equal(home.match(new RegExp(stated, "gi"))?.length, 2, locale);
+  }
 });
