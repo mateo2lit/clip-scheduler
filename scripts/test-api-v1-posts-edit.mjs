@@ -452,6 +452,42 @@ test("retry never sends a video twice: held by the platform it is checked on; ma
   await refused({ provider: "facebook", platform_account_id: A.fb, ig_container_id: null, last_error: "This post may have been published, but Clip Dash couldn't save that. Check the platform before retrying, or it may post twice." });
 });
 
+test("TikTok, YouTube, LinkedIn and Pinterest: an Auto key's new time or retry waits for a person again", async () => {
+  const rows = {
+    tiktok: { platform_account_id: A.tt, tiktok_settings: { privacy_level: "SELF_ONLY" } },
+    youtube: { platform_account_id: A.yt, title: "V", privacy_status: "public", youtube_settings: { made_for_kids: false } },
+    linkedin: { platform_account_id: A.li, title: "Hello" },
+    pinterest: { platform_account_id: A.pin, title: "P", pinterest_settings: { board_id: "123" } },
+  };
+  const auto = testActor({ mode: "auto" });
+  // Whatever the environment says, and whoever made the post.
+  const env = { ...PREVIEW, API_PUBLISH_MODE_PREVIEW: Object.keys(rows).map((p) => `${p}=auto`).join(",") };
+  for (const [provider, over] of Object.entries(rows)) for (const made of [{}, { source: "web", approved_at: null, approved_by: null }]) {
+    const moved = makeDb({ scheduled_posts: [row({ provider, ...over, ...made })] }); const e1 = emailMock();
+    const out = plain(await svc(moved, e1, env).updatePost(auto, P, { scheduled_for: iso(NOW + 2 * HOUR) }));
+    const r = moved.tables.scheduled_posts[0];
+    assert.deepEqual([out.status, out.approval_required, r.status, r.scheduled_for, r.approved_at], ["pending_approval", true, "pending_approval", iso(NOW + 2 * HOUR), null], provider);
+    assert.deepEqual(e1.sent.map((m) => m.name), ["sendApprovalNeededEmail"]);
+
+    const failed = makeDb({ scheduled_posts: [row({ provider, ...over, ...made, status: "failed", last_error: "boom" })] });
+    assert.equal(plain(await svc(failed, emailMock(), env).retryPost(auto, P)).status, "pending_approval", provider);
+  }
+  // Instagram keeps its rule: a person approved it, and an Auto key may move it.
+  const ig = makeDb({ scheduled_posts: [row()] });
+  assert.equal(plain(await svc(ig).updatePost(auto, P, { scheduled_for: iso(NOW + 2 * HOUR) })).status, "scheduled");
+});
+
+test("a video YouTube or TikTok already holds is only asked about, also after the rule above; Pinterest's check would post, so it waits", async () => {
+  const held = (over) => makeDb({ scheduled_posts: [row({ status: "failed", ig_container_id: "their-id", last_error: "Couldn't confirm this", ...over })] });
+  const auto = testActor({ mode: "auto" });
+  for (const over of [{ provider: "youtube", platform_account_id: A.yt, title: "V" }, { provider: "tiktok", platform_account_id: A.tt }]) {
+    const db = held(over);
+    assert.equal(plain(await svc(db, emailMock(), PREVIEW).retryPost(auto, P)).status, "processing");
+    assert.equal(db.tables.scheduled_posts[0].ig_container_id, "their-id");
+  }
+  assert.equal(plain(await svc(held({ provider: "pinterest", platform_account_id: A.pin, title: "P" }), emailMock(), PREVIEW).retryPost(auto, P)).status, "pending_approval");
+});
+
 // ---- Text-only posts made on the website ----
 
 /** As /api/scheduled-posts/create stores one: no video, its words in text_post_content. */

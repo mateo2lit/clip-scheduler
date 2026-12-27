@@ -705,7 +705,8 @@ async function planEdit(actor: Actor, row: PostRow, account: AccountRow, input: 
     const at = checkScheduledFor(input.scheduled_for, now, "scheduled_for");
     await checkAccountCap(account, at, [row.id]);
     if (account.provider === "youtube" && !madeOnWebsite(row)) {
-      await checkYouTubeLimits(actor.teamId, [at], { drafts: row.status === "pending_approval" || actor.mode !== "auto", excludePostIds: [row.id] });
+      // A YouTube post that moves always waits for approval again (below), so the drafts count.
+      await checkYouTubeLimits(actor.teamId, [at], { drafts: true, excludePostIds: [row.id] });
     }
     values.scheduled_for = at.toISOString();
     changed.push("scheduled_for");
@@ -716,7 +717,8 @@ async function planEdit(actor: Actor, row: PostRow, account: AccountRow, input: 
   // page loaded earlier must match (so that page cannot write back an old time or approve old text).
   // On a scheduled row, a prepare key's change always goes back to approval, the time included:
   // nothing such a key does may publish at a time, or with a text, that no person approved. With an
-  // auto key a time change keeps the status, and a text change takes the row back to approval unless
+  // auto key a time change keeps the status, except on NEVER_AUTO_PLATFORMS, whose rules want a person
+  // to agree to every post as it goes out; and a text change takes the row back to approval unless
   // it could skip approval now, as at creation (then it is no longer "approved" by anyone). A website
   // post whose text an assistant changed always goes back to a person, whatever the key's mode: the
   // worker's claim-time check cannot tell that its content now came from a key.
@@ -724,7 +726,7 @@ async function planEdit(actor: Actor, row: PostRow, account: AccountRow, input: 
   const nowIso = new Date(now).toISOString();
   if (row.status === "pending_approval") {
     values.pending_since = nowIso;
-  } else if (changed.includes("text") || actor.mode !== "auto") {
+  } else if (changed.includes("text") || actor.mode !== "auto" || NEVER_AUTO_PLATFORMS.includes(account.provider)) {
     const needs = rowNeedsChoices(row);
     if (!madeOnWebsite(row) && isAutoEligible(actor, account, needs)) {
       Object.assign(values, { approved_at: null, approved_by: null });
@@ -802,7 +804,8 @@ export async function cancelPost(actor: Actor, postId: string): Promise<{ id: st
  * approved it before: they approved another time. With an auto key, a post a person approved, or
  * one made on the website, goes back to scheduled without a new approval, and an API post that
  * skipped approval goes to scheduled only if it could skip it now (isAutoEligible), else to
- * pending_approval. The approver is emailed about a post that waits.
+ * pending_approval. On NEVER_AUTO_PLATFORMS an auto key's retry goes to pending_approval too. The
+ * approver is emailed about a post that waits.
  *
  * A post is never sent twice, as on the website (PATCH /api/scheduled-posts/[id]/retry): one the
  * platform already holds goes back to processing and is checked on, not uploaded again; one that may
@@ -815,8 +818,13 @@ export async function retryPost(actor: Actor, postId: string): Promise<PostView>
   refuseTextPost(row, "post_not_retryable");
   requirePlatformOn(actor, account);
   const needs = rowNeedsChoices(row);
-  const toPending = actor.mode !== "auto" || (skippedApproval(row) && !isAutoEligible(actor, account, needs));
   const heldByPlatform = retryMode(row) === "recheck";
+  // Asking YouTube or TikTok about a video they already hold publishes nothing, so it needs no approval.
+  const publishesAgain = !(heldByPlatform && checkCantPostTwice(account.provider));
+  const toPending =
+    actor.mode !== "auto" ||
+    (skippedApproval(row) && !isAutoEligible(actor, account, needs)) ||
+    (NEVER_AUTO_PLATFORMS.includes(account.provider) && publishesAgain);
   if (retryNeedsConfirm(row) || (heldByPlatform && toPending && checkCantPostTwice(account.provider))) {
     throw apiError("post_not_retryable", { post_id: row.id, status: "failed", reason: "may_be_live", platform: PLATFORM_LABELS[account.provider] });
   }

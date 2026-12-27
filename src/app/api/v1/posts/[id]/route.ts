@@ -10,7 +10,7 @@ export const GET = apiRoute<{ id: string }>({}, async ({ actor, params }) => ({ 
 
 // caption (or its other name, description), title and scheduled_for only. A text change on a
 // scheduled post sends it back for approval unless it could skip approval; any text change on a
-// pending post restarts its 7-day approval window. A time change keeps the status.
+// pending post restarts its 7-day approval window. A time change keeps the status (not on TikTok, YouTube, LinkedIn and Pinterest).
 export const PATCH = apiRoute<{ id: string }>({ write: true }, async ({ req, actor, params }) => ({
   data: await updatePost(actor, params.id, await parseJson(req, UpdatePostBody)),
 }));
