@@ -173,8 +173,8 @@ test("the sitemap lists every translated page once, with its languages", () => {
 test("a new page is either translated or listed here as English only", () => {
   // The app behind the login, plus pages that stay in English on purpose (see AGENTS.md).
   const englishOnly = [
-    "ai-clips", "analytics", "auth", "bio", "blog", "calendar", "comments", "competitors", "dashboard", "data-deletion",
-    "drafts", "invites", "link-in-bio", "login", "onboarding", "posted", "privacy", "reset-password", "scheduled", "settings",
+    "ai-clips", "analytics", "approve", "auth", "bio", "blog", "calendar", "comments", "competitors", "dashboard", "data-deletion",
+    "drafts", "drop", "invites", "link-in-bio", "login", "onboarding", "posted", "privacy", "reset-password", "scheduled", "settings",
     "terms", "upload", "uploads", "welcome",
   ];
   const skip = new Set(["admin", "api", ...L.LOCALES, ...englishOnly]);
