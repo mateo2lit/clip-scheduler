@@ -52,7 +52,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       if (!owned?.file_path?.startsWith(teamId+"/ai_"+job.id+"_"+index+"_")) {
         return NextResponse.json({ok:false,error:"Unknown clip."},{status:400});
       }
-      moments[index] = {...saved, upload_id, media_start:start_sec};
+      moments[index] = {...saved, upload_id, media_start:start_sec, media_end:saved.end_sec+4};
       const ready = [...ids,upload_id].map(id => moments.find((m:any) => m.upload_id === id));
       const result = clipResultsFromMoments(ready, ready.map(m=>m.media_start));
       const {data: savedRow} = await supabaseAdmin.from("ai_clip_jobs").update({

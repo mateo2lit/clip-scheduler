@@ -185,6 +185,33 @@ export function ClipCard({
   const [burnError, setBurnError] = useState<string | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
+  const from = subtitleStyle.edit?.start ?? 0;
+  const until = subtitleStyle.edit?.end ?? Infinity;
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const split = subtitleStyle.split;
+  useEffect(()=>{
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.readyState >= 1) video.currentTime = from;
+  },[from,until,videoUrl]);
+  useEffect(()=>{
+    const v=videoRef.current, c=canvas.current, ctx=c?.getContext("2d");
+    if(!split || !v || !ctx || !c) return;
+    const {camera,gameplay,share}=split;
+    function draw(){
+      if(!ctx || !v || v.readyState<2) return;
+      const height=Math.round(960*share/100);
+      for(const [b,y,h] of [[camera,0,height],[gameplay,height,960-height]] as const) {
+        const w0=b.width*v.videoWidth/100,h0=b.height*v.videoHeight/100;
+        const ratio=Math.min(w0/540,h0/h);
+        ctx.drawImage(v,b.x*v.videoWidth/100+(w0-540*ratio)/2,b.y*v.videoHeight/100+(h0-h*ratio)/2,
+          540*ratio,h*ratio,0,y,540,h);
+      }
+    }
+    draw();
+    const timer=setInterval(draw,playing?33:450);
+    return ()=>clearInterval(timer);
+  },[split,playing,videoUrl]);
   const [currentTime, setCurrentTime] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [clipSize, setClipSize] = useState<{ width: number; height: number } | null>(null);
@@ -240,12 +267,16 @@ export function ClipCard({
       return;
     }
     const tick = () => {
-      if (videoRef.current) setCurrentTime(videoRef.current.currentTime);
+      const video=videoRef.current;
+      if (video) {
+        if (video.currentTime>=until) {video.pause();video.currentTime=from;}
+        setCurrentTime(Math.max(0,video.currentTime-from));
+      }
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
     return () => { if (rafRef.current !== null) { cancelAnimationFrame(rafRef.current); rafRef.current = null; } };
-  }, [playing]);
+  }, [playing,from,until]);
 
   useEffect(() => {
     if (!videoRef.current) return;
@@ -258,6 +289,7 @@ export function ClipCard({
 
   function togglePlay() {
     if (!videoRef.current) return;
+    if(videoRef.current.currentTime<from || videoRef.current.currentTime>=until) videoRef.current.currentTime=from;
     if (playing) videoRef.current.pause();
     else videoRef.current.play().catch(() => {});
   }
@@ -423,7 +455,10 @@ export function ClipCard({
               src={videoUrl}
               className={`absolute inset-0 w-full h-full cursor-pointer ${frame.fit === "contain" ? "object-contain" : "object-cover"}`}
               playsInline
-              onLoadedMetadata={(e) => setClipSize({ width: e.currentTarget.videoWidth, height: e.currentTarget.videoHeight })}
+              onLoadedMetadata={(e) => {
+                setClipSize({ width: e.currentTarget.videoWidth, height: e.currentTarget.videoHeight });
+                if(from) e.currentTarget.currentTime=from;
+              }}
               onPlay={(e) => {
                 if (playingVideo !== e.currentTarget) playingVideo?.pause();
                 playingVideo = e.currentTarget;
@@ -433,6 +468,7 @@ export function ClipCard({
               onEnded={() => setPlaying(false)}
               onClick={togglePlay}
             />
+            {split && <canvas className="absolute inset-0 w-full h-full pointer-events-none" ref={canvas} width={540} height={960}/>}
           </div>
         ) : (
           <div className="absolute inset-0 bg-gradient-to-br from-violet-900/40 via-blue-900/30 to-purple-900/40 flex items-center justify-center">

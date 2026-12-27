@@ -1,4 +1,7 @@
+import type { Split, ClipEdit } from "@/lib/aiClips/postSlots";
 export type SubtitleStyle = {
+  split?: Split;
+  edit?: ClipEdit;
   // 2: sizes as described below. Missing: saved before that, see upgradeCaptionStyle in src/lib/captionStyle.ts.
   styleVersion?: number;
   preset: PresetKey | "deep_diver" | "youshaei" | "custom";

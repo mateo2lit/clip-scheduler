@@ -8,6 +8,7 @@ import { UPLOAD_INSTEAD, YOUTUBE_LINK_UNSUPPORTED, isDownloadFailure } from "@/a
 import { SubtitleStyle, DEFAULT_SUBTITLE_STYLE } from "@/app/ai-clips/types";
 import { SubtitleStylePicker } from "@/components/ai-clips/SubtitleStylePicker";
 import { LinkSimple, CaretRight, Check, CloudArrowUp } from "@phosphor-icons/react/dist/ssr";
+import { mkvDuration } from "@/lib/aiClips/mkvDuration";
 import { stageFile } from "@/lib/aiClips/sourceTransfer";
 import { pollJob } from "@/lib/aiClips/pollJob";
 import type { VideoTracks } from "@/lib/aiClips/largeFileSupport";
@@ -70,7 +71,10 @@ async function readVideoDurationSafe(file: File): Promise<{ minutes: number; use
   let hasAudio: boolean | null = null;
   let tracks: VideoTracks | null = null;
   try {
-    ({ durationSec, hasAudio, tracks } = await probeMp4(file));
+    if (/\.mkv$/i.test(file.name)) {
+      durationSec=mkvDuration(new Uint8Array(await file.slice(0,2*1024*1024).arrayBuffer()));
+      if (!durationSec) throw new Error("Need browser metadata");
+    } else ({ durationSec, hasAudio, tracks } = await probeMp4(file));
   } catch {
     // Fall back to <video> blob URL with a 10s timeout for non-MP4 small files
     durationSec = await new Promise<number>((resolve) => {
@@ -680,7 +684,7 @@ export default function AiClipsPage() {
                         <div>
                           <p className="text-sm font-medium text-white/70">Drop a video file here</p>
                           <p className="text-xs text-white/60 mt-0.5">or click to browse · MP4, MOV, MKV</p>
-                          <p className="text-xs text-white/60 mt-0.5">Over 30 minutes or 1 GB: MP4 or MOV with H.264 video</p>
+                          <p className="text-xs text-white/60 mt-0.5">Over 30 minutes or 1 GB, use H.264/AAC MP4 or MOV</p>
                         </div>
                       </>
                     )}

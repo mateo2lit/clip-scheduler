@@ -1,5 +1,9 @@
 "use client";
 
+import { BatchSchedule } from "@/components/ai-clips/BatchSchedule";
+import { ClipEditor, FacecamControls } from "@/components/ai-clips/ClipEditor";
+import { boundedSplit, visibleWords, DEFAULT_SPLIT, type ClipEdit, type Split } from "@/lib/aiClips/postSlots";
+import { CONVERT_MODE_OPTIONS } from "@/app/ai-clips/types";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
@@ -7,7 +11,7 @@ import { supabase } from "@/app/login/supabaseClient";
 import { releaseFile, sendFile, transferFor } from "@/lib/aiClips/sourceTransfer";
 import { formatAbout, generationEstimateSec, RENDER_WHY, UPLOAD_INSTEAD, isDownloadFailure } from "@/app/ai-clips/waitCopy";
 import { SubtitleStyle, DEFAULT_SUBTITLE_STYLE, DEFAULT_CONVERT_MODE, type ConvertMode } from "@/app/ai-clips/types";
-import { changeForClip, styleForClip } from "@/lib/captionStyle";
+
 import { SubtitleStylePicker } from "@/components/ai-clips/SubtitleStylePicker";
 import { ClipStyleBox } from "@/components/ai-clips/ClipStyleBox";
 import { AppNav } from "@/components/AppNav";
@@ -27,6 +31,8 @@ type AiClipJobStatus =
 type MomentResult = {
   index: number;
   upload_id?: string;
+  media_start?: number;
+  media_end?: number;
   start_sec: number;
   end_sec: number;
   title?: string;
@@ -97,12 +103,75 @@ export default function AiClipProjectPage() {
     });
   }, []);
   // Titles picked for one clip. The shared style's title text is for the clips that have none of their own.
-  const [clipTitles, setClipTitles] = useState<Record<number, string>>({});
-  const clipStyle = (i: number) => styleForClip(subtitleStyle, clipTitles[i]);
-  const changeClipStyle = (i: number, next: SubtitleStyle) => {
-    const { shared, ownTitle } = changeForClip(subtitleStyle, clipTitles[i], next);
-    if (ownTitle !== undefined) setClipTitles((t) => ({ ...t, [i]: ownTitle }));
-    setSubtitleStyle(shared);
+
+  const [localStyles,setLocalStyles] = useState<Record<number,SubtitleStyle>>({});
+  const [modes,setModes] = useState<Record<number,ConvertMode>>({});
+  const [edits,setEdits] = useState<Record<number,ClipEdit>>({});
+  const [hidden,setHidden] = useState<number[]>([]);
+  const [selection,setSelection] = useState<number[]>([]);
+  const [batchBusy,setBatchBusy] = useState(false);
+  const [split,setSplit] = useState<Split>(DEFAULT_SPLIT);
+  const [splitOn,setSplitOn] = useState(false);
+  const splitRevision = useRef(0);
+  const pendingSave = useRef<ReturnType<typeof setTimeout>>();
+  const prefKey = "ai-split-"+job?.team_id;
+  useEffect(()=>{
+    if(!job?.team_id || !authToken) return;
+    let current = true;
+    const revision = splitRevision.current;
+    fetch("/api/ai-clips/layout",{headers:{Authorization:"Bearer "+authToken}})
+      .then(res=>res.json()).then(json=>{
+        if (current && json.layout && revision===splitRevision.current){
+          setSplit(boundedSplit(json.layout.boxes)); setSplitOn(json.layout.on===true);
+        }
+      }).catch(()=>{});
+    try {
+      const saved = JSON.parse(localStorage.getItem(prefKey) || "{}");
+      setSplit(boundedSplit(saved.boxes)); setSplitOn(!!saved.on);
+      setHidden(JSON.parse(localStorage.getItem("ai-hidden-"+jobId) || "[]"));
+    } catch {}
+    return ()=>{current=false;};
+  },[prefKey,jobId,job?.team_id,authToken]);
+  function saveSplit(boxes:Split,on:boolean) {
+    setSplit(boxes); setSplitOn(on);
+    splitRevision.current++;
+    clearTimeout(pendingSave.current);
+    pendingSave.current=setTimeout(()=>{
+      void fetch("/api/ai-clips/layout",{method:"POST",headers:{Authorization:"Bearer "+authToken,"Content-Type":"application/json"},
+        body:JSON.stringify({boxes,on,teamId:job?.team_id})}).catch(()=>{});
+    },450);
+    try {localStorage.setItem(prefKey,JSON.stringify({boxes,on}));} catch {}
+  }
+  function hide(next:number[]){
+    setHidden(next);
+    setSelection(prev=>prev.filter(i=>!next.includes(i)));
+    try {localStorage.setItem("ai-hidden-"+jobId,JSON.stringify(next));} catch {}
+  }
+  function original(i:number):ClipEdit|undefined {
+    const m=momentFor(i);
+    if(!m) return;
+    const base=m.media_start ?? m.start_sec;
+    return {start:Math.max(0,m.start_sec-base),end:m.end_sec-base,words:job?.result_subtitles?.[i] ?? []};
+  }
+  function duration(i:number) {
+    const m=momentFor(i);
+    return m ? (m.media_end ?? m.end_sec)-(m.media_start ?? m.start_sec) : 0;
+  }
+  function editFor(i:number) {
+    return edits[i] ?? (momentFor(i)?.media_start != null ? original(i) : undefined);
+  }
+  function wordsFor(i:number) {
+    const edit=editFor(i);
+    return edit ? visibleWords(edit) : job?.result_subtitles?.[i] ?? [];
+  }
+  const modeFor=(i:number)=>modes[i] ?? convertMode;
+  const clipStyle=(i:number):SubtitleStyle=>({
+    ...(localStyles[i] ?? subtitleStyle),
+    edit:editFor(i),split:splitOn && modeFor(i)==="portrait_blur"?split:undefined,
+  });
+  const changeClipStyle=(i:number,next:SubtitleStyle)=>{
+    const {edit,split,...clean}=next;
+    setLocalStyles(prev=>({...prev,[i]:clean}));
   };
   const [volume, setVolumeState] = useState<PreviewVolume>(DEFAULT_PREVIEW_VOLUME);
   useEffect(() => { setVolumeState(loadPreviewVolume()); }, []);
@@ -482,32 +551,55 @@ export default function AiClipProjectPage() {
               <ClipStyleBox style={subtitleStyle} onChange={setSubtitleStyle} shape={convertMode} onShape={setConvertMode} />
             </details>
 
+            {convertMode==="portrait_blur" && <div className="space-y-3">
+              <label className="flex gap-2 text-sm"><input type="checkbox" checked={splitOn} onChange={e=>saveSplit(split,e.target.checked)}/>Facecam above gameplay</label>
+              {splitOn && <FacecamControls split={split} change={next=>saveSplit(next,true)}/>}
+            </div>}
+            <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+              <button disabled={batchBusy} onClick={()=>setSelection(selection.length ? [] :
+                job.result_upload_ids!.map((_,i)=>i).filter(i=>!hidden.includes(i)).sort((a,b)=>(momentFor(b)?.score??0)-(momentFor(a)?.score??0)))}>
+                {selection.length?"Clear selection":"Select all"}</button>
+              {!!hidden.length && <button onClick={()=>hide([])}>Show {hidden.length} hidden</button>}
+              <p className="text-xs text-white/60">Ranked by the moment, story and sound. Scores don’t predict views.</p>
+            </div>
+            {!!selection.length && <BatchSchedule token={authToken} jobId={job.id} onBusy={setBatchBusy} items={selection.map(i=>({
+              index:i,id:job.result_upload_ids![i],title:clipStyle(i).titleText || job.result_titles?.[i] || "Clip "+(i+1),
+              mode:modeFor(i),style:clipStyle(i)
+            }))}/>}
             <div className="flex justify-end">
               <VolumeControl volume={volume} onChange={setVolume} />
             </div>
 
             {/* Clips grid */}
             <div className="grid justify-items-center gap-5 sm:justify-items-start" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(185px, 1fr))" }}>
-              {job.result_upload_ids.map((uploadId,i)=>({uploadId,i})).sort((a,b)=>(momentFor(b.i)?.score ?? 0)-(momentFor(a.i)?.score ?? 0)).map(({uploadId,i}) => (
+              {job.result_upload_ids.map((uploadId,i)=>({uploadId,i})).sort((a,b)=>(momentFor(b.i)?.score ?? 0)-(momentFor(a.i)?.score ?? 0)).filter(({i})=>!hidden.includes(i)).map(({uploadId,i}) => (
+                <article key={uploadId} className="space-y-2 w-[185px]">
+                  <div className="flex justify-between text-xs">
+                    <label className="flex gap-2 items-center"><input type="checkbox" disabled={batchBusy} checked={selection.includes(i)}
+                      onChange={e=>setSelection(e.target.checked?[...selection,i]:selection.filter(k=>k!==i))}/>Select</label>
+                    <button className="text-white/70" disabled={batchBusy} onClick={()=>hide([...hidden,i])}>Hide</button>
+                  </div>
                 <ClipCard
-                  key={uploadId}
                   index={i}
                   uploadId={uploadId}
                   title={job.result_titles?.[i] ?? `Clip ${i + 1}`}
                   score={momentFor(i)?.score}
                   reason={momentFor(i)?.reason}
-                  subtitleWords={job.result_subtitles?.[i] ?? []}
+                  subtitleWords={wordsFor(i)}
                   subtitleStyle={clipStyle(i)}
                   jobId={job.id}
                   token={authToken}
-                  convertMode={convertMode}
+                  convertMode={modeFor(i)}
                   onScheduled={handleScheduled}
-                  onStyleChange={(updates) => setSubtitleStyle((s) => ({ ...s, ...updates }))}
+                  onStyleChange={(updates) => changeClipStyle(i, {...clipStyle(i),...updates})}
                   dragHint={i === 0 && !hasDragged}
                   onDragged={rememberDragged}
                   onExpand={() => setPreviewClipIndex(i)}
                   volume={playerVolume(volume)}
                 />
+                  <p className="text-xs text-white/70 break-words">{momentFor(i)?.reason}</p>
+                  <button className="rounded-lg w-full py-2 text-sm bg-violet-500/15 text-violet-200" onClick={()=>setPreviewClipIndex(i)}>Edit clip</button>
+                </article>
               ))}
             </div>
 
@@ -527,7 +619,7 @@ export default function AiClipProjectPage() {
             labelledBy="clip-preview-title"
             open={previewClipIndex !== null}
             onClose={() => setPreviewClipIndex(null)}
-            className="max-w-[320px] md:max-w-[660px]"
+            className="max-w-[280px] md:max-w-[710px]"
           >
             <div className="mb-2 flex items-center justify-between">
               <h2 id="clip-preview-title" className="text-sm font-medium text-white/80">Clip {mi + 1}</h2>
@@ -550,16 +642,16 @@ export default function AiClipProjectPage() {
                   title={job.result_titles?.[mi] ?? `Clip ${mi + 1}`}
                   score={momentFor(mi)?.score}
                   reason={momentFor(mi)?.reason}
-                  subtitleWords={job.result_subtitles?.[mi] ?? []}
+                  subtitleWords={wordsFor(mi)}
                   subtitleStyle={clipStyle(mi)}
                   jobId={job.id}
                   token={authToken}
-                  convertMode={convertMode}
+                  convertMode={modeFor(mi)}
                   onScheduled={(uid, t, render) => { handleScheduled(uid, t, render); setPreviewClipIndex(null); }}
-                  onStyleChange={(updates) => setSubtitleStyle((s) => ({ ...s, ...updates }))}
+                  onStyleChange={(updates) => changeClipStyle(mi, {...clipStyle(mi),...updates})}
                   onDragged={rememberDragged}
                   onDownloadChange={setDownloadInfo}
-                  cardWidth={320}
+                  cardWidth={280}
                   visible={previewClipIndex !== null}
                   volume={playerVolume(volume)}
                 />
@@ -571,7 +663,7 @@ export default function AiClipProjectPage() {
                   if (!moment?.reason && !moment?.hook_title) return null;
                   const tier = typeof moment.score === "number" ? viralityTier(moment.score) : null;
                   return (
-                    <div className="w-[320px] rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-2.5">
+                    <div className="w-[280px] rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-2.5">
                       {moment.reason && (
                         <div>
                           <div className="flex items-center gap-1.5 mb-1">
@@ -629,6 +721,19 @@ export default function AiClipProjectPage() {
 
               {/* Right: settings panel */}
               <div className="w-full md:w-80 md:max-h-[calc(100dvh-6rem)] flex-shrink-0 md:overflow-y-auto">
+                <div className="space-y-4 mb-4">
+                  <label className="block text-sm">Video shape
+                    <select className="block p-2 bg-neutral-900 rounded-xl mt-1" value={modeFor(mi)} onChange={e=>setModes({...modes,[mi]:e.target.value as ConvertMode})}>
+                      {CONVERT_MODE_OPTIONS.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}
+                    </select>
+                  </label>
+                  {original(mi) && <ClipEditor edit={edits[mi] ?? original(mi)!} duration={duration(mi)}
+                    onChange={edit=>setEdits({...edits,[mi]:edit})}/>}
+                  <button className="text-xs text-violet-200" onClick={()=>{
+                    const a={...edits},b={...modes},c={...localStyles}; delete a[mi];delete b[mi];delete c[mi];
+                    setEdits(a); setModes(b); setLocalStyles(c);
+                  }}>Reset this clip to project settings</button>
+                </div>
                 <SubtitleStylePicker style={clipStyle(mi)} onChange={(next) => changeClipStyle(mi, next)} />
               </div>
             </div>

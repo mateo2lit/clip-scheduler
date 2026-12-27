@@ -482,6 +482,18 @@ jobs:
           print(f"Source dimensions: {src_w}x{src_h}, duration: {clip_duration:.1f}s, mode: {mode}", flush=True)
           report("preparing")
 
+          edit = style.get("edit")
+          seek = []
+          offset = 0
+          if isinstance(edit, dict):
+              offset = caption_ass.number(edit.get("start"), 0, 0, clip_duration)
+              finish = caption_ass.number(edit.get("end"), clip_duration, offset, clip_duration)
+              if finish <= offset:
+                  raise ValueError("Invalid trim range")
+              clip_duration = finish - offset
+              seek = ["-ss", str(offset), "-t", str(clip_duration)]
+          split = style.get("split") if mode == "portrait_blur" else None
+
           # ── Compute target canvas ────────────────────────────────────────────────
           # Every mode except landscape re-frames onto a fixed canvas. The crop family
           # all share the same scale-to-fill maths; only the target size differs.
@@ -565,14 +577,22 @@ jobs:
                               current = cx
                           held.append((t, current))
 
-                      # Convert to pixel offsets in the scaled frame, dropping no-op moves.
-                      prev_px = None
-                      for t, cx in held:
-                          px = int(round(cx * pc_scale_w - TW / 2.0))
-                          px = max(0, min(max_crop_x, px))
-                          if prev_px is None or abs(px - prev_px) >= 2:
-                              reframe_cmds.append((t, px))
-                              prev_px = px
+                      # Interpolate each detected move at frame intervals and limit pan speed.
+                      last = None
+                      for n, (t, cx) in enumerate(held):
+                          t0, x0 = held[n - 1] if n else (t, cx)
+                          count = max(1, round((t-t0)*30))
+                          for k in range(1, count+1):
+                              u = k/count
+                              center = x0 + (cx-x0)*u*u*(3-2*u)
+                              px = max(0, min(max_crop_x, round(center*pc_scale_w - TW/2)))
+                              if last is not None:
+                                  px = max(last-20,min(last+20,px))
+                              if last != px:
+                                  reframe_cmds.append((max(0,t0+u*(t-t0)-offset),px))
+                              last = px
+                      before = [p for p in reframe_cmds if p[0] == 0]
+                      reframe_cmds = before[-1:] + [p for p in reframe_cmds if p[0] > 0]
 
                       if reframe_cmds:
                           # Open on the tracked position rather than centre, otherwise the
@@ -625,13 +645,30 @@ jobs:
               """One ffmpeg pass that reframes onto the canvas and burns captions on top of it."""
               if is_complex:
                   fc = vf_or_fc + (f";[out]{ASS_VF}[final]" if has_subs else ";[out]null[final]")
-                  return ["ffmpeg", "-i", "/tmp/clip.mp4", "-filter_complex", fc,
+                  return ["ffmpeg", *seek, "-i", "/tmp/clip.mp4", "-filter_complex", fc,
                           "-map", "[final]", "-map", "0:a:0?", *ENC, "/tmp/burned.mp4", "-y"]
-              return ["ffmpeg", "-i", "/tmp/clip.mp4", "-vf", vf_or_fc + sub_tail,
+              return ["ffmpeg", *seek, "-i", "/tmp/clip.mp4", "-vf", vf_or_fc + sub_tail,
                       "-map", "0:v:0", "-map", "0:a:0?", *ENC, "/tmp/burned.mp4", "-y"]
 
           report("rendering", 0)
-          if mode == "portrait_blur":
+          if isinstance(split, dict):
+              top = 2*round(TH*caption_ass.number(split.get("share"),30,15,65)/200)
+              def crop_box(key, h, label):
+                  box = split.get(key)
+                  if not isinstance(box,dict):
+                      box = {}
+                  w0 = caption_ass.number(box.get("width"),100,5,100)
+                  h0 = caption_ass.number(box.get("height"),100,5,100)
+                  x = caption_ass.number(box.get("x"),0,0,100-w0)
+                  y = caption_ass.number(box.get("y"),0,0,100-h0)
+                  w, bh = max(2,int(src_w*w0/200)*2), max(2,int(src_h*h0/200)*2)
+                  return (f"[0:v]crop={w}:{bh}:{int(src_w*x/100)}:{int(src_h*y/100)},"
+                          f"scale=1080:{h}:force_original_aspect_ratio=increase:force_divisible_by=2,"
+                          f"crop=1080:{h},setsar=1[{label}];")
+              fc = crop_box("camera", top, "cam")+crop_box("gameplay",TH-top,"play")
+              fc += "[cam][play]vstack=inputs=2,sidedata=mode=delete:type=DISPLAYMATRIX[out]"
+              rc, err = run_ffmpeg_with_progress(geometry_cmd(fc,True),clip_duration)
+          elif mode == "portrait_blur":
               # A phone clip keeps its rotation flag through a filter_complex although the frames are already
               # upright, and would then play sideways, so the flag is removed.
               fc = (f"[0:v]scale={bg_w}:{bg_h},crop={TW}:{TH}:{bg_crop_x}:{bg_crop_y},boxblur=20:4[bg];"
@@ -655,9 +692,9 @@ jobs:
                   print(f"Auto-reframe pass failed (rc={rc}), retrying as centre crop\n{err[-600:]}", flush=True)
                   rc, err = run_ffmpeg_with_progress(geometry_cmd(static_vf, False), clip_duration)
           else:  # landscape
-              if has_subs:
+              if has_subs or seek:
                   rc, err = run_ffmpeg_with_progress(
-                      ["ffmpeg", "-i", "/tmp/clip.mp4", "-vf", ASS_VF, "-map", "0:v:0", "-map", "0:a:0?",
+                      ["ffmpeg", *seek, "-i", "/tmp/clip.mp4", "-vf", ASS_VF if has_subs else "null", "-map", "0:v:0", "-map", "0:a:0?",
                        *ENC, "/tmp/burned.mp4", "-y"], clip_duration)
               else:
                   shutil.copy("/tmp/clip.mp4", "/tmp/burned.mp4")

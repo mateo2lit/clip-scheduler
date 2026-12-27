@@ -52,7 +52,7 @@ export const BLUR_SHARE = 0.028;
 
 /** Whether the finished clip differs from the stored one, so it has to be rendered first. */
 export const needsBurn = (style: SubtitleStyle, hasWords: boolean, mode: ConvertMode): boolean =>
-  mode !== "landscape" || (style.titleEnabled ?? true) || (style.animation !== "none" && hasWords);
+  !!style.edit || !!style.split || mode !== "landscape" || (style.titleEnabled ?? true) || (style.animation !== "none" && hasWords);
 
 // ── Dragging ─────────────────────────────────────────────────────────────────
 

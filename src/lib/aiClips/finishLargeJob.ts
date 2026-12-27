@@ -50,7 +50,7 @@ export async function finishLargeJob(
         if (!checkpoint) {
           const m = moments[i];
           onProgress({ phase: "cutting", clip: i + 1, total: moments.length });
-          const { blob, startSec } = await encodeClip(file, { startSec: m.start_sec, endSec: m.end_sec });
+          const { blob, startSec } = await encodeClip(file, { startSec: Math.max(0,m.start_sec-4), endSec: m.end_sec+4 });
 
           onProgress({ phase: "uploading", clip: i + 1, total: moments.length, fraction: 0 });
           // Clips keep the source quality (~100 MB for 45 s of 1080p60), so on a slow

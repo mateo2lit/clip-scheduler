@@ -64,7 +64,20 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     }
 
     const subtitles: any[] = job.result_subtitles ?? [];
-    const clipSubtitles = subtitles[clip_index] ?? [];
+    let clipSubtitles = subtitles[clip_index] ?? [];
+    const edit = subtitle_style?.edit;
+    if (edit) {
+      if (!Number.isFinite(edit.start) || !Number.isFinite(edit.end) || edit.start < 0 ||
+          edit.end-edit.start < 0.25 || edit.end > 3600 || !Array.isArray(edit.words) ||
+          edit.words.length !== clipSubtitles.length) {
+        return NextResponse.json({ok:false,error:"Check the clip times and words."},{status:400});
+      }
+      clipSubtitles = clipSubtitles.map((w:any,i:number)=>({
+        start:Math.max(0,w.start-edit.start), end:Math.min(edit.end,w.end)-edit.start,
+        word:String(edit.words[i]?.word ?? w.word).trim().slice(0,100)
+      })).filter((w:any)=>w.end > w.start && w.word);
+      subtitle_style.edit = {start:edit.start,end:edit.end};
+    }
 
     // Look up the source clip's storage path from the uploads row
     const uploadId = uploadIds[clip_index];

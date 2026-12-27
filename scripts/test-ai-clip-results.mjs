@@ -47,8 +47,12 @@ function fakeDb(job, ownedIds) {
       const q = { table, args: [], payload: null };
       queries.push(q);
       const answer = () => {
-        if (q.payload) return { data: null, error: null };
+        if (q.payload) return { data: {id: job.id}, error: null };
         if (table === "ai_clip_jobs") return { data: job, error: null };
+        if (table === "uploads" && q.args.some(a=>a[0]==="maybeSingle")) {
+          const id=q.args.find(a=>a[0]==="eq" && a[1]==="id")[2];
+          return { data:ownedIds.includes(id)?{file_path:"t/ai_j1_0_123.mp4"}:null };
+        }
         if (table === "uploads") return { data: ownedIds.map((id) => ({ id })), error: null };
         return { data: null, error: null };
       };
@@ -119,4 +123,17 @@ test("route: needs exactly one clip per moment", async () => {
 test("route: small-path or unfinished jobs aren't touched", async () => {
   assert.equal((await post(fakeDb(largeJob({ processing_path: "small" }), ["up1"]), [{ upload_id: "up1", start_sec: 100 }])).status, 409);
   assert.equal((await post(fakeDb(largeJob({ status: "detecting" }), ["up1"]), [{ upload_id: "up1", start_sec: 100 }])).status, 409);
+});
+
+test("a browser checkpoint keeps the real cut start and accepts an identical retry",async()=>{
+ const project=largeJob({result_moments_json:[{...moment,index:0}],updated_at:"2026-01-01T00:00:00Z"});
+ const db=fakeDb(project,["up1"]);
+ const checkpoint=(id)=>loadRoute(db).POST(new Request("https://clipdash.test/api/ai-clips/j1/clips",{
+   method:"POST",body:JSON.stringify({clip:{index:0,upload_id:id,start_sec:96}})}),{params:{id:"j1"}});
+ assert.equal((await checkpoint("other")).status,400);
+ assert.equal((await checkpoint("up1")).status,200);
+ assert.equal((await checkpoint("up1")).status,200);
+ const writes=db.queries.filter(q=>q.payload);
+ assert.equal(writes.length,1);
+ assert.equal(writes[0].payload.result_subtitles[0][0].start,4.5);
 });
