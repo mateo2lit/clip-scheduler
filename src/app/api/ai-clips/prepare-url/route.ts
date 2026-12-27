@@ -28,6 +28,7 @@ function normaliseTwitchUrl(rawUrl: string): string | null {
 }
 
 async function dispatchWorkflow(inputs: Record<string, string>) {
+  if (process.env.AI_CLIPS_RUNNER) return (await import("@/lib/dispatchClipWorker")).dispatchClipWorker("generate",inputs.job_id);
   if (!GITHUB_PAT) throw new Error("Processing unavailable");
   const res = await fetch(
     `https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/ai-clips.yml/dispatches`,

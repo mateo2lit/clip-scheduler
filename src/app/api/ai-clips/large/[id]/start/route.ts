@@ -84,6 +84,17 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       .eq("id", jobId).eq("status", "uploading").select("id").maybeSingle();
     if (!claimed) return NextResponse.json({ok:false,error:"Project already started or closed."},{status:409});
 
+    if (process.env.AI_CLIPS_RUNNER) {
+      try {
+        await (await import("@/lib/dispatchClipWorker")).dispatchClipWorker("large",jobId);
+        return NextResponse.json({ok:true,chunksTotal});
+      } catch {
+        await supabaseAdmin.from("ai_clip_jobs").update({status:"failed",error:"Cannot start processing."})
+          .eq("id",jobId).eq("status","transcribing");
+        return NextResponse.json({ok:false,error:"Cannot start processing."},{status:502});
+      }
+    }
+
     // Dispatch matrix workflow
     const ghPat = process.env.GITHUB_PAT;
     const ghRepo = process.env.GITHUB_REPO;  // e.g. "mateo2lit/clip-scheduler"

@@ -1,0 +1,41 @@
+name: Video container
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        type: choice
+        options: [generate, large, burn]
+        required: true
+      job_id:
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: video-container-${{ inputs.job_id }}
+  cancel-in-progress: false
+jobs:
+  process:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build worker
+        run: docker build -f worker/Dockerfile -t clip-worker .
+      - name: Process project
+        env:
+          KIND: ${{ inputs.kind }}
+          JOB_ID: ${{ inputs.job_id }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          CLIP_SPEECH: ${{ vars.CLIP_SPEECH }}
+        run: |
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges \
+            -e SUPABASE_URL -e SUPABASE_SERVICE_ROLE_KEY -e ANTHROPIC_API_KEY \
+            -e RESEND_API_KEY -e GROQ_API_KEY -e CLIP_SPEECH clip-worker "$KIND" "$JOB_ID"

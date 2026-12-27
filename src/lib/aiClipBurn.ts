@@ -16,6 +16,7 @@ export const BURN_MODES = [
 ] as const;
 
 export async function dispatchBurnWorkflow(inputs: Record<string, string>) {
+  if(process.env.AI_CLIPS_RUNNER) return (await import("@/lib/dispatchClipWorker")).dispatchClipWorker("burn",inputs.burn_job_id);
   const pat = process.env.GITHUB_PAT;
   const repo = process.env.GITHUB_REPO || "mateo2lit/clip-scheduler";
   if (!pat) throw new Error("GITHUB_PAT not set.");

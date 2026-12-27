@@ -1,0 +1,8 @@
+**
+!worker/run.cjs
+!scripts/*.py
+!.github/requirements/*.txt
+!.github/workflows/ai-*.yml
+!src/lib/aiClipsTranscriptMerge.ts
+!package.json
+!package-lock.json

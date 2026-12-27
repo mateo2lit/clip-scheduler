@@ -9,6 +9,7 @@ const GITHUB_PAT = process.env.GITHUB_PAT!;
 const GITHUB_REPO = process.env.GITHUB_REPO || "mateo2lit/clip-scheduler";
 
 async function dispatchWorkflow(inputs: Record<string, string>) {
+  if (process.env.AI_CLIPS_RUNNER) return (await import("@/lib/dispatchClipWorker")).dispatchClipWorker("generate",inputs.job_id);
   if (!GITHUB_PAT) throw new Error("GITHUB_PAT not set.");
   const res = await fetch(
     `https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/ai-clips.yml/dispatches`,

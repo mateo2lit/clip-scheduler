@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WORKFLOWS = [
   "ai-clips.yml",
+  "ai-clips-container.yml",
   "ai-clip-burn.yml",
   "ai-clips-merge.yml",
   "ai-clips-transcribe-chunk.yml",
