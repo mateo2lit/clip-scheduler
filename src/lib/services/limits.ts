@@ -2,6 +2,7 @@
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { apiError } from "@/lib/apiV1/errors";
 import { PLATFORM_LABELS, type Platform } from "@/lib/apiV1/schemas";
+import { pacificDay } from "@/lib/postingRules";
 import { storageLimitBytes } from "@/lib/storageLimits";
 
 export const MAX_UPLOAD_BYTES = 1_073_741_824;
@@ -120,39 +121,92 @@ export async function checkAccountCap(
   }
 }
 
-/** The cap minus the busier of the two windows around `now`, never below 0. */
-export async function postsRemainingToday(account: { id: string; provider: Platform }, now: Date): Promise<number> {
+/**
+ * The cap minus the busier of the two windows around `now`, never below 0. For YouTube also at most
+ * what is left of the team's own daily limit through the API (never the shared one, which would
+ * tell a caller about other customers).
+ */
+export async function postsRemainingToday(account: { id: string; provider: Platform; team_id: string }, now: Date): Promise<number> {
   const { before, after } = await capCounts(account.id, now);
-  return Math.max(DAILY_CAPS[account.provider] - Math.max(before, after), 0);
+  const left = Math.max(DAILY_CAPS[account.provider] - Math.max(before, after), 0);
+  if (account.provider !== "youtube") return left;
+  const used = await youtubeRowsOn(pacificDay(now.getTime()), { teamId: account.team_id, drafts: true });
+  return Math.min(left, Math.max(YOUTUBE_DAILY_LIMITS.connector_team - used.filter(fromConnector).length, 0));
 }
 
-// ---- Project-wide YouTube guard (API quota protection, all teams) ----
-
-/** YouTube posts made through the API or MCP, across every team, per rolling 24 hours. */
-export const PROJECT_YOUTUBE_API_DAILY_CAP = 80;
+// ---- YouTube's daily uploads (one allowance for all of Clip Dash) ----
 
 /**
- * Throws cap_reached (scope project_youtube) when adding `newRows` YouTube posts would take the
- * API/MCP-made ones created in the last 24 hours (cap statuses only) over the cap. Rows without a
- * source (website, legacy) never count. `excludePostIds`: stored rows that are among the new ones
- * (an approval counts its own rows once, as new).
+ * Google gives the whole project 100 uploads (videos.insert calls) a day, from midnight to midnight
+ * Pacific time. These keep the API and AI apps (the "connector") from using up what the website
+ * needs. The website itself is never limited by them. If Google grants more, scale them together.
  */
-export async function checkProjectYouTubeGuard(newRows: number, now: Date, excludePostIds: string[] = []): Promise<void> {
-  if (newRows <= 0) return;
-  let q = supabaseAdmin
-    .from("scheduled_posts")
-    .select("id", { count: "exact", head: true })
-    .eq("provider", "youtube")
-    .in("source", ["api", "mcp"])
-    .in("status", [...CAP_COUNTED_STATUSES])
-    .gte("created_at", new Date(now.getTime() - DAY_MS).toISOString());
-  if (excludePostIds.length) q = q.not("id", "in", `(${excludePostIds.join(",")})`);
-  const { count, error } = await q;
-  if (error) throw new Error(`project youtube count failed: ${error.message}`);
-  const used = count ?? 0;
-  if (used + newRows > PROJECT_YOUTUBE_API_DAILY_CAP) {
-    // The count covers every team's posts, so it never goes back to the caller.
-    throw apiError("cap_reached", { scope: "project_youtube", platform: PLATFORM_LABELS.youtube, limit: PROJECT_YOUTUBE_API_DAILY_CAP });
+export const YOUTUBE_DAILY_LIMITS = Object.freeze({
+  /** Uploads through the connector, all customers together. */
+  connector: 40,
+  /** Uploads through the connector, per team. */
+  connector_team: 5,
+  /** Uploads from everywhere, the website included, at which the connector stops; the rest is for retries. */
+  all_sources: 90,
+});
+
+type PacificDay = ReturnType<typeof pacificDay>;
+type YouTubeRow = { id: string; team_id: string | null; source: string | null; status: string };
+const fromConnector = (r: YouTubeRow) => r.source === "api" || r.source === "mcp";
+/** PostgREST returns at most this many rows; far over every limit above, so a capped read still refuses. */
+const YOUTUBE_ROWS_READ = 1000;
+
+/**
+ * The YouTube posts that use one of the day's uploads, as far as our own rows tell: posted that day;
+ * scheduled for it and not out yet; or failed after YouTube had taken the video. (An upload whose
+ * post was deleted later, or whose request YouTube counted and refused, can't be seen here:
+ * all_sources stays under Google's 100 for that.) `drafts` adds posts still waiting for approval,
+ * which have used nothing yet.
+ */
+async function youtubeRowsOn(day: PacificDay, { teamId, drafts = false }: { teamId?: string; drafts?: boolean } = {}): Promise<YouTubeRow[]> {
+  const from = new Date(day.start).toISOString(), to = new Date(day.end).toISOString();
+  const read = (at: "scheduled_for" | "posted_at", statuses: string[]) => {
+    let q = supabaseAdmin.from("scheduled_posts").select("id, team_id, source, status").eq("provider", "youtube").in("status", statuses).gte(at, from).lt(at, to);
+    if (teamId) q = q.eq("team_id", teamId);
+    return q;
+  };
+  const answers = await Promise.all([
+    read("posted_at", ["posted"]).limit(YOUTUBE_ROWS_READ),
+    read("scheduled_for", ["scheduled", "posting", "ig_processing", ...(drafts ? ["pending_approval"] : [])]).limit(YOUTUBE_ROWS_READ),
+    // The worker keeps YouTube's video id here from the moment the upload is done.
+    read("scheduled_for", ["failed"]).not("ig_container_id", "is", null).limit(YOUTUBE_ROWS_READ),
+  ]);
+  const failed = answers.find((a) => a.error);
+  if (failed) throw new Error(`youtube day count failed: ${failed.error!.message}`);
+  return answers.flatMap((a) => (a.data ?? []) as YouTubeRow[]);
+}
+
+/**
+ * Throws cap_reached when posts going out at `goesOutAt` would take their Pacific day over a limit:
+ * the team's own (scope team_youtube) or a shared one (scope project_youtube, whose error says
+ * nothing about how much is used or by whom). `drafts`: the posts are still to be approved, so the
+ * team's other drafts for that day count too; the shared limits never count a draft.
+ * `excludePostIds`: stored rows that are the posts being checked.
+ */
+export async function checkYouTubeLimits(teamId: string, goesOutAt: Date[], { drafts, excludePostIds = [] }: { drafts: boolean; excludePostIds?: string[] }): Promise<void> {
+  const byDay = new Map<string, { day: PacificDay; posts: number }>();
+  for (const at of goesOutAt) {
+    const day = pacificDay(at.getTime());
+    const known = byDay.get(day.date);
+    if (known) known.posts++;
+    else byDay.set(day.date, { day, posts: 1 });
+  }
+  for (const { day, posts } of byDay.values()) {
+    const [everyone, team] = await Promise.all([youtubeRowsOn(day), youtubeRowsOn(day, { teamId, drafts })]);
+    const count = (rows: YouTubeRow[]) => rows.filter((r) => !excludePostIds.includes(r.id)).length;
+    const details = { platform: PLATFORM_LABELS.youtube, day: day.date };
+    if (count(team.filter(fromConnector)) + posts > YOUTUBE_DAILY_LIMITS.connector_team) {
+      throw apiError("cap_reached", { scope: "team_youtube", ...details, limit: YOUTUBE_DAILY_LIMITS.connector_team });
+    }
+    if (count(everyone.filter(fromConnector)) + posts > YOUTUBE_DAILY_LIMITS.connector || count(everyone) + posts > YOUTUBE_DAILY_LIMITS.all_sources) {
+      console.error(`[api] YouTube's shared daily allowance is used up for ${day.date}`);
+      throw apiError("cap_reached", { scope: "project_youtube", ...details });
+    }
   }
 }
 

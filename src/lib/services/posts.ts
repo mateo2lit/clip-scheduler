@@ -26,7 +26,7 @@ import { loadActorAccounts, requireActorAccounts, requirePlatformOn, type Accoun
 import { notifyWithinLimit } from "./approvalEmail";
 import { audit, auditEntryFor } from "./audit";
 import { withIdempotency } from "./idempotency";
-import { PENDING_APPROVAL_DAYS, RATE_LIMITS, checkAccountCap, checkProjectYouTubeGuard, enforce, postsRemainingToday, rateLimit, rateRemaining } from "./limits";
+import { PENDING_APPROVAL_DAYS, RATE_LIMITS, checkAccountCap, checkYouTubeLimits, enforce, postsRemainingToday, rateLimit, rateRemaining } from "./limits";
 import { captionProblem, composedText, publishedText, type ComposedText, type PublishedText } from "./postPreview";
 import { loadTicket, loadUpload, uploadView, type UploadRow } from "./uploadTickets";
 import { POST_COLUMNS, isMissingColumn, needsChoicesFor, pendingAgain, rowNeedsChoices, rowSettings, skippedApproval, type PostRow, type Settings } from "./postRows";
@@ -310,7 +310,7 @@ type PostPlan = { now: number; errors: Issue[]; targets: TargetPlan[]; autoEligi
 /**
  * Everything createPost would check, in this order: the upload; the time; the accounts; one X
  * account per group; per target (settings, title, caption length, duplicates, X across accounts,
- * the account's cap); the project YouTube guard. `collect: false` throws the first problem;
+ * the account's cap); YouTube's daily limits. `collect: false` throws the first problem;
  * `collect: true` gathers them (top-level vs per target). Writes nothing.
  */
 async function planPost(actor: Actor, input: CreatePostInput, collect: boolean, source: "api" | "mcp"): Promise<PostPlan> {
@@ -345,7 +345,10 @@ async function planPost(actor: Actor, input: CreatePostInput, collect: boolean, 
   if (failed) throw failed.reason;
 
   const youtubeRows = targets.filter((t) => t.account?.provider === "youtube").length;
-  await check(collect, errors, "targets", () => checkProjectYouTubeGuard(youtubeRows, new Date(now)));
+  if (youtubeRows > 0 && scheduledFor) {
+    const at = Array.from({ length: youtubeRows }, () => scheduledFor);
+    await check(collect, errors, "targets", () => checkYouTubeLimits(actor.teamId, at, { drafts: true }));
+  }
 
   const eligible = targets.map((t) => t.account !== null && isAutoEligible(actor, t.account, t.needsChoices));
   const autoEligible = eligible.every(Boolean);
@@ -701,6 +704,9 @@ async function planEdit(actor: Actor, row: PostRow, account: AccountRow, input: 
   if (input.scheduled_for !== undefined && Date.parse(input.scheduled_for) !== Date.parse(row.scheduled_for ?? "")) {
     const at = checkScheduledFor(input.scheduled_for, now, "scheduled_for");
     await checkAccountCap(account, at, [row.id]);
+    if (account.provider === "youtube" && !madeOnWebsite(row)) {
+      await checkYouTubeLimits(actor.teamId, [at], { drafts: row.status === "pending_approval" || actor.mode !== "auto", excludePostIds: [row.id] });
+    }
     values.scheduled_for = at.toISOString();
     changed.push("scheduled_for");
   }
@@ -791,7 +797,7 @@ export async function cancelPost(actor: Actor, postId: string): Promise<{ id: st
 /**
  * Retries a failed post now: scheduled_for becomes now (the time it really goes out, which the
  * caps count). Checks that the platform is not off, the video is still there, the account's cap and
- * (YouTube) the project guard at now, then spends one post of the key's posts-per-day allowance.
+ * (YouTube) the daily limits at now, then spends one post of the key's posts-per-day allowance.
  * With a prepare key it always goes to pending_approval, whoever made it and even if a person
  * approved it before: they approved another time. With an auto key, a post a person approved, or
  * one made on the website, goes back to scheduled without a new approval, and an API post that
@@ -826,7 +832,7 @@ export async function retryPost(actor: Actor, postId: string): Promise<PostView>
   const now = new Date();
   const nowIso = now.toISOString();
   await checkAccountCap(account, now, [row.id]);
-  if (account.provider === "youtube") await checkProjectYouTubeGuard(1, now);
+  if (account.provider === "youtube") await checkYouTubeLimits(actor.teamId, [now], { drafts: toPending, excludePostIds: [row.id] });
 
   enforce(await rateLimit(actorKey(actor), "posts"), "posts");
 

@@ -315,7 +315,7 @@ test("a concurrent claim is reported as a conflict, never as success", async () 
   assert.deepEqual([out.status, db4.tables.scheduled_posts[0].description, db4.tables.scheduled_posts[0].approved_at], ["pending_approval", "new", null]);
 });
 
-test("retry re-checks the account cap and the project YouTube guard", async () => {
+test("retry re-checks the account cap and YouTube's daily limits", async () => {
   const busy = Array.from({ length: 50 }, (_, n) => row({ id: id(1800 + n), group_id: id(1900), scheduled_for: iso(NOW - (n + 1) * 60_000) }));
   // Its old time is far from the busy hour, but it would go out now.
   await assert.rejects(svc(makeDb({ scheduled_posts: [row({ status: "failed", scheduled_for: iso(NOW - 40 * HOUR) }), ...busy] })).retryPost(testActor(), P), code("cap_reached"));
@@ -328,10 +328,19 @@ test("retry re-checks the account cap and the project YouTube guard", async () =
   await assert.rejects(svc(twice).retryPost(testActor(), P2), code("cap_reached"));
   assert.equal(twice.tables.scheduled_posts.find((r) => r.id === P2).status, "failed");
   const ytRows = Array.from({ length: 80 }, (_, n) => ({ id: id(2000 + n), team_id: T.otherTeam, provider: "youtube", source: "api", status: "posted",
-    platform_account_id: id(3000 + n), scheduled_for: iso(NOW - HOUR), created_at: iso(NOW - HOUR) }));
+    platform_account_id: id(3000 + n), scheduled_for: iso(NOW - HOUR), posted_at: iso(NOW - HOUR), created_at: iso(NOW - HOUR) }));
   const yt = row({ status: "failed", provider: "youtube", platform_account_id: A.yt, title: "V" });
   await assert.rejects(svc(makeDb({ scheduled_posts: [yt, ...ytRows] }), emailMock(), PREVIEW).retryPost(testActor(), P),
     (e) => e.code === "cap_reached" && e.details.scope === "project_youtube");
+});
+
+test("moving a YouTube post to a day that is full is refused; not a website post", async () => {
+  const full = Array.from({ length: 5 }, (_, n) => ({ id: id(2000 + n), team_id: T.team, provider: "youtube", source: "api", status: "pending_approval",
+    platform_account_id: id(3000 + n), scheduled_for: iso(NOW + 72 * HOUR), created_at: iso(NOW - HOUR) }));
+  const yt = (over) => row({ provider: "youtube", platform_account_id: A.yt, title: "V", youtube_settings: { made_for_kids: false }, ...over });
+  const move = (r) => svc(makeDb({ scheduled_posts: [r, ...full] }), emailMock(), PREVIEW).updatePost(testActor(), P, { scheduled_for: iso(NOW + 73 * HOUR) });
+  await assert.rejects(move(yt({ status: "pending_approval" })), (e) => e.code === "cap_reached" && e.details.scope === "team_youtube");
+  assert.equal(plain(await move(yt({ source: "web" }))).status, "pending_approval");
 });
 
 test("retry of a post no person approved: scheduled only if it could still skip approval now", async () => {

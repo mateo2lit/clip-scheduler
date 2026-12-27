@@ -29,7 +29,7 @@ import { stableStringify } from "@/lib/apiV1/stableJson";
 import { ApproveBody, PLATFORMS, PLATFORM_LABELS, accountDisplayName, type ApproveInput, type Platform } from "@/lib/apiV1/schemas";
 import type { WebActor } from "@/lib/auth/actor";
 import { audit, auditEntryFor } from "./audit";
-import { PENDING_APPROVAL_DAYS, checkAccountCap, checkProjectYouTubeGuard, rateLimit } from "./limits";
+import { PENDING_APPROVAL_DAYS, checkAccountCap, checkYouTubeLimits, rateLimit } from "./limits";
 import { publishedText, type PublishedText } from "./postPreview";
 import { POST_COLUMNS, rowNeedsChoices, rowSettings, type PostRow } from "./postRows";
 // One direction only: posts.ts never imports this module.
@@ -599,8 +599,8 @@ async function checkVideos(teamId: string, rows: ApprovalRow[]): Promise<void> {
  * a stored board still the account's (else the board becomes a choice), every open choice made and
  * no other; TikTok choices against creator info and the video's length, a chosen board against the
  * account; duplicates and X's rules; caps at the time each post will go out (a
- * passed time becomes now; the rows count against each other, not themselves); the project YouTube
- * guard. Then one api_approve_rows call, conditional on each row still being pending on the same
+ * passed time becomes now; the rows count against each other, not themselves); YouTube's
+ * daily limits. Then one api_approve_rows call, conditional on each row still being pending on the same
  * account with the exact pending_since read here: false (something changed) is content_changed and
  * nothing is approved.
  */
@@ -679,8 +679,8 @@ export async function approveGroup(web: WebActor, groupId: string, input: Approv
     const together = goesOutAt.filter((_, j) => j !== i && rows[j].platform_account_id === rows[i].platform_account_id);
     await checkAccountCap(accountOf(rows[i]), goesOutAt[i], ids, together);
   }
-  const youtubeApiRows = rows.filter((r) => r.provider === "youtube" && (r.source === "api" || r.source === "mcp")).length;
-  await checkProjectYouTubeGuard(youtubeApiRows, new Date(now), ids);
+  const youtubeTimes = goesOutAt.filter((_, i) => rows[i].provider === "youtube" && (rows[i].source === "api" || rows[i].source === "mcp"));
+  await checkYouTubeLimits(web.teamId, youtubeTimes, { drafts: false, excludePostIds: ids });
 
   const { data, error } = await supabaseAdmin.rpc("api_approve_rows", { p_team_id: web.teamId, p_approved_by: web.userId, p_rows: writes });
   if (error) throw new Error(`approval write failed: ${error.code ?? ""}`.trim());

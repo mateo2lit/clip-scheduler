@@ -235,11 +235,22 @@ test("the validate route takes read keys and is not a write", async () => {
   assert.equal(db.tables.scheduled_posts.length, 0);
 });
 
-test("project guard: the 81st API YouTube post in 24 hours is refused", async () => {
-  const rows = Array.from({ length: 80 }, (_, n) => ({ id: id(1400 + n), team_id: T.otherTeam, provider: "youtube", source: "api", status: "posted", created_at: iso(NOW - HOUR), scheduled_for: iso(NOW - 2 * HOUR) }));
-  await assert.rejects(posts(makeDb({ scheduled_posts: rows }), { env: PREVIEW }).createPost(testActor(), body({ title: "Launch", targets: [{ account_id: A.yt, settings: { privacy_status: "private", made_for_kids: false } }] })),
-    // Other teams' activity never reaches the caller: no count in the details.
-    (e) => e.code === "cap_reached" && e.details.scope === "project_youtube" && JSON.stringify(Object.keys(e.details).sort()) === '["limit","platform","scope"]');
+test("YouTube's shared daily limit: refused for the day the post goes out, without saying how much is used", async () => {
+  const rows = Array.from({ length: 40 }, (_, n) => ({ id: id(1400 + n), team_id: T.otherTeam, provider: "youtube", source: "api", status: "scheduled", created_at: iso(NOW - 90 * HOUR), scheduled_for: iso(NOW + 48 * HOUR) }));
+  const make = (at) => posts(makeDb({ scheduled_posts: rows }), { env: PREVIEW }).createPost(testActor(), body({ title: "Launch", schedule: { type: "at", at }, targets: [{ account_id: A.yt, settings: { privacy_status: "private", made_for_kids: false } }] }));
+  // Other teams' activity never reaches the caller: no count and no limit in the details.
+  await assert.rejects(make(iso(NOW + 49 * HOUR)), (e) => e.code === "cap_reached" && JSON.stringify(Object.keys(e.details).sort()) === '["day","platform","scope"]'
+    && e.details.scope === "project_youtube" && !/\b(40|90|100)\b/.test(e.message));
+  assert.equal((await make(iso(NOW + 24 * HOUR))).group.status, "pending_approval", "another day has room");
+});
+
+test("a team can have 5 YouTube posts a day through the API, posts waiting for approval included", async () => {
+  const target = { account_id: A.yt, settings: { privacy_status: "private", made_for_kids: false } };
+  const mine = (n, over = {}) => ({ id: id(1400 + n), team_id: T.team, provider: "youtube", source: "mcp", status: "pending_approval", platform_account_id: id(1450 + n), created_at: iso(NOW - HOUR), scheduled_for: iso(NOW + HOUR), ...over });
+  const five = Array.from({ length: 5 }, (_, n) => mine(n));
+  const make = (rows) => posts(makeDb({ scheduled_posts: rows }), { env: PREVIEW }).createPost(testActor(), body({ title: "Launch", targets: [target] }));
+  await assert.rejects(make(five), (e) => e.code === "cap_reached" && e.details.scope === "team_youtube" && /over 5 YouTube posts/.test(e.message));
+  assert.equal((await make([...five.slice(1), mine(9, { source: "web", status: "scheduled" })])).group.posts.length, 1, "the website's own posts do not count for it");
 });
 
 // ---- Fix round 1 ----

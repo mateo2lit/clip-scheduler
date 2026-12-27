@@ -375,6 +375,18 @@ export function nextPacificMidnight(nowMs: number): number {
   return at;
 }
 
+/**
+ * YouTube's quota day that `ms` falls in: from midnight in Los Angeles (`start`) up to the next one
+ * (`end`, not included). 23 or 25 hours long when the clocks change. `date` is that day, YYYY-MM-DD.
+ */
+export function pacificDay(ms: number): { start: number; end: number; date: string } {
+  const end = nextPacificMidnight(ms);
+  // 26 hours before a midnight is always late on the day before.
+  const start = nextPacificMidnight(end - 26 * 3_600_000);
+  const date = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(start));
+  return { start, end, date };
+}
+
 const YOUTUBE_TITLE_MAX = 100;
 const YOUTUBE_DESCRIPTION_MAX_BYTES = 5000;
 

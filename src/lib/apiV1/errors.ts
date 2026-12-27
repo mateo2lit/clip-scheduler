@@ -203,8 +203,11 @@ export const API_ERRORS = {
   cap_reached: {
     status: 409,
     message: (d) =>
+      // The shared limit: never how much of it is used, or by whom.
       d.scope === "project_youtube"
-        ? `Clip Dash has reached its limit of ${d.limit} YouTube posts made through the API in the last 24 hours. Try again later, or post this video from the Clip Dash website.`
+        ? `Clip Dash can't take more YouTube posts through AI apps or the API for ${d.day} (Pacific time). Choose another day, or post this video from the Clip Dash website.`
+        : d.scope === "team_youtube"
+        ? `This would take the workspace over ${d.limit} YouTube posts made through AI apps or the API for ${d.day} (Pacific time), the most it can have in a day; posts waiting for approval count too. Choose another day, or post this video from the Clip Dash website.`
         : `${d.platform} account ${d.account_id} already has ${d.count} posts within 24 hours of ${d.at}; the limit is ${d.cap} per 24 hours. Choose a time at least 24 hours away from those posts.`,
   },
   rate_limited: {

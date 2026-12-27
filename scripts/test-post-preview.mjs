@@ -6,6 +6,7 @@ import { makeDb, loadService, T, NOW, HOUR, iso, id } from "./apiFixtures.mjs";
 import { cleanYouTubeText, joinCaption, publishableTitle } from "../src/lib/postingRules.ts";
 import { shortenForBluesky } from "../src/lib/blueskyCaption.ts";
 
+const plain = (x) => JSON.parse(JSON.stringify(x));
 const p = () => loadTs("src/lib/services/postPreview.ts");
 // The checks below compare field, limit and length; the unit has its own test.
 const withoutUnit = (r) => { if (!r) return r; const { unit, ...rest } = JSON.parse(JSON.stringify(r)); return rest; };
@@ -50,32 +51,62 @@ test("caption limits: X 280, Bluesky 300 graphemes, Instagram/TikTok 2200, Linke
   assert.deepEqual(c("facebook", { title: "t", caption: "d".repeat(5001) }), { field: "caption", limit: 5000, length: 5001 });
 });
 
-test("project guard: 80 API-made YouTube posts per 24 hours across all teams", async () => {
-  const row = (n, over = {}) => ({ id: id(900 + n), team_id: n % 2 ? T.team : T.otherTeam, provider: "youtube", source: "api", status: "scheduled", created_at: iso(NOW - HOUR), ...over });
-  const rows = [...Array.from({ length: 79 }, (_, n) => row(n)), row(80, { source: "web" }), row(81, { created_at: iso(NOW - 25 * HOUR) })];
-  const l = loadService("src/lib/services/limits.ts", makeDb({ scheduled_posts: rows }));
-  await l.checkProjectYouTubeGuard(1, new Date(NOW));
-  await assert.rejects(l.checkProjectYouTubeGuard(2, new Date(NOW)), (e) => e.code === "cap_reached" && e.details.scope === "project_youtube" && /80 YouTube posts/.test(e.message));
+// ---- YouTube's daily limits ----
+
+const youtubeRows = (n, over = {}, from = 700) => Array.from({ length: n }, (_, i) => ({ id: id(from + i), team_id: T.otherTeam, provider: "youtube", source: "api",
+  status: "scheduled", scheduled_for: iso(NOW), created_at: iso(NOW - 400 * HOUR), ...over }));
+const youtubeCheck = (rows, at = [new Date(NOW)], opts = {}) =>
+  loadService("src/lib/services/limits.ts", makeDb({ scheduled_posts: rows })).checkYouTubeLimits(T.team, at, { drafts: false, ...opts });
+const capped = (scope) => (e) => e.code === "cap_reached" && e.details.scope === scope;
+
+test("YouTube through the API: 40 a day for all teams, 5 a day per team, and it stops when everything together reaches 90", async () => {
+  const l = loadService("src/lib/services/limits.ts", makeDb());
+  assert.deepEqual(plain(l.YOUTUBE_DAILY_LIMITS), { connector: 40, connector_team: 5, all_sources: 90 });
+  await youtubeCheck(youtubeRows(39));
+  await assert.rejects(youtubeCheck(youtubeRows(40)), capped("project_youtube"));
+  await youtubeCheck(youtubeRows(4, { team_id: T.team }));
+  await assert.rejects(youtubeCheck(youtubeRows(5, { team_id: T.team })), capped("team_youtube"));
+  await assert.rejects(youtubeCheck(youtubeRows(4, { team_id: T.team }), [new Date(NOW), new Date(NOW + HOUR)]), capped("team_youtube"), "posts approved together count together");
+  // The website's uploads use the same allowance.
+  const site = (n) => youtubeRows(n, { source: "web", status: "posted", posted_at: iso(NOW - HOUR), scheduled_for: iso(NOW - 48 * HOUR) });
+  await youtubeCheck(site(89));
+  await assert.rejects(youtubeCheck(site(90)), capped("project_youtube"));
 });
 
-test("project guard counts MCP posts and the cap statuses only; legacy rows without a source never count", async () => {
-  const row = (n, over = {}) => ({ id: id(700 + n), team_id: T.team, provider: "youtube", source: "mcp", status: "pending_approval", created_at: iso(NOW - HOUR), ...over });
-  const counted = Array.from({ length: 78 }, (_, n) => row(n, { status: ["pending_approval", "scheduled", "posting", "ig_processing", "posted"][n % 5] }));
-  const ignored = [
-    row(90, { status: "failed" }),
-    row(91, { status: "cancelled" }),
-    row(92, { status: "draft" }),
-    row(93, { source: undefined }), // legacy row: no source column value
-    row(94, { provider: "tiktok", source: "api" }),
-  ];
-  for (const r of ignored) if (r.source === undefined) delete r.source;
-  const l = loadService("src/lib/services/limits.ts", makeDb({ scheduled_posts: [...counted, ...ignored] }));
-  assert.equal(l.PROJECT_YOUTUBE_API_DAILY_CAP, 80);
-  await l.checkProjectYouTubeGuard(2, new Date(NOW));
-  // Refused at 78 + 3; the details carry no count (other teams' activity is not the caller's to see).
-  await assert.rejects(l.checkProjectYouTubeGuard(3, new Date(NOW)), (e) => e.code === "cap_reached" && JSON.stringify(e.details) === '{"scope":"project_youtube","platform":"YouTube","limit":80}');
-  // Nothing new to add: never refused, whatever the count.
-  await l.checkProjectYouTubeGuard(0, new Date(NOW));
+test("only real uploads use the shared allowance: never a draft, a failed upload only if YouTube took the video", async () => {
+  await youtubeCheck([
+    ...youtubeRows(60, { status: "pending_approval" }, 700), ...youtubeRows(60, { status: "failed", ig_container_id: null }, 800),
+    ...youtubeRows(60, { status: "draft" }, 900), ...youtubeRows(60, { provider: "tiktok" }, 1000),
+  ]);
+  await assert.rejects(youtubeCheck([...youtubeRows(30), ...youtubeRows(10, { status: "failed", ig_container_id: "vid" }, 800)]), capped("project_youtube"));
+  // The team's own drafts count for its own limit when another is made, not when one is approved.
+  const drafts = youtubeRows(5, { team_id: T.team, status: "pending_approval" });
+  await assert.rejects(youtubeCheck(drafts, undefined, { drafts: true }), capped("team_youtube"));
+  await youtubeCheck(drafts, undefined, { drafts: false });
+  await youtubeCheck(drafts, undefined, { drafts: true, excludePostIds: [drafts[0].id] });
+  await youtubeCheck([], []); // nothing to add
+});
+
+test("the shared refusal says nothing about how much is used or by whom", async () => {
+  await assert.rejects(youtubeCheck(youtubeRows(40)), (e) => {
+    assert.deepEqual(plain(e.details), { scope: "project_youtube", platform: "YouTube", day: "2026-12-09" });
+    return !/\b\d{1,3} (YouTube|posts)|\b(40|90|100)\b|customer|\bother/i.test(e.message);
+  });
+});
+
+test("YouTube's day runs from midnight to midnight Pacific, also when the clocks change", async () => {
+  const { pacificDay } = await import("../src/lib/postingRules.ts");
+  const day = (at) => { const d = pacificDay(Date.parse(at)); return [iso(d.start), iso(d.end), d.date]; };
+  assert.deepEqual(day("2026-12-09T12:00:00Z"), ["2026-12-09T08:00:00.000Z", "2026-12-10T08:00:00.000Z", "2026-12-09"]);
+  assert.deepEqual(day("2026-12-09T07:59:59.999Z"), ["2026-12-08T08:00:00.000Z", "2026-12-09T08:00:00.000Z", "2026-12-08"]);
+  assert.deepEqual(day("2026-12-09T08:00:00Z"), ["2026-12-09T08:00:00.000Z", "2026-12-10T08:00:00.000Z", "2026-12-09"]);
+  // Spring forward (23 hours) and fall back (25 hours), from both ends of the day.
+  for (const at of ["2027-03-14T08:00:00Z", "2027-03-15T06:59:59Z"]) assert.deepEqual(day(at), ["2027-03-14T08:00:00.000Z", "2027-03-15T07:00:00.000Z", "2027-03-14"]);
+  for (const at of ["2027-11-07T07:00:00Z", "2027-11-08T07:59:59Z"]) assert.deepEqual(day(at), ["2027-11-07T07:00:00.000Z", "2027-11-08T08:00:00.000Z", "2027-11-07"]);
+  assert.deepEqual(day("2027-03-13T12:00:00Z").slice(1), ["2027-03-14T08:00:00.000Z", "2027-03-13"]);
+  // The day after counts on its own.
+  await youtubeCheck(youtubeRows(40), [new Date("2026-12-10T08:00:00Z")]);
+  await assert.rejects(youtubeCheck(youtubeRows(40), [new Date("2026-12-10T07:59:59Z")]), capped("project_youtube"));
 });
 
 // ---- Fix round 1: mirror the uploaders, not only the worker ----

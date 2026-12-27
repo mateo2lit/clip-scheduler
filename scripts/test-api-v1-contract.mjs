@@ -66,14 +66,14 @@ test("since with an unencoded + offset (it arrives as a space) is read as +hh:mm
 
 // ── E9: numbers in messages come from the constants ──
 
-test("messages take their numbers from details: upload size, link window, pending days, the YouTube guard", async () => {
+test("messages take their numbers from details: upload size, link window, pending days, the team's YouTube limit", async () => {
   const { ApiError } = loadTs("src/lib/apiV1/errors.ts");
   assert.match(new ApiError("upload_too_large", { size_mb: 3000, max_mb: 512 }).message, /largest upload allowed is 512 MB/);
   assert.match(new ApiError("drop_link_expired", { hours: 3 }).message, /links last 3 hours/);
   assert.match(new ApiError("post_not_found", { post_id: "p", pending_days: 9 }).message, /after 9 days without approval/);
   assert.match(new ApiError("group_not_found", { group_id: "g", pending_days: 9 }).message, /after 9 days without approval/);
-  const guard = new ApiError("cap_reached", { scope: "project_youtube", platform: "YouTube", limit: 70 }).message;
-  assert.match(guard, /70 YouTube posts made through the API in the last 24 hours/);
+  const guard = new ApiError("cap_reached", { scope: "team_youtube", platform: "YouTube", limit: 7, day: "2026-12-30" }).message;
+  assert.match(guard, /over 7 YouTube posts made through AI apps or the API for 2026-12-30 \(Pacific time\)/);
   assert.doesNotMatch(guard, /today|tomorrow/i);
 
   // And the services pass the constants.
@@ -84,9 +84,9 @@ test("messages take their numbers from details: upload size, link window, pendin
   const posts = loadService("src/lib/services/posts.ts", makeDb());
   await assert.rejects(posts.getPost(testActor(), id(4999)), (e) => e.details.pending_days === limits.PENDING_APPROVAL_DAYS && /7 days/.test(e.message));
   await assert.rejects(posts.getPostGroup(testActor(), id(4999)), (e) => e.details.pending_days === limits.PENDING_APPROVAL_DAYS);
-  const yt = Array.from({ length: 80 }, (_, n) => ({ id: id(4200 + n), team_id: T.team, provider: "youtube", source: "api", status: "scheduled", created_at: iso(NOW - HOUR) }));
-  await assert.rejects(loadService("src/lib/services/limits.ts", makeDb({ scheduled_posts: yt })).checkProjectYouTubeGuard(1, new Date(NOW)),
-    (e) => e.details.limit === 80 && e.details.count === undefined && /in the last 24 hours/.test(e.message));
+  const yt = Array.from({ length: 5 }, (_, n) => ({ id: id(4200 + n), team_id: T.team, provider: "youtube", source: "api", status: "scheduled", scheduled_for: iso(NOW) }));
+  await assert.rejects(loadService("src/lib/services/limits.ts", makeDb({ scheduled_posts: yt })).checkYouTubeLimits(T.team, [new Date(NOW)], { drafts: true }),
+    (e) => e.details.limit === limits.YOUTUBE_DAILY_LIMITS.connector_team && e.details.day === "2026-12-09");
 });
 
 // ── E11: one uuid check; platform names pinned; retry without an upload ──
