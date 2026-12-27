@@ -145,11 +145,14 @@ export type ConvertMode =
   | "square"
   | "landscape";
 
+/** In the order they are offered. `hint` explains the selected one. */
 export const CONVERT_MODE_OPTIONS: { value: ConvertMode; label: string; hint: string }[] = [
-  { value: "portrait_auto", label: "9:16 Auto",  hint: "Crop follows the speaker" },
-  { value: "portrait_blur", label: "9:16 Blur",  hint: "Full frame over a blurred background" },
-  { value: "portrait_crop", label: "9:16 Crop",  hint: "Static centre crop" },
-  { value: "portrait_45",   label: "4:5",        hint: "Feed-friendly portrait" },
-  { value: "square",        label: "1:1",        hint: "Square" },
-  { value: "landscape",     label: "16:9",       hint: "Original framing, untouched" },
+  { value: "portrait_blur", label: "Full video + blur", hint: "Shows the whole video, with a blurred background above and below. Best for gameplay." },
+  { value: "portrait_auto", label: "Follow the face",   hint: "Cuts the sides and follows the biggest face. Best for one person talking. The preview shows the middle; the finished video follows the face." },
+  { value: "portrait_crop", label: "Crop the middle",   hint: "Cuts the sides and keeps the middle. Best when the action stays in the center." },
+  { value: "portrait_45",   label: "4:5",               hint: "A little shorter than full screen, with the sides cut. Best for Instagram and Facebook feeds." },
+  { value: "square",        label: "Square",            hint: "As wide as it is tall, with the sides cut. Best for LinkedIn and X feeds." },
+  { value: "landscape",     label: "Original",          hint: "Keeps the video's own shape, with nothing cut. Best for regular YouTube videos." },
 ];
+
+export const DEFAULT_CONVERT_MODE: ConvertMode = "portrait_blur";
