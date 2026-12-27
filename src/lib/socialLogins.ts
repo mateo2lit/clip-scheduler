@@ -89,7 +89,7 @@ export function protectLogins<T extends object>(db: T, config: Config): T {
   return new Proxy(db, {
     get(target,name) {
       const value = Reflect.get(target,name);
-      if (name === "from") return (table: string) => {
+      if (name === "from" && typeof value === "function") return (table: string) => {
         const builder = value.call(target,table);
         return table === "platform_accounts" ? query(builder) : builder;
       };
