@@ -23,7 +23,7 @@ export const common: CommonMessages = {
   getStarted: "Get Started",
   openDashboard: "Open Dashboard",
   startTrial: "Post 3 times free",
-  cardNote: "Get 3 free posts per workspace without a card. The optional 7-day trial needs a card. No charge until it ends.",
+  cardNote: "Get 3 free posts per workspace without a card. The optional trial needs a card. No charge until it ends.",
   mainNavLabel: "Main",
   languageLabel: "Language",
   opensInNewTab: "(opens in a new tab)",
