@@ -149,6 +149,10 @@ export function changeForClip(shared: SubtitleStyle, ownTitle: string | undefine
 
 export const captionY = (style: SubtitleStyle): number => style.customCaptionY ?? POSITIONS[style.position] ?? DEFAULT_Y;
 
+/** Which of Top, Middle and Bottom the captions are at, or null once they were dragged. "auto" is the bottom. */
+export const pickedPosition = (style: SubtitleStyle): "top" | "middle" | "bottom" | null =>
+  style.customCaptionY != null ? null : style.position === "top" || style.position === "middle" ? style.position : "bottom";
+
 export const sizeLabel = (size: number): string => `${((size / FRAME_H) * 100).toFixed(1)}%`;
 
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));

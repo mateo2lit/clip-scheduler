@@ -23,7 +23,7 @@ function label(provider: string | null | undefined): string {
 }
 
 /**
- * Messages Clip Dash writes itself (postingRules.ts, renderGate.ts, ownership.ts and the worker).
+ * Messages ClipDash writes itself (postingRules.ts, renderGate.ts, ownership.ts and the worker).
  * They are already plain, and cutting them could drop the part that matters, such as "check the
  * platform before retrying", so they are shown whole.
  */
@@ -34,10 +34,10 @@ const OWN_MESSAGES =
 const TIKTOK_REASONS: Array<[string, string]> = [
   ["spam_risk_too_many_posts", "TikTok's daily posting limit for this account was reached — retry tomorrow"],
   ["spam_risk_user_banned_from_posting", "TikTok has blocked this account from posting — check the TikTok app"],
-  ["reached_active_user_cap", "TikTok's daily limit for posts from Clip Dash was reached — retry tomorrow"],
+  ["reached_active_user_cap", "TikTok's daily limit for posts from ClipDash was reached — retry tomorrow"],
   ["unaudited_client_can_only_post_to_private_accounts", "TikTok only accepts this post on a private account"],
   ["privacy_level_option_mismatch", "This TikTok account doesn't allow the chosen privacy setting — schedule it again with another one"],
-  ["url_ownership_unverified", "TikTok can't load videos from Clip Dash because of a setup problem on our side — contact support"],
+  ["url_ownership_unverified", "TikTok can't load videos from ClipDash because of a setup problem on our side — contact support"],
   ["duration_check", "TikTok rejected the video length"],
   ["file_format_check", "TikTok doesn't accept this video format — use an MP4 file"],
   ["frame_rate_check", "TikTok doesn't accept this frame rate — use 23 to 60 frames per second"],
@@ -75,9 +75,15 @@ export function humanizePostError(
   raw: string | null | undefined
 ): string {
   if (!raw) return "Failed";
-  if (OWN_MESSAGES.test(raw)) return raw;
+  if (OWN_MESSAGES.test(raw)) return raw.replace(/\bClip\s+Dash\b/g, "ClipDash");
   const r = raw.toLowerCase();
   const name = label(provider);
+
+  // ── ClipDash's own errors ─────────────────────────────────────────────────
+  // The worker's "Upload row not found for upload_id=<id>": the video was deleted.
+  if (r.includes("upload row not found")) {
+    return "The video for this post is no longer available — upload it again";
+  }
 
   // ── Auth / token errors ────────────────────────────────────────────────────
   if (
@@ -89,7 +95,7 @@ export function humanizePostError(
   }
   // Facebook sends this as code 190 too, but the login is fine: the Page was unticked on
   // Facebook's "choose Pages" screen, usually by connecting the same Facebook profile
-  // again (from another Clip Dash account) with a different set of Pages. Facebook keeps
+  // again (from another ClipDash account) with a different set of Pages. Facebook keeps
   // one Page list per person per app, so the newest connection replaces it.
   if (r.includes("before impersonating")) {
     return `${name} can't post to this Page — reconnect and keep the Page selected`;
@@ -250,4 +256,26 @@ export function humanizePostError(
     .trim();
   const firstClause = stripped.split(/[:;]/)[0]?.trim() || stripped;
   return firstClause.length > 80 ? firstClause.slice(0, 77) + "…" : firstClause || "Post failed";
+}
+
+/** Preserve specific instructions, especially warnings about posting twice. */
+export function resultFailure(provider: string, raw: string | null, textPost: boolean) {
+  const message = humanizePostError(provider, raw);
+  if (provider === "youtube" && /quotaexceeded|uploadlimitexceeded|daily upload limit|exceeded your .*quota/i.test(raw ?? "")) {
+    return { action: "retry" as const, dailyLimit: true, text: "YouTube's daily upload limit has been reached. Try again later." };
+  }
+  if (/disconnected|reconnect|connect in Settings/i.test(message) ||
+      /invalid credentials|x token refresh failed: 400|please reconnect|token expired|login expired/i.test(raw ?? "")) {
+    const keep = /check |schedule the post again|permission|keep the page|won't post twice/i.test(message);
+    return { action: "reconnect" as const, text: keep ? message : "Your account is disconnected." };
+  }
+  const temporary = !raw ||
+    /network error|had a server error|unknown error|post failed|^failed$|timed? ?out|temporary|temporarily unavailable/i.test(message) ||
+    /socket hang up|econnreset|etimedout|eai_again|no answer within|backend error|internal error/i.test(raw);
+  return {
+    action: "retry" as const,
+    text: temporary && !OWN_MESSAGES.test(message)
+      ? (textPost ? "We couldn't finish publishing your post." : "We couldn't finish posting your video.")
+      : message,
+  };
 }

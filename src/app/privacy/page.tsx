@@ -73,6 +73,9 @@ export default function PrivacyPolicyPage() {
                   <strong className="text-white/80">Usage and Log Data:</strong> IP addresses, browser type, device information, pages visited, feature usage, and error logs. Collected automatically by our infrastructure (Vercel, Supabase) and by Google Analytics (see section 10).
                 </li>
                 <li>
+                  <strong className="text-white/80">Sign-up Source:</strong> Which link, campaign, or site brought you to Clip Dash. We remember it in your browser for up to 30 days and save it with your workspace if you sign up.
+                </li>
+                <li>
                   <strong className="text-white/80">Communications:</strong> Messages you send us via email or support channels.
                 </li>
               </ul>
@@ -226,6 +229,7 @@ export default function PrivacyPolicyPage() {
                 <li><strong className="text-white/80">Security:</strong> CSRF protection and OAuth state validation tokens</li>
                 <li><strong className="text-white/80">Preferences:</strong> Local storage for UI settings (e.g., saved templates and display options)</li>
                 <li><strong className="text-white/80">Analytics:</strong> Google Analytics cookies, which measure visits, pages viewed, and which campaign link brought you here</li>
+                <li><strong className="text-white/80">Sign-up source:</strong> Local storage that remembers for up to 30 days which link, campaign, or site brought you to Clip Dash, saved with your workspace if you sign up</li>
               </ul>
               <p className="mt-3">
                 We do not use advertising cookies. Google Analytics loads on every page. You can opt out with the <a href="https://tools.google.com/dlpage/gaoptout" target="_blank" rel="noopener noreferrer" className="text-white/80 underline">Google Analytics opt-out browser add-on</a>. You can also clear cookies via your browser settings, which will log you out of the Service.

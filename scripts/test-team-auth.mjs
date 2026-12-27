@@ -51,3 +51,24 @@ test("after-signup refuses an OAuth-client token before touching any team table"
   assert.deepEqual(await res.json(), { ok: false, error: "This sign-in can't be used here." });
   assert.equal(db.queries.length, 0);
 });
+
+const API_KEY = `cd_live_${"A".repeat(43)}`;
+const API_KEY_REFUSED = { ok: false, error: "API keys work only on /api/v1. Sign in to use the website." };
+
+test("after-signup refuses an API key without sending it to Supabase Auth", async () => {
+  const db = fakeDb({});
+  db.auth.getUser = async () => { throw new Error("must not be called"); };
+  const route = loadTs("src/app/api/auth/after-signup/route.ts",
+    { mocks: { "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db } } });
+  const res = await route.POST(new Request("https://x", { method: "POST", headers: { authorization: `Bearer ${API_KEY}` } }));
+  assert.equal(res.status, 401);
+  assert.deepEqual(await res.json(), API_KEY_REFUSED);
+  assert.equal(db.queries.length, 0);
+});
+
+test("getTeamContext refuses an API key with the same message", async () => {
+  const r = await contextFor(API_KEY);
+  assert.equal(r.ok, false);
+  assert.equal(r.error.status, 401);
+  assert.deepEqual(await r.error.json(), API_KEY_REFUSED);
+});

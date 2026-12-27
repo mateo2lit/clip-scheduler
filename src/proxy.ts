@@ -15,6 +15,7 @@ const PROTECTED_PATHS = [
   "/comments",
   "/settings",
   "/analytics",
+  "/approve", // AI/API approval page (Phase 1a)
   // NOTE: /platforms is deliberately NOT protected. Those pages are static
   // marketing copy with no user data, linked from the public homepage grid and
   // footer — gating them sent logged-out visitors to a login wall from the
@@ -55,9 +56,10 @@ export async function proxy(req: NextRequest) {
 
   const { pathname } = req.nextUrl;
 
-  const isProtected = PROTECTED_PATHS.some(
-    (p) => pathname === p || pathname.startsWith(p + "/")
-  );
+  const isProtected =
+    PROTECTED_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/")) ||
+    // Connecting an AI app. While that is switched off the page does not exist, so nobody is sent to log in for it.
+    (pathname === "/oauth/consent" && (process.env.OAUTH_SIGN_IN ?? "").trim().toLowerCase() === "on");
 
   if (isProtected && !session) {
     const loginUrl = new URL("/login", req.url);

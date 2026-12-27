@@ -4,7 +4,9 @@
 import { useEffect, useRef, useState } from "react";
 import { SubtitleStyle, type ConvertMode } from "@/app/ai-clips/types";
 import { LiveCaption, SubtitlePreview, TitlePreview } from "@/components/ai-clips/SubtitlePreview";
-import { captionY, clipTitle, prepareWords } from "@/lib/captionStyle";
+import { DragHandle } from "@/components/ai-clips/DragHandle";
+import { captionY, clipTitle, prepareWords, titleLayout } from "@/lib/captionStyle";
+import { BLUR_SHARE, coverCrop, needsBurn as clipNeedsBurn, previewFrame } from "@/lib/clipFrame";
 import { renderLabel, renderBarPct, RENDER_WHY } from "@/app/ai-clips/waitCopy";
 import { Play, Pause, Calendar, DownloadSimple, Prohibit, ArrowsOut } from "@phosphor-icons/react/dist/ssr";
 
@@ -17,68 +19,54 @@ let playingVideo: HTMLVideoElement | null = null;
 const RENDER_STAGES = ["starting", "preparing", "rendering", "uploading"] as const;
 
 
-// ── TitleOverlay ──────────────────────────────────────────────────────────────
+// ── BlurredBars ───────────────────────────────────────────────────────────────
 
-function TitleOverlay({
-  style,
-  fallbackText,
-  cardRef,
-  onDragEnd,
-  width,
-  height,
-}: {
-  style: SubtitleStyle;
-  fallbackText: string;
-  cardRef: React.RefObject<HTMLDivElement | null>;
-  onDragEnd?: (y: number) => void;
-  width: number;
-  height: number;
+const BLUR_CANVAS = { width: 36, height: 64 };
+/** Blurring fades the edges out, so the picture is this much larger than the frame, with something to fade in the rest. */
+const BLUR_ZOOM = 1.2;
+
+/**
+ * The blurred copy behind a clip in the "Full video + blur" shape. A tiny picture of the frame showing
+ * now, blurred by CSS: a second video element for each clip would be too heavy.
+ */
+function BlurredBars({ videoRef, playing, frameWidth }: {
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  playing: boolean;
+  frameWidth: number;
 }) {
-  const [isDragging, setIsDragging] = useState(false);
-  const [localY, setLocalY] = useState<number | null>(null);
-
-  const title = clipTitle(style, fallbackText);
-  if (!title) return null;
-
-  const getY = (clientY: number) => {
-    if (!cardRef.current) return style.titleCustomY ?? 0.5;
-    const rect = cardRef.current.getBoundingClientRect();
-    return Math.max(0.01, Math.min(0.98, (clientY - rect.top) / rect.height));
-  };
-
-  function handlePointerDown(e: React.PointerEvent) {
-    if (!onDragEnd) return;
-    e.preventDefault();
-    e.stopPropagation();
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
-    setIsDragging(true);
-  }
-  function handlePointerMove(e: React.PointerEvent) {
-    if (!isDragging) return;
-    setLocalY(getY(e.clientY));
-  }
-  function handlePointerUp(e: React.PointerEvent) {
-    if (!isDragging) return;
-    const y = getY(e.clientY);
-    setIsDragging(false);
-    setLocalY(null);
-    onDragEnd?.(y);
-  }
-
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    const ctx = canvasRef.current?.getContext("2d");
+    if (!video || !ctx) return;
+    ctx.imageSmoothingQuality = "high";
+    const draw = () => {
+      if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+      const from = coverCrop({ width: video.videoWidth, height: video.videoHeight }, BLUR_CANVAS);
+      const { width, height } = BLUR_CANVAS;
+      for (const zoom of [1, BLUR_ZOOM]) {
+        ctx.drawImage(video, from.x, from.y, from.width, from.height,
+          (width - width / zoom) / 2, (height - height / zoom) / 2, width / zoom, height / zoom);
+      }
+    };
+    draw();
+    video.addEventListener("loadeddata", draw);
+    video.addEventListener("seeked", draw);
+    const timer = playing ? setInterval(draw, 200) : undefined;
+    return () => {
+      video.removeEventListener("loadeddata", draw);
+      video.removeEventListener("seeked", draw);
+      clearInterval(timer);
+    };
+  }, [videoRef, playing]);
   return (
-    <TitlePreview
-      title={localY === null ? title : { ...title, customY: localY }}
-      width={width}
-      height={height}
-      className={`z-20 ${onDragEnd ? "cursor-grab active:cursor-grabbing" : ""}`}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-    >
-      {onDragEnd && (
-        <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-full bg-white/20" />
-      )}
-    </TitlePreview>
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      {...BLUR_CANVAS}
+      className="pointer-events-none absolute inset-0 h-full w-full"
+      style={{ filter: `blur(${frameWidth * BLUR_SHARE}px)`, transform: `scale(${BLUR_ZOOM})` }}
+    />
   );
 }
 
@@ -152,6 +140,8 @@ export function ClipCard({
   convertMode,
   onScheduled,
   onStyleChange,
+  dragHint = false,
+  onDragged,
   cardWidth = 185,
   onExpand,
   onDownloadChange,
@@ -172,6 +162,10 @@ export function ClipCard({
   convertMode: ConvertMode;
   onScheduled: (uploadId: string, title: string, render?: { burnJobId: string; sourceUploadId: string }) => void;
   onStyleChange?: (updates: Partial<SubtitleStyle>) => void;
+  /** Say on the captions that they can be dragged */
+  dragHint?: boolean;
+  /** The captions were moved by hand */
+  onDragged?: () => void;
   cardWidth?: number;
   onExpand?: () => void;
   onDownloadChange?: (info: DownloadInfo) => void;
@@ -193,7 +187,8 @@ export function ClipCard({
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
+  const [clipSize, setClipSize] = useState<{ width: number; height: number } | null>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const rafRef = useRef<number | null>(null);
 
@@ -269,10 +264,22 @@ export function ClipCard({
 
   const hasRealWords = prepareWords(subtitleWords).length > 0;
   const hasSubtitles = subtitleStyle.animation !== "none" && hasRealWords;
-  const titleEnabled = subtitleStyle.titleEnabled ?? true;
-  const needsBurn = hasSubtitles || convertMode !== "landscape" || titleEnabled;
+  const needsBurn = clipNeedsBurn(subtitleStyle, hasRealWords, convertMode);
 
-  const captionPositionY = captionY(subtitleStyle);
+  // The finished frame, in the middle of the card. Title and captions are laid out in it, as in the burn.
+  const frame = previewFrame(convertMode, clipSize, { width: cardWidth, height: cardHeight });
+  const framePlace = {
+    width: `${(frame.width / cardWidth) * 100}%`, height: `${(frame.height / cardHeight) * 100}%`,
+    left: `${(1 - frame.width / cardWidth) * 50}%`, top: `${(1 - frame.height / cardHeight) * 50}%`,
+  };
+  const overlayTitle = clipTitle(subtitleStyle, title);
+  const titleY = overlayTitle ? (titleLayout(overlayTitle, frame.width, frame.height)?.y ?? 0) / frame.height : 0;
+  const canDrag = !!onStyleChange && !playing;
+  // Away from the play button in the middle, unless it would fall off the card there
+  const gripBelow = (y: number) => {
+    const onCard = (cardHeight - frame.height) / 2 + y * frame.height;
+    return y > 0.5 ? onCard < cardHeight - 48 : onCard < 48;
+  };
 
   async function handleDownload() {
     if (downloading) return;
@@ -321,7 +328,7 @@ export function ClipCard({
           // A render takes 2 to 3 minutes once it starts, but it can wait in line first
           if (Date.now() - startTime > 20 * 60 * 1000) {
             clearInterval(poll);
-            reject(new Error("Adding captions took too long. Please try again."));
+            reject(new Error("Making the video took too long. Please try again."));
             return;
           }
           try {
@@ -360,10 +367,11 @@ export function ClipCard({
     setDownloading(false);
   }
 
-  async function handleSchedule(withSubtitles: boolean) {
+  async function handleSchedule(withCaptions: boolean) {
     setBurnError(null);
+    const style: SubtitleStyle = withCaptions ? subtitleStyle : { ...subtitleStyle, animation: "none" };
 
-    if (!withSubtitles || (subtitleStyle.animation === "none" && !titleEnabled) || (!hasRealWords && !titleEnabled)) {
+    if (!clipNeedsBurn(style, hasRealWords, convertMode)) {
       try {
         const res = await fetch(`/api/ai-clips/${jobId}`, { headers: { Authorization: `Bearer ${token}` } });
         const json = await res.json();
@@ -381,7 +389,7 @@ export function ClipCard({
       const res = await fetch(`/api/ai-clips/${jobId}/burn-clip`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ clip_index: index, subtitle_style: subtitleStyle, mode: convertMode }),
+        body: JSON.stringify({ clip_index: index, subtitle_style: style, mode: convertMode }),
       });
       const json = await res.json();
       if (!json.ok) {
@@ -401,28 +409,31 @@ export function ClipCard({
 
   return (
     <div className="flex-shrink-0" style={{ width: `${cardWidth}px` }}>
-      {/* 9:16 portrait card */}
+      {/* 9:16 card, the size of the tallest shape */}
       <div
-        ref={cardRef}
-        className="relative rounded-2xl overflow-hidden bg-black border border-white/10"
+        className="group/clip relative rounded-2xl overflow-hidden bg-[#15151c] border border-white/10"
         style={{ aspectRatio: "9 / 16" }}
       >
-        {/* Video */}
+        {/* Video, in the frame of the chosen shape */}
         {videoUrl ? (
-          <video
-            ref={videoRef}
-            src={videoUrl}
-            className="absolute inset-0 w-full h-full object-cover cursor-pointer"
-            playsInline
-            onPlay={(e) => {
-              if (playingVideo !== e.currentTarget) playingVideo?.pause();
-              playingVideo = e.currentTarget;
-              setPlaying(true);
-            }}
-            onPause={() => setPlaying(false)}
-            onEnded={() => setPlaying(false)}
-            onClick={togglePlay}
-          />
+          <div className="absolute overflow-hidden bg-black" style={framePlace}>
+            {frame.blurredBars && <BlurredBars videoRef={videoRef} playing={playing} frameWidth={frame.width} />}
+            <video
+              ref={videoRef}
+              src={videoUrl}
+              className={`absolute inset-0 w-full h-full cursor-pointer ${frame.fit === "contain" ? "object-contain" : "object-cover"}`}
+              playsInline
+              onLoadedMetadata={(e) => setClipSize({ width: e.currentTarget.videoWidth, height: e.currentTarget.videoHeight })}
+              onPlay={(e) => {
+                if (playingVideo !== e.currentTarget) playingVideo?.pause();
+                playingVideo = e.currentTarget;
+                setPlaying(true);
+              }}
+              onPause={() => setPlaying(false)}
+              onEnded={() => setPlaying(false)}
+              onClick={togglePlay}
+            />
+          </div>
         ) : (
           <div className="absolute inset-0 bg-gradient-to-br from-violet-900/40 via-blue-900/30 to-purple-900/40 flex items-center justify-center">
             <div className="h-6 w-6 rounded-full border-2 border-violet-400/30 border-t-violet-400 animate-spin" />
@@ -431,16 +442,6 @@ export function ClipCard({
 
         {/* Virality score */}
         {typeof score === "number" && <ViralityBadge score={score} reason={reason} />}
-
-        {/* Title overlay — draggable */}
-        <TitleOverlay
-          style={subtitleStyle}
-          fallbackText={title}
-          cardRef={cardRef}
-          onDragEnd={onStyleChange ? (y) => onStyleChange({ titleCustomY: y }) : undefined}
-          width={cardWidth}
-          height={cardHeight}
-        />
 
         {/* Play button. While playing it stays reachable by keyboard and shows on focus; clicks go to the video. */}
         {videoUrl && (
@@ -458,58 +459,46 @@ export function ClipCard({
           </button>
         )}
 
-        {/* Caption — live time-synced when playing, static preview otherwise */}
-        {subtitleStyle.animation !== "none" && (
-          hasRealWords ? (
-            playing ? (
-              <LiveCaption
-                words={subtitleWords}
-                currentTime={currentTime}
-                style={subtitleStyle}
-                width={cardWidth}
-                height={cardHeight}
-              />
-            ) : (
-              <SubtitlePreview
-                style={subtitleStyle}
-                words={subtitleWords}
-                width={cardWidth}
-                height={cardHeight}
-              />
-            )
+        {/* Title and captions. Not clipped to the frame, so a handle near its edge stays whole. */}
+        <div ref={frameRef} className="pointer-events-none absolute" style={framePlace}>
+          {overlayTitle && (
+            <TitlePreview title={overlayTitle} width={frame.width} height={frame.height} className="z-20">
+              {canDrag && (
+                <DragHandle
+                  label="Title position"
+                  y={titleY}
+                  gripBelow={gripBelow(titleY)}
+                  frameRef={frameRef}
+                  onMove={(y) => onStyleChange({ titleCustomY: y })}
+                  onClick={togglePlay}
+                />
+              )}
+            </TitlePreview>
+          )}
+          {/* Captions follow the video while it plays, and stand still for dragging when it doesn't */}
+          {hasSubtitles && (playing ? (
+            <LiveCaption words={subtitleWords} currentTime={currentTime} style={subtitleStyle} width={frame.width} height={frame.height} />
           ) : (
-            <div className="absolute bottom-8 left-0 right-0 flex justify-center pointer-events-none">
-              <span className="text-[9px] text-white/60 bg-black/50 rounded px-1.5 py-0.5">No speech detected</span>
-            </div>
-          )
-        )}
-
-        {/* Drag hint when style change is enabled and not playing */}
-        {onStyleChange && !playing && hasRealWords && subtitleStyle.animation !== "none" && (
-          <div
-            className="absolute inset-x-0 h-6 z-10 cursor-ns-resize flex items-center justify-center"
-            style={{
-              top: `${captionPositionY * 100}%`,
-              transform: "translateY(-50%)",
-            }}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              (e.target as HTMLElement).setPointerCapture(e.pointerId);
-            }}
-            onPointerMove={(e) => {
-              if (!cardRef.current || e.buttons === 0) return;
-              const rect = cardRef.current.getBoundingClientRect();
-              const y = Math.max(0.01, Math.min(0.98, (e.clientY - rect.top) / rect.height));
-              onStyleChange({ customCaptionY: y });
-            }}
-            onPointerUp={(e) => {
-              if (!cardRef.current) return;
-              const rect = cardRef.current.getBoundingClientRect();
-              const y = Math.max(0.01, Math.min(0.98, (e.clientY - rect.top) / rect.height));
-              onStyleChange({ customCaptionY: y });
-            }}
-          />
+            <SubtitlePreview style={subtitleStyle} words={subtitleWords} width={frame.width} height={frame.height}>
+              {canDrag && (
+                <DragHandle
+                  label="Caption position"
+                  y={captionY(subtitleStyle)}
+                  gripBelow={gripBelow(captionY(subtitleStyle))}
+                  frameRef={frameRef}
+                  hint={dragHint}
+                  onMove={(y) => onStyleChange({ customCaptionY: y })}
+                  onMoved={onDragged}
+                  onClick={togglePlay}
+                />
+              )}
+            </SubtitlePreview>
+          ))}
+        </div>
+        {subtitleStyle.animation !== "none" && !hasRealWords && (
+          <div className="absolute bottom-8 left-0 right-0 flex justify-center pointer-events-none">
+            <span className="text-[9px] text-white/60 bg-black/50 rounded px-1.5 py-0.5">No speech detected</span>
+          </div>
         )}
 
         {/* Clip number badge */}
@@ -554,7 +543,7 @@ export function ClipCard({
           <button
             onClick={() => handleSchedule(false)}
             disabled={burning}
-            title="Post without subtitles"
+            title="Post without captions"
             className="p-1.5 rounded-lg bg-white/[0.06] border border-white/10 text-white/60 hover:text-white/90 transition-colors disabled:opacity-30"
           >
             <Prohibit className="w-3.5 h-3.5" weight="bold" />

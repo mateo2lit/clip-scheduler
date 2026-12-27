@@ -1,5 +1,6 @@
 import { Resend } from "resend";
 import { humanizePostError } from "./postErrorMessages";
+import type { TrialEmailDetails } from "./trialEmails";
 
 const resend = process.env.RESEND_API_KEY
   ? new Resend(process.env.RESEND_API_KEY)
@@ -175,9 +176,10 @@ function canSend(): boolean {
 
 /**
  * True only when Resend accepted the email. Resend reports a refusal in `error` instead of
- * throwing, so it is checked and logged here, without the recipient.
+ * throwing, so it is checked and logged here, without the recipient. Resend sends an email with the
+ * same `idempotencyKey` only once in 24 hours.
  */
-async function sendEmail(to: string, subject: string, rendered: { html: string; text: string }): Promise<boolean> {
+async function sendEmail(to: string, subject: string, rendered: { html: string; text: string }, idempotencyKey?: string): Promise<boolean> {
   if (!resend) return false;
   const send = () =>
     resend.emails.send({
@@ -186,7 +188,7 @@ async function sendEmail(to: string, subject: string, rendered: { html: string; 
       subject,
       html: rendered.html,
       text: rendered.text,
-    });
+    }, idempotencyKey ? { idempotencyKey } : undefined);
 
   let { error } = await send();
   if (error?.name === "rate_limit_exceeded") {
@@ -198,6 +200,72 @@ async function sendEmail(to: string, subject: string, rendered: { html: string; 
     return false;
   }
   return true;
+}
+
+function renderTrialEmail(d: TrialEmailDetails, ending: boolean) {
+  const subject = ending ? `Your free trial ends on ${d.chargeDate}` : "Your free trial has started";
+  const amount = d.amount ? `${d.amount}${d.hasDiscount ? " (less your discount)" : ""}` : "Your plan's price";
+  const date = `${d.chargeDate} at ${d.chargeTime}`;
+  const renewal = `Your plan renews every ${d.every} until you\u00a0cancel.`;
+  const intro = ending ? "will renew automatically." : "is on a free trial. You haven't been charged.";
+  const cancel = "Cancel in Settings before then and you won't be charged.";
+  const preview = `Your first charge${d.amount ? ` of ${amount}` : ""} is on ${date}. ${cancel}`;
+  const manage = "See or cancel your plan";
+  const planUrl = appUrl("/settings?tab=subscription");
+  const button = ending ? manage : "Post your first video";
+  const href = ending ? planUrl : appUrl("/uploads");
+  const footer = "You're receiving this because you started a free\u00a0trial.";
+
+  const html = `<!doctype html>
+  <html lang="en">
+    <head>
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <style>@media only screen and (max-width:480px){.trial-card{padding:20px!important}}</style>
+    </head>
+    <body style="margin:0;background:#050505;">
+      <div style="display:none;max-height:0;overflow:hidden;">${escapeHtml(preview)}</div>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#050505" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+        <tr><td align="center" style="padding:24px 12px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:620px;">
+            <tr><td class="trial-card" bgcolor="#0d0d0f" style="border:1px solid #262629;border-radius:24px;padding:24px;color:#e2e8f0;font-size:16px;line-height:24px;">
+              <div style="font-size:18px;font-weight:700;color:#fff;">${BRAND_NAME}</div>
+              <div style="margin-top:8px;width:56px;height:3px;font-size:0;line-height:3px;background-color:#60a5fa;background-image:linear-gradient(90deg,#60a5fa,#c084fc);">&nbsp;</div>
+              <h1 style="margin:24px 0 8px;font-size:24px;line-height:30px;color:#fff;">${escapeHtml(subject)}</h1>
+              <p style="margin:0;">Your <strong>${escapeHtml(d.planName)}</strong> plan ${intro}</p>
+              <div style="margin:24px 0;padding-left:16px;border-left:3px solid #60a5fa;">
+                <div style="color:#cbd5e1;">First charge</div>
+                <div style="font-weight:700;color:#fff;">${escapeHtml(amount)}</div>
+                <div>${escapeHtml(date)}</div>
+                <div>${escapeHtml(renewal)}</div>
+              </div>
+              <p style="margin:0 0 24px;">${escapeHtml(cancel)}</p>
+              <a href="${href}" style="display:inline-block;background:#fff;color:#050505;border-radius:24px;padding:0 20px;font-size:16px;font-weight:600;line-height:44px;text-decoration:none;">${button}</a>
+              ${ending ? "" : `<div style="margin-top:8px;"><a href="${planUrl}" style="display:inline-block;line-height:44px;font-size:14px;color:#e2e8f0;text-decoration:underline;">${manage}</a></div>`}
+              <p style="margin:24px 0 0;padding-top:16px;border-top:1px solid #262629;color:#a8b2c1;font-size:14px;line-height:20px;">${footer}</p>
+            </td></tr>
+          </table>
+        </td></tr>
+      </table>
+    </body>
+  </html>`;
+  const text = [
+    BRAND_NAME, subject, "", `Your ${d.planName} plan ${intro}`, "",
+    "First charge", amount, date, renewal, "", cancel, "", button, href,
+    ...(ending ? [] : ["", manage, planUrl]), "", footer,
+  ].join("\n");
+  return { subject, html, text };
+}
+
+export async function sendTrialStartedEmail(to: string, details: TrialEmailDetails): Promise<boolean> {
+  if (!canSend()) return false;
+  const rendered = renderTrialEmail(details, false);
+  return sendEmail(to, rendered.subject, rendered, details.idempotencyKey);
+}
+
+export async function sendTrialEndingEmail(to: string, details: TrialEmailDetails): Promise<boolean> {
+  if (!canSend()) return false;
+  const rendered = renderTrialEmail(details, true);
+  return sendEmail(to, rendered.subject, rendered, details.idempotencyKey);
 }
 
 export async function sendPostSuccessEmail(
@@ -627,6 +695,166 @@ export async function sendReconnectEmail(
     return await sendEmail(to, "Platform reconnection needed", rendered);
   } catch (e) {
     console.error("Failed to send reconnect email:", loggable(e));
+    return false;
+  }
+}
+
+/** "Thu, Dec 10, 3:30 PM UTC"; the recipient's time zone is unknown here. */
+function formatUtc(iso: string) {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return null;
+  const when = new Date(t).toLocaleString("en-US", {
+    timeZone: "UTC",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return `${when} UTC`;
+}
+
+/**
+ * Posts prepared through the API are waiting for the person who connected the accounts. A plain
+ * summary only (platforms, accounts, times, key name): never the caption text or the video.
+ * True only when Resend accepted the message; false when email is not configured, Resend refused
+ * it, or sending threw.
+ */
+export async function sendApprovalNeededEmail(
+  to: string,
+  args: {
+    count: number;
+    platforms: string[];
+    targets: Array<{ platform: string; account: string; scheduledFor: string | null }>;
+    approvalUrl: string;
+    keyName: string | null;
+  }
+): Promise<boolean> {
+  if (!canSend()) return false;
+
+  const platformText = humanList(args.platforms.map(providerLabel));
+  const posts = args.count === 1 ? "1 post" : `${args.count} posts`;
+  const prepared = args.keyName
+    ? `"${args.keyName}" prepared ${posts} for ${platformText}.`
+    : `${posts} ${args.count === 1 ? "was" : "were"} prepared for ${platformText}.`;
+  const rows = args.targets
+    .map((t) => {
+      const when = (t.scheduledFor && formatUtc(t.scheduledFor)) || "as soon as you approve";
+      return `<li style="margin:0 0 6px 0;"><strong>${escapeHtml(providerLabel(t.platform))}</strong> · ${escapeHtml(t.account)} · ${escapeHtml(when)}</li>`;
+    })
+    .join("");
+
+  try {
+    const rendered = renderEmail({
+      preview: `${posts} for ${platformText} ${args.count === 1 ? "is" : "are"} waiting for your approval.`,
+      theme: "warning",
+      heading: "Review and approve your post",
+      bodyHtml: `
+        <p style="margin:0 0 12px 0;">${escapeHtml(prepared)}</p>
+        <ul style="margin:0 0 12px 0;padding-left:18px;">${rows}</ul>
+        <p style="margin:0;">Nothing is published until you approve it. Posts not approved within 7 days are removed.</p>
+      `,
+      primaryCtaLabel: "Review and approve",
+      primaryCtaUrl: args.approvalUrl,
+      footerNote: "You get this email when an API key or AI app prepares posts for accounts you connected. Turn it off in Settings → Notifications.",
+    });
+
+    return await sendEmail(to, "A post is waiting for your approval", rendered);
+  } catch (e) {
+    console.error("Failed to send approval email:", loggable(e));
+    return false;
+  }
+}
+
+/**
+ * Sent right after posts were approved in the chat of an AI app, so a person who did not press the
+ * button finds out while the posts can still be stopped. Always sent: it is a safety notice. The link
+ * only opens a page; nothing changes until a button there is pressed. True only when Resend accepted it.
+ */
+export async function sendApprovedInChatEmail(
+  to: string,
+  args: { appName: string; targets: Array<{ platform: string; account: string; goesOutAt: string }>; stopUrl: string }
+): Promise<boolean> {
+  if (!canSend()) return false;
+  const posts = args.targets.length === 1 ? "1 post" : `${args.targets.length} posts`;
+  const rows = args.targets
+    .map((t) => `<li style="margin:0 0 6px 0;"><strong>${escapeHtml(providerLabel(t.platform))}</strong> · ${escapeHtml(t.account)} · ${escapeHtml(formatUtc(t.goesOutAt) ?? "soon")}</li>`)
+    .join("");
+  try {
+    const rendered = renderEmail({
+      preview: `${posts} will go out. You can still stop ${args.targets.length === 1 ? "it" : "them"}.`,
+      theme: "warning",
+      heading: `Approved from ${args.appName}`,
+      bodyHtml: `
+        <p style="margin:0 0 12px 0;">${posts} ${args.targets.length === 1 ? "was" : "were"} approved in your ${escapeHtml(args.appName)} chat and will go out at:</p>
+        <ul style="margin:0 0 12px 0;padding-left:18px;">${rows}</ul>
+        <p style="margin:0;"><strong>Was this not you?</strong> Stop ${args.targets.length === 1 ? "it" : "them"} now, then turn off approving in the chat in Settings, under AI &amp; API.</p>
+      `,
+      primaryCtaLabel: args.targets.length === 1 ? "See or stop this post" : "See or stop these posts",
+      primaryCtaUrl: args.stopUrl,
+      footerNote: "We send this every time posts are approved in the chat of an AI app you connected.",
+    });
+    return await sendEmail(to, `Approved from ${args.appName}: ${posts}`, rendered);
+  } catch (e) {
+    console.error("Failed to send approved in chat email:", loggable(e));
+    return false;
+  }
+}
+
+const ACCESS_TEXT: Record<string, string> = {
+  read: "It can look at these accounts, your uploads and your posts, and can't change anything.",
+  prepare: "It can upload videos and prepare posts. Nothing is published until you approve it.",
+  auto: "It can upload videos and prepare posts, and where ClipDash allows it posts go out without your approval.",
+};
+
+/** Sent after every new connection, and (`changed`) when an app got more access in Settings, so a person who was tricked into one, or whose login was used, finds out. */
+export async function sendAppConnectedEmail(
+  to: string,
+  args: { appName: string; workspace: string; access: string; accounts: string[]; changed?: boolean; chatApproval?: boolean }
+): Promise<boolean> {
+  if (!canSend()) return false;
+  try {
+    const rendered = renderEmail({
+      preview: args.changed ? `${args.appName} can now do more with your ${BRAND_NAME} account.` : `${args.appName} can now use your ${BRAND_NAME} account.`,
+      theme: "neutral",
+      heading: args.changed ? `${args.appName} has more access` : `${args.appName} is connected`,
+      bodyHtml: `
+        <p style="margin:0 0 12px 0;">You ${args.changed ? "gave" : "connected"} <strong>${escapeHtml(args.appName)}</strong> ${args.changed ? "more access" : ""} to your ${BRAND_NAME} account, in the workspace ${escapeHtml(args.workspace)}.</p>
+        <p style="margin:0 0 12px 0;">${escapeHtml(ACCESS_TEXT[args.access] ?? ACCESS_TEXT.prepare)}</p>
+        ${args.chatApproval ? `<p style="margin:0 0 12px 0;">Approving in the chat is on: the ${BRAND_NAME} box in the chat has an Approve button, and ${escapeHtml(args.appName)} could press it itself.</p>` : ""}
+        <p style="margin:0 0 12px 0;">Accounts: ${escapeHtml(humanList(args.accounts))}</p>
+        <p style="margin:0;"><strong>Was this not you?</strong> Disconnect it now, then change your password.</p>
+      `,
+      primaryCtaLabel: "See or disconnect it",
+      primaryCtaUrl: appUrl("/settings?tab=api"),
+      footerNote: "We send this every time an AI app is connected to your account or gets more access.",
+    });
+    return await sendEmail(to, args.changed ? `${args.appName} got more access to your ${BRAND_NAME} account` : `${args.appName} was connected to your ${BRAND_NAME} account`, rendered);
+  } catch (e) {
+    console.error("Failed to send app connected email:", loggable(e));
+    return false;
+  }
+}
+
+/** An old code or token of the app was used again, which can mean that it was stolen. */
+export async function sendAppStoppedEmail(to: string, args: { appName: string }): Promise<boolean> {
+  if (!canSend()) return false;
+  try {
+    const rendered = renderEmail({
+      preview: `We disconnected ${args.appName} from your account to be safe.`,
+      theme: "warning",
+      heading: `We disconnected ${args.appName}`,
+      bodyHtml: `
+        <p style="margin:0 0 12px 0;">An old sign-in of <strong>${escapeHtml(args.appName)}</strong> was used a second time. That can happen by accident, but it can also mean that someone copied it, so we disconnected the app.</p>
+        <p style="margin:0 0 12px 0;">Posts you already approved still go out. Posts that would have gone out without your approval now wait for it.</p>
+        <p style="margin:0;">To use the app again, connect it once more from the app.</p>
+      `,
+      primaryCtaLabel: "See what it did",
+      primaryCtaUrl: appUrl("/settings?tab=api"),
+    });
+    return await sendEmail(to, `We disconnected ${args.appName} from your ${BRAND_NAME} account`, rendered);
+  } catch (e) {
+    console.error("Failed to send app stopped email:", loggable(e));
     return false;
   }
 }

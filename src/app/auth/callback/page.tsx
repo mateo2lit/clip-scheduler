@@ -5,15 +5,29 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../../login/supabaseClient";
 import { safeRedirectPath, sessionIsFresh } from "@/lib/authLinks";
-import { afterSignInDestination } from "@/lib/signInFlow";
+import { afterSignInDestination, isConsentPath, loginUrl, signInProblem } from "@/lib/signInFlow";
+import { track } from "@/lib/funnel";
+import { readSignupSource } from "@/lib/signupSource";
 
 export default function AuthCallbackPage() {
   const router = useRouter();
   const [msg, setMsg] = useState("Finishing sign-in...");
   const [failed, setFailed] = useState(false);
+  const [backToLogin, setBackToLogin] = useState("/login");
 
   useEffect(() => {
     let finishing = false;
+
+    // Google was cancelled or refused: say so at once, and keep the page the person was on their way to.
+    const asked = safeRedirectPath(new URLSearchParams(window.location.search).get("next"));
+    const login = loginUrl(asked === "/reset-password" ? null : asked);
+    setBackToLogin(login);
+    const problem = signInProblem(window.location.search, window.location.hash);
+    if (problem) {
+      setFailed(true);
+      setMsg(problem);
+      return;
+    }
 
     /** Makes sure the user has a team (idempotent), then moves on. Runs once per visit. */
     async function finish(accessToken: string) {
@@ -24,7 +38,8 @@ export default function AuthCallbackPage() {
       try {
         const r = await fetch("/api/auth/after-signup", {
           method: "POST",
-          headers: { Authorization: `Bearer ${accessToken}` },
+          headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ signup_source: readSignupSource() }),
         });
         const json = await r.json().catch(() => ({}));
         isNew = Boolean(json.is_new);
@@ -32,8 +47,11 @@ export default function AuthCallbackPage() {
       } catch {
         // Non-fatal: the next page sets the team up.
       }
+      if (isNew) track("sign_up");
       const next = safeRedirectPath(new URLSearchParams(window.location.search).get("next"));
-      router.replace(afterSignInDestination({ next, isNew, pendingInvites }));
+      const to = afterSignInDestination({ next, isNew, pendingInvites });
+      if (isConsentPath(to)) window.location.assign(to); // a full page load: analytics stays out of that page
+      else router.replace(to);
     }
 
     const { data: listener } = supabase.auth.onAuthStateChange(
@@ -77,7 +95,7 @@ export default function AuthCallbackPage() {
         await finish(data.session.access_token);
       } else {
         setMsg("Session expired. Redirecting to login...");
-        setTimeout(() => router.replace("/login"), 1500);
+        setTimeout(() => router.replace(login), 1500);
       }
     }, 5000);
 
@@ -90,10 +108,10 @@ export default function AuthCallbackPage() {
   return (
     <main className="min-h-screen w-full flex items-center justify-center p-6 bg-[#050505]">
       <div className="w-full max-w-md rounded-2xl border border-white/10 bg-white/[0.02] p-6 text-white">
-        <h1 className="text-xl font-semibold">{failed ? "Link didn't work" : "Working..."}</h1>
+        <h1 className="text-xl font-semibold">{failed ? "Sign-in didn't finish" : "Working..."}</h1>
         <p className="mt-2 text-sm text-white/50">{msg}</p>
         {failed && (
-          <a href="/login" className="mt-4 inline-block text-sm text-blue-400 hover:text-blue-300">Go to login</a>
+          <a href={backToLogin} className="mt-4 inline-block text-sm text-blue-400 hover:text-blue-300">Go to login</a>
         )}
       </div>
     </main>

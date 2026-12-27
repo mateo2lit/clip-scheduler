@@ -16,6 +16,7 @@ import { useIsPhone } from "./useIsPhone";
 import { PAST_TIME_MESSAGE, calendarFetchRange, dropTime, isPastTime } from "@/lib/calendarRange";
 import { sendAction } from "@/lib/postActions";
 import { accountNamesWhenSeveral } from "@/lib/accountNames";
+import { ownAccountIdsFrom } from "@/lib/postGroupStatus";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 
@@ -28,6 +29,8 @@ async function getToken(): Promise<string | null> {
 export default function CalendarPage() {
   const [posts, setPosts] = useState<ScheduledPost[]>([]);
   const [loading, setLoading] = useState(true);
+  // Ids of the accounts the signed-in user connected in this team: only they approve those posts.
+  const [ownAccountIds, setOwnAccountIds] = useState<string[] | null>(null);
   const [view, setView] = useState<"month" | "week">("month");
   const [viewDate, setViewDate] = useState(new Date());
   const [platformFilter, setPlatformFilter] = useState("all");
@@ -63,10 +66,14 @@ export default function CalendarPage() {
       if (!teamJson.ok) throw new Error("team lookup failed");
       setTeamId(teamJson.teamId); // starts the posts load below
 
-      // Account names are extra detail: the calendar works without them.
+      // Account names are extra detail: the calendar works without them. The server also marks the
+      // accounts this user connected; until then the approve button stays hidden.
       fetch("/api/platform-accounts", { headers })
         .then(res => res.json())
-        .then(json => { if (json?.ok) setAccountNames(accountNamesWhenSeveral(json.data ?? [])); })
+        .then(json => {
+          if (json?.ok) setAccountNames(accountNamesWhenSeveral(json.data ?? []));
+          setOwnAccountIds(ownAccountIdsFrom(json));
+        })
         .catch(() => {});
     } catch {
       setLoadError(true);
@@ -86,7 +93,7 @@ export default function CalendarPage() {
       .from("scheduled_posts")
       .select("id, title, description, provider, scheduled_for, status, group_id, thumbnail_path, platform_account_id, last_error")
       .eq("team_id", teamId)
-      .in("status", ["scheduled", "posting", "ig_processing", "posted", "failed"])
+      .in("status", ["scheduled", "pending_approval", "posting", "ig_processing", "posted", "failed"])
       .gte("scheduled_for", range.from)
       .lt("scheduled_for", range.to)
       .order("scheduled_for", { ascending: true });
@@ -265,6 +272,7 @@ export default function CalendarPage() {
           supabaseUrl={SUPABASE_URL}
           asSheet={isPhone}
           accountNames={accountNames}
+          ownAccountIds={ownAccountIds}
           getToken={getToken}
           onClose={() => setPopover(null)}
           onRescheduled={handleRescheduled}

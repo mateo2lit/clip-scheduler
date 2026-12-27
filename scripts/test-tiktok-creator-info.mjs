@@ -11,14 +11,16 @@ import { fakeSupabase } from "./fakeSupabase.mjs";
 import { loadModule, loadTs, nextServer, root, teamAuthAs } from "./harness.mjs";
 
 async function ask(answer) {
-  const { exports } = loadModule("src/app/api/tiktok/creator-info/route.ts", {
+  const network = loadModule("src/lib/tiktokCreatorInfo.ts", {
     "next/server": nextServer,
     "@/lib/supabaseAdmin": { supabaseAdmin: fakeSupabase({ platform_accounts: [{ id: "a1", team_id: "t1", provider: "tiktok", refresh_token: "r" }] }).client },
-    "@/lib/teamAuth": teamAuthAs({ userId: "u", teamId: "t1", role: "owner" }),
     "@/lib/tiktok": { getTikTokAccessToken: () => {} },
     "@/lib/freshAccountToken": { freshAccountToken: async () => "tok" },
     "@/lib/postErrorMessages": loadTs("src/lib/postErrorMessages.ts"),
   }, { network: answer ? [answer] : [] });
+  const { exports } = loadModule("src/app/api/tiktok/creator-info/route.ts", {
+    "next/server": nextServer, "@/lib/teamAuth": teamAuthAs({ userId: "u", teamId: "t1", role: "owner" }), "@/lib/tiktokCreatorInfo": network.exports,
+  });
   const res = await exports.GET(new Request("https://clipdash.test/api/tiktok/creator-info?accountId=a1"));
   return { status: res.status, body: JSON.parse(JSON.stringify(await res.json())) };
 }
@@ -32,7 +34,7 @@ test("an account that may post gets its settings", async () => {
 });
 
 test("the three refusals come back as can't post, with a reason and every field filled in", async () => {
-  for (const [code, reason] of [["spam_risk_too_many_posts", /daily posting limit.*tomorrow/], ["spam_risk_user_banned_from_posting", /blocked this account from posting/], ["reached_active_user_cap", /daily limit for posts from Clip Dash/]]) {
+  for (const [code, reason] of [["spam_risk_too_many_posts", /daily posting limit.*tomorrow/], ["spam_risk_user_banned_from_posting", /blocked this account from posting/], ["reached_active_user_cap", /daily limit for posts from ClipDash/]]) {
     for (const status of [200, 403]) {
       const { status: got, body } = await ask(refusal(code, status));
       assert.equal(got, 200, code);
@@ -82,15 +84,17 @@ const info = (over = {}) => ({ nickname: null, privacy_level_options: ["SELF_ONL
 const refused = (reason) => info({ can_post: false, privacy_level_options: [], reason });
 
 /** What the page says about the selected accounts, and why it blocks posting (null when it doesn't). */
-function pageState(infos, { errors = {} } = {}) {
+function pageState(infos, { errors = {}, ...over } = {}) {
   const ids = [...new Set([...Object.keys(infos), ...Object.keys(errors)])];
   const scope = {
     useMemo: (f) => f(), selectedPlatforms: ["tiktok"], selectedAccountIds: { tiktok: ids }, ttCreatorInfoMap: infos, ttCreatorErrorsMap: errors,
     platformAccountsList: { tiktok: ids.map((id) => ({ id, profileName: `Name ${id}` })) },
     ttPrivacyLevel: "SELF_ONLY", ttCommercialToggle: false, ttBrandOrganic: false, ttBrandContent: false, videoDuration: 10, ttConsentChecked: true, ttContentRightsChecked: true,
+    ...over,
   };
-  const code = cut("const ttAggregate = useMemo", "// Surface per-account errors") + cut("const ttCreatorError = useMemo", "}, [selectedAccountIds.tiktok, ttCreatorErrorsMap") + "}, []);\n" + cut("const ttValidationError = useMemo", "}, [selectedPlatforms, ttCreatorError, ttAggregate") + "}, []);\n";
-  return run(code, "{ ttAggregate, ttValidationError }", scope);
+  const code = cut("const ttCreatorLoading =", "useEffect(") + cut("const ttAggregate = useMemo", "// Enforce branded content") +
+    cut("const ttProblem = useMemo", "async function extractVideoThumbnail");
+  return run(code, "{ ttAggregate, ttValidationError, action: ttProblem?.action }", scope);
 }
 
 test("the upload page blocks posting with TikTok's reason, and names the account when there are several", () => {
@@ -99,6 +103,38 @@ test("the upload page blocks posting with TikTok's reason, and names the account
   assert.equal(pageState({ a: refused("Daily limit reached"), b: info() }).ttValidationError, "Name a: Daily limit reached");
   assert.match(pageState({ a: info({ can_post: false }) }).ttValidationError, /doesn't let this account post/);
   assert.match(page, /const publishBlocked = [^;]*!!ttValidationError/);
+});
+
+test("the audience is chosen from every account's answer, then both confirmations are required", () => {
+  const accounts = {
+    a: info({ privacy_level_options: ["SELF_ONLY", "MUTUAL_FOLLOW_FRIENDS"] }),
+    b: info({ privacy_level_options: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"] }),
+  };
+  const choose = (over) => pageState(accounts, { ttConsentChecked: false, ttContentRightsChecked: false, ...over });
+  const open = choose({ ttPrivacyLevel: "" });
+  assert.deepEqual(open.ttAggregate.privacyOptions, ["SELF_ONLY"]);
+  assert.deepEqual(open.action, { target: "tt-visibility", label: "Choose who can watch" });
+  assert.deepEqual(choose({ ttPrivacyLevel: "PUBLIC_TO_EVERYONE" }).action, open.action);
+  assert.deepEqual(choose({}).action, { target: "tt-consent", label: "Confirm your TikTok post" });
+  assert.equal(choose({ ttContentRightsChecked: true }).action.target, "tt-consent");
+  assert.deepEqual(choose({ ttConsentChecked: true }).action, { target: "tt-rights", label: "Confirm your TikTok post" });
+  assert.equal(choose({ ttConsentChecked: true, ttContentRightsChecked: true }).ttValidationError, null);
+  assert.equal(choose({ selectedPlatforms: ["youtube"] }).ttValidationError, null);
+});
+
+test("missing answers, disjoint audiences, duration and disclosure still stop TikTok posts", () => {
+  const accounts = { a: info() };
+  const pending = pageState(accounts, { selectedAccountIds: { tiktok: ["a", "pending"] } });
+  assert.match(pending.ttValidationError, /Checking/);
+  assert.equal(pending.action, undefined);
+  assert.match(pageState({ ...accounts, b: info({ privacy_level_options: ["PUBLIC_TO_EVERYONE"] }) }).ttValidationError, /no overlapping/);
+  assert.match(pageState({ ...accounts, b: info({ max_video_post_duration_sec: 5 }) }).ttValidationError, /maximum duration of 5s/);
+  assert.equal(pageState(accounts, { ttCommercialToggle: true }).action.target, "tt-disclosure");
+  assert.equal(pageState(accounts, { ttCommercialToggle: true, ttBrandOrganic: true }).ttValidationError, null);
+  assert.match(pageState(accounts, { ttCommercialToggle: true, ttBrandContent: true }).ttValidationError, /Private/);
+  const branded = { a: info({ privacy_level_options: ["SELF_ONLY", "PUBLIC_TO_EVERYONE"] }) };
+  assert.equal(pageState(branded, { ttCommercialToggle: true, ttBrandContent: true }).action.target, "tt-visibility");
+  assert.equal(pageState(branded, { ttCommercialToggle: true, ttBrandContent: true, ttPrivacyLevel: "PUBLIC_TO_EVERYONE" }).ttValidationError, null);
 });
 
 /** The page's loader and "Check again", with TikTok's answer under the test's control. */
@@ -118,7 +154,7 @@ function checker({ infos = {}, errors = {}, selected = Object.keys({ ...infos, .
       return Response.json(answer(id));
     },
   };
-  return { state, asked, ...run(cut("async function loadTtCreatorInfo", "// Fetch TikTok creator info"), "{ loadTtCreatorInfo, recheckTikTok }", scope) };
+  return { state, asked, ...run(cut("async function loadTtCreatorInfo", "const selectedTtAccountIdsKey ="), "{ loadTtCreatorInfo, recheckTikTok }", scope) };
 }
 
 test("Check again asks only about blocked accounts and keeps posting blocked until the answer is yes", async () => {

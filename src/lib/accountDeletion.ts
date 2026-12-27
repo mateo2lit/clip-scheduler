@@ -289,6 +289,11 @@ async function deleteData(userId: string, email: string | null, ownedIds: string
     }
   };
 
+  // API keys before anything else, so no assistant can add posts or uploads meanwhile. Their upload
+  // tickets and the log of what they did go too. (These tables may not be in this database yet.)
+  // Connected AI apps go the same way; their codes and tokens go with them in the database.
+  for (const table of ["api_keys", "oauth_connections", "upload_tickets", "api_audit_log"]) await deleteAll(table, true);
+
   // Posts first: nothing may be published once deletion has begun. Their thumbnails go just
   // before them, because only the posts say which thumbnails in another team are this user's.
   const posts = await readAll("scheduled_posts", "id, team_id, thumbnail_path", true);
@@ -307,7 +312,7 @@ async function deleteData(userId: string, email: string | null, ownedIds: string
         .from("scheduled_posts")
         .update({ status: "failed", last_error: ACCOUNT_REMOVED_MESSAGE })
         .in("platform_account_id", ids)
-        .eq("status", "scheduled"),
+        .in("status", ["scheduled", "pending_approval"]),
       "stop teammates' posts"
     );
   }

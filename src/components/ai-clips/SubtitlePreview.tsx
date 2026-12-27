@@ -1,7 +1,7 @@
 // src/components/ai-clips/SubtitlePreview.tsx
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 import type { SubtitleStyle } from "@/app/ai-clips/types";
 import {
   POP, captionAt, captionGroups, captionLayout, cssWeight, prepareWords, titleLayout, wordsPerCaption, type Measure, type Title,
@@ -56,7 +56,7 @@ export function captionTextStyle(style: SubtitleStyle, size: { fontSize: number;
  * One caption, drawn like the burned video, inside a positioned box of `width` x `height` pixels that
  * stands for the whole frame. `centered` puts it in the middle instead, for a strip that isn't a frame.
  */
-function CaptionText({ style, words, active, width, height, centered = false, popKey }: {
+function CaptionText({ style, words, active, width, height, centered = false, popKey, children }: {
   style: SubtitleStyle;
   words: string[];
   active: number;
@@ -65,6 +65,8 @@ function CaptionText({ style, words, active, width, height, centered = false, po
   centered?: boolean;
   /** Changes when a new caption appears, which makes it pop in as the burned one does. */
   popKey?: number;
+  /** Placed over the caption, in a box of exactly its size. */
+  children?: ReactNode;
 }) {
   useFontLoads();
   const popRef = useRef<HTMLDivElement>(null);
@@ -88,7 +90,7 @@ function CaptionText({ style, words, active, width, height, centered = false, po
         top: centered ? "50%" : `${(layout.y / height) * 100}%`, transform: "translateY(-50%)",
       }}
     >
-      <div ref={popRef}>
+      <div ref={popRef} style={{ position: "relative", width: "fit-content", margin: "0 auto" }}>
         {layout.lines.map((line, i) => (
           <p key={i} style={{ ...textStyle, margin: 0, height: layout.lineHeight, lineHeight: `${layout.lineHeight}px`, whiteSpace: "nowrap", display: "flex", justifyContent: "center" }}>
             <span style={{ position: "relative", top: layout.nudge }}>
@@ -99,18 +101,20 @@ function CaptionText({ style, words, active, width, height, centered = false, po
             </span>
           </p>
         ))}
+        {children}
       </div>
     </div>
   );
 }
 
 /** A still caption: the first one of `words`, or sample text. */
-export function SubtitlePreview({ style, words, width, height, centered }: {
+export function SubtitlePreview({ style, words, width, height, centered, children }: {
   style: SubtitleStyle;
   words?: unknown[];
   width: number;
   height: number;
   centered?: boolean;
+  children?: ReactNode;
 }) {
   if (style.animation === "none") return null;
   const perCaption = wordsPerCaption(style);
@@ -123,7 +127,9 @@ export function SubtitlePreview({ style, words, width, height, centered }: {
       width={width}
       height={height}
       centered={centered}
-    />
+    >
+      {children}
+    </CaptionText>
   );
 }
 

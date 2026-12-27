@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { ensureOwnWorkspace, latestMembership } from "@/lib/workspaces";
+import { revokeForFormerMember } from "@/lib/oauth/connections";
 
 export const runtime = "nodejs";
 
@@ -27,6 +28,7 @@ export async function POST(req: Request) {
       .eq("user_id", userId)
       .neq("role", "owner");
     if (error) throw new Error(error.message);
+    await revokeForFormerMember(teamId, userId); // the AI apps they connected to this workspace
 
     // If this fails, the workspace is set up on their next request (getTeamContext)
     const { membership, error: otherErr } = await latestMembership(userId);

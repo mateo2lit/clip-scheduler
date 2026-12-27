@@ -14,6 +14,7 @@ import { maybeSendReconnectEmail } from "@/lib/reconnectNotice";
 import { alertNightlyJob } from "@/lib/nightlyJobAlert";
 import { isReconnectError, removeUploadFile } from "@/lib/postingRules";
 import { getWorkerSecret, getCronSecret } from "@/lib/workerSecret";
+import { runApiCleanup } from "@/lib/services/apiCleanup";
 
 function isHardReconnectError(message: string): boolean {
   const m = (message || "").toLowerCase();
@@ -238,6 +239,17 @@ async function runStorageCleanup(startedAt: number): Promise<StorageCleanupRepor
 async function runRefresh() {
   const startedAt = Date.now();
 
+  // API cleanup first (expired approvals, unfinished upload tickets, unused API uploads, old rate/
+  // idempotency/audit rows), so a long token refresh can't crowd it out. Each of its steps catches
+  // its own failure; this guard is for anything else.
+  let apiCleanup: unknown;
+  try {
+    apiCleanup = await runApiCleanup();
+  } catch {
+    console.error("[api-cleanup] failed");
+    apiCleanup = { errors: ["api_cleanup"] };
+  }
+
   // No account ids or raw platform answers here: the backup workflow prints this in its log.
   const results: any[] = [];
 
@@ -251,16 +263,17 @@ async function runRefresh() {
     .in("provider", ["facebook", "instagram", "x", "linkedin", "bluesky", "pinterest"])
     .order("expiry", { ascending: true, nullsFirst: true });
 
+  // The storage cleanup does not depend on the accounts, so these early answers still run it.
   if (error) {
     console.error("[nightly-job-problem] refresh-tokens: accounts not read:", error.message);
     await alertNightlyJob({ job: "refresh-tokens", problem: "The connected accounts could not be read, so no login was renewed." });
     const storageCleanup = await runStorageCleanup(startedAt);
-    return NextResponse.json({ ok: false, error: error.message, storage_cleanup: storageCleanup }, { status: 500 });
+    return NextResponse.json({ ok: false, error: error.message, storage_cleanup: storageCleanup, api_cleanup: apiCleanup }, { status: 500 });
   }
 
   if (!accounts || accounts.length === 0) {
     const storageCleanup = await runStorageCleanup(startedAt);
-    return NextResponse.json({ ok: true, message: "No accounts to refresh", refreshed: 0, results: [], storage_cleanup: storageCleanup });
+    return NextResponse.json({ ok: true, message: "No accounts to refresh", refreshed: 0, results: [], storage_cleanup: storageCleanup, api_cleanup: apiCleanup });
   }
 
   // Filter: Bluesky always refreshes; everyone else only when expiring soon or missing expiry.
@@ -445,6 +458,7 @@ async function runRefresh() {
     failed,
     results,
     storage_cleanup: storageCleanup,
+    api_cleanup: apiCleanup,
   });
 }
 

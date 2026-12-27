@@ -373,11 +373,20 @@ test("teammates' waiting posts through the user's accounts are stopped with the 
   const seed = world();
   seed.platform_accounts.push({ id: "a4", user_id: "olga", team_id: "t-zoe", provider: "x", platform_user_id: "o", refresh_token: "r", access_token: "x" });
   const post = (id, status, platform_account_id) => ({ id, user_id: "zoe", team_id: "t-zoe", upload_id: "u6", status, platform_account_id, thumbnail_path: null });
-  seed.scheduled_posts.push(post("w1", "scheduled", "a4"), post("w2", "posted", "a4"), post("w3", "scheduled", "a3"));
+  seed.scheduled_posts.push(post("w1", "scheduled", "a4"), post("w2", "posted", "a4"), post("w3", "scheduled", "a3"), post("w4", "pending_approval", "a4"));
   const s = setup({ seed });
   assert.equal((await s.del()).status, 200);
   const got = Object.fromEntries(s.db.tables.scheduled_posts.map((p) => [p.id, [p.status, p.last_error]]));
   assert.deepEqual([got.w1, got.w2, got.w3], [["failed", ACCOUNT_REMOVED_MESSAGE], ["posted", undefined], ["scheduled", undefined]]);
+  assert.deepEqual(got.w4, ["failed", ACCOUNT_REMOVED_MESSAGE], "a post waiting for approval too: nobody could approve it any more");
+});
+
+test("the user's API keys, upload tickets and activity go first, so nothing can be added meanwhile", async () => {
+  const seed = world();
+  for (const t of ["api_keys", "upload_tickets", "api_audit_log"]) seed[t] = [{ id: `${t}-o`, user_id: "olga", team_id: "t-zoe" }, { id: `${t}-m`, user_id: "mike", team_id: "t-olga" }, { id: `${t}-z`, user_id: "zoe", team_id: "t-zoe" }];
+  const s = setup({ seed });
+  assert.equal((await s.del()).status, 200);
+  for (const t of ["api_keys", "upload_tickets", "api_audit_log"]) assert.deepEqual(idsOf(s, t), [`${t}-z`], t);
 });
 
 test("the delete dialog names the user's own teams whatever their role in the current one", () => {
@@ -461,7 +470,7 @@ test("a second click after the account is gone is a success", async () => {
 });
 
 test("tables this database doesn't have are skipped", async () => {
-  const missingTables = ["ai_clip_jobs", "ai_clip_audio_chunks", "import_jobs", "vertical_conversions", "overlay_burn_jobs", "support_tickets", "notification_preferences", "platform_defaults"];
+  const missingTables = ["api_keys", "upload_tickets", "api_audit_log", "ai_clip_jobs", "ai_clip_audio_chunks", "import_jobs", "vertical_conversions", "overlay_burn_jobs", "support_tickets", "notification_preferences", "platform_defaults"];
   const seed = world();
   for (const t of missingTables) delete seed[t];
   const s = setup({ seed, missingTables });

@@ -9,7 +9,7 @@ export function accountNamesWhenSeveral(
   for (const a of accounts) perProvider.set(a.provider ?? "", (perProvider.get(a.provider ?? "") ?? 0) + 1);
   const names = new Map<string, string>();
   for (const a of accounts) {
-    const name = a.profile_name || a.label;
+    const name = a.label || a.profile_name;
     if (name && (perProvider.get(a.provider ?? "") ?? 0) > 1) names.set(a.id, name);
   }
   return names;

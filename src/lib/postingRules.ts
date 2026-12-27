@@ -21,6 +21,7 @@ export function platformName(provider: string | null | undefined): string {
 /** A little lateness is normal: "post now" sends the browser's clock, and the page uploads a cover first. */
 export const PAST_TIME_GRACE_MS = 5 * 60 * 1000;
 export const PAST_TIME_MESSAGE = "That time has already passed. Pick a time in the future.";
+export const CHOOSE_VISIBILITY_MESSAGE = "Choose who can see your YouTube video.";
 
 /** True when `iso` is more than the grace period in the past. False for something that isn't a date. */
 export function isPastTime(iso: string, nowMs: number = Date.now()): boolean {
@@ -116,9 +117,9 @@ export const MAYBE_POSTED_MESSAGE =
 export const UPLOAD_STOPPED_MESSAGE =
   "The upload stopped before it finished (it may have taken too long). Check the platform, then retry.";
 
-/** True for a failed post that may be live all the same. */
+/** True for a failed post that may be live all the same (the last one: accountRemovedWhileProcessing). */
 export const mayBeLive = (lastError: string | null | undefined) =>
-  /^(This post may have been published|The upload stopped before it finished)/.test(lastError ?? "");
+  /^(This post may have been published|The upload stopped before it finished|The account was disconnected before we could confirm this post)/.test(lastError ?? "");
 
 /** Failures where the platform itself said this upload will never go out, so sending it again is right. */
 const REJECTED = /^(YouTube processing failed|YouTube video not found|TikTok publish failed|Instagram media processing failed|Instagram dropped the video|Bluesky couldn't process|X couldn't process|X dropped the video|Pinterest couldn't process|Pinterest dropped the video)/;
@@ -137,13 +138,20 @@ export function retryMode(post: {
 }
 
 /**
+ * True for the platforms that can say whether an upload they hold went out, so checking on it can't
+ * post a second time. With the others (X, Pinterest, Bluesky) the check makes the post.
+ */
+export const checkCantPostTwice = (provider: string | null | undefined) =>
+  ["youtube", "tiktok", "instagram"].includes(String(provider ?? ""));
+
+/**
  * True when Retry could publish a post that is already live, so its owner has to say yes first.
  * Asking YouTube, TikTok or Instagram about an upload they hold can't do that: they answer whether
  * it went out. X, Pinterest and Bluesky can't, so there Retry makes the post again.
  */
 export function retryNeedsConfirm(post: Parameters<typeof retryMode>[0]): boolean {
   if (!mayBeLive(post.last_error)) return false;
-  return retryMode(post) === "resend" || !["youtube", "tiktok", "instagram"].includes(String(post.provider ?? ""));
+  return retryMode(post) === "resend" || !checkCantPostTwice(post.provider);
 }
 
 /** Rows older than this are past the usual processing time and share a few checks per run. */
@@ -366,6 +374,18 @@ export function nextPacificMidnight(nowMs: number): number {
   if (off >= DAY / 2) at += (DAY - off) * 1000;
   else if (off > 0) at -= off * 1000;
   return at;
+}
+
+/**
+ * YouTube's quota day that `ms` falls in: from midnight in Los Angeles (`start`) up to the next one
+ * (`end`, not included). 23 or 25 hours long when the clocks change. `date` is that day, YYYY-MM-DD.
+ */
+export function pacificDay(ms: number): { start: number; end: number; date: string } {
+  const end = nextPacificMidnight(ms);
+  // 26 hours before a midnight is always late on the day before.
+  const start = nextPacificMidnight(end - 26 * 3_600_000);
+  const date = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(start));
+  return { start, end, date };
 }
 
 const YOUTUBE_TITLE_MAX = 100;

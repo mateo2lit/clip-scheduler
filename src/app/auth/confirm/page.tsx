@@ -6,7 +6,9 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "../../login/supabaseClient";
 import { readConfirmParams } from "@/lib/authLinks";
-import { afterSignInDestination } from "@/lib/signInFlow";
+import { afterSignInDestination, isConsentPath } from "@/lib/signInFlow";
+import { track } from "@/lib/funnel";
+import { readSignupSource } from "@/lib/signupSource";
 
 /**
  * Landing page for links in Supabase's auth emails that carry a token hash
@@ -44,7 +46,8 @@ export default function AuthConfirmPage() {
       try {
         const r = await fetch("/api/auth/after-signup", {
           method: "POST",
-          headers: { Authorization: `Bearer ${data.session.access_token}` },
+          headers: { Authorization: `Bearer ${data.session.access_token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ signup_source: readSignupSource() }),
         });
         const json = await r.json().catch(() => ({}));
         isNew = Boolean(json.is_new);
@@ -52,7 +55,10 @@ export default function AuthConfirmPage() {
       } catch {
         // Non-fatal: the dashboard still loads.
       }
-      router.replace(afterSignInDestination({ next: params.next, isNew, pendingInvites }));
+      if (isNew) track("sign_up");
+      const to = afterSignInDestination({ next: params.next, isNew, pendingInvites });
+      if (isConsentPath(to)) window.location.assign(to); // a full page load: analytics stays out of that page
+      else router.replace(to);
     })();
   }, [router]);
 

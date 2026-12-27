@@ -6,17 +6,17 @@
 // leaves AI Clips permanently unusable (which is exactly what happened to job
 // 914ac2bd, abandoned 2026-05-10 and still blocking on 2026-08-04).
 
+import test from "node:test";
+import assert from "node:assert/strict";
 import {
   ACTIVE_AI_CLIP_STATUSES,
   STALE_ACTIVE_JOB_MS,
   isStaleActiveJob,
 } from "../src/lib/aiClipJobStaleness.ts";
 
-let failures = 0;
+/** One node:test test per check. */
 function check(label, actual, expected) {
-  const ok = actual === expected;
-  if (!ok) failures++;
-  console.log(`${ok ? "PASS" : "FAIL"}  ${label}${ok ? "" : `  (got ${actual}, want ${expected})`}`);
+  test(label, () => assert.equal(actual, expected));
 }
 
 const NOW = new Date("2026-08-04T17:00:00Z");
@@ -96,6 +96,3 @@ check(
   ),
   true
 );
-
-console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
-process.exit(failures === 0 ? 0 : 1);

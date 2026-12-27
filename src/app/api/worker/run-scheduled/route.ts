@@ -66,6 +66,8 @@ import {
   textPostBody,
   UPLOAD_STOPPED_MESSAGE,
 } from "@/lib/postingRules";
+import { approvalAtClaim } from "@/lib/services/claimApproval";
+import { skippedApproval } from "@/lib/services/postRows";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -391,7 +393,7 @@ async function notifyPosted(post: any) {
  * Marks a post failed, but only while this run still holds it (`from`), so a post that another
  * run has published can't be turned into a failure. `forgetUpload` drops the platform's upload
  * id: use it only when the platform said this upload will never go out, because Retry then sends
- * the video again instead of checking on it.
+ * the video again instead of checking on it (or with a message that is mayBeLive: Retry asks first).
  */
 async function markFailed(
   post: any,
@@ -450,8 +452,11 @@ type ProcessingOutcome =
   | { status: "processing"; refusal?: string }
   /** `unconfirmed`: up, but the platform hasn't said it accepted the video, so the file is kept. */
   | { status: "posted"; platformPostId: string | null; platformMediaId?: string | null; unconfirmed?: boolean }
-  /** `rejected`: the platform will never publish this upload. Otherwise Retry checks on it again. */
-  | { status: "failed"; error: string; rejected?: boolean };
+  /**
+   * `rejected`: the platform will never publish this upload. Otherwise Retry checks on it again.
+   * `dropId`: the platform's id has to go all the same (its error then makes Retry ask first).
+   */
+  | { status: "failed"; error: string; rejected?: boolean; dropId?: boolean };
 
 /** Takes the row for publishing (false when another run has it), and says whether this run did. */
 type ProcessingClaim = { take: () => Promise<boolean>; taken: () => boolean };
@@ -461,7 +466,8 @@ async function loadProcessingAccount(
   post: any,
   columns: string
 ): Promise<{ acct: any; failure?: undefined } | { acct?: undefined; failure: ProcessingOutcome }> {
-  const removed = { failure: { status: "failed" as const, error: accountRemovedWhileProcessing(post.provider) } };
+  // YouTube's ids are not kept once its account is disconnected, as in /api/platform-accounts.
+  const removed = { failure: { status: "failed" as const, error: accountRemovedWhileProcessing(post.provider), dropId: post.provider === "youtube" } };
   // No account on the post: it was disconnected. Another account of the team can't answer for it.
   if (!post.platform_account_id) return removed;
   const { data: acct, error } = await supabaseAdmin
@@ -935,7 +941,7 @@ async function runWorker(req: Request) {
         const held: "posting" | "ig_processing" = claim.taken() ? "posting" : "ig_processing";
 
         if (outcome.status === "failed") {
-          await markFailed(igPost, outcome.error, { from: [held], forgetUpload: outcome.rejected });
+          await markFailed(igPost, outcome.error, { from: [held], forgetUpload: outcome.rejected || outcome.dropId });
           igProcessingResults.push({ id: igPost.id, ok: false, error: outcome.error });
           return;
         }
@@ -1096,6 +1102,11 @@ async function runWorker(req: Request) {
       // Asked to retry failed posts: one the platform already holds is checked on, not sent again,
       // and one that may be live is left for its owner to decide.
       if (post.status === "failed") {
+        // An API post no person approved is not retried by this run: its owner's Retry decides.
+        if (skippedApproval(post)) {
+          results.push({ id: post.id, ok: true, skipped: true, reason: "left_failed" });
+          return;
+        }
         const maybePosted = mayBeLive(post.last_error);
         const recheck = !maybePosted && retryMode(post) === "recheck";
         if (recheck) {
@@ -1154,10 +1165,24 @@ async function runWorker(req: Request) {
         return;
       }
 
+      // How the row was before the claim (the claim overwrites these; `post` is updated in place).
+      const beforeClaim = {
+        status: post.status, last_error: post.last_error,
+        ig_container_id: post.ig_container_id, ig_container_created_at: post.ig_container_created_at,
+      };
       // Publish the row as it is now, including any edit made since the list was read.
       Object.assign(post, claimedRows[0]);
 
       onClaimed();
+
+      // An API post that skipped approval goes out on its own only while that is still allowed;
+      // otherwise it waits for a person (or, on a retryFailed run, stays failed). Website rows and
+      // approved rows always continue (no query).
+      const atClaim = await approvalAtClaim(post, beforeClaim, retryFailed);
+      if (atClaim !== "publish") {
+        results.push({ id: post.id, ok: true, skipped: true, reason: atClaim, ...(debugOut ? { debug: debugOut } : {}) });
+        return;
+      }
 
       if (await planEndedFor(post)) throw new Error(PLAN_ENDED_MESSAGE);
 

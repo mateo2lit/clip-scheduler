@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
 import { getPostUrl } from "@/lib/postLinks";
-import { Check, ArrowSquareOut, FilmSlate } from "@phosphor-icons/react/dist/ssr";
-import { PostsHeader, PostSectionHeading, ProviderIcon, providerLabel, thumbnailSize } from "@/components/PostList";
+import { Check, ArrowSquareOut } from "@phosphor-icons/react/dist/ssr";
+import { PostsHeader, PostSectionHeading, ProviderIcon, providerLabel } from "@/components/PostList";
+import { PostThumbnail } from "@/components/PostThumbnail";
 import { AppNav } from "@/components/AppNav";
 import { postedHasMore, postedPageRange, summarizePosted, type PostedSummaryRow } from "@/lib/postedPaging";
 import { postedDayLabel } from "@/lib/postedDay";
@@ -83,51 +84,6 @@ function groupPosts(posts: PostedPost[]): PostGroup[] {
   }));
 }
 
-function getStoredThumbnailUrl(thumbnailPath: string | null | undefined) {
-  if (!thumbnailPath) return null;
-  const bucket = process.env.NEXT_PUBLIC_UPLOADS_BUCKET || process.env.NEXT_PUBLIC_STORAGE_BUCKET || "clips";
-  const { data } = supabase.storage.from(bucket).getPublicUrl(thumbnailPath);
-  return data?.publicUrl || null;
-}
-
-function getYouTubeThumbnailCandidates(videoId: string): string[] {
-  // hqdefault.jpg is reliably generated for every processed public video (including
-  // Shorts, which never get a maxresdefault). Leading with it avoids wasting a
-  // guaranteed-404 request per row when the page renders many thumbnails at once.
-  return [
-    `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-    `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
-  ];
-}
-
-function PostThumbnail({ group }: { group: PostGroup }) {
-  const firstWithThumb = group.posts.find((p) => !!p.thumbnail_path) ?? null;
-  const firstYouTube = group.posts.find((p) => p.provider === "youtube" && !!p.platform_post_id) ?? null;
-  const hasYouTube = group.posts.some((p) => p.provider === "youtube");
-  const hasPrivateYouTube = group.posts.some((p) => p.provider === "youtube" && (p.privacy_status || "").toLowerCase() === "private");
-
-  const storedThumb = firstWithThumb ? getStoredThumbnailUrl(firstWithThumb.thumbnail_path) : null;
-  const ytCandidates = firstYouTube?.platform_post_id ? getYouTubeThumbnailCandidates(firstYouTube.platform_post_id) : [];
-  // Prefer the real YouTube thumbnail when available (avoids generic auto-extracted frames),
-  // but always keep the first-party stored thumbnail as a fallback in case the YouTube CDN
-  // candidates fail to load (blocked, not yet generated, video removed, etc).
-  const candidates = (hasYouTube ? [...ytCandidates, storedThumb] : [storedThumb, ...ytCandidates]).filter((u): u is string => !!u);
-  const [idx, setIdx] = useState(0);
-  const src = candidates[idx] ?? null;
-
-  if (!src) {
-    return (
-      <div className={`${thumbnailSize} flex items-center justify-center bg-white/5`}>
-        {hasPrivateYouTube ? <span className="text-xs text-white/65">Private</span> : <FilmSlate className="h-6 w-6 text-white/45" />}
-      </div>
-    );
-  }
-  return (
-    <img src={src} alt="" className={thumbnailSize} loading="lazy" decoding="async"
-      onError={() => setIdx((v) => v + 1)} />
-  );
-}
-
 export default function PostedPage() {
   const [posts, setPosts] = useState<PostedPost[]>([]);
   const [loading, setLoading] = useState(true);
@@ -182,7 +138,7 @@ export default function PostedPage() {
         if (acctJson.ok) {
           const map = new Map<string, AccountInfo>();
           for (const a of acctJson.data ?? []) {
-            map.set(a.id, { profileName: a.profile_name || a.label || null });
+            map.set(a.id, { profileName: a.label || a.profile_name || null });
           }
           setAccountMap(map);
         }
@@ -296,7 +252,7 @@ export default function PostedPage() {
                       key={group.groupId}
                       className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 p-3 hover:bg-white/[0.015] sm:gap-x-5 sm:p-5"
                     >
-                      <div className="sm:row-span-2"><PostThumbnail group={group} /></div>
+                      <div className="sm:row-span-2"><PostThumbnail posts={group.posts} showPrivate /></div>
 
                       <div className="contents">
                         {/* Title row */}

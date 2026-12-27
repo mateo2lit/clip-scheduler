@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipDash box, local test chat</title>
+<style>
+  body { margin: 0; font: 14px/1.5 system-ui, sans-serif; background: #fff; color: #1a1a1a; }
+  body[data-theme="dark"] { background: #1c1c1e; color: #eee; }
+  main { max-width: 720px; margin: 0 auto; padding: 16px; }
+  #chat { display: grid; gap: 12px; justify-items: start; }
+  #chat p { margin: 0; padding: 8px 14px; border-radius: 16px; background: #8882; max-width: 85%; overflow-wrap: anywhere; }
+  #chat p.me { justify-self: end; background: #3b82f633; }
+  #chat p.info { font-size: 12px; opacity: .7; background: none; padding: 0; }
+  iframe { border: 1px solid #8884; border-radius: 16px; max-width: 100%; height: 120px; display: block; }
+  body.full iframe { position: fixed; inset: 0; width: 100% !important; height: 100% !important; border: 0; border-radius: 0; z-index: 2; }
+  form, details { margin-top: 24px; } textarea, input { width: 100%; box-sizing: border-box; font: 12px ui-monospace, monospace; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; max-height: 300px; overflow: auto; }
+  body.bare form, body.bare details { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <div id="chat"></div>
+  <form onsubmit="return false">
+    <input id="text" aria-label="Message" value="Post this clip to Instagram and X tomorrow at 5">
+    <textarea id="args" aria-label="What the assistant sends to open_post_box" rows="7"></textarea>
+    <button id="send" type="button">Send</button>
+  </form>
+  <details><summary>What the assistant can read</summary><pre id="log"></pre></details>
+</main>
+<script type="module" src="/box-host.js"></script>
+</body>
+</html>

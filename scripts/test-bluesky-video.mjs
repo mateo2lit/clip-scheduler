@@ -7,6 +7,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import os from "node:os";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import * as groupSummary from "../src/lib/groupSummary.ts";
@@ -110,10 +113,10 @@ const storageRead = {
   raw: "fake-mp4-bytes", headers: { "content-length": "14" },
 };
 
-function loadBlueskyLib(network, db = fakeDb({})) {
+function loadBlueskyLib(network, db = fakeDb({}), remux) {
   return load("src/lib/blueskyUpload.ts", {
     "./supabaseAdmin": { supabaseAdmin: db },
-    "./videoRemux": { detectVideoContainer: () => "mp4", remuxToMp4: async (b) => b },
+    "./videoRemux": remux ?? { detectVideoContainer: () => "mp4", remuxToMp4: async (b) => b },
     "./postOptions": { blueskyThreadgateAllow: () => [] },
     "./blueskyUtils": { countBlueskyGraphemes: () => 0 },
     "./blueskyCaption": plainModules["@/lib/blueskyCaption"],
@@ -204,6 +207,9 @@ function loadWorker(db, network = []) {
     "@/lib/postOptions": { blueskyExtras: () => ({}), tiktokPostInfoExtras: () => ({}), youtubeExtras: () => ({}), instagramContainerExtras: () => ({}), pinterestExtras: () => ({}) },
     "@/lib/blueskyUpload": loadBlueskyLib(network, db).exports,
     "@/lib/renderGate": renderGateModule,
+    // These rows have no `source` (website rows), which the real check publishes without a query;
+    // it is tested in test-worker-claim-approval.mjs.
+    "@/lib/services/claimApproval": { approvalAtClaim: async () => "publish" },
   }, { env: { WORKER_SECRET: "s" } });
 }
 
@@ -308,4 +314,39 @@ test("Worker: a finished Bluesky job is published and marked posted", async () =
   assert.equal(posted.payload.platform_post_id, "at://did:plc:me/app.bsky.feed.post/abc");
   const tokens = db.queries.find((q) => q.table === "platform_accounts" && q.payload?.refresh_token);
   assert.equal(tokens.payload.refresh_token, "refresh-2", "rotated Bluesky tokens are saved");
+});
+
+test("QuickTime is remuxed before a small Bluesky post reaches the mock provider", async () => {
+  const require = createRequire(import.meta.url);
+  const binary = require("ffmpeg-static");
+  const remux = load("src/lib/videoRemux.ts", {
+    "node:child_process":require("node:child_process"), "node:fs":require("node:fs"),
+    "node:path":{default:path}, "node:os":{default:os}, "node:crypto":{default:require("node:crypto")},
+    "ffmpeg-static":binary,
+  }).exports;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "test-mov-"));
+  const file = path.join(dir,"sample.mov");
+  try {
+    execFileSync(binary, ["-loglevel","error","-f","lavfi","-i","testsrc2=size=160x90:rate=10","-t","1","-c:v","libx264",file]);
+    const bytes=fs.readFileSync(file);
+    assert.equal(remux.detectVideoContainer(bytes),"quicktime");
+    const lib=loadBlueskyLib([plc,refresh,{
+      inspect:(url,o)=>{
+        assert.ok(url.pathname.endsWith("uploadBlob"));
+        assert.equal(remux.detectVideoContainer(Buffer.from(o.body)),"mp4");
+        assert.equal(o.headers["Content-Type"],"video/mp4");
+      }, body:{blob:{mimeType:"video/mp4",ref:{ $link:"fixture" }}}
+    },{
+      inspect:(url,o)=>{
+        assert.ok(url.pathname.endsWith("createRecord"));
+        assert.equal(JSON.parse(o.body).record.embed.video.mimeType,"video/mp4");
+      },body:{uri:"at://test",cid:"test"}
+    }],fakeDb({},bytes),remux);
+    const sent=await lib.exports.uploadToBluesky({...startArgs,storagePath:"u/sample.mov",caption:"Test"});
+    assert.equal(sent.uri,"at://test");
+    assert.equal(lib.pendingNetwork.length,0);
+  } finally {
+    if(fs.existsSync(file)) fs.unlinkSync(file);
+    fs.rmdirSync(dir);
+  }
 });

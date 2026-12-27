@@ -10,18 +10,16 @@
 // because scheduled_posts has no snapchat_settings column — deriving the name
 // would turn a silent drop into a failed insert.
 
+import test from "node:test";
+import assert from "node:assert/strict";
 import {
   PLATFORM_SETTINGS_COLUMNS,
   resolvePlatformSettings,
 } from "../src/lib/scheduledPostSettings.ts";
 
-let failures = 0;
+/** One node:test test per check, compared as JSON text (key order counts, as before). */
 function check(label, actual, expected) {
-  const a = JSON.stringify(actual);
-  const e = JSON.stringify(expected);
-  const ok = a === e;
-  if (!ok) failures++;
-  console.log(`${ok ? "PASS" : "FAIL"}  ${label}${ok ? "" : `\n        got  ${a}\n        want ${e}`}`);
+  test(label, () => assert.equal(JSON.stringify(actual), JSON.stringify(expected)));
 }
 
 // --- The three that were being dropped ------------------------------------
@@ -100,6 +98,3 @@ check(
   Object.keys(PLATFORM_SETTINGS_COLUMNS).sort(),
   ["bluesky", "facebook", "instagram", "linkedin", "pinterest", "tiktok", "x", "youtube"]
 );
-
-console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
-process.exit(failures === 0 ? 0 : 1);

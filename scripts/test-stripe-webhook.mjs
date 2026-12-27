@@ -71,6 +71,7 @@ function load({ db, event, liveSubscription = sub(), customerSubscriptions = [] 
     },
     "@/lib/subscriptionState": subscriptionState,
     "@/lib/completeOnboarding": { completeOnboarding: async (teamId) => { onboarded.push(teamId); } },
+    "@/lib/trialEmails": { emailTrialStarted: async () => {}, emailTrialEnding: async () => {} }, // see test-trial-emails.mjs
     stripe: function Stripe() {},
   };
   const exports = {};

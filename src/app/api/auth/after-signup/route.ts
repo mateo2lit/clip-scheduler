@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getSessionUser } from "@/lib/teamAuth";
+import { saveSignupSource } from "@/lib/saveSignupSource";
 import { ensureOwnWorkspace, latestMembership } from "@/lib/workspaces";
 
 export const runtime = "nodejs";
@@ -10,6 +11,7 @@ export const runtime = "nodejs";
  * Called after a sign-in link or Google sign-in. Gives the user a workspace of their own if
  * they have none, and says how many team invites are waiting for their answer. It never joins
  * a team for them: that takes an explicit accept (POST /api/team/invites).
+ * Optional body: { signup_source }, saved with a workspace that is new.
  */
 export async function POST(req: Request) {
   try {
@@ -31,6 +33,10 @@ export async function POST(req: Request) {
         );
       }
       isNew = workspace.created;
+      if (isNew) {
+        const body = await req.json().catch(() => null);
+        await saveSignupSource(workspace.teamId, user, body?.signup_source);
+      }
     }
 
     // Invites are only shown to someone who has proved the address is theirs

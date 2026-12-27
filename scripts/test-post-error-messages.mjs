@@ -6,15 +6,18 @@
 // It cost a real debugging session — the user reconnected repeatedly because the
 // message told them to.
 
+import test from "node:test";
+import assert from "node:assert/strict";
 import { humanizePostError } from "../src/lib/postErrorMessages.ts";
 import * as rules from "../src/lib/postingRules.ts";
 import { RENDER_FAILED_MESSAGE } from "../src/lib/renderGate.ts";
 
-let failures = 0;
+/** One node:test test per check: equal to `expected`, or `expected(actual)` is true. */
 function check(label, actual, expected) {
-  const ok = typeof expected === "function" ? expected(actual) : actual === expected;
-  if (!ok) failures++;
-  console.log(`${ok ? "PASS" : "FAIL"}  ${label}${ok ? "" : `\n        got ${JSON.stringify(actual)}`}`);
+  test(label, () => {
+    if (typeof expected === "function") assert.ok(expected(actual), `got ${JSON.stringify(actual)}`);
+    else assert.equal(actual, expected);
+  });
 }
 
 // --- The real production error --------------------------------------------
@@ -174,14 +177,21 @@ check("another X 403 is unchanged", humanizePostError("x", "X tweet post failed:
 
 check("Bluesky verified email", humanizePostError("bluesky", "Bluesky video upload failed: 401 unconfirmed_email"), (s) => /verif/.test(s) && !/reconnect/.test(s));
 
-// --- Clip Dash's own messages are shown whole --------------------------------
+check("TikTok daily limit", humanizePostError("tiktok", "reached_active_user_cap"), (s) => s.includes("from ClipDash"));
+check("legacy warnings keep the full instructions", humanizePostError("x", rules.MAYBE_POSTED_MESSAGE),
+  "This post may have been published, but ClipDash couldn't save that. Check the platform before retrying, or it may post twice.");
+
+// --- ClipDash's own messages are shown whole --------------------------------
 for (const own of [
-  "This post may have been published, but Clip Dash couldn't save that. Check the platform before retrying, or it may post twice.",
   "The upload stopped before it finished (it may have taken too long). Check the platform, then retry.",
   rules.PLAN_ENDED_MESSAGE, rules.ACCOUNT_REMOVED_MESSAGE, rules.accountRemovedWhileProcessing("x"), rules.stillProcessingMessage("pinterest"),
   rules.couldNotConfirmMessage("x"), rules.reconnectToConfirmMessage("tiktok"), rules.DAILY_LIMIT_MOVED_MESSAGE, rules.briefRetryMessage(1),
   RENDER_FAILED_MESSAGE, "Couldn't load this post's video. Retry the post.",
 ]) check(`whole: ${own.slice(0, 40)}`, humanizePostError("x", own), own);
 
-console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
-process.exit(failures === 0 ? 0 : 1);
+// The worker's own error for a post whose upload row is gone carries an internal id; it must never be shown raw.
+const UPLOAD_GONE = "Upload row not found for upload_id=00000000-0000-4000-8000-000000000041";
+for (const provider of ["bluesky", "youtube", null]) {
+  check(`a missing upload is explained, not shown raw (${provider})`, humanizePostError(provider, UPLOAD_GONE),
+    (s) => !s.includes("upload_id") && !s.includes("00000000") && /video/i.test(s) && /upload it again/i.test(s));
+}

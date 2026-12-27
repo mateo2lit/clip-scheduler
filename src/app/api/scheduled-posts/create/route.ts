@@ -5,6 +5,7 @@ import { resolvePlatformSettings } from "@/lib/scheduledPostSettings";
 import { ONE_ACCOUNT_PER_POST, isOneAccountPerPost } from "@/lib/accountLimits";
 import { blueskyTextProblem } from "@/lib/blueskyCaption";
 import {
+  CHOOSE_VISIBILITY_MESSAGE,
   isPastTime,
   joinCaption,
   PAST_TIME_MESSAGE,
@@ -123,6 +124,12 @@ export async function POST(req: Request) {
         problem = youtubeTextProblem(title, description);
       }
       if (problem) return NextResponse.json({ ok: false, error: problem, code: "text_not_allowed" }, { status: 400 });
+    }
+
+    // The upload page sends an empty value while nobody has chosen who can see the YouTube video.
+    // Callers that send none at all still get a private video, as before.
+    if (!isDraft && !isTextPost && normalizedProvider === "youtube" && privacy_status === "") {
+      return NextResponse.json({ ok: false, error: CHOOSE_VISIBILITY_MESSAGE, code: "choose_visibility" }, { status: 400 });
     }
 
     // Everything the post links to must belong to the caller's team (or, for legacy rows

@@ -4,7 +4,8 @@
 
 ## Instructions for Claude
 
-- **Always commit and push** after making code changes — the site runs on Vercel and deploys from `main`, so changes aren't live until pushed.
+- **Read `AGENTS.md` first.** Every public page exists in five languages, and they all change together.
+- Commit and push your work to its own branch. The site deploys from `main`, so put it there only after the owner says so.
 - When committing, use descriptive messages and include `Co-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>`.
 - Do not commit `.env.local` (it's gitignored). Environment variable changes for production must be set manually in Vercel Dashboard.
 
