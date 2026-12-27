@@ -22,7 +22,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       .eq("id", teamId)
       .single();
 
-    if (!team || (team.plan_status !== "active" && team.plan_status !== "trialing")) {
+    if (!team || team.plan !== "team" || (team.plan_status !== "active" && team.plan_status !== "trialing")) {
       return NextResponse.json(
         { ok: false, error: "An active plan or trial is required." },
         { status: 403 }
@@ -39,7 +39,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     if (!job) {
       return NextResponse.json({ ok: false, error: "Job not found." }, { status: 404 });
     }
-    if (job.status !== "done") {
+    if (job.status !== "done" && job.status !== "cutting") {
       return NextResponse.json(
         { ok: false, error: "Job not complete yet." },
         { status: 409 }
@@ -59,7 +59,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     const mode = requestedMode;
 
     const uploadIds: string[] = job.result_upload_ids ?? [];
-    if (clip_index < 0 || clip_index >= uploadIds.length) {
+    if (!Number.isInteger(clip_index) || clip_index < 0 || clip_index >= uploadIds.length) {
       return NextResponse.json({ ok: false, error: "Invalid clip index." }, { status: 400 });
     }
 

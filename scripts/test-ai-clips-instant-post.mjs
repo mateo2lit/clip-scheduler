@@ -191,7 +191,7 @@ function routeMocks(db, dispatched) {
   };
 }
 
-const activeTeam = () => ({ data: { plan: "creator", plan_status: "active" }, error: null });
+const activeTeam = () => ({ data: { plan: "team", plan_status: "active" }, error: null });
 
 test("burn-clip reserves the captioned upload and returns its id", async () => {
   const dispatched = [];
@@ -370,6 +370,7 @@ test("burn-clip: needs an active plan, and stops at 20 renders at once for a tea
     return { status: res.status, db };
   };
   assert.equal((await attempt(() => ({ data: { plan_status: "past_due" }, error: null }), 0)).status, 403);
+  assert.equal((await attempt(() => ({ data:{plan:"creator", plan_status:"active"} }),0)).status,403);
   assert.equal((await attempt(activeTeam, 19)).status, 200, "all 10 clips of a job, and more, fit");
   const full = await attempt(activeTeam, 20);
   assert.equal(full.status, 429);

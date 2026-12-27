@@ -26,6 +26,7 @@ type AiClipJobStatus =
 
 type MomentResult = {
   index: number;
+  upload_id?: string;
   start_sec: number;
   end_sec: number;
   title?: string;
@@ -183,17 +184,25 @@ export default function AiClipProjectPage() {
     );
   }
 
+  const cutController = useRef<AbortController | null>(null);
   async function finishWithFile(file: File) {
     if (!job || !authToken || finishing) return;
     setFinishError(null);
     setFinishing({ phase: "cutting", clip: 1, total: job.result_moments_json?.length || 1 });
     try {
       const { finishLargeJob } = await import("@/lib/aiClips/finishLargeJob");
-      await finishLargeJob(file, job, () => freshToken(authToken), setFinishing);
+      const controller = new AbortController();
+      cutController.current = controller;
+      await finishLargeJob(file, job, () => freshToken(authToken), setFinishing, async () => {
+        const res = await fetch("/api/ai-clips/"+jobId, { headers: { Authorization:"Bearer "+await freshToken(authToken) } });
+        const json = await res.json();
+        if (json.ok) setJob(json.job);
+      },controller.signal);
       const res = await fetch(`/api/ai-clips/${jobId}`, { headers: { Authorization: `Bearer ${authToken}` } });
       const json = await res.json();
       if (json.ok && json.job) setJob(json.job);
     } catch (e: any) {
+      if (cutController.current?.signal.aborted) { setFinishError("Paused. Pick your file again to resume."); return; }
       setFinishError(
         e?.name === "NotReadableError"
           ? "Your browser lost access to the video file. Make sure it's saved on this computer, then pick it again."
@@ -216,7 +225,7 @@ export default function AiClipProjectPage() {
     if (job.status === "failed") releaseFile(jobId);
     if (job.status === "pending" && transfer) void sendFile(jobId, authToken);
     if (job.status === "done") {
-      if (job.result_upload_ids?.length) releaseFile(jobId);
+      if ((job.result_upload_ids?.length ?? 0) >= (job.result_moments_json?.length ?? 0)) releaseFile(jobId);
       else if (job.processing_path === "large" && transfer && autoCut.current !== jobId) {
         autoCut.current = jobId;
         void finishWithFile(transfer.file);
@@ -265,7 +274,7 @@ export default function AiClipProjectPage() {
   function momentFor(i: number): MomentResult | undefined {
     const moments = job?.result_moments_json;
     if (!Array.isArray(moments)) return undefined;
-    return moments.find((m) => m?.index === i);
+    return moments.find(m=>m.upload_id && m.upload_id === job?.result_upload_ids?.[i]) ?? moments.find((m) => m?.index === i);
   }
 
   if (loading) {
@@ -299,7 +308,7 @@ export default function AiClipProjectPage() {
   const statusCfg = STATUS_CONFIG[stage];
   const isProcessing = job.status !== "done" && job.status !== "failed";
   // Large job with moments but no clips yet: they get cut from the user's file in the browser.
-  const awaitingCut = job.processing_path === "large" && job.status === "done" && !job.result_upload_ids?.length;
+  const awaitingCut = job.processing_path === "large" && job.status === "done" && (job.result_upload_ids?.length ?? 0) < (job.result_moments_json?.length ?? 0);
 
   return (
     <main className="min-h-screen bg-[#050505] text-white relative">
@@ -330,7 +339,7 @@ export default function AiClipProjectPage() {
             </div>
             <h1 className="text-2xl font-semibold text-white">
               {awaitingCut
-                ? `${job.clips_generated} moment${job.clips_generated !== 1 ? "s" : ""} found`
+                ? (job.result_upload_ids?.length ?? 0)+" of "+job.result_moments_json?.length+" clips ready"
                 : job.clips_generated
                 ? `${job.clips_generated} clip${job.clips_generated !== 1 ? "s" : ""} ready`
                 : isProcessing ? "Generating clips…" : "Project"}
@@ -349,6 +358,7 @@ export default function AiClipProjectPage() {
           <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
             <div className="flex items-center justify-between gap-3">
               <p role="status" className="font-semibold">{sending && large ? "Reading audio" : statusCfg?.label}
+                {job.status === "cutting" && " · "+(job.result_upload_ids?.length ?? 0)+" saved"}
                 {sending && transfer && " · "+pct+"%"}
               </p>
               {job.canCancel && <button disabled={cancelling} onClick={cancel} className="border border-white/20 rounded-xl px-4 py-2 text-sm hover:bg-white/10">{cancelling ? "Cancelling…" : "Cancel"}</button>}
@@ -391,12 +401,12 @@ export default function AiClipProjectPage() {
         )}
 
         {/* Large path, clips not cut yet: pick the video again and they're cut here */}
-        {job.processing_path === "large" && job.status === "done" && !job.result_upload_ids?.length && job.result_moments_json && (() => {
+        {awaitingCut && job.result_moments_json && (() => {
           const moments = job.result_moments_json;
           const pct = finishing
             ? Math.round(100 * (finishing.phase === "saving"
                 ? 1
-                : (finishing.clip - 1 + (finishing.phase === "uploading" ? 0.1 + 0.9 * (finishing.fraction ?? 0) : 0)) / finishing.total))
+                : (finishing.clip - 1 + (finishing.phase === "uploading" ? finishing.fraction ?? 0 : 0)) / finishing.total))
             : 0;
           return (
             <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 space-y-4">
@@ -426,7 +436,7 @@ export default function AiClipProjectPage() {
                     <div className="h-full bg-gradient-to-r from-violet-500 to-purple-500 transition-all duration-300" style={{ width: `${pct}%` }} />
                   </div>
                   <p className="text-xs text-white/60 text-center">
-                    Your video stays on your computer, so each clip is cut right here in your browser and then uploaded. Keep this tab open.
+                    <button className="underline mr-3" onClick={()=>cutController.current?.abort()}>Pause</button> Your video stays on your computer, so each clip is cut right here in your browser and then uploaded. Keep this tab open.
                   </p>
                 </>
               ) : (
@@ -463,9 +473,14 @@ export default function AiClipProjectPage() {
         })()}
 
         {/* Small-path clips */}
-        {job.status === "done" && !!job.result_upload_ids?.length && authToken && (
+        {(job.status === "done" || job.status === "cutting") && !!job.result_upload_ids?.length && authToken && (
           <>
-            <ClipStyleBox style={subtitleStyle} onChange={setSubtitleStyle} shape={convertMode} onShape={setConvertMode} />
+            <details className="group">
+              <summary className="cursor-pointer py-3 px-4 border border-white/10 rounded-xl text-sm text-violet-200 mb-3 hover:bg-white/5">
+                Clip style · {convertMode === "portrait_blur" ? "9:16 Blur" : "Custom layout"} · {subtitleStyle.animation === "none" ? "No captions" : "Captions on"}
+              </summary>
+              <ClipStyleBox style={subtitleStyle} onChange={setSubtitleStyle} shape={convertMode} onShape={setConvertMode} />
+            </details>
 
             <div className="flex justify-end">
               <VolumeControl volume={volume} onChange={setVolume} />
@@ -473,7 +488,7 @@ export default function AiClipProjectPage() {
 
             {/* Clips grid */}
             <div className="grid justify-items-center gap-5 sm:justify-items-start" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(185px, 1fr))" }}>
-              {job.result_upload_ids.map((uploadId, i) => (
+              {job.result_upload_ids.map((uploadId,i)=>({uploadId,i})).sort((a,b)=>(momentFor(b.i)?.score ?? 0)-(momentFor(a.i)?.score ?? 0)).map(({uploadId,i}) => (
                 <ClipCard
                   key={uploadId}
                   index={i}
@@ -504,7 +519,7 @@ export default function AiClipProjectPage() {
       </div>
 
       {/* Large preview modal — always mounted once job is done so ClipCard download state survives close */}
-      {job.status === "done" && !!job.result_upload_ids?.length && authToken && (() => {
+      {(job.status === "done" || job.status === "cutting") && !!job.result_upload_ids?.length && authToken && (() => {
         // Use previewClipIndex when open, fall back to modalIndex when closed so ClipCard stays mounted
         const mi = previewClipIndex ?? modalIndex;
         return (

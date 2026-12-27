@@ -23,7 +23,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
 
     const { data: job } = await supabaseAdmin
       .from("ai_clip_jobs")
-      .select("id, team_id, status, processing_path, result_moments_json")
+      .select("id, team_id, status, processing_path, result_moments_json, result_upload_ids, updated_at")
       .eq("id", params.id)
       .eq("team_id", teamId)
       .single();
@@ -34,6 +34,34 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     }
 
     const moments = Array.isArray(job.result_moments_json) ? job.result_moments_json : [];
+    // One checkpoint per completed browser cut. Keep the old all-at-once request valid.
+    if (body?.clip) {
+      const {index, upload_id, start_sec} = body.clip;
+      if (!Number.isInteger(index) || !moments[index] || typeof upload_id !== "string" ||
+          !Number.isFinite(start_sec) || start_sec < 0 || start_sec >= moments[index].end_sec) {
+        return NextResponse.json({ok:false,error:"Invalid clip."},{status:400});
+      }
+      const ids: string[] = job.result_upload_ids ?? [];
+      const saved = moments[index];
+      if (saved.upload_id === upload_id) return NextResponse.json({ok:true});
+      if (saved.upload_id || ids.includes(upload_id) || ids.length >= moments.length) {
+        return NextResponse.json({ok:false,error:"Already saved. Refresh the project."},{status:409});
+      }
+      const {data: owned} = await supabaseAdmin.from("uploads").select("file_path")
+        .eq("team_id",teamId).eq("id",upload_id).maybeSingle();
+      if (!owned?.file_path?.startsWith(teamId+"/ai_"+job.id+"_"+index+"_")) {
+        return NextResponse.json({ok:false,error:"Unknown clip."},{status:400});
+      }
+      moments[index] = {...saved, upload_id, media_start:start_sec};
+      const ready = [...ids,upload_id].map(id => moments.find((m:any) => m.upload_id === id));
+      const result = clipResultsFromMoments(ready, ready.map(m=>m.media_start));
+      const {data: savedRow} = await supabaseAdmin.from("ai_clip_jobs").update({
+        result_moments_json:moments, result_upload_ids:[...ids, upload_id], result_titles:result.titles,
+        result_subtitles:result.subtitles, clips_generated:ready.length, updated_at:new Date().toISOString()
+      }).eq("id",job.id).eq("updated_at",job.updated_at).eq("status","done").select("id").maybeSingle();
+      return savedRow ? NextResponse.json({ok:true}) :
+        NextResponse.json({ok:false,error:"Project changed. Try again."},{status:409});
+    }
     if (!moments.length || clips.length !== moments.length) {
       return NextResponse.json({ ok: false, error: "Expected one clip per moment." }, { status: 400 });
     }

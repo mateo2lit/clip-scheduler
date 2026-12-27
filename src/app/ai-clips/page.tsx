@@ -44,7 +44,7 @@ type AiClipJob = {
 const NO_AUDIO_MESSAGE = "This video has no sound. AI Clips finds the best moments by listening to what's said, so pick a video with audio.";
 /** A large job whose moments are found but whose clips haven't been cut yet. */
 function needsLargeFinish(job: AiClipJob): boolean {
-  return job.processing_path === "large" && job.status === "done" && !job.result_upload_ids?.length;
+  return job.processing_path === "large" && job.status === "done" && (job.result_upload_ids?.length ?? 0) < (job.result_moments_json?.length ?? 0);
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
