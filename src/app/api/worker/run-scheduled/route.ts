@@ -57,6 +57,7 @@ import {
   PLAN_ENDED_MESSAGE,
   planEnded,
   processingTimedOut,
+  YOUTUBE_UNCONFIRMED,
   publishableTitle,
   reconnectToConfirmMessage,
   removeUploadFile,
@@ -450,8 +451,7 @@ async function cleanUpAfterProcessing(post: any, defaultBucket: string) {
 type ProcessingOutcome =
   /** `refusal`: why the platform didn't take the post yet, for when it never does. */
   | { status: "processing"; refusal?: string }
-  /** `unconfirmed`: up, but the platform hasn't said it accepted the video, so the file is kept. */
-  | { status: "posted"; platformPostId: string | null; platformMediaId?: string | null; unconfirmed?: boolean }
+  | { status: "posted"; platformPostId: string | null; platformMediaId?: string | null }
   /**
    * `rejected`: the platform will never publish this upload. Otherwise Retry checks on it again.
    * `dropId`: the platform's id has to go all the same (its error then makes Retry ask first).
@@ -512,29 +512,22 @@ async function checkYouTube(post: any, defaultBucket: string): Promise<Processin
     id: [post.ig_container_id],
   }));
   const video = resp.data.items?.[0];
-  if (!video) {
-    // Likely deleted or rejected by YouTube, but a brand-new video can take a moment to show up.
-    const age = Date.now() - Date.parse(post.ig_container_created_at ?? "");
-    if (age < 5 * 60 * 1000) return { status: "processing" };
-    return { status: "failed", rejected: true, error: "YouTube video not found after upload. It may have been rejected." };
-  }
+  if (!video) return { status: "processing" };
   const processing = video.processingDetails;
   const uploadStatus = video.status?.uploadStatus;
   if (processing?.processingStatus === "failed" || ["failed", "rejected", "deleted"].includes(uploadStatus ?? "")) {
     const reason = uploadStatus === "deleted" ? "deleted" : processing?.processingFailureReason ?? video.status?.failureReason ?? video.status?.rejectionReason ?? "unknown reason";
     return { status: "failed", rejected: true, error: `YouTube processing failed: ${reason}` };
   }
-  // Two hours without a rejection: the video is on the channel and YouTube is only slow to finish.
-  const slowButThere = processingTimedOut("youtube", post.ig_container_created_at, Date.now());
   const accepted = processing?.processingStatus === "succeeded" || uploadStatus === "processed";
-  if (accepted || slowButThere) {
+  if (accepted) {
     // YouTube only reliably keeps a Short's custom thumbnail once processing is done. A regular
     // video got its thumbnail with the upload.
     if (post.thumbnail_path && post.upload_id && !isRegularYouTube(post)) {
       const { data: upload } = await supabaseAdmin.from("uploads").select("bucket").eq("id", post.upload_id).maybeSingle();
       await setYouTubeThumbnail(youtube, post.ig_container_id, upload?.bucket?.trim() || defaultBucket, post.thumbnail_path);
     }
-    return { status: "posted", platformPostId: post.ig_container_id, ...(accepted ? {} : { unconfirmed: true }) };
+    return { status: "posted", platformPostId: post.ig_container_id };
   }
   return { status: "processing" };
 }
@@ -904,7 +897,7 @@ async function runWorker(req: Request) {
         } else {
           outcome = await checkInstagram(igPost, claim);
         }
-        if (outcome.status === "processing" && processingTimedOut(provider, igPost.ig_container_created_at, Date.now())) {
+        if (outcome.status === "processing" && provider !== "youtube" && processingTimedOut(provider, igPost.ig_container_created_at, Date.now())) {
           outcome = { status: "failed", error: outcome.refusal ?? stillProcessingMessage(provider) };
         }
       } catch (e: any) {
@@ -916,7 +909,7 @@ async function runWorker(req: Request) {
           outcome = { status: "failed", error: MAYBE_POSTED_MSG };
         } else if (isReconnectError(message)) {
           outcome = { status: "failed", error: reconnectToConfirmMessage(provider) };
-        } else if (processingTimedOut(provider, igPost.ig_container_created_at, Date.now(), message)) {
+        } else if (provider !== "youtube" && processingTimedOut(provider, igPost.ig_container_created_at, Date.now(), message)) {
           outcome = { status: "failed", error: couldNotConfirmMessage(provider) };
         } else {
           outcome = { status: "processing" };
@@ -925,6 +918,13 @@ async function runWorker(req: Request) {
 
       try {
         if (outcome.status === "processing") {
+          if (provider === "youtube" && igPost.last_error !== YOUTUBE_UNCONFIRMED &&
+              processingTimedOut(provider, igPost.ig_container_created_at, Date.now())) {
+            const { error } = await supabaseAdmin.from("scheduled_posts")
+              .update({ last_error: YOUTUBE_UNCONFIRMED })
+              .eq("id", igPost.id).eq("status", "ig_processing").eq("ig_container_id", igPost.ig_container_id);
+            if (error) console.error("[worker] could not save confirmation status");
+          }
           // Taken but not published, or not confirmed (Instagram): back to processing, with its
           // original start time, so the next run asks the platform again.
           if (claim.taken()) {
@@ -967,7 +967,7 @@ async function runWorker(req: Request) {
         igProcessingResults.push({ id: igPost.id, ok: true, platformPostId: outcome.platformPostId });
         await notifyPosted(igPost);
         await clearReconnectFlag(igPost.platform_account_id);
-        if (!outcome.unconfirmed) await cleanUpAfterProcessing(igPost, DEFAULT_BUCKET);
+        await cleanUpAfterProcessing(igPost, DEFAULT_BUCKET);
       } catch (e: any) {
         // The row already says what happened; only an email or the file cleanup went wrong.
         console.error(`[worker] after checking ${provider} post ${igPost.id}:`, e?.message);

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
 import { WAITING_FOR_CAPTIONS, CAPTIONS_FAILED } from "@/app/ai-clips/waitCopy";
+import { YOUTUBE_UNCONFIRMED } from "@/lib/postingRules";
 import { postStatusChanges } from "@/lib/postStatusChanges";
 import { Clock, PencilSimple, Warning, CheckCircle, FilmSlate } from "@phosphor-icons/react/dist/ssr";
 import { humanizePostError } from "@/lib/postErrorMessages";
@@ -100,6 +101,10 @@ function groupPosts(posts: ScheduledPost[]): PostGroup[] {
   }));
 }
 
+const unconfirmed = (group: PostGroup) => group.posts.some((p) =>
+  p.status === "ig_processing" && p.provider === "youtube" && p.last_error === YOUTUBE_UNCONFIRMED
+);
+
 function getGroupStatusDisplay(group: PostGroup) {
   if (group.groupStatus === "pending_approval") {
     return { text: "Waiting for approval", color: "text-amber-400", pulse: false };
@@ -112,6 +117,7 @@ function getGroupStatusDisplay(group: PostGroup) {
     return { text: `Failed: ${failedPlatforms.join(", ")}`, color: "text-red-400", pulse: false };
   }
   if (group.groupStatus === "posting") {
+    if (unconfirmed(group)) return { text: "YouTube unconfirmed", color: "text-amber-300", pulse: false };
     return { text: "Posting\u2026", color: "text-amber-400", pulse: true };
   }
   const diffMs = new Date(group.scheduled_for).getTime() - Date.now();
@@ -653,7 +659,7 @@ export default function ScheduledPage() {
                               </svg>
                             </div>
                             <span className={`text-xs font-medium ${isPosting ? "text-amber-300" : "text-amber-300/80"}`}>
-                              {isPosting ? "Uploading to platforms…" : "Preparing to publish…"}
+                              {unconfirmed(group) ? YOUTUBE_UNCONFIRMED : isPosting ? "Uploading to platforms…" : "Preparing to publish…"}
                             </span>
                             {isPosting && (
                               <div className="ml-auto flex flex-wrap gap-1">

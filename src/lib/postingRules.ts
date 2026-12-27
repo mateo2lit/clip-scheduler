@@ -101,6 +101,8 @@ export function processingTimedOut(
   return nowMs - started > limit * 60_000;
 }
 
+export const YOUTUBE_UNCONFIRMED = "YouTube hasn’t confirmed this upload yet. We’ll keep checking.";
+
 export const stillProcessingMessage = (provider: string) =>
   `Still processing at ${platformName(provider)}. Retry checks again and won't post twice.`;
 

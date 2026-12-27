@@ -463,11 +463,11 @@ test("a regular YouTube video is posted only once YouTube accepts it", async () 
   assert.equal(rejected.row().last_error, "YouTube processing failed: length");
 });
 
-test("while YouTube's daily allowance is used up, its uploads wait for the reset, and no longer than that", async () => {
+test("while YouTube's daily allowance is used up, uploads keep their original id while confirmation is unavailable", async () => {
   const limit = youtube(new Error("The request cannot be completed because you have exceeded your quota."));
   const at = (min) => run({ posts: [processing({ provider: "youtube", ig_container_created_at: ago(min) })], mocks: limit, now: FIFTH });
   assert.equal((await at(5 * 60)).row().status, "ig_processing");
   const over = await at(27 * 60);
-  assert.equal(over.row().status, "failed");
-  assert.equal(over.row().last_error, rules.couldNotConfirmMessage("youtube"));
+  assert.equal(over.row().status, "ig_processing");
+  assert.equal(over.row().last_error, rules.YOUTUBE_UNCONFIRMED);
 });
