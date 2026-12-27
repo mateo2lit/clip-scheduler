@@ -206,3 +206,9 @@ export function withBrandedContentRule(c: TikTokChoices): TikTokChoices {
   if (c.brandContent && c.privacyLevel === "SELF_ONLY") return { ...c, privacyLevel: "" };
   return c;
 }
+
+/**
+ * The label TikTok puts on a video with "Your Brand" ticked. With "Branded Content" ticked too,
+ * TikTok's guidelines require the prompt to say "Paid partnership".
+ */
+export const yourBrandLabel = (brandContent: boolean): string => (brandContent ? "Paid partnership" : "Promotional content");

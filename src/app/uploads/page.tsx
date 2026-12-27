@@ -14,6 +14,7 @@ import Link from "next/link";
 import { AppNav } from "@/components/AppNav";
 import { Modal } from "@/components/Modal";
 import { PlatformIcon } from "@/components/PlatformIcon";
+import { YouTubeUploadNotice } from "@/components/YouTubeUploadNotice";
 import PostPreviewPanel from "./PostPreviewPanel";
 import ImportModal from "./ImportModal";
 import CloudImportButtons, { CLOUD_IMPORT_SOURCE_COUNT, type CloudImportStarted } from "./CloudImportButtons";
@@ -26,6 +27,7 @@ import { Toggle } from "@/components/uploads/Toggle";
 import { MoreOptions } from "@/components/uploads/MoreOptions";
 import { PinterestBoardPicker } from "@/components/uploads/PinterestBoardPicker";
 import { isComingSoon, comingSoonNotice } from "@/lib/platformAvailability";
+import { yourBrandLabel } from "@/lib/tiktokChoices";
 import { ONE_ACCOUNT_PER_POST, isOneAccountPerPost } from "@/lib/accountLimits";
 import { YOUTUBE_LANGUAGES } from "@/lib/youtubeLanguages";
 import {
@@ -4461,7 +4463,7 @@ export default function UploadsPage() {
                           <div>
                             <p className={`text-sm font-medium ${ttBrandOrganic ? "text-white" : "text-white/80"}`}>Your Brand</p>
                             <p className="text-xs text-white/40">You are promoting yourself or your own business</p>
-                            <p className="text-xs text-blue-400/70 mt-0.5">Your video will be labeled as &quot;Promotional content&quot;</p>
+                            <p className="text-xs text-blue-400/70 mt-0.5">Your video will be labeled as &quot;{yourBrandLabel(ttBrandContent)}&quot;</p>
                           </div>
                         </label>
                         <label className={`flex items-start gap-3 cursor-pointer rounded-xl border p-3 transition-colors ${ttBrandContent ? "border-blue-500/40 bg-blue-500/10" : "border-white/10 bg-white/[0.02]"}`}>
@@ -5226,6 +5228,13 @@ export default function UploadsPage() {
                       </div>
                     )}
                   </div>
+
+                  {selectedPlatforms.includes("youtube") && (
+                    <YouTubeUploadNotice
+                      buttonLabel={scheduleType === "now" ? "Publish now" : "Schedule"}
+                      className="px-3 pt-2 text-[11px] leading-snug lg:order-first lg:col-span-2 lg:px-4"
+                    />
+                  )}
 
                   <div className="flex flex-wrap items-center justify-between gap-3 p-3 sm:flex-nowrap lg:justify-end">
                     <button onClick={() => handleSchedule(true)} disabled={scheduling} className="shrink-0 rounded-full border border-white/15 bg-white/5 px-2.5 py-3 text-sm text-white/80 transition-colors hover:bg-white/10 disabled:opacity-50 sm:px-6">Save as draft</button>

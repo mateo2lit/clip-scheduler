@@ -223,3 +223,13 @@ test("table: tiktok_settings and privacy_status sent to /api/scheduled-posts/cre
   const b = native.tiktokSettingsForAccount(all, info({ duet_disabled: true }));
   assert.deepEqual([a.allow_comments, a.allow_duet, b.allow_comments, b.allow_duet], [false, true, true, false]);
 });
+
+test("Your Brand is labelled \"Paid partnership\" when Branded Content is ticked too, on the approval page and in the composer", () => {
+  assert.equal(native.yourBrandLabel(false), "Promotional content");
+  assert.equal(native.yourBrandLabel(true), "Paid partnership");
+  for (const [file, arg] of [["src/components/tiktok/TikTokPublishControls.tsx", "choices.brandContent"], ["src/app/uploads/page.tsx", "ttBrandContent"]]) {
+    const source = fs.readFileSync(path.join(root, file), "utf8");
+    assert.ok(source.includes(`labeled as &quot;{yourBrandLabel(${arg})}&quot;`), file);
+    assert.ok(!source.includes("&quot;Promotional content&quot;"), file);
+  }
+});

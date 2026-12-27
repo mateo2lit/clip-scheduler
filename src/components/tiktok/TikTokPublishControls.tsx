@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { ReactNode } from "react";
-import type { TikTokChoices, TtAggregate } from "@/lib/tiktokChoices";
+import { yourBrandLabel, type TikTokChoices, type TtAggregate } from "@/lib/tiktokChoices";
 
 // TikTok's required posting controls (privacy with no default, comment/duet/stitch off until
 // turned on, commercial content disclosure, consent lines) for the approval page. They follow the
@@ -196,7 +196,7 @@ export function TikTokPublishControls({ choices, onChange, aggregate, creatorErr
                 <div>
                   <p className={`text-sm font-medium ${choices.brandOrganic ? "text-white" : "text-white/80"}`}>Your Brand</p>
                   <p className="text-xs text-white/60">You are promoting yourself or your own business</p>
-                  <p className="text-xs text-blue-400/70 mt-0.5">Your video will be labeled as &quot;Promotional content&quot;</p>
+                  <p className="text-xs text-blue-400/70 mt-0.5">Your video will be labeled as &quot;{yourBrandLabel(choices.brandContent)}&quot;</p>
                 </div>
               </label>
               <label className={`flex items-start gap-3 cursor-pointer rounded-xl border p-3 transition-colors ${choices.brandContent ? "border-blue-500/40 bg-blue-500/10" : "border-white/10 bg-white/[0.02]"}`}>
