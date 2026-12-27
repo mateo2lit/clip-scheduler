@@ -94,5 +94,55 @@ test("in Settings the connected apps come first, and the switch for the chat is 
     assert.doesNotMatch(source, /allow_chat_approval|chat_approval/, f);
     assert.doesNotMatch(source, /localStorage|sessionStorage|dangerouslySetInnerHTML|console\./, f);
   }
-  assert.match(read("src/app/reset-password/page.tsx"), /await disconnectAppsAfterReset\(\)/);
+});
+
+test("Google Analytics is not loaded where someone connects an AI app, nor where the address still holds the request's id", async () => {
+  const { analyticsAllowed } = loadTs("src/lib/analyticsPages.ts");
+  for (const [path, query] of [["/oauth/consent", "?r=abc"], ["/oauth/error", "?reason=busy"], ["/oauth", ""], ["/login", "?redirect=%2Foauth%2Fconsent%3Fr%3Dabc"], ["/login", "?redirect=/oauth/consent?r=abc"], ["/auth/callback", "?next=%2Foauth%2Fconsent%3Fr%3Dabc"]]) {
+    assert.equal(analyticsAllowed(path, query), false, path + query);
+  }
+  for (const [path, query] of [["/", ""], ["/login", ""], ["/login", "?redirect=%2Fuploads"], ["/es/platforms/youtube", ""], ["/blog/oauth-explained", "?utm_source=x"], ["/oauthor", ""]]) assert.equal(analyticsAllowed(path, query), true, path + query);
+
+  const layout = fs.readFileSync(path.join(root, "src/app/layout.tsx"), "utf8");
+  assert.doesNotMatch(layout, /googletagmanager|gtag/, "only through the component that checks the page");
+  const component = fs.readFileSync(path.join(root, "src/components/Analytics.tsx"), "utf8");
+  assert.match(component, /if \(analyticsAllowed\(window\.location\.pathname, window\.location\.search\)\) setOn\(true\)/);
+  assert.match(component, /if \(!on\) return null;\s+return \(\s+<>\s+<Script/, "no script before that");
+});
+
+test("the way to the permission page is a new page load, so nothing loaded earlier comes along", () => {
+  for (const f of ["src/app/login/LoginClient.tsx", "src/app/auth/callback/page.tsx", "src/app/auth/confirm/page.tsx"]) assert.match(fs.readFileSync(path.join(root, f), "utf8"), /isConsentPath\(\w+\)\) window\.location\.assign\(/, f);
+});
+
+test("a password reset disconnects the apps first, and changes nothing in silence when that fails", async () => {
+  const make = (answer) => {
+    const did = [];
+    const m = loadTs("src/lib/oauth/passwordReset.ts", { mocks: { "@/app/login/supabaseClient": { supabase: { auth: {
+      getSession: async () => ({ data: { session: { access_token: "t" } } }),
+      updateUser: async ({ password }) => { did.push(`password ${password}`); return { error: password === "bad" ? { message: "Password is too weak." } : null }; },
+    } } } }, fetch: async (url, init) => { did.push(`disconnect ${url} ${init.method}`); return answer(); } });
+    return { did, reset: (...a) => m.resetPassword(...a).then(plain) };
+  };
+  const ok = () => Response.json({ ok: true, data: { disconnected: 2 } });
+  const good = make(ok);
+  assert.deepEqual(await good.reset("new"), { ok: true, message: "Password updated. We also disconnected your 2 connected AI apps; connect again when you need them. " });
+  assert.deepEqual(good.did, ["disconnect /api/oauth/connections/disconnect-all POST", "password new"]);
+
+  for (const broken of [() => Response.json({ ok: false }, { status: 500 }), () => { throw new Error("offline"); }, () => new Response("nope", { status: 401 })]) {
+    const f = make(broken);
+    const r = await f.reset("new");
+    assert.deepEqual([r.ok, r.canSkip], [false, true]);
+    assert.match(r.message, /password has not been changed/i);
+    assert.equal(f.did.length, 1, "the password was left alone");
+    // Only when the person says so.
+    const skipped = await f.reset("new", { skipApps: true });
+    assert.equal(skipped.ok, true);
+    assert.match(skipped.message, /still connected.*Settings/i);
+    assert.equal(f.did.at(-1), "password new");
+  }
+  const off = make(() => new Response("Not found", { status: 404 }));
+  assert.deepEqual(await off.reset("new"), { ok: true, message: "Password updated. " }, "signing in from AI apps is switched off");
+  const weak = await make(ok).reset("bad");
+  assert.deepEqual([weak.ok, weak.canSkip], [false, false]);
+  assert.match(weak.message, /too weak\. .*already disconnected/i);
 });

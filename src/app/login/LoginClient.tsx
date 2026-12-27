@@ -42,7 +42,9 @@ export default function LoginClient() {
       if (error) {
         setMsg(error.message);
       } else {
-        router.push(redirectTo ?? "/dashboard");
+        // A full page load to the permission page: nothing from this page (analytics) goes along.
+        if (isConsentPath(redirectTo)) window.location.assign(redirectTo!);
+        else router.push(redirectTo ?? "/dashboard");
         return;
       }
     } else if (mode === "signup") {

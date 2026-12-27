@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../../login/supabaseClient";
 import { safeRedirectPath, sessionIsFresh } from "@/lib/authLinks";
-import { afterSignInDestination, loginUrl, signInProblem } from "@/lib/signInFlow";
+import { afterSignInDestination, isConsentPath, loginUrl, signInProblem } from "@/lib/signInFlow";
 import { readSignupSource } from "@/lib/signupSource";
 
 export default function AuthCallbackPage() {
@@ -47,7 +47,9 @@ export default function AuthCallbackPage() {
         // Non-fatal: the next page sets the team up.
       }
       const next = safeRedirectPath(new URLSearchParams(window.location.search).get("next"));
-      router.replace(afterSignInDestination({ next, isNew, pendingInvites }));
+      const to = afterSignInDestination({ next, isNew, pendingInvites });
+      if (isConsentPath(to)) window.location.assign(to); // a full page load: analytics stays out of that page
+      else router.replace(to);
     }
 
     const { data: listener } = supabase.auth.onAuthStateChange(
