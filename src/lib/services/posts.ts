@@ -16,6 +16,7 @@ import { decodeCursor, keysetPage } from "@/lib/apiV1/cursor";
 import { ApiError, apiError, isApiError, type Issue } from "@/lib/apiV1/errors";
 import { isUuid, validationError } from "@/lib/apiV1/parse";
 import { checkTargetSettings } from "@/lib/apiV1/platformSettings";
+import { captionTooLongError, rowText, storedSettings, youtubeBracketErrors } from "@/lib/apiV1/postText";
 import { NEVER_AUTO_PLATFORMS, publishModeFor } from "@/lib/apiV1/rollout";
 import { checkScheduledFor, resolveScheduleTime } from "@/lib/apiV1/schedule";
 import { PLATFORM_LABELS, type CreatePostInput, type ListPostsInput, type Platform, type UpdatePostInput } from "@/lib/apiV1/schemas";
@@ -27,7 +28,7 @@ import { notifyWithinLimit } from "./approvalEmail";
 import { audit, auditEntryFor } from "./audit";
 import { withIdempotency } from "./idempotency";
 import { PENDING_APPROVAL_DAYS, RATE_LIMITS, checkAccountCap, checkYouTubeLimits, enforce, postsRemainingToday, rateLimit, rateRemaining } from "./limits";
-import { captionProblem, composedText, publishedText, type ComposedText, type PublishedText } from "./postPreview";
+import { composedText, publishedText, type PublishedText } from "./postPreview";
 import { loadTicket, loadUpload, uploadView, type UploadRow } from "./uploadTickets";
 import { POST_COLUMNS, isMissingColumn, needsChoicesFor, pendingAgain, rowNeedsChoices, rowSettings, skippedApproval, type PostRow, type Settings } from "./postRows";
 
@@ -123,70 +124,8 @@ export function isAutoEligible(actor: Actor, account: { id: string; provider: Pl
 
 // ---- Field mapping ----
 
-/** The settings key each platform's AI label is stored under (as src/lib/postOptions.ts reads it). */
-export const AI_LABEL_KEYS: Partial<Record<Platform, string>> = {
-  tiktok: "aigc_disclosure",
-  youtube: "contains_synthetic_media",
-  instagram: "ai_generated",
-  x: "made_with_ai",
-  pinterest: "ai_generated",
-};
-
-/** The validated settings as stored: YouTube's privacy goes to its column, Instagram's type defaults to Reel, AI label added. Null when empty. */
-function storedSettings(provider: Platform, settings: Settings, aiGenerated: boolean): Settings | null {
-  const out: Settings = { ...settings };
-  if (provider === "youtube") delete out.privacy_status;
-  if (provider === "instagram" && out.ig_type === undefined) out.ig_type = "reel";
-  const aiKey = AI_LABEL_KEYS[provider];
-  if (aiGenerated && aiKey) out[aiKey] = true;
-  return Object.keys(out).length > 0 ? out : null;
-}
-
-/** A field's error path: `targets.N.<field>` when creating, the bare field when editing (`at` null). */
-const fieldPath = (at: string | null, field: string) => (at ? `${at}.${field}` : field);
-
-/**
- * The row's title and description columns. YouTube needs a title. LinkedIn publishes
- * title + caption, and the title also names the video there, so a LinkedIn target without a title
- * stores its caption as the title and an empty description. `at` is the target's path when
- * creating, null when editing.
- */
-export function rowText(provider: Platform, title: string | undefined, caption: string, at: string | null): { title: string; description: string } {
-  const hasTitle = title !== undefined && title.trim() !== "";
-  if (provider === "youtube" && !hasTitle) {
-    throw validationError(
-      fieldPath(at, "title"),
-      at ? 'YouTube needs a title: send "title" for the whole post, or "title" on this target' : "YouTube needs a title, so it cannot be empty",
-    );
-  }
-  if (provider === "linkedin" && !hasTitle) {
-    if (caption.trim() === "") {
-      throw validationError(fieldPath(at, "caption"), `LinkedIn needs some text: send a caption or a title${at ? " for this target" : ""}`);
-    }
-    return { title: caption, description: "" };
-  }
-  // Only YouTube requires a title. Without one the others store "", as the website does.
-  return { title: title ?? "", description: caption };
-}
-
-/** YouTube refuses "<" and ">" in a title or description: one validation error per field that has them. */
-export function youtubeBracketErrors(text: { title: string | null; description: string }, at: string | null): ApiError[] {
-  return ([["title", text.title], ["caption", text.description]] as const)
-    .filter(([, value]) => value !== null && /[<>]/.test(value))
-    .map(([field]) =>
-      validationError(
-        fieldPath(at, field),
-        `YouTube does not accept "<" or ">" in a ${field === "title" ? "title" : "description"}; remove them from ${at ? "this target's" : "the"} ${field}`,
-      ),
-    );
-}
-
-/** caption_too_long for the first limit the composed (uncut) text breaks. An Instagram Story publishes no caption, so it never is. */
-export function captionTooLongError(provider: Platform, accountId: string, text: ComposedText, settings: Settings | null): ApiError | null {
-  if (provider === "instagram" && settings?.ig_type === "story") return null;
-  const problem = captionProblem(provider, text);
-  return problem ? apiError("caption_too_long", { platform: PLATFORM_LABELS[provider], account_id: accountId, ...problem }) : null;
-}
+// In apiV1/postText.ts, which the box in the chat shares. Re-exported for existing importers:
+export { AI_LABEL_KEYS, captionTooLongError, rowText, youtubeBracketErrors } from "@/lib/apiV1/postText";
 
 // ---- Checks ----
 
@@ -313,7 +252,7 @@ type PostPlan = { now: number; errors: Issue[]; targets: TargetPlan[]; autoEligi
  * the account's cap); YouTube's daily limits. `collect: false` throws the first problem;
  * `collect: true` gathers them (top-level vs per target). Writes nothing.
  */
-async function planPost(actor: Actor, input: CreatePostInput, collect: boolean, source: "api" | "mcp"): Promise<PostPlan> {
+async function planPost(actor: Actor, input: CreatePostInput, collect: boolean, source: "api" | "mcp", alwaysApproval = false): Promise<PostPlan> {
   const now = Date.now();
   const errors: Issue[] = [];
 
@@ -350,7 +289,7 @@ async function planPost(actor: Actor, input: CreatePostInput, collect: boolean, 
     await check(collect, errors, "targets", () => checkYouTubeLimits(actor.teamId, at, { drafts: true }));
   }
 
-  const eligible = targets.map((t) => t.account !== null && isAutoEligible(actor, t.account, t.needsChoices));
+  const eligible = targets.map((t) => !alwaysApproval && t.account !== null && isAutoEligible(actor, t.account, t.needsChoices));
   const autoEligible = eligible.every(Boolean);
   for (const tp of targets) tp.warnings.push(...targetWarnings(actor, tp, { autoEligible, selfEligible: eligible[tp.index], upload }));
   return { now, errors, targets, autoEligible };
@@ -476,7 +415,14 @@ async function undoIfVideoGone(teamId: string, groupId: string, uploadId: string
   throw apiError("upload_deleted", { upload_id: uploadId });
 }
 
-export type CreatePostOptions = { idempotencyKey?: string | null; source?: "api" | "mcp" };
+export type CreatePostOptions = {
+  idempotencyKey?: string | null;
+  source?: "api" | "mcp";
+  /** The group's id when the caller already has one (the box in the chat: services/postBox.ts, which checks it is free). */
+  groupId?: string;
+  /** Every post waits for approval, also where the key and the platforms could skip it. */
+  alwaysApproval?: boolean;
+};
 
 /** Every problem createPost would refuse, per target, plus warnings. Writes nothing; read keys may call it. */
 export async function validatePost(actor: Actor, input: CreatePostInput): Promise<PostValidation> {
@@ -519,10 +465,10 @@ export async function createPost(
   requireMode(actor, "create posts");
   const source = opts.source ?? "api";
   const { result, replayed } = await withIdempotency({ teamId: actor.teamId, actorId: actorKey(actor) }, opts.idempotencyKey, input, async () => {
-    const plan = await planPost(actor, input, false, source);
+    const plan = await planPost(actor, input, false, source, opts.alwaysApproval);
     enforce(await rateLimit(actorKey(actor), "posts", plan.targets.length), "posts");
 
-    const groupId = randomUUID();
+    const groupId = opts.groupId ?? randomUUID();
     const status = plan.autoEligible ? "scheduled" : "pending_approval";
     const pendingSince = plan.autoEligible ? null : new Date(plan.now).toISOString();
     const rows = plan.targets.map((t) => ({ ...t.values!, group_id: groupId, status, pending_since: pendingSince }));
