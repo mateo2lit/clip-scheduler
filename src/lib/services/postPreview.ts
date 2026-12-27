@@ -118,7 +118,8 @@ export const CAPTION_LIMITS: Readonly<Record<Platform, readonly TextLimit[]>> = 
   pinterest: [limit("title", 100), limit("caption", 800)],
 });
 
-function lengthIn(s: string, unit: Unit): number {
+/** How long `s` is in the way `unit` counts. */
+export function lengthIn(s: string, unit: Unit): number {
   switch (unit) {
     case "utf16":
       return s.length;

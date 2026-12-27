@@ -9,6 +9,7 @@ import type { Actor } from "@/lib/auth/actor";
 import { resolveMcpActor } from "./auth";
 import { callTool, listTools, SERVER_INFO, SERVER_INSTRUCTIONS, TOOLS, type ToolListing } from "./server";
 import type { AnyMcpTool, ToolCallResult } from "./types";
+import { BOX_RESOURCES, UI_EXTENSION, boxResource, drawsBoxes } from "./ui/resource";
 
 const ERROR_STRUCTURED = true;    // Task 0 S6 (keep in step with scripts/mcpFixtures.mjs)
 const SHAPE_ERRORS_OWNED = true;  // Task 0 S7 (keep in step with scripts/mcpFixtures.mjs)
@@ -38,14 +39,17 @@ export async function handleMcpPost(req: Request): Promise<Response> {
     for (const tool of TOOLS) {
       server.registerTool(tool.name, {
         title: tool.title, description: tool.description, inputSchema: libraryInput(tool), outputSchema: tool.output,
-        annotations: { title: tool.title, ...tool.annotations },
-      }, async (args: unknown) => toLibraryResult(await callTool(TOOLS, tool.name, args, getActor)));
+        annotations: { title: tool.title, ...tool.annotations }, ...(tool.meta ? { _meta: tool.meta } : {}),
+      }, async (args: unknown, ctx) => toLibraryResult(await callTool(TOOLS, tool.name, args, getActor, { drawsBoxes: drawsBoxes(ctx.mcpReq.envelope) })));
+    }
+    for (const { uri, name, title } of BOX_RESOURCES) {
+      server.registerResource(name, uri, { title, mimeType: boxResource(uri).mimeType }, async () => ({ contents: [boxResource(uri)] }));
     }
   }, {
     serverInfo: SERVER_INFO,
     instructions: SERVER_INSTRUCTIONS,
-    capabilities: { tools: { listChanged: false } },
-    cacheHints: { "tools/list": LIST_CACHE, "server/discover": LIST_CACHE },
+    capabilities: { tools: { listChanged: false }, resources: { listChanged: false }, extensions: { [UI_EXTENSION]: {} } },
+    cacheHints: { "tools/list": LIST_CACHE, "resources/list": LIST_CACHE, "resources/read": LIST_CACHE, "server/discover": LIST_CACHE },
   });
   return handler(req);
 }

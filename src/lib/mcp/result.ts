@@ -37,8 +37,8 @@ export function capText(text: string, max: number = MCP_MAX_TEXT_CHARS): string 
   return text.length > max ? `${headOf(text, max - 1)}…` : text;
 }
 
-export function toolSuccess(data: Record<string, unknown>, text: string): ToolCallResult {
-  return { content: [{ type: "text", text: capText(text) }], structuredContent: data };
+export function toolSuccess(data: Record<string, unknown>, text: string, meta?: Record<string, unknown>): ToolCallResult {
+  return { content: [{ type: "text", text: capText(text) }], structuredContent: data, ...(meta ? { _meta: meta } : {}) };
 }
 
 function shortenTexts(value: unknown, max: number): unknown {

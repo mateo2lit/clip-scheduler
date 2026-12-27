@@ -604,7 +604,7 @@ export const YOUTUBE_CATEGORY_NAMES: Readonly<Record<string, string>> = {
 };
 
 /** Stored codes in the composer's words, per setting key. A value not listed is shown as stored. */
-const VALUE_WORDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+export const VALUE_WORDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   category: YOUTUBE_CATEGORY_NAMES,
   license: { youtube: "Standard YouTube License", creativeCommon: "Creative Commons (Attribution)" },
   ig_type: { post: "Post", reel: "Reel", story: "Story" },

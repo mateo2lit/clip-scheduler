@@ -8,11 +8,12 @@ import { parseValue } from "@/lib/apiV1/parse";
 import { ApiError } from "@/lib/apiV1/errors";
 import { toolSuccess, jsonSchemaOf, jsonBytes, MCP_MAX_DATA_BYTES } from "./result";
 import { toolError } from "./errors";
-import type { AnyMcpTool, ToolAnnotations, ToolCallResult } from "./types";
+import type { AnyMcpTool, ToolAnnotations, ToolCallResult, ToolContext } from "./types";
 import { getWorkspaceTool, listAccountsTool } from "./tools/workspace";
 import { listUploadsTool, createUploadTool, completeUploadTool, getUploadTool } from "./tools/uploads";
 import { listPostsTool, getPostTool, validatePostTool } from "./tools/postsRead";
 import { createPostTool, updatePostTool, cancelPostTool, retryPostTool } from "./tools/postsWrite";
+import { POST_BOX_TOOLS } from "./tools/postBox";
 
 export const SERVER_INFO: { name: "clipdash"; title: "Clip Dash"; version: "1.0.0-preview" } = {
   name: "clipdash",
@@ -21,7 +22,7 @@ export const SERVER_INFO: { name: "clipdash"; title: "Clip Dash"; version: "1.0.
 };
 
 export const SERVER_INSTRUCTIONS =
-  "Clip Dash schedules and publishes videos to the social media accounts its user connected. A post starts from an upload: create_upload returns a signed URL and a browser link for the file, and complete_upload or get_upload confirms it. On most platforms a new post waits in pending_approval until the person who connected the account approves it at its approval_url; nothing is published before that.";
+  "Clip Dash schedules and publishes videos to the social media accounts its user connected. A post starts from an upload: create_upload returns a signed URL and a browser link for the file, and complete_upload or get_upload confirms it. On most platforms a new post waits in pending_approval until the person who connected the account approves it at its approval_url; nothing is published before that. open_post_box shows the person a Clip Dash box with every option where the app can draw one; create_post does the same without a box.";
 
 /** Every tool, in the fixed order tools/list shows them (the "Tool contract" table). */
 export const TOOLS: readonly AnyMcpTool[] = [
@@ -38,6 +39,7 @@ export const TOOLS: readonly AnyMcpTool[] = [
   updatePostTool,
   cancelPostTool,
   retryPostTool,
+  ...POST_BOX_TOOLS,
 ];
 
 export type ToolListing = {
@@ -47,6 +49,7 @@ export type ToolListing = {
   inputSchema: Record<string, unknown>;
   outputSchema: Record<string, unknown>;
   annotations: ToolAnnotations & { title: string };
+  _meta?: Record<string, unknown>;
 };
 
 /** Thrown by callTool only, for a name not in the registry (the adapter answers it as a protocol error). */
@@ -67,6 +70,7 @@ export function listTools(registry: readonly AnyMcpTool[]): ToolListing[] {
     inputSchema: jsonSchemaOf(tool.input, "input", tool.fieldDocs),
     outputSchema: jsonSchemaOf(tool.output, "output"),
     annotations: { title: tool.title, ...tool.annotations },
+    ...(tool.meta ? { _meta: tool.meta } : {}),
   }));
 }
 
@@ -80,6 +84,7 @@ export async function callTool(
   name: string,
   rawArgs: unknown,
   getActor: () => Promise<Actor>,
+  ctx: ToolContext = { drawsBoxes: null },
 ): Promise<ToolCallResult> {
   const tool = registry.find((t) => t.name === name);
   if (!tool) throw new UnknownToolError(name);
@@ -90,7 +95,7 @@ export async function callTool(
     enforce(await rateLimit(key, "all"), "all");
     if (tool.write) enforce(await rateLimit(key, "write"), "write");
     const args = parseValue(tool.input, rawArgs ?? {});
-    const outcome = await tool.run(actor, args);
+    const outcome = await tool.run(actor, args, ctx);
     const checked = tool.output.safeParse(outcome.data);
     if (!checked.success) {
       // Paths only: a value could be a caption or a token.
@@ -98,12 +103,12 @@ export async function callTool(
       console.error("[mcp] output schema mismatch", tool.name, paths);
       return toolError(new ApiError("internal_error", { request_id: actor.requestId }), actor.requestId);
     }
-    // The data's share of the 64 KiB result; the capped text always fits in the rest.
-    if (jsonBytes(checked.data) > MCP_MAX_DATA_BYTES) {
+    // The data's share of the 64 KiB result, _meta included; the capped text always fits in the rest.
+    if (jsonBytes(checked.data) + (outcome.meta ? jsonBytes(outcome.meta) : 0) > MCP_MAX_DATA_BYTES) {
       console.error("[mcp] result over budget", tool.name);
       return toolError(new ApiError("internal_error", { request_id: actor.requestId }), actor.requestId);
     }
-    return toolSuccess(checked.data as Record<string, unknown>, outcome.text);
+    return toolSuccess(checked.data as Record<string, unknown>, outcome.text, outcome.meta);
   } catch (err) {
     return toolError(err, actor?.requestId ?? randomUUID());
   }

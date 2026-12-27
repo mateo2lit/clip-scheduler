@@ -194,6 +194,7 @@ export function mcpClientSnippets(siteUrl: string, key?: string | null): McpClie
 export function mcpAgentInstructions(): string {
   return [
     "You can post my videos with the Clip Dash tools.",
+    "- When I want to post, call open_post_box with what I told you: it shows me a Clip Dash box where I choose the rest. If this app can't show it, or I say to skip it, use create_post as below.",
     "- Call list_accounts first and use only account_id values from it. If I have two accounts on one platform and didn't say which, ask me; never guess.",
     `- To get a video in, call create_upload. If you can run commands on the computer that has the file, PUT the file to put.url with the headers given (the curl field has a ready command), then call complete_upload. If you can't, give me browser_upload_url; I'll drop the file there within 2 hours. Then call get_upload until its status is "completed" and usable is true.`,
     "- Call validate_post before create_post and fix what it reports, including each target's warnings and published_text.will_fail.",

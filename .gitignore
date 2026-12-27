@@ -67,3 +67,6 @@ ClipDash-GTM-Playbook.docx
 
 # Python bytecode from running scripts/*.py locally
 scripts/__pycache__/
+
+# Built by scripts/build-mcp-box.mjs from src/mcp-box
+src/lib/mcp/ui/box.generated.ts

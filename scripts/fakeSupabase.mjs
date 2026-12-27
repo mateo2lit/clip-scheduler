@@ -134,7 +134,8 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns
       const count = q.count ? total : null;
       if (q.head) return { data: null, error: null, count };
       // As PostgREST: only the columns asked for. Lists with joins, aliases or * return the whole row.
-      const pick = (r) => (q.picked ? Object.fromEntries(q.picked.filter((c) => c in r).map((c) => [c, r[c]])) : r);
+      // A column the table is known to have reads as null when nothing was written to it.
+      const pick = (r) => (q.picked ? Object.fromEntries(q.picked.filter((c) => c in r || cols?.has(c)).map((c) => [c, norm(r[c])])) : r);
       const data = list.map((r) => structuredClone(pick(r)));
       if (q.single === "single") return data.length === 1 ? { data: data[0], error: null, count } : fail(singleError(data.length));
       if (q.single === "maybe") {

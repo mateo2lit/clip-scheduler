@@ -11,6 +11,8 @@ const EXPECTED = {            // readOnly, destructive, idempotent, openWorld (s
   list_posts: [true, false, true, false], get_post: [true, false, true, false], validate_post: [true, false, true, false],
   create_post: [false, true, false, true], update_post: [false, false, true, false], cancel_post: [false, true, true, false],
   retry_post: [false, false, false, true],
+  open_post_box: [true, false, true, false], box_load: [true, false, true, false], box_video: [true, false, true, false], box_boards: [true, false, true, false],
+  box_upload: [false, false, false, false], box_submit: [false, false, true, false], box_status: [true, false, true, false],
 };
 const HINTS = ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"];
 const BANNED = /\b(you should|you must|must|always|never|please|important|ignore|best|powerful|seamless|easily|easy|amazing|upgrade|pricing|premium|subscribe|subscription|plan|plans|free trial)\b/i;
