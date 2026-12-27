@@ -26,6 +26,12 @@ export function planPrice(plan: PlanKey, period: BillingPeriod): { charge: strin
   return { charge: formatMoney(cents), perMonth: formatMoney(period === "annual" ? Math.round(cents / 12) : cents) };
 }
 
+/** Savings compared with twelve monthly payments, rounded to a whole percent. */
+export function annualSavingsPercent(plan: PlanKey): number {
+  const { monthly, annual } = PRICE_CENTS[plan];
+  return Math.round(100 * (1 - annual / (monthly * 12)));
+}
+
 type PlanInfo = {
   ok?: boolean;
   plan_status?: string | null;
@@ -48,7 +54,7 @@ export function firstChargeDate(now: Date): string {
   return at.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 }
 
-/** What happens to the card, in plain words, for the plan the button below it sells. */
+/** What happens to the card for the selected plan. */
 export function chargeNote(opts: { plan: PlanKey; period: BillingPeriod; trial: boolean | null; now: Date }): string {
   const { charge } = planPrice(opts.plan, opts.period);
   const every = opts.period === "annual" ? "year" : "month";

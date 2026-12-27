@@ -14,6 +14,7 @@ const files = ["src/app/uploads", "src/components/uploads"].flatMap((dir) =>
 
 function elements(file) {
   const source = ts.createSourceFile(file, fs.readFileSync(path.join(root, file), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  assert.deepEqual(source.parseDiagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, " ")), [], file);
   const found = [];
   (function walk(node, inLabel) {
     const open = ts.isJsxElement(node) ? node.openingElement : ts.isJsxSelfClosingElement(node) ? node : null;

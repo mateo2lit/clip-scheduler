@@ -18,6 +18,7 @@ type PostPreviewPanelProps = {
   description: string;
   hashtags: string[];
   videoPreviewUrl: string | null;
+  durationLabel: string | null;
   thumbnailPreview: string | null;
   platformAccounts: Record<string, { profileName: string | null; avatarUrl: string | null }>;
   ttNickname: string | null;
@@ -166,8 +167,9 @@ function TikTokPreview({ title, description, hashtags, videoPreviewUrl, thumbnai
 }
 
 // ── YouTube Card Preview ──────────────────────────────────────────────────────
-function YouTubePreview({ title, thumbnailPreview, videoPreviewUrl, profileName, avatarUrl, isShort }: {
+function YouTubePreview({ title, thumbnailPreview, videoPreviewUrl, profileName, avatarUrl, isShort, durationLabel }: {
   title: string;
+  durationLabel: string | null;
   thumbnailPreview: string | null; videoPreviewUrl: string | null;
   profileName: string | null; avatarUrl: string | null;
   isShort?: boolean;
@@ -265,7 +267,9 @@ function YouTubePreview({ title, thumbnailPreview, videoPreviewUrl, profileName,
             </svg>
           </div>
         )}
-        <div className="absolute bottom-1.5 right-1.5 rounded bg-black/85 px-1 py-0.5 text-[10px] font-medium text-white">0:00</div>
+          {durationLabel && (
+            <div className="absolute bottom-1.5 right-1.5 rounded bg-black/85 px-1.5 py-0.5 text-xs font-medium tabular-nums text-white">{durationLabel}</div>
+          )}
       </div>
       {/* Meta */}
       <div className="flex gap-2.5 p-3">
@@ -720,6 +724,7 @@ export default function PostPreviewPanel({
   descriptionOverrides,
   hashtags,
   videoPreviewUrl,
+  durationLabel,
   thumbnailPreview,
   platformAccounts,
   ttNickname,
@@ -792,6 +797,7 @@ export default function PostPreviewPanel({
                 profileName={accts.youtube?.profileName || null}
                 avatarUrl={accts.youtube?.avatarUrl || null}
                 isShort={ytIsShort}
+                durationLabel={durationLabel}
               />
             )}
             {activePlatform === "instagram" && (

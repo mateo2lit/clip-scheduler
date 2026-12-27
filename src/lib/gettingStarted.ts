@@ -9,12 +9,13 @@ export type ChecklistFacts = {
   posted: number | null;
   /** Posts on their way out. */
   waiting: number | null;
+  waitingGroupId?: string | null;
   accounts: number | null;
   hasUpload: boolean | null;
   canConnect: boolean;
 };
 
-export type ChecklistStep = { key: "connect" | "upload" | "publish"; label: string; hint: string; done: boolean; href: string | null };
+export type ChecklistStep = { key: "connect" | "upload" | "publish"; label: string; hint: string; done: boolean; href: string | null; waiting?: boolean };
 
 /**
  * The three steps, or null when the checklist must not show: while loading, once something has been
@@ -37,7 +38,14 @@ export function gettingStarted(f: ChecklistFacts): ChecklistStep[] | null {
     },
     { key: "upload", label: "Upload a video", hint: "Pick a clip from this device, or paste a link.", done: uploaded, href: "/uploads" },
     f.waiting > 0
-      ? { key: "publish", label: "Publish it", hint: "Your post is on its way. It goes out by itself.", done: false, href: "/scheduled" }
+      ? {
+          key: "publish",
+          label: "Your post is on its way",
+          waiting: true,
+          hint: "View post",
+          done: false,
+          href: f.waiting === 1 && f.waitingGroupId ? `/uploads/done?group=${encodeURIComponent(f.waitingGroupId)}` : "/scheduled",
+        }
       : {
           key: "publish",
           label: "Publish it",

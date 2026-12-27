@@ -202,51 +202,70 @@ async function sendEmail(to: string, subject: string, rendered: { html: string; 
   return true;
 }
 
-/** "$9.99 (less your discount) on January 2, 2027 at 2:30 PM UTC, then every month" */
-function chargeLine(d: TrialEmailDetails): string {
-  const amount = d.amount ? `${d.amount}${d.hasDiscount ? " (less your discount)" : ""}` : "your plan's price";
-  return `${amount} on ${d.chargeDate} at ${d.chargeTime}, then every ${d.every}`;
+function renderTrialEmail(d: TrialEmailDetails, ending: boolean) {
+  const subject = ending ? `Your free trial ends on ${d.chargeDate}` : "Your free trial has started";
+  const amount = d.amount ? `${d.amount}${d.hasDiscount ? " (less your discount)" : ""}` : "Your plan's price";
+  const date = `${d.chargeDate} at ${d.chargeTime}`;
+  const renewal = `Your plan renews every ${d.every} until you cancel.`;
+  const intro = ending ? "will renew automatically." : "is on a free trial. You haven't been charged.";
+  const cancel = "Cancel in Settings before then and you won't be charged.";
+  const preview = `Your first charge${d.amount ? ` of ${amount}` : ""} is on ${date}. ${cancel}`;
+  const manage = "See or cancel your plan";
+  const planUrl = appUrl("/settings?tab=subscription");
+  const button = ending ? manage : "Post your first video";
+  const href = ending ? planUrl : appUrl("/uploads");
+  const footer = "You're receiving this because you started a free trial.";
+
+  const html = `<!doctype html>
+  <html lang="en">
+    <head>
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <style>@media only screen and (max-width:480px){.trial-card{padding:20px!important}}</style>
+    </head>
+    <body style="margin:0;background:#050505;">
+      <div style="display:none;max-height:0;overflow:hidden;">${escapeHtml(preview)}</div>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#050505" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+        <tr><td align="center" style="padding:24px 12px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:620px;">
+            <tr><td class="trial-card" bgcolor="#0d0d0f" style="border:1px solid #262629;border-radius:24px;padding:24px;color:#e2e8f0;font-size:16px;line-height:24px;">
+              <div style="font-size:18px;font-weight:700;color:#fff;">${BRAND_NAME}</div>
+              <div style="margin-top:8px;width:56px;height:3px;font-size:0;line-height:3px;background-color:#60a5fa;background-image:linear-gradient(90deg,#60a5fa,#c084fc);">&nbsp;</div>
+              <h1 style="margin:24px 0 8px;font-size:24px;line-height:30px;color:#fff;">${escapeHtml(subject)}</h1>
+              <p style="margin:0;">Your <strong>${escapeHtml(d.planName)}</strong> plan ${intro}</p>
+              <div style="margin:24px 0;padding-left:16px;border-left:3px solid #60a5fa;">
+                <div style="color:#cbd5e1;">First charge</div>
+                <div style="font-weight:700;color:#fff;">${escapeHtml(amount)}</div>
+                <div>${escapeHtml(date)}</div>
+                <div>${escapeHtml(renewal)}</div>
+              </div>
+              <p style="margin:0 0 24px;">${escapeHtml(cancel)}</p>
+              <a href="${href}" style="display:inline-block;background:#fff;color:#050505;border-radius:24px;padding:0 20px;font-size:16px;font-weight:600;line-height:44px;text-decoration:none;">${button}</a>
+              ${ending ? "" : `<div style="margin-top:8px;"><a href="${planUrl}" style="display:inline-block;line-height:44px;font-size:14px;color:#e2e8f0;text-decoration:underline;">${manage}</a></div>`}
+              <p style="margin:24px 0 0;padding-top:16px;border-top:1px solid #262629;color:#a8b2c1;font-size:14px;line-height:20px;">${footer}</p>
+            </td></tr>
+          </table>
+        </td></tr>
+      </table>
+    </body>
+  </html>`;
+  const text = [
+    BRAND_NAME, subject, "", `Your ${d.planName} plan ${intro}`, "",
+    "First charge", amount, date, renewal, "", cancel, "", button, href,
+    ...(ending ? [] : ["", manage, planUrl]), "", footer,
+  ].join("\n");
+  return { subject, html, text };
 }
 
 export async function sendTrialStartedEmail(to: string, details: TrialEmailDetails): Promise<boolean> {
   if (!canSend()) return false;
-  const line = chargeLine(details);
-  const rendered = renderEmail({
-    preview: `You haven't been charged. We'll charge ${line}, unless you cancel before then in Settings.`,
-    theme: "success",
-    heading: "Your free trial has started",
-    bodyHtml: `
-      <p style="margin:0 0 12px 0;">You're on the <strong>${escapeHtml(details.planName)}</strong> plan. You haven't been charged.</p>
-      <p style="margin:0 0 12px 0;">We'll charge <strong>${escapeHtml(line)}</strong>.</p>
-      <p style="margin:0;">Not for you? Cancel in Settings before then and you pay nothing.</p>
-    `,
-    primaryCtaLabel: "Post your first video",
-    primaryCtaUrl: appUrl("/uploads"),
-    secondaryCtaLabel: "See or cancel your plan",
-    secondaryCtaUrl: appUrl("/settings?tab=subscription"),
-    footerNote: "You're receiving this because you started a free trial.",
-  });
-  return sendEmail(to, "Your free trial has started", rendered, details.idempotencyKey);
+  const rendered = renderTrialEmail(details, false);
+  return sendEmail(to, rendered.subject, rendered, details.idempotencyKey);
 }
 
 export async function sendTrialEndingEmail(to: string, details: TrialEmailDetails): Promise<boolean> {
   if (!canSend()) return false;
-  const line = chargeLine(details);
-  const rendered = renderEmail({
-    preview: `Your free trial ends on ${details.chargeDate}. We'll charge ${line}, unless you cancel before then in Settings.`,
-    theme: "warning",
-    heading: `Your free trial ends on ${details.chargeDate}`,
-    bodyHtml: `
-      <p style="margin:0 0 12px 0;">We'll charge <strong>${escapeHtml(line)}</strong> for the <strong>${escapeHtml(details.planName)}</strong> plan.</p>
-      <p style="margin:0;">To keep posting, you don't need to do anything. To stop, cancel in Settings before then and you pay nothing.</p>
-    `,
-    primaryCtaLabel: "See or cancel your plan",
-    primaryCtaUrl: appUrl("/settings?tab=subscription"),
-    secondaryCtaLabel: "Post a video",
-    secondaryCtaUrl: appUrl("/uploads"),
-    footerNote: "You're receiving this because you started a free trial.",
-  });
-  return sendEmail(to, `Your free trial ends on ${details.chargeDate}`, rendered, details.idempotencyKey);
+  const rendered = renderTrialEmail(details, true);
+  return sendEmail(to, rendered.subject, rendered, details.idempotencyKey);
 }
 
 export async function sendPostSuccessEmail(

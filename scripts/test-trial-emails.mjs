@@ -80,7 +80,13 @@ test("a started trial: the owner is told the amount, the date and how to cancel,
   const [mail] = s.service.delivered;
   assert.equal(mail.to, "u1@example.test");
   assert.equal(mail.subject, "Your free trial has started");
-  for (const body of [mail.html, mail.text]) assert.match(body, /\$9\.99 on January 2, 2027 at 12:00.PM UTC, then every month/);
+  assert.match(mail.html, /<div[^>]*>\$9\.99<\/div>\s*<div[^>]*>January 2, 2027 at 12:00.PM UTC<\/div>\s*<div[^>]*>Your plan renews every month/);
+  assert.match(mail.text, /First charge\n\$9\.99\nJanuary 2, 2027 at 12:00.PM UTC\nYour plan renews every month/);
+  assert.match(mail.html, /trial-card[^>]*>\s*<div[^>]*>ClipDash<\/div>.*\s+<div[^>]*background-color:#60a5fa;background-image:linear-gradient/);
+  assert.doesNotMatch(mail.html, /Notification|Manage notification settings/);
+  assert.match(mail.html, /font-size:16px;line-height:24px/);
+  assert.match(mail.html, /line-height:44px[^>]*>Post your first video/);
+  assert.match(mail.html, /text-decoration:underline[^>]*>See or cancel your plan/);
   assert.match(mail.html, /<strong>Creator<\/strong>/);
   assert.match(mail.html, /You haven't been charged/);
   assert.match(mail.html, /https:\/\/clipdash\.test\/settings\?tab=subscription/);
@@ -105,7 +111,15 @@ test("the reminder before the end, and another one when the trial was extended",
   const s = setup({ service, clock, stored: "sub_1" });
   assert.equal(await s.deliver(ending), 200);
   assert.equal(service.delivered[0].subject, "Your free trial ends on January 2, 2027");
-  assert.match(service.delivered[0].text, /\$9\.99 on January 2, 2027 at 12:00.PM UTC, then every month, unless you cancel/);
+  const mail = service.delivered[0];
+  assert.match(mail.html, /<h1[^>]*>Your free trial ends on January 2, 2027<\/h1>/);
+  assert.match(mail.text, /\$9\.99\nJanuary 2, 2027 at 12:00.PM UTC\nYour plan renews every month.*\n\nCancel in Settings/);
+  assert.equal(mail.html.match(/href=/g).length, 1);
+  for (const body of [mail.html, mail.text]) {
+    assert.match(body, /See or cancel your plan/);
+    assert.match(body, /settings\?tab=subscription/);
+    assert.doesNotMatch(body, /Notification|\/uploads|Post a video|tab=notifications/);
+  }
   await setup({ service, clock, stored: "sub_1", live: sub({ trial_end: TRIAL_END + 86400 }) }).deliver(ending);
   assert.equal(service.delivered.length, 2);
 });
@@ -113,9 +127,11 @@ test("the reminder before the end, and another one when the trial was extended",
 test("yearly plans, discounts and an unknown price are described as they are", async () => {
   const yearly = { items: { data: [{ price: { id: "price_creator_year", unit_amount: 9800, currency: "usd", recurring: { interval: "year", interval_count: 1 } } }] } };
   const text = async (over) => { const s = setup({ live: sub(over) }); await s.deliver(started); return s.service.delivered[0].text; };
-  assert.match(await text(yearly), /\$98 on January 2, 2027 at 12:00.PM UTC, then every year/);
-  assert.match(await text({ discounts: ["di_1"] }), /\$9\.99 \(less your discount\) on January 2/);
-  assert.match(await text({ items: { data: [] } }), /We'll charge your plan's price on January 2/);
+  assert.match(await text(yearly), /\$98\nJanuary 2, 2027 at 12:00.PM UTC\nYour plan renews every year/);
+  assert.match(await text({ discounts: ["di_1"] }), /\$9\.99 \(less your discount\)\nJanuary 2/);
+  assert.match(await text({ items: { data: [] } }), /Your plan's price\nJanuary 2/);
+  const quarter = { price: { ...yearly.items.data[0].price, currency: "eur", recurring: { interval: "month", interval_count: 3 } } };
+  assert.match(await text({ items: { data: [quarter] } }), /€98\n.*UTC\nYour plan renews every 3 months/);
 });
 
 test("nobody is emailed about a charge that won't come", async () => {

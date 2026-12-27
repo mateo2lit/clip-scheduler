@@ -36,13 +36,18 @@ import {
   pinterestAccountIds,
   resolveBoard,
   sectionToSave,
-  withoutSections,
   type BoardChoices,
 } from "@/lib/pinterestBoardChoice";
 import { sectionsKey, usePinterestBoards, usePinterestSections } from "@/lib/usePinterestBoards";
 import { uploadRefusal } from "@/lib/uploadPrecheck";
 import { YouTubeVisibility } from "@/components/uploads/YouTubeVisibility";
-import { YT_VISIBILITY_KEY, isFirstPost, readPastPosts, startSelection, startVisibility, visibilityProblem } from "@/lib/uploadDefaults";
+import {
+  YT_VISIBILITY_KEY, accountChoices, isFirstPost, postAccounts, postError, readPastPosts, startSelection,
+  startVisibility, uploadAccounts, uploadTitle, videoLength, visibilityProblem, type UploadAccounts,
+} from "@/lib/uploadDefaults";
+import { videoName } from "@/lib/uploadList";
+import { TRIAL_DAYS, trialAvailable } from "@/lib/plans";
+import { platformName } from "@/lib/postingRules";
 import { track } from "@/lib/funnel";
 import { buildTemplate, parseTemplates, templateTitle, type PostTemplate, type TemplateSettings } from "@/lib/postTemplates";
 import {
@@ -90,7 +95,7 @@ import {
   withHashtags,
 } from "@/lib/captionText";
 import { attachDraftBase, restoreDraftTexts } from "@/lib/draftTexts";
-import { PLATFORM_SIZE_LIMITS, mediaWarnings } from "@/lib/mediaLimits";
+import { INSTAGRAM_LIMITS, PLATFORM_SIZE_LIMITS, mediaWarnings } from "@/lib/mediaLimits";
 import { BLUESKY_MAX_GRAPHEMES } from "@/lib/blueskyCaption";
 import { countBlueskyGraphemes } from "@/lib/blueskyUtils";
 import { storageFileName, toJpegThumbnail, uploadWithProgress } from "@/lib/browserUpload";
@@ -395,10 +400,28 @@ function buildTimeOptions(stepMinutes = 15) {
   return options;
 }
 
+async function readConnectedAccounts(token: string) {
+  try {
+    const res = await fetch("/api/platform-accounts", { headers: { Authorization: `Bearer ${token}` } });
+    const json = await res.json();
+    return res.ok && json.ok ? uploadAccounts(json.data) : null;
+  } catch {
+    return null;
+  }
+}
+
+function focusVisibility() {
+  const group = document.getElementById("yt-visibility");
+  group?.scrollIntoView({ block: "center" });
+  group?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
+}
+
 export default function UploadsPage() {
   const [userId, setUserId] = useState<string | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
-  const { teamId, role } = useTeam();
+  const { teamId, role, loading: teamLoading } = useTeam();
+  const returningFromSettings = useRef(false);
+  const changingVideo = useRef(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [widePreview, setWidePreview] = useState(false);
 
@@ -415,6 +438,40 @@ export default function UploadsPage() {
   }, []);
 
   const [step, setStep] = useState<Step>("upload");
+  const editorRef = useRef<HTMLDivElement>(null);
+  const actionBarRef = useRef<HTMLDivElement>(null);
+
+  // A warning or the phone keyboard can change the space left for the focused field.
+  useEffect(() => {
+    const editor = editorRef.current;
+    const bar = actionBarRef.current;
+    if (!editor || !bar) return;
+    const viewport = window.visualViewport;
+    let frame = 0;
+    function revealField() {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const field = document.activeElement;
+        if (!field || !editor?.contains(field) || !bar || bar.contains(field)) return;
+        const top = (viewport?.offsetTop ?? 0) + 12;
+        const bottom = Math.min(bar.getBoundingClientRect().top, viewport ? viewport.offsetTop + viewport.height : window.innerHeight) - 12;
+        const rect = field.getBoundingClientRect();
+        if (rect.bottom > bottom && rect.top > top) {
+          window.scrollBy(0, Math.min(rect.bottom - bottom, rect.top - top));
+        }
+      });
+    }
+    const resize = new ResizeObserver(revealField);
+    resize.observe(bar);
+    editor.addEventListener("focusin", revealField);
+    viewport?.addEventListener("resize", revealField);
+    return () => {
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      editor.removeEventListener("focusin", revealField);
+      viewport?.removeEventListener("resize", revealField);
+    };
+  }, [step]);
 
   // Draft editing
   const [draftEditGroupId, setDraftEditGroupId] = useState<string | null>(null);
@@ -426,19 +483,8 @@ export default function UploadsPage() {
   const [linkPreview, setLinkPreview] = useState<LinkPreviewData | null>(null);
   const [linkPreviewLoading, setLinkPreviewLoading] = useState(false);
 
-  // Connected platform accounts (for showing "posting as" info)
-  const [platformAccounts, setPlatformAccounts] = useState<Record<string, { profileName: string | null; avatarUrl: string | null }>>({
-    youtube: { profileName: null, avatarUrl: null },
-    tiktok: { profileName: null, avatarUrl: null },
-    instagram: { profileName: null, avatarUrl: null },
-    facebook: { profileName: null, avatarUrl: null },
-    linkedin: { profileName: null, avatarUrl: null },
-    bluesky: { profileName: null, avatarUrl: null },
-    x: { profileName: null, avatarUrl: null },
-    pinterest: { profileName: null, avatarUrl: null },
-  });
-  // Full list of connected accounts per provider (for multi-account picker)
-  const [platformAccountsList, setPlatformAccountsList] = useState<Record<string, Array<{ id: string; profileName: string | null; avatarUrl: string | null }>>>({});
+  const [connectedAccounts, setConnectedAccounts] = useState<UploadAccounts | null>(null);
+  const platformAccountsList: UploadAccounts = connectedAccounts ?? {};
   // Which account ids are selected per provider (supports multi-select)
   const [selectedAccountIds, setSelectedAccountIds] = useState<Record<string, string[]>>({});
 
@@ -448,10 +494,13 @@ export default function UploadsPage() {
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [lastUploadId, setLastUploadId] = useState<string | null>(null);
+  const [savedVideoName, setSavedVideoName] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   /** Stored size of the video being posted, when known (also for drafts and imports, which have no local file). */
   const [uploadFileSize, setUploadFileSize] = useState<number | null>(null);
   const [planActive, setPlanActive] = useState<boolean | null>(null);
+  const [checkingPlan, setCheckingPlan] = useState(true);
+  const [canStartTrial, setCanStartTrial] = useState(false);
   const [planPastDue, setPlanPastDue] = useState(false);
   const [openingPortal, setOpeningPortal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
@@ -463,6 +512,12 @@ export default function UploadsPage() {
   const [hashtags, setHashtags] = useState<string[]>([]);
   const [hashtagInput, setHashtagInput] = useState("");
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([]);
+  const { preview: platformAccounts, disconnected, unpicked } = postAccounts(connectedAccounts, selectedPlatforms, selectedAccountIds);
+  const noAccounts = connectedAccounts !== null && Object.keys(connectedAccounts).length === 0;
+  const accountProblem = disconnected.length
+    ? `Connect ${platformName(disconnected[0])} to publish here`
+    : unpicked.length ? `Choose an account for ${platformName(unpicked[0])}` : null;
+  const planBlocked = checkingPlan || planActive === false;
   const enabledPlatforms = useMemo(() => PLATFORMS, []);
   /** Selected before anyone touches the page (see uploadDefaults). */
   const startPlatforms = useRef<string[]>([]);
@@ -533,6 +588,7 @@ export default function UploadsPage() {
   const [ytCategory, setYtCategory] = useState<YouTubeCategory>("gaming");
   // "" until the person has chosen once: YouTube posts never go out with a visibility nobody picked.
   const [ytVisibility, setYtVisibility] = useState<Privacy | "">("");
+  const visibilityChosen = useRef(false);
   const [ytNotifySubscribers, setYtNotifySubscribers] = useState(true);
   // YouTube's API has no per-video comment setting, so there is no "Allow comments" option.
   const [ytPaidPromotion, setYtPaidPromotion] = useState(false);
@@ -663,8 +719,6 @@ export default function UploadsPage() {
   const [ttCoverSeconds, setTtCoverSeconds] = useState("");
   const [ytTags, setYtTags] = useState("");
   const [ytLanguage, setYtLanguage] = useState("");
-  // The user's saved YouTube tags/language defaults (Settings), restored when the form is reset.
-  const ytTextDefaults = useRef<{ tags: string; language: string }>({ tags: "", language: "" });
   const [ytLicense, setYtLicense] = useState<"youtube" | "creativeCommon">("youtube");
   const [ytPlaylists, setYtPlaylists] = useState<Array<{ id: string; title: string }>>([]);
   const [ytPlaylistsFor, setYtPlaylistsFor] = useState<string | null>(null);
@@ -878,6 +932,40 @@ export default function UploadsPage() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [showSchedulePicker, showScheduleActions]);
 
+  async function loadPlan(token: string) {
+    try {
+      const res = await fetch("/api/team/plan", { headers: { Authorization: `Bearer ${token}` } });
+      const json = await res.json();
+      if (res.ok && json.ok) {
+        setPlanActive(json.plan_status === "trialing" || json.plan_status === "active");
+        setPlanPastDue(json.plan_status === "past_due");
+        setCanStartTrial(trialAvailable(json) === true);
+      }
+    } catch {
+      // If the check fails, the upload and posting routes still check the plan.
+    } finally {
+      setCheckingPlan(false);
+    }
+  }
+
+  // Settings opens in a new tab. Refresh the choices without reloading the editor.
+  useEffect(() => {
+    async function refreshSettings() {
+      if (!returningFromSettings.current) return;
+      returningFromSettings.current = false;
+      const { data } = await supabase.auth.getSession();
+      if (!data.session) return;
+      const token = data.session.access_token;
+      void loadPlan(token);
+      const lists = await readConnectedAccounts(token);
+      if (!lists) return;
+      setConnectedAccounts(lists);
+      setSelectedAccountIds((prev) => accountChoices(lists, prev));
+    }
+    window.addEventListener("focus", refreshSettings);
+    return () => window.removeEventListener("focus", refreshSettings);
+  }, []);
+
   useEffect(() => {
     async function loadSession() {
       const { data } = await supabase.auth.getSession();
@@ -889,63 +977,28 @@ export default function UploadsPage() {
       setAccessToken(data.session.access_token);
       const pastPosts = readPastPosts(supabase, data.session.user.id);
 
-      // Check plan status
-      try {
-        const res = await fetch("/api/team/plan", {
-          headers: { Authorization: `Bearer ${data.session.access_token}` },
-        });
-        const json = await res.json();
-        if (json.ok) {
-          setPlanActive(json.plan_status === "trialing" || json.plan_status === "active");
-          setPlanPastDue(json.plan_status === "past_due");
-        }
-      } catch {}
+      void loadPlan(data.session.access_token);
 
-      // Load connected platform accounts
-      try {
-        const paRes = await fetch("/api/platform-accounts", {
-          headers: { Authorization: `Bearer ${data.session.access_token}` },
-        });
-        const paJson = await paRes.json();
-        if (paJson.ok) {
-          const lists: Record<string, Array<{ id: string; profileName: string | null; avatarUrl: string | null }>> = {};
-          const autoSelect: Record<string, string[]> = {};
-          const accts: Record<string, { profileName: string | null; avatarUrl: string | null }> = {};
-          for (const row of paJson.data || []) {
-            if (!row.provider || !row.id) continue;
-            if (!lists[row.provider]) lists[row.provider] = [];
-            lists[row.provider].push({ id: row.id, profileName: row.profile_name || null, avatarUrl: row.avatar_url || null });
-          }
-          for (const [provider, provAccts] of Object.entries(lists)) {
-            if (provAccts.length > 0) {
-              // Facebook can bring in several Pages at once when the user reconnects, including
-              // ones they never meant to post to, so with more than one Page nothing is preselected.
-              // X allows one account per post, so with several the user picks which one.
-              autoSelect[provider] = (provider === "facebook" || isOneAccountPerPost(provider)) && provAccts.length > 1
-                ? []
-                : provAccts.map((a) => a.id);
-              accts[provider] = { profileName: provAccts[0].profileName, avatarUrl: provAccts[0].avatarUrl };
-            }
-          }
-          setPlatformAccountsList(lists);
-          setSelectedAccountIds(autoSelect);
-          setPlatformAccounts(accts);
-
-          const start = startSelection(lists, await pastPosts);
-          // A draft brings its own accounts.
-          if (start && !new URLSearchParams(window.location.search).has("draft")) {
-            startPlatforms.current = start.platforms;
-            setSelectedAccountIds((prev) => ({ ...prev, ...start.accountIds }));
-            setSelectedPlatforms((prev) => (prev.length > 0 ? prev : start.platforms));
-          }
+      const lists = await readConnectedAccounts(data.session.access_token);
+      if (lists) {
+        setConnectedAccounts(lists);
+        setSelectedAccountIds(accountChoices(lists));
+        const start = startSelection(lists, await pastPosts);
+        // A draft brings its own accounts.
+        if (start && !new URLSearchParams(window.location.search).has("draft")) {
+          startPlatforms.current = start.platforms;
+          setSelectedAccountIds((prev) => ({ ...prev, ...start.accountIds }));
+          setSelectedPlatforms((prev) => (prev.length > 0 ? prev : start.platforms));
         }
-      } catch {}
+      }
 
       const past = await pastPosts;
       firstPost.current = isFirstPost(past);
       if (firstPost.current && !new URLSearchParams(window.location.search).has("draft")) setScheduleType("now");
       // A default saved in Settings, read next, goes before this.
-      setYtVisibility(startVisibility(safeGet(window.localStorage, accountStorageKey(YT_VISIBILITY_KEY, data.session.user.id)), past));
+      if (!visibilityChosen.current) {
+        setYtVisibility(startVisibility(safeGet(window.localStorage, accountStorageKey(YT_VISIBILITY_KEY, data.session.user.id)), past));
+      }
 
       // Load platform defaults
       try {
@@ -958,17 +1011,13 @@ export default function UploadsPage() {
             const s = row.settings || {};
             if (row.platform === "youtube") {
               if (s.category) setYtCategory(s.category);
-              if (s.visibility) setYtVisibility(s.visibility);
+              if (s.visibility && !visibilityChosen.current) setYtVisibility(s.visibility);
               if (typeof s.notifySubscribers === "boolean") setYtNotifySubscribers(s.notifySubscribers);
               if (typeof s.allowEmbedding === "boolean") setYtAllowEmbedding(s.allowEmbedding);
               if (typeof s.madeForKids === "boolean") setYtMadeForKids(s.madeForKids);
               if (typeof s.publicStats === "boolean") setYtPublicStats(s.publicStats);
               if (typeof s.language === "string") setYtLanguage(s.language);
               if (typeof s.tags === "string") setYtTags(s.tags);
-              ytTextDefaults.current = {
-                tags: typeof s.tags === "string" ? s.tags : "",
-                language: typeof s.language === "string" ? s.language : "",
-              };
             } else if (row.platform === "tiktok") {
               // TikTok privacy, comments, duet, and stitch settings must be chosen
               // manually on each upload per TikTok UX requirements — never pre-fill.
@@ -1086,7 +1135,7 @@ export default function UploadsPage() {
                 );
               }
             }
-            if (ytPost?.privacy_status) setYtVisibility(ytPost.privacy_status);
+            if (ytPost && ytPost.privacy_status != null) setYtVisibility(ytPost.privacy_status);
 
             const ttPost = draftPosts.find((p: any) => p.provider === "tiktok");
             if (ttPost?.tiktok_settings) {
@@ -1164,63 +1213,59 @@ export default function UploadsPage() {
         }
       }
 
-      // Pre-load a specific upload from AI Clips "Schedule →" link
-      const preloadUploadId = new URLSearchParams(window.location.search).get("uploadId");
-      const preloadTitle = new URLSearchParams(window.location.search).get("title");
-      const preloadRenderJob = new URLSearchParams(window.location.search).get("renderJob");
-      const preloadSourceUploadId = new URLSearchParams(window.location.search).get("sourceUploadId");
+      // Open a stored video from Drafts or a clip from AI Clips.
+      const query = new URLSearchParams(window.location.search);
+      const preloadUploadId = query.get("uploadId");
+      const preloadTitle = query.get("title");
+      const preloadRenderJob = query.get("renderJob");
+      const preloadSourceUploadId = query.get("sourceUploadId");
       if (preloadUploadId && !draftGroupId) {
         try {
-          const res = await fetch(`/api/uploads/${preloadUploadId}`, {
-            headers: { Authorization: `Bearer ${data.session.access_token}` },
-          });
+          const headers = { Authorization: `Bearer ${data.session.access_token}` };
+          const res = await fetch(`/api/uploads/${encodeURIComponent(preloadUploadId)}`, { headers });
           const uploadJson = await res.json();
-          if (uploadJson.ok && uploadJson.upload) {
-            setLastUploadId(preloadUploadId);
-            // URLSearchParams already decoded it; decoding again fails on a title with a % in it.
-            if (preloadTitle) setTitle(preloadTitle);
-            if (typeof uploadJson.upload.file_size === "number") setUploadFileSize(uploadJson.upload.file_size);
-            // The upload row knows the current render (a Retry repoints it); the URL may be stale.
-            const renderingJob: string | null = uploadJson.upload.render_status
-              ? uploadJson.upload.render_job_id
-              : preloadRenderJob;
-            if (renderingJob) setRenderJobId(renderingJob);
-            if (renderingJob && preloadSourceUploadId) {
-              // The captioned file doesn't exist yet: preview the uncaptioned source clip meanwhile.
-              // No autoThumb here: the render workflow stores the captioned thumbnail for this post.
-              const srcRes = await fetch(`/api/uploads/${preloadSourceUploadId}`, {
-                headers: { Authorization: `Bearer ${data.session.access_token}` },
-              });
-              const srcJson = await srcRes.json();
-              if (srcJson.signedUrl) {
-                setVideoPreviewUrl(srcJson.signedUrl);
-                const epoch = videoEpoch.current;
-                extractMetaAndThumbFromUrl(srcJson.signedUrl).then((meta) => {
-                  if (epoch !== videoEpoch.current) return;
-                  if (meta.width) setVideoWidth(meta.width);
-                  if (meta.height) setVideoHeight(meta.height);
-                  if (meta.duration) setVideoDuration(meta.duration);
-                });
-              }
-            } else if (uploadJson.signedUrl) {
-              setVideoPreviewUrl(uploadJson.signedUrl);
-              // Bootstrap thumbnail + dimensions + duration in the background.
-              // The file-watcher effect only fires for File objects (line ~858), so imported/AI-clip
-              // uploads need an explicit pull from the signed URL.
-              const epoch = videoEpoch.current;
-              extractMetaAndThumbFromUrl(uploadJson.signedUrl).then((meta) => {
-                if (epoch !== videoEpoch.current) return;
-                if (meta.thumb) setAutoThumb(meta.thumb);
-                if (meta.width) setVideoWidth(meta.width);
-                if (meta.height) setVideoHeight(meta.height);
-                if (meta.duration) setVideoDuration(meta.duration);
-              });
-            }
-            setStep("details");
+          if (!res.ok || !uploadJson.ok || !uploadJson.upload) throw new Error("Video not found");
+
+          // A retry can change the render job after the link was made.
+          const renderingJob: string | null = uploadJson.upload.render_status
+            ? uploadJson.upload.render_job_id
+            : preloadRenderJob;
+          let previewUrl = uploadJson.signedUrl;
+          if (renderingJob && preloadSourceUploadId) {
+            const srcRes = await fetch(`/api/uploads/${encodeURIComponent(preloadSourceUploadId)}`, { headers });
+            previewUrl = (await srcRes.json()).signedUrl;
           }
+          if (!previewUrl && !renderingJob) throw new Error("Video unavailable");
+
+          setLastUploadId(preloadUploadId);
+          const name = videoName(uploadJson.upload.file_path);
+          setSavedVideoName(name);
+          // URLSearchParams already decoded the title, including any % in it.
+          if (preloadTitle) setTitle(preloadTitle);
+          else {
+            autoTitle.current = uploadTitle(name);
+            setTitle(autoTitle.current);
+          }
+          if (typeof uploadJson.upload.file_size === "number") setUploadFileSize(uploadJson.upload.file_size);
+          if (renderingJob) setRenderJobId(renderingJob);
+          if (previewUrl) {
+            setVideoPreviewUrl(previewUrl);
+            const epoch = videoEpoch.current;
+            extractMetaAndThumbFromUrl(previewUrl).then((meta) => {
+              if (epoch !== videoEpoch.current) return;
+              // A captioned clip gets its own frame when rendering finishes.
+              if (meta.thumb && !(renderingJob && preloadSourceUploadId)) setAutoThumb(meta.thumb);
+              if (meta.width) setVideoWidth(meta.width);
+              if (meta.height) setVideoHeight(meta.height);
+              if (meta.duration) setVideoDuration(meta.duration);
+            });
+          }
+          setStep("details");
         } catch (e) {
           console.error(e);
-          alert("Could not load this clip. Go back to AI Clips and try again.");
+          alert(preloadTitle !== null || preloadRenderJob || preloadSourceUploadId
+            ? "Could not load this clip. Go back to AI Clips and try again."
+            : "Could not open this video. Go back to Drafts and try again.");
         }
       }
     }
@@ -1393,6 +1438,11 @@ export default function UploadsPage() {
       URL.revokeObjectURL(url);
     };
     video.onerror = () => URL.revokeObjectURL(url);
+    return () => {
+      video.onloadedmetadata = null;
+      video.onerror = null;
+      URL.revokeObjectURL(url);
+    };
   }, [file]);
 
   useEffect(() => {
@@ -1440,6 +1490,7 @@ export default function UploadsPage() {
       const json = await res.json();
       if (!json.ok || !json.signedUrl || epoch !== videoEpoch.current) return { width: null, height: null };
       setVideoPreviewUrl(json.signedUrl);
+      if (keepThumbnail && json.upload?.file_path) setSavedVideoName(videoName(json.upload.file_path));
       if (typeof json.upload?.file_size === "number") setUploadFileSize(json.upload.file_size);
       const meta = await extractMetaAndThumbFromUrl(json.signedUrl);
       if (epoch !== videoEpoch.current) return { width: null, height: null };
@@ -1715,6 +1766,10 @@ export default function UploadsPage() {
 
   function handleFileSelect(f: File | null) {
     setFileSizeError(null);
+    setVideoDuration(null);
+    setVideoWidth(null);
+    setVideoHeight(null);
+    setShowUploadConvertPicker(false);
     setFile(f);
     setAutoThumb(null);
     chosenFile.current = f;
@@ -1728,6 +1783,7 @@ export default function UploadsPage() {
   function handleDrop(e: React.DragEvent) {
     e.preventDefault();
     setDragOver(false);
+    if (uploading || uploadProgress === 100) return;
     const droppedFile = e.dataTransfer.files[0];
     if (!droppedFile) return;
     if (droppedFile.type.startsWith("video/") || (!droppedFile.type && /\.(mp4|mov|avi|webm)$/i.test(droppedFile.name))) {
@@ -1755,7 +1811,7 @@ export default function UploadsPage() {
 
   function toggleAccountSelection(provider: string, accountId: string) {
     setSelectedAccountIds((prev) => {
-      const current = prev[provider] || [];
+      const current = (prev[provider] || []).filter((id) => platformAccountsList[provider]?.some((a) => a.id === id));
       if (current.includes(accountId)) {
         return { ...prev, [provider]: current.filter((id) => id !== accountId) };
       }
@@ -2036,7 +2092,7 @@ export default function UploadsPage() {
   }
 
   async function doUpload(convertAfter = false) {
-    if (!userId || !file) return;
+    if (!userId || !file || planBlocked || uploading) return;
     clearVideoState();
     setUploading(true);
     setUploadProgress(0);
@@ -2098,11 +2154,13 @@ export default function UploadsPage() {
       const out = await res.json().catch(() => null);
       if (!res.ok || !out?.ok) throw new Error(out?.error || "Upload failed");
 
-      setUploadProgress(100);
       setLastUploadId(out.id);
       setUploadFileSize(file.size);
-      autoTitle.current = file.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ");
-      setTitle(autoTitle.current);
+      if (!changingVideo.current) {
+        autoTitle.current = uploadTitle(file.name);
+        setTitle(autoTitle.current);
+      }
+      changingVideo.current = false;
 
       if (convertAfter) {
         setVerticalEnabled(true);
@@ -2111,7 +2169,11 @@ export default function UploadsPage() {
       }
 
       track("upload_done");
-      setTimeout(() => setStep("details"), 500);
+      setUploadProgress(100);
+      setTimeout(() => {
+        setStep("details");
+        setUploadProgress(0);
+      }, 500);
     } catch (e: any) {
       if (uploadAbort.current?.signal.aborted) return;
       track("upload_failed");
@@ -2122,12 +2184,16 @@ export default function UploadsPage() {
     }
   }
 
-  async function handleSchedule(asDraft: boolean = false) {
+  async function handleSchedule(asDraft = false, connectAfterSave = false) {
     const isTextPost = postMode === "text";
-    if (!userId) return;
+    if (!userId || scheduling || planBlocked) return;
+    if (!asDraft && accountProblem) {
+      document.getElementById("publish-to")?.scrollIntoView({ block: "center" });
+      return;
+    }
     if (!isTextPost && !lastUploadId) return;
     if (isTextPost && !textPostBody.trim()) {
-      alert("Please write something before scheduling.");
+      alert(asDraft ? "Write something to save this draft." : "Write something to post.");
       return;
     }
 
@@ -2149,7 +2215,7 @@ export default function UploadsPage() {
       return;
     }
     if (!asDraft && ytVisibilityProblem) {
-      alert(ytVisibilityProblem);
+      focusVisibility();
       return;
     }
 
@@ -2184,7 +2250,7 @@ export default function UploadsPage() {
           contentType: image.type || "image/jpeg",
         });
         if (thumbResult.error) {
-          throw new Error("Your thumbnail couldn't be uploaded, so nothing was scheduled. Try again, or pick another image.");
+          throw new Error("Your thumbnail couldn't be uploaded. Try again or pick another image.");
         }
         uploadedThumbnail.current = thumbnail;
         thumbnailPath = thumbKey;
@@ -2244,7 +2310,9 @@ export default function UploadsPage() {
 
       // X takes one account per post (the picker allows only one; this is a backstop).
       const accountsFor = (platform: string) => {
-        const ids = (selectedAccountIds[platform] || []).filter(Boolean);
+        const ids = (selectedAccountIds[platform] || []).filter((id) =>
+          id && (!asDraft || !connectedAccounts || platformAccountsList[platform]?.some((a) => a.id === id))
+        );
         return isOneAccountPerPost(platform) ? ids.slice(0, 1) : ids;
       };
       const targets = postTargets(platformsToSchedule, accountsFor);
@@ -2439,18 +2507,34 @@ export default function UploadsPage() {
 
         // No readable answer (a timeout, say) counts as a dropped connection: the row may exist.
         const out = await res.json();
-        return res.ok && out?.scheduledPost?.id ? null : out?.error || "Scheduling failed";
+        if (res.ok && out?.scheduledPost?.id) return null;
+        if (out?.code === "account_not_connected") {
+          if (connectedAccounts) {
+            setConnectedAccounts((prev) => {
+              if (!prev) return prev;
+              const remaining = (prev[platform] ?? []).filter((a) => a.id !== accountId);
+              const next = { ...prev, [platform]: remaining };
+              if (!remaining.length) delete next[platform];
+              return next;
+            });
+          }
+          return `Connect ${platformName(platform)} to publish this post.`;
+        }
+        return out?.error || (asDraft ? "Could not save this draft." : "Could not submit this post.");
       };
 
       const { failures, connectionLost } = await createMissingPosts(targets, attempt.done, createPost);
       attempt.unsure = connectionLost;
-      const labelFor = ({ platform, accountId }: PostTarget) => {
-        const name = PLATFORMS.find((p) => p.key === platform)?.name ?? platform;
+      const accountFor = ({ platform, accountId }: PostTarget) => {
         const accounts = platformAccountsList[platform] ?? [];
-        const account = accounts.length > 1 ? accounts.find((a) => a.id === accountId)?.profileName : null;
+        return accounts.length > 1 ? accounts.find((a) => a.id === accountId)?.profileName ?? null : null;
+      };
+      const labelFor = (target: PostTarget) => {
+        const name = platformName(target.platform);
+        const account = accountFor(target);
         return account ? `${name} (${account})` : name;
       };
-      const errors = failures.map((f) => `${labelFor(f.target)}: ${f.error}`);
+      const errors = failures.map(({ target, error }) => postError(target.platform, accountFor(target), error));
 
       if (totalPostsToCreate === 0 || errors.length === totalPostsToCreate) {
         throw new Error(errors.join("\n") || "None of the selected platforms take text posts.");
@@ -2472,15 +2556,16 @@ export default function UploadsPage() {
         setSelectedAccountIds((prev) => ({ ...prev, ...left.accountIds }));
         const failedKeys = new Set(failures.map((f) => targetKey(f.target.platform, f.target.accountId)));
         const created = targets.filter((t) => !failedKeys.has(targetKey(t.platform, t.accountId))).map(labelFor);
+        const action = asDraft ? "saved" : scheduleType === "now" ? "submitted" : "scheduled";
         alert(
-          `${asDraft ? "Saved" : "Scheduled"}: ${created.join(", ")}\n\n${asDraft ? "Not saved" : "Not scheduled"}:\n${errors.join("\n")}\n\n` +
+          `${action[0].toUpperCase() + action.slice(1)}: ${created.join(", ")}\n\nNot ${action}:\n${errors.join("\n")}\n\n` +
           "Only the ones that didn't go through are still selected. Try again here to retry just those."
         );
         return;
       }
 
       if (asDraft) {
-        window.location.href = "/drafts";
+        window.location.href = connectAfterSave ? "/settings?tab=connected" : "/drafts";
         return;
       }
       if (!isTextPost && ytVisibility && platformsToSchedule.includes("youtube")) {
@@ -2490,7 +2575,7 @@ export default function UploadsPage() {
       window.location.href = firstPost.current ? `/uploads/done?group=${groupId}` : "/scheduled";
     } catch (e: any) {
       console.error(e);
-      alert(e?.message || "Failed to schedule");
+      alert(e?.message || (asDraft ? "Could not save this draft." : "Could not submit this post."));
     } finally {
       setScheduling(false);
     }
@@ -2650,6 +2735,7 @@ export default function UploadsPage() {
     autoTitle.current = null;
     scheduleAttempt.current = null;
     setLastUploadId(null);
+    setSavedVideoName(null);
     setUploadFileSize(null);
     setRenderJobId(null);
     setThumbnail(null);
@@ -2686,68 +2772,29 @@ export default function UploadsPage() {
   }
 
   function resetUpload() {
+    changingVideo.current = true;
     setStep("upload");
     clearFileAndPreview();
-    setScheduleNotice(null);
-    setTitle("");
-    setDescription("");
-    setHashtags([]);
     setUploadProgress(0);
-    setDraftEditGroupId(null);
-    setPlatformTitleOverrides({});
-    setPlatformDescOverrides({});
-    setOpenCaptionOverride(null);
-    setQueuePreview(null);
-    setYtIsShort(true);
-    ytFormatChosenRef.current = false;
-    // Reset all TikTok state — privacy, consent, and interaction toggles must
-    // be chosen fresh on every upload per TikTok's UX requirements.
+    setShowUploadConvertPicker(false);
+    // TikTok wants its privacy, interaction and disclosure choices made fresh for every video.
     setTtPrivacyLevel("");
     setTtConsentChecked(false);
     setTtContentRightsChecked(false);
-    setAiGenerated(false);
     setTtAllowComments(false);
     setTtAllowDuet(false);
     setTtAllowStitch(false);
     setTtCommercialToggle(false);
     setTtBrandOrganic(false);
     setTtBrandContent(false);
-    setTtCreatorInfoMap({});
-    setTtCreatorErrorsMap({});
-    setTtCoverSeconds("");
-    // Reset the extra per-platform options
+    // These describe the previous video too.
+    setAiGenerated(false);
     setYtPaidPromotion(false);
-    setYtTags(ytTextDefaults.current.tags);
-    setYtLanguage(ytTextDefaults.current.language);
-    setYtLicense("youtube");
-    setYtPlaylistId("");
-    setIgCollaborators("");
-    setIgShareToFeed(true);
-    setIgCoverSeconds("");
-    setBskyLanguage("");
-    setBskyAltText("");
-    setBskyReplyGate("everyone");
-    setPinLink("");
-    setPinAltText("");
-    setPinBoardChoices(withoutSections);
-    setPinCoverSeconds("");
-    setYtRecordingDate("");
-    setYtLocalizations([]);
-    setIgUserTags("");
-    setIgAudioName("");
-    setLiDisableReshare(false);
-    setLiAltText("");
     setXPaidPartnership(false);
-    setBskyAdultLabel("");
-    setBskyGraphicMedia(false);
-    setBskyAllowQuotes(true);
-    // Reset text post state
-    setPostMode("video");
-    setTextPostBody("");
-    setLinkPreview(null);
-    setLinkPreviewLoading(false);
-    setVerticalStyle("blur");
-    setShowUploadConvertPicker(false);
+    ytFormatChosenRef.current = false;
+    setTtCoverSeconds("");
+    setIgCoverSeconds("");
+    setPinCoverSeconds("");
   }
 
   async function startConversion(overrideUploadId?: string, overrideStyle?: "crop" | "blur") {
@@ -2803,6 +2850,33 @@ export default function UploadsPage() {
     }
   }
 
+  const connectActions = role === "member" ? (
+    <p className="text-sm text-white/70">Ask your team owner or an admin to connect an account.</p>
+  ) : (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <a
+        href="/settings?tab=connected"
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={() => { returningFromSettings.current = true; }}
+        className="inline-flex min-h-11 items-center gap-2 rounded-full border border-white/15 bg-white/5 px-4 text-sm font-medium text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300"
+      >
+        <LinkSimple className="h-4 w-4" weight="bold" />
+        Connect account<span className="sr-only"> (opens in a new tab)</span>
+      </a>
+      {!planBlocked && selectedPlatforms.length > 0 && (postMode === "video" ? lastUploadId : textPostBody.trim()) && (
+        <button
+          type="button"
+          disabled={scheduling}
+          onClick={() => handleSchedule(true, true)}
+          className="min-h-11 text-sm font-medium text-blue-300 hover:underline focus-visible:outline-2 focus-visible:outline-blue-300 disabled:text-white/60"
+        >
+          Save as draft and connect
+        </button>
+      )}
+    </div>
+  );
+  const durationLabel = videoLength(videoDuration);
   const postPreview = (
     <PostPreviewPanel
       selectedPlatforms={selectedPlatforms}
@@ -2812,9 +2886,10 @@ export default function UploadsPage() {
       description={postMode === "text" ? textPostBody : description}
       hashtags={hashtags}
       videoPreviewUrl={postMode === "text" ? null : videoPreviewUrl}
+      durationLabel={durationLabel}
       thumbnailPreview={postMode === "text" ? null : thumbnailPreview}
       platformAccounts={platformAccounts}
-      ttNickname={ttAggregate?.nicknames[0] || null}
+      ttNickname={platformAccounts.tiktok ? ttCreatorInfoMap[platformAccounts.tiktok.id]?.nickname ?? null : null}
       ytIsShort={ytIsShort}
       postMode={postMode}
       linkPreview={linkPreview}
@@ -2822,11 +2897,13 @@ export default function UploadsPage() {
     />
   );
   const videoStill = thumbnailPreview ?? autoThumbUrl;
-  const durationSeconds = videoDuration && Number.isFinite(videoDuration) ? Math.round(videoDuration) : 0;
+  const videoBytes = uploadFileSize ?? file?.size;
   const videoInfo = [
-    durationSeconds ? `${Math.floor(durationSeconds / 60)}:${String(durationSeconds % 60).padStart(2, "0")}` : null,
+    durationLabel,
     videoWidth && videoHeight ? `${videoWidth} × ${videoHeight}` : null,
-    file ? `${(file.size / 1048576).toFixed(1)} MB` : null,
+    videoBytes == null ? null : videoBytes < 1048576
+      ? `${Math.ceil(videoBytes / 1024)} KB`
+      : `${(videoBytes / 1048576).toFixed(1)} MB`,
   ].filter(Boolean).join(" · ");
 
   return (
@@ -2841,7 +2918,7 @@ export default function UploadsPage() {
       <AppNav confirmLeave={() => !uploading || confirm("Your video is still uploading. Leave this page and cancel it?")} />
       <div className="relative z-10 mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+          <h1 className="text-[28px] font-semibold leading-tight tracking-tight sm:text-4xl">
             {draftEditGroupId ? "Edit draft" : "New post"}
           </h1>
           <div role="group" aria-label="Post type" className="flex gap-1 rounded-full border border-white/10 bg-white/[0.03] p-1">
@@ -2863,7 +2940,7 @@ export default function UploadsPage() {
             </button>
             <button
               type="button"
-              disabled={uploading}
+              disabled={uploading || uploadProgress === 100}
               aria-pressed={postMode === "text"}
               onClick={() => {
                 if (postMode === "text") return;
@@ -2881,27 +2958,41 @@ export default function UploadsPage() {
 
         </div>
 
-        {/* Subscribe banner */}
-        {planActive === false && planPastDue && (
+        {planActive === false && planPastDue && !teamLoading && (
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/30 bg-amber-300/10 px-4 py-3 text-sm text-amber-100 shadow-[0_10px_30px_rgba(245,158,11,0.16)]">
             {role && role !== "owner" ? (
               <span>Your team&apos;s last payment failed. Ask the team owner to update the card to keep scheduling.</span>
             ) : (
               <>
                 <span>Your last payment failed. Update your card to keep scheduling.</span>
-                <button type="button" onClick={openBillingPortal} disabled={openingPortal} className="rounded-full bg-amber-300 px-3 py-1 text-xs font-semibold text-black transition-colors hover:bg-amber-200 disabled:opacity-60">
+                <button type="button" onClick={openBillingPortal} disabled={openingPortal} className="min-h-11 rounded-full bg-amber-300 px-4 text-sm font-semibold text-black transition-colors hover:bg-amber-200 disabled:opacity-70">
                   {openingPortal ? "Opening..." : "Update card"}
                 </button>
               </>
             )}
           </div>
         )}
-        {planActive === false && !planPastDue && (
-          <div className="mt-6 flex items-center justify-between rounded-2xl border border-amber-400/30 bg-amber-300/10 px-4 py-3 text-sm text-amber-100 shadow-[0_10px_30px_rgba(245,158,11,0.16)]">
-            <span>You need an active subscription to upload and schedule posts.</span>
-            <Link href="/settings?tab=subscription" className="rounded-full bg-amber-300 px-3 py-1 text-xs font-semibold text-black transition-colors hover:bg-amber-200">
-              Subscribe
-            </Link>
+        {planActive === false && !planPastDue && !teamLoading && (
+          <div className="mt-6 flex flex-col gap-4 rounded-3xl border border-blue-300/20 bg-gradient-to-r from-blue-400/10 to-purple-400/10 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+            {role && role !== "owner" ? (
+              <p className="text-[15px] text-white/85 sm:text-base">Ask your team owner to choose a plan so you can upload and post.</p>
+            ) : (
+              <>
+                <div>
+                  <p className="text-base font-semibold">{canStartTrial ? `Start your ${TRIAL_DAYS}-day free trial to upload and post.` : "Choose a plan to upload and post."}</p>
+                  {canStartTrial && <p className="mt-2 text-sm text-white/75">A card is required, and you pay nothing today.</p>}
+                </div>
+                <Link
+                  href="/settings?tab=subscription"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => { returningFromSettings.current = true; }}
+                  className="inline-flex h-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-blue-400 to-purple-400 px-6 text-[15px] font-semibold text-black hover:from-blue-300 hover:to-purple-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300"
+                >
+                  {canStartTrial ? "Start free trial" : "See plans"}<span className="sr-only"> (opens in a new tab)</span>
+                </Link>
+              </>
+            )}
           </div>
         )}
 
@@ -2912,54 +3003,66 @@ export default function UploadsPage() {
               onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
               onDragLeave={() => setDragOver(false)}
               onDrop={handleDrop}
-              className={`relative rounded-3xl border-2 border-dashed px-4 py-9 text-center transition-colors focus-within:ring-2 focus-within:ring-blue-300 sm:py-14 ${dragOver ? "border-blue-400/50 bg-blue-400/10" : file ? "border-emerald-300/40 bg-emerald-300/10" : "border-white/15 bg-white/[0.03] hover:border-blue-300/35 hover:bg-white/[0.05]"}`}
+              className={`relative rounded-3xl border border-dashed px-5 py-9 text-center transition-colors sm:px-6 sm:py-14 ${dragOver ? "border-blue-400/60 bg-blue-400/10" : file ? "border-blue-400/45 bg-blue-400/[0.06]" : "border-white/15 bg-white/[0.03] hover:border-blue-300/35 hover:bg-white/[0.05] focus-within:ring-2 focus-within:ring-blue-300"}`}
             >
-              {uploading ? (
+              {uploadProgress === 100 && !uploading ? (
+                <p role="status" className="flex items-center justify-center gap-2 text-emerald-300"><Check weight="bold" /> Video uploaded</p>
+              ) : uploading ? (
                 <div className="space-y-4">
                   <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-white/10">
-                    <CloudArrowUp className="h-8 w-8 animate-pulse text-blue-300" weight="duotone" />
+                    <CloudArrowUp className="h-8 w-8 text-blue-300 motion-safe:animate-pulse" weight="duotone" />
                   </div>
-                  <div><p className="font-medium text-white">Uploading...</p><p className="mt-1 text-sm text-white/70">{uploadProgress}%</p><p className="mt-1 text-xs text-white/45">Keep this tab open until it finishes.</p></div>
+                  <div><p className="font-medium text-white">Uploading...</p><p className="mt-1 text-sm text-white/70">{uploadProgress}%</p><p className="mt-1 text-[13px] text-white/65">Keep this tab open until it finishes.</p></div>
                   <div role="progressbar" aria-label="Upload progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={uploadProgress} className="w-full max-w-xs mx-auto h-2 bg-white/10 rounded-full overflow-hidden">
                     <div className="h-full bg-gradient-to-r from-blue-400 to-purple-400 transition-all duration-300" style={{ width: `${uploadProgress}%` }} />
                   </div>
                 </div>
               ) : file ? (
                 <div className="space-y-4">
-                  <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-300/15">
-                    <Check className="h-8 w-8 text-emerald-200" weight="bold" />
+                  <div className="mx-auto flex h-[72px] w-28 items-center justify-center overflow-hidden rounded-xl bg-white/5 ring-1 ring-white/10">
+                    {autoThumbUrl
+                      ? <img src={autoThumbUrl} alt="" className="h-full w-full object-cover" />
+                      : <FilmStrip className="h-7 w-7 text-blue-300" weight="duotone" />}
                   </div>
-                  <div><p className="font-medium text-white">{file.name}</p><p className="mt-1 text-sm text-white/70">{(file.size / (1024 * 1024)).toFixed(2)} MB</p></div>
-                  <div className="flex flex-col items-center gap-3">
-                    <div className="flex flex-wrap items-center justify-center gap-3">
-                      <button onClick={() => { setFile(null); setShowUploadConvertPicker(false); }} className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm text-white/70 transition-colors hover:bg-white/10">Remove</button>
-                      <button onClick={() => doUpload(false)} disabled={planActive === false} className="rounded-full bg-gradient-to-r from-blue-400 to-purple-400 px-6 py-2 text-sm font-semibold text-black transition-colors hover:from-blue-300 hover:to-purple-300 disabled:cursor-not-allowed disabled:opacity-50">Upload</button>
-                      {/* Only show convert option for landscape/square videos */}
-                      {(videoWidth === null || videoHeight === null || videoWidth > videoHeight) && (
-                        <button
-                          type="button"
-                          disabled={planActive === false}
-                          onClick={() => setShowUploadConvertPicker((v) => !v)}
-                          className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-50 inline-flex items-center gap-2"
-                        >
-                          <Crop className="h-4 w-4" weight="bold" />
-                          Upload &amp; Convert to 9:16
+                  <div>
+                    <p className="text-base font-semibold [overflow-wrap:anywhere]">{file.name}</p>
+                    <p className="mt-2 text-sm tabular-nums text-white/70">{videoInfo}</p>
+                  </div>
+                  <div className="flex flex-col items-center gap-4">
+                    <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
+                      {planActive !== false && (
+                        <button type="button" onClick={() => doUpload(false)} disabled={planBlocked} className="h-12 rounded-full bg-gradient-to-r from-blue-400 to-purple-400 px-6 text-[15px] font-semibold text-black hover:from-blue-300 hover:to-purple-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300 disabled:cursor-not-allowed disabled:opacity-70">
+                          Upload video
                         </button>
                       )}
+                      {planActive !== false && (videoWidth === null || videoHeight === null || videoWidth > videoHeight) && (
+                        <button
+                          type="button"
+                          disabled={planBlocked}
+                          aria-expanded={showUploadConvertPicker}
+                          onClick={() => setShowUploadConvertPicker((v) => !v)}
+                          className="order-last inline-flex min-h-11 items-center gap-2 rounded-full border border-white/15 px-4 text-sm font-medium text-white transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:text-white/60 sm:order-none"
+                        >
+                          <Crop className="h-4 w-4" weight="bold" />
+                          Upload &amp; convert to 9:16
+                        </button>
+                      )}
+                      <button type="button" onClick={() => handleFileSelect(null)} className="min-h-11 rounded-full px-3 text-sm text-white/70 hover:text-white">Remove</button>
                     </div>
+                    {planActive !== false && <p className="text-[13px] text-white/65">You&apos;ll choose where and when to post next.</p>}
                     {showUploadConvertPicker && (videoWidth === null || videoHeight === null || videoWidth > videoHeight) && (
                       <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-white/[0.02] p-3">
-                        <p className="text-[10px] uppercase tracking-[0.08em] text-white/30 mb-2">Style</p>
+                        <p className="mb-2 text-sm font-medium text-white/75">Style</p>
                         <div className="grid grid-cols-2 gap-1.5">
                           {(["blur", "crop"] as const).map((s) => (
                             <button aria-pressed={verticalStyle === s}
                               key={s}
                               type="button"
                               onClick={() => setVerticalStyle(s)}
-                              className={`rounded-lg border px-3 py-2 text-xs transition-all ${
+                              className={`min-h-11 rounded-xl border px-3 py-2 text-[13px] transition-colors ${
                                 verticalStyle === s
                                   ? "border-white/30 bg-white/10 text-white"
-                                  : "border-white/10 bg-white/[0.02] text-white/40 hover:text-white/70 hover:bg-white/[0.04]"
+                                  : "border-white/10 bg-white/[0.02] text-white/65 hover:text-white hover:bg-white/[0.04]"
                               }`}
                             >
                               {s === "blur" ? "Blur background" : "Crop center"}
@@ -2969,8 +3072,8 @@ export default function UploadsPage() {
                         <button
                           type="button"
                           onClick={() => { setShowUploadConvertPicker(false); doUpload(true); }}
-                          disabled={planActive === false}
-                          className="mt-2 w-full rounded-lg bg-white py-2 text-sm font-semibold text-black transition-all hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-50"
+                          disabled={planBlocked}
+                          className="mt-2 min-h-11 w-full rounded-full border border-white/15 bg-white/5 text-sm font-semibold text-white transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:text-white/60"
                         >
                           Upload &amp; Convert
                         </button>
@@ -2983,8 +3086,13 @@ export default function UploadsPage() {
                   <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-white/10">
                     <CloudArrowUp className="h-8 w-8 text-blue-300/80" weight="duotone" />
                   </div>
-                  <div><p className="font-medium text-white">Choose a video</p><p className="mt-1 text-sm text-white/70">Browse files or drop a video here</p></div>
-                  <input aria-label="Choose a video" type="file" accept="video/*" onChange={(e) => handleFileSelect(e.target.files?.[0] ?? null)} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
+                  <div>
+                    <p className="text-lg font-semibold sm:hidden">Tap to choose a video</p>
+                    <p className="hidden text-lg font-semibold sm:block">Choose a video</p>
+                    <p className="mt-2 hidden text-sm text-white/70 sm:block">Browse files or drop a video here</p>
+                    <p id="video-formats" className="mt-3 text-[13px] text-white/65">MP4, MOV, AVI or WebM</p>
+                  </div>
+                  <input aria-label="Choose a video" aria-describedby="video-formats" type="file" accept="video/*" onChange={(e) => handleFileSelect(e.target.files?.[0] ?? null)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
                 </div>
               )}
             </div>
@@ -2994,12 +3102,11 @@ export default function UploadsPage() {
                 {fileSizeError}
               </div>
             )}
-            <p className="mt-3 text-center text-xs text-white/60">Supported formats: MP4, MOV, AVI, WebM</p>
 
             {/* Import from URL */}
             <div className="mt-5 flex items-center gap-3">
               <div className="flex-1 h-px bg-white/[0.06]" />
-              <span className="text-xs text-white/25 shrink-0">or</span>
+              <span className="shrink-0 text-[13px] text-white/60">or</span>
               <div className="flex-1 h-px bg-white/[0.06]" />
             </div>
             {/* URL import side by side with Google Drive / Dropbox (each hidden until its env vars are set) */}
@@ -3014,8 +3121,8 @@ export default function UploadsPage() {
             >
               <button
                 onClick={() => setShowImportModal(true)}
-                disabled={planActive === false}
-                className="group w-full rounded-3xl border border-white/10 bg-white/[0.02] px-4 py-5 text-center transition-colors hover:border-blue-400/30 hover:bg-white/[0.04] disabled:cursor-not-allowed disabled:opacity-40"
+                disabled={planBlocked}
+                className="group w-full rounded-3xl border border-white/10 bg-white/[0.03] p-5 text-center transition-colors enabled:hover:border-blue-400/30 enabled:hover:bg-white/[0.04] disabled:cursor-not-allowed sm:p-6"
               >
                 <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.06] transition-colors group-hover:border-blue-400/30 group-hover:bg-blue-400/10">
                   <LinkSimple className="w-5 h-5 text-white/50 group-hover:text-blue-300 transition-colors" weight="bold" />
@@ -3033,31 +3140,37 @@ export default function UploadsPage() {
               {accessToken && (
                 <CloudImportButtons
                   token={accessToken}
-                  disabled={planActive === false}
+                  disabled={planBlocked}
                   onStarted={setCloudImport}
                 />
               )}
             </div>
 
-            {/* Per-platform limits cheat sheet */}
-            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 px-1">
-              {Object.entries(PLATFORM_SIZE_LIMITS)
-                .filter(([, { maxBytes }]) => maxBytes <= 5 * 1024 * 1024 * 1024)
-                .map(([platform, { label }]) => (
-                  <span key={platform} className="text-xs text-white/60">
-                    <span className="capitalize">{platform === "tiktok" ? "TikTok" : platform === "linkedin" ? "LinkedIn" : platform}</span>
-                    <span className="ml-1 text-white/70">{label}</span>
-                  </span>
+            <details className="group mx-auto mt-4 max-w-md text-sm">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center justify-center gap-2 rounded-xl text-white/70 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-300 [&::-webkit-details-marker]:hidden">
+                File size limits
+                <CaretDown className="h-4 w-4 group-open:rotate-180 motion-safe:transition-transform" />
+              </summary>
+              <dl className="divide-y divide-white/10 px-4">
+                {Object.entries(PLATFORM_SIZE_LIMITS).map(([platform, { label }]) => (
+                  <div key={platform} className="flex justify-between gap-4 py-2.5">
+                    <dt className="text-white/70">{platformName(platform)}{platform === "instagram" && " Reels"}</dt>
+                    <dd className="tabular-nums">{label}</dd>
+                  </div>
                 ))}
-              <span className="text-xs text-white/60">YouTube and Facebook limits omitted</span>
-            </div>
+                <div className="flex justify-between gap-4 py-2.5">
+                  <dt className="text-white/70">Instagram Stories</dt>
+                  <dd className="tabular-nums">{INSTAGRAM_LIMITS.story.label}</dd>
+                </div>
+              </dl>
+            </details>
           </div>
         )}
 
         {/* Details Step */}
         {step === "details" && (
           <div className="mt-5 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,34%)]">
-          <div className="min-w-0 space-y-5">
+          <div ref={editorRef} className="min-w-0 space-y-6 [&_:focus-visible]:outline-blue-300 [&_button:focus-visible]:outline-2">
             {renderJobId && accessToken && (
               <RenderProgressBanner
                 burnJobId={renderJobId}
@@ -3077,45 +3190,68 @@ export default function UploadsPage() {
             )}
             <div className="rounded-3xl border border-white/10 bg-white/[0.03]">
               {postMode === "video" && (
-                <div className="flex items-center gap-3 border-b border-white/10 p-4 sm:p-5">
+                <div className="flex items-center gap-3 border-b border-white/10 p-5 sm:p-6">
                   <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white/5 sm:w-20">
                     {videoStill ? <img src={videoStill} alt="" className="h-full w-full object-cover" /> : <FilmStrip className="h-6 w-6 text-blue-300" />}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{file?.name || title || "Uploaded video"}</p>
-                    <p className="mt-1 text-xs text-white/60">{videoInfo}</p>
+                    <p className="truncate text-sm font-medium">{file?.name || savedVideoName || title || "Video"}</p>
+                    <p className="mt-1 text-[13px] text-white/65">{videoInfo}</p>
                   </div>
-                  <button type="button" onClick={resetUpload} aria-label="Upload different video" className="min-h-11 rounded-full border border-white/10 bg-white/5 px-3 text-sm hover:bg-white/10">Change</button>
+                  <button type="button" onClick={resetUpload} disabled={scheduling} aria-label="Change video" className="min-h-11 rounded-full border border-white/15 px-3 text-sm hover:bg-white/10 disabled:text-white/60">Change</button>
                 </div>
               )}
-              <div className="border-b border-white/10 p-4 sm:p-5">
-                <div className="mb-3 flex items-center justify-between">
-                  <h2 className="text-sm font-semibold">Publish to</h2>
-                  <span className="text-xs text-white/60">{selectedPlatforms.length} selected</span>
+              <div id="publish-to" className="border-b border-white/10 p-5 sm:p-6">
+                <div className="mb-4 flex items-center justify-between">
+                  <h2 className="text-base font-semibold">Publish to</h2>
+                  <span className="text-[13px] text-white/65">{selectedPlatforms.length} selected</span>
                 </div>
+                {noAccounts && (
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-sm text-white/80">
+                    <p>You haven&apos;t connected any accounts yet.</p>
+                    {!disconnected.length && connectActions}
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {(postMode === "text" ? enabledPlatforms.filter((p) => TEXT_POST_PLATFORMS.has(p.key)) : enabledPlatforms).map((platform) => (
-                    <button
-                      key={platform.key}
-                      aria-pressed={selectedPlatforms.includes(platform.key)}
-                      onClick={() => platform.available && togglePlatform(platform.key)}
-                      disabled={!platform.available}
-                      className={`relative flex min-h-11 items-center gap-1.5 rounded-xl border px-2 py-2 text-xs font-medium transition-colors sm:gap-2 sm:px-3 sm:text-sm ${selectedPlatforms.includes(platform.key) ? "border-blue-400/50 bg-blue-400/20 text-blue-200" : platform.available ? "border-white/10 bg-white/5 text-white/70 hover:border-blue-300/30 hover:bg-white/10" : "border-white/5 bg-white/[0.02] text-white/20 cursor-not-allowed"}`}
-                    >
-                      <span className="shrink-0">{platform.icon}</span>
-                      <span>{platform.name}</span>
-                      {selectedPlatforms.includes(platform.key) && <Check className="ml-auto h-4 w-4 shrink-0" weight="bold" />}
-                      {!platform.available && <span className="ml-1 text-[10px] text-white/20">Soon</span>}
-                      {/* Selectable, but not publishing yet — the user can set everything
-                          up now, so this marks rather than blocks. */}
-                      {platform.available && isComingSoon(platform.key) && (
-                        <span className="ml-0.5 rounded-full bg-amber-400/15 px-1.5 py-0.5 text-[9px] font-medium text-amber-300">
-                          Soon
-                        </span>
-                      )}
-                    </button>
-                  ))}
+                  {(postMode === "text" ? enabledPlatforms.filter((p) => TEXT_POST_PLATFORMS.has(p.key)) : enabledPlatforms).map((platform) => {
+                    const selected = selectedPlatforms.includes(platform.key);
+                    const needsAccount = connectedAccounts !== null && !platformAccountsList[platform.key]?.length;
+                    return (
+                      <button
+                        key={platform.key}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => platform.available && togglePlatform(platform.key)}
+                        disabled={!platform.available}
+                        className={`flex min-h-11 min-w-0 items-center gap-1.5 rounded-xl border px-2 py-2 text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300 sm:text-sm xl:px-3 ${
+                          selected ? "border-blue-400/50 bg-blue-400/20 text-blue-200"
+                            : needsAccount ? "border-white/10 bg-transparent text-white/60 hover:border-white/20 hover:bg-white/5 hover:text-white/80"
+                            : "border-white/10 bg-white/5 text-white/80 hover:border-blue-300/30 hover:bg-white/10"
+                        }`}
+                      >
+                        <span className={needsAccount && !selected ? "shrink-0 opacity-65" : "shrink-0"}>{platform.icon}</span>
+                        <span>{platform.name}</span>
+                        {needsAccount ? (
+                          <>
+                            <LinkSimple className="ml-auto h-4 w-4 shrink-0" weight="bold" />
+                            <span className="sr-only">Connect account</span>
+                          </>
+                        ) : selected && <Check className="ml-auto h-4 w-4 shrink-0" weight="bold" />}
+                        {(!platform.available || isComingSoon(platform.key)) && (
+                          <span className="rounded-full bg-amber-400/15 px-1.5 py-0.5 text-xs text-amber-300">Soon</span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
+                {disconnected.length > 0 && (
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/20 bg-amber-400/[0.06] p-4">
+                    <div role="status" className="space-y-1 text-sm font-medium text-amber-200">
+                      {disconnected.map((p) => <p key={p}>Connect {platformName(p)} to publish here</p>)}
+                    </div>
+                    {connectActions}
+                  </div>
+                )}
                 {/* Per-platform file size and length warnings */}
                 {postMode === "video" && (() => {
                   const warnings = mediaWarnings({
@@ -3157,7 +3293,7 @@ export default function UploadsPage() {
                   <div className="mt-3 space-y-2">
                     {/* Single-account platforms — compact wrapping pills */}
                     {(() => {
-                      const singles = selectedPlatforms.filter((p) => (platformAccountsList[p]?.length ?? 0) === 1);
+                      const singles = selectedPlatforms.filter((p) => platformAccountsList[p]?.length === 1 && !unpicked.includes(p));
                       if (singles.length === 0) return null;
                       return (
                         <div className="flex flex-wrap gap-1.5">
@@ -3165,7 +3301,7 @@ export default function UploadsPage() {
                             const acct = platformAccountsList[p][0];
                             const platform = PLATFORMS.find((pl) => pl.key === p);
                             return (
-                              <div key={p} className="flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 transition-colors hover:bg-white/[0.06]">
+                              <div key={p} className="flex min-w-0 max-w-full items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1.5">
                                 <div className="relative shrink-0">
                                   {acct.avatarUrl ? (
                                     <img src={proxiedAvatar(acct.avatarUrl) ?? ""} alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} className="h-5 w-5 rounded-full object-cover" />
@@ -3174,8 +3310,8 @@ export default function UploadsPage() {
                                   )}
                                 </div>
                                 <div className="flex items-baseline gap-1.5 min-w-0">
-                                  <span className="text-xs font-medium text-white/80 truncate">{acct.profileName || "Account"}</span>
-                                  <span className="text-[10px] text-white/30 shrink-0">{platform?.name}</span>
+                                  <span className="truncate text-[13px] font-medium text-white/85">{acct.profileName || "Account"}</span>
+                                  <span className="shrink-0 text-[13px] text-white/60">{platform?.name}</span>
                                 </div>
                               </div>
                             );
@@ -3186,16 +3322,16 @@ export default function UploadsPage() {
                     {/* Multi-account platforms — expanded selectors */}
                     {selectedPlatforms.map((p) => {
                       const accts = platformAccountsList[p] || [];
-                      if (accts.length <= 1) return null;
+                      if (!accts.length || (accts.length === 1 && !unpicked.includes(p))) return null;
                       const platform = PLATFORMS.find((pl) => pl.key === p);
-                      const selectedIds = selectedAccountIds[p] || [];
+                      const selectedIds = (selectedAccountIds[p] || []).filter((id) => accts.some((a) => a.id === id));
                       const oneOnly = isOneAccountPerPost(p);
                       return (
                         <div key={p} className="rounded-2xl border border-white/10 bg-white/[0.02] px-4 py-3">
-                          <div className="flex items-center gap-2 mb-2">
+                          <div className="mb-2 flex flex-wrap items-center gap-2">
                             <span className="text-white/50">{platform?.icon}</span>
                             <span className="text-xs font-medium text-white/60">{platform?.name}</span>
-                            <span className="text-xs text-white/30">— {oneOnly ? "choose one account" : "select accounts to post to"}</span>
+                            <span className="text-[13px] text-white/60">{oneOnly ? "Choose one account" : "Choose accounts to post to"}</span>
                             {oneOnly ? (
                               <div className="ml-auto">
                                 <InfoTip label={`Why only one ${platform?.name} account`} align="right">
@@ -3203,11 +3339,11 @@ export default function UploadsPage() {
                                 </InfoTip>
                               </div>
                             ) : selectedIds.length < accts.length ? (
-                              <button type="button" onClick={() => setSelectedAccountIds((prev) => ({ ...prev, [p]: accts.map((a) => a.id) }))} className="ml-auto text-xs text-blue-400/70 hover:text-blue-300 transition-colors">
+                              <button type="button" onClick={() => setSelectedAccountIds((prev) => ({ ...prev, [p]: accts.map((a) => a.id) }))} className="ml-auto min-h-11 text-[13px] text-blue-300 hover:underline">
                                 Select all
                               </button>
                             ) : (
-                              <button type="button" onClick={() => setSelectedAccountIds((prev) => ({ ...prev, [p]: [] }))} className="ml-auto text-xs text-white/40 hover:text-white/70 transition-colors">
+                              <button type="button" onClick={() => setSelectedAccountIds((prev) => ({ ...prev, [p]: [] }))} className="ml-auto min-h-11 text-[13px] text-white/70 hover:text-white">
                                 Deselect all
                               </button>
                             )}
@@ -3221,10 +3357,10 @@ export default function UploadsPage() {
                                   type="button"
                                   aria-pressed={checked}
                                   onClick={() => toggleAccountSelection(p, acct.id)}
-                                  className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs transition-all ${checked ? "border-blue-400/50 bg-blue-400/15 text-blue-200" : "border-white/10 bg-white/5 text-white/40 hover:border-white/20 hover:text-white/60"}`}
+                                  className={`flex min-h-11 max-w-full items-center gap-2 rounded-full border px-3 py-1.5 text-[13px] transition-colors ${checked ? "border-blue-400/50 bg-blue-400/15 text-blue-200" : "border-white/10 bg-white/5 text-white/65 hover:border-white/20 hover:text-white"}`}
                                 >
                                   {acct.avatarUrl && <img src={proxiedAvatar(acct.avatarUrl) ?? ""} alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} className="h-4 w-4 rounded-full object-cover" />}
-                                  <span>{acct.profileName || "Account"}</span>
+                                  <span className="truncate">{acct.profileName || "Account"}</span>
                                   <span className={`ml-0.5 h-1.5 w-1.5 rounded-full ${checked ? "bg-blue-400" : "bg-white/20"}`} />
                                 </button>
                               );
@@ -3240,10 +3376,16 @@ export default function UploadsPage() {
                     })}
                   </div>
                 )}
+                {postMode === "video" && selectedPlatforms.includes("youtube") && (
+                  <YouTubeVisibility value={ytVisibility} onChange={(value) => {
+                    visibilityChosen.current = true;
+                    setYtVisibility(value);
+                  }} />
+                )}
               </div>
 
               {/* Templates */}
-              <div className="flex items-center justify-between gap-2 px-4 pt-3 sm:px-5">
+                <div className="flex items-center justify-between gap-2 px-5 pt-3 sm:px-6">
                 {postMode === "video" && <label htmlFor="video-title" className="text-sm font-semibold">Video title</label>}
                 <div
                   className="relative"
@@ -3409,12 +3551,12 @@ export default function UploadsPage() {
 
               {/* Title — video mode only */}
               {postMode === "video" && (
-              <div className="px-4 pt-2 sm:px-5">
-                <input id="video-title" aria-label="Video title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Enter a title for your video" className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-lg font-medium text-white placeholder-white/30 outline-none focus:border-blue-300/40 focus:bg-white/10" />
+              <div className="px-5 pt-2 sm:px-6">
+                <input id="video-title" aria-label="Video title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Enter a title for your video" className="min-h-11 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-base font-medium text-white placeholder-white/55 outline-none focus:border-blue-300/40 focus:bg-white/10" />
                 {selectedPlatforms.includes("youtube") && (() => {
                   const count = Array.from(platformTitleOverrides.youtube || title).length;
                   return (
-                    <p className={`mt-2 text-right text-xs ${count > YOUTUBE_TITLE_MAX ? "text-red-400" : "text-white/40"}`}>
+                    <p className={`mt-2 text-right text-[13px] ${count > YOUTUBE_TITLE_MAX ? "text-red-400" : "text-white/60"}`}>
                       YouTube title {count} / {YOUTUBE_TITLE_MAX}
                     </p>
                   );
@@ -3424,9 +3566,9 @@ export default function UploadsPage() {
 
               {/* Description — video mode only */}
               {postMode === "video" && (
-              <div className="border-b border-white/10 p-4 sm:p-5">
+              <div className="border-b border-white/10 p-5 sm:p-6">
                 <label htmlFor="shared-caption" className="mb-2 block text-sm font-semibold">Shared caption</label>
-                <textarea id="shared-caption" ref={descriptionRef} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What would you like to share?" rows={4} className="w-full resize-none rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white placeholder-white/30 outline-none focus:border-blue-300/40 focus:bg-white/10" />
+                <textarea id="shared-caption" ref={descriptionRef} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What would you like to share?" rows={4} className="w-full resize-none rounded-xl border border-white/10 bg-white/5 p-3 text-[15px] text-white placeholder-white/55 outline-none focus:border-blue-300/40 focus:bg-white/10 sm:text-base" />
 
                 {/* Toolbar */}
                 <div className="mt-4 flex items-center justify-between border-t border-white/10 pt-4">
@@ -3458,7 +3600,7 @@ export default function UploadsPage() {
                       </div>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-white/40">
+                  <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-[13px] text-white/60">
                     {selectedPlatforms.includes("bluesky") && (() => {
                       const count = countBlueskyGraphemes(videoCaption("bluesky", captionInput));
                       return <span className={count > BLUESKY_MAX_GRAPHEMES ? "text-red-400" : ""}>Bluesky {count} / {BLUESKY_MAX_GRAPHEMES}</span>;
@@ -3819,21 +3961,20 @@ export default function UploadsPage() {
               )} {/* end postMode === "video" thumbnail */}
 
               {/* Scheduling */}
-              <div id="publishing-time" className="scroll-mt-5 p-4 sm:p-5">
+              <div id="publishing-time" className="scroll-mt-5 p-5 sm:p-6">
                 <div className="space-y-4" ref={schedulePickerRef}>
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium uppercase tracking-[0.2em] text-white/45">Publishing</p>
-                      <p className="mt-1 text-sm text-white/65">Set when this post goes live.</p>
-                    </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-base font-semibold">When to publish</p>
                     <div className="relative">
                       <button
+                        id="when-to-publish"
                         type="button"
+                        aria-expanded={showScheduleActions}
                         onClick={() => setShowScheduleActions((v) => !v)}
-                        className="inline-flex items-center gap-2 rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-sm text-white/85 transition-colors hover:bg-white/[0.08]"
+                        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-2 text-sm text-white/85 transition-colors hover:bg-white/[0.08]"
                       >
-                        <span>{queuePreview ? "Add to Queue" : scheduleType === "now" ? "Now" : "Set Date and Time"}</span>
-                        <CaretDown className={`h-4 w-4 text-white/60 transition-transform ${showScheduleActions ? "rotate-180" : ""}`} weight="bold" />
+                        <span>{queuePreview ? "Add to queue" : scheduleType === "now" ? "Now" : "Set date and time"}</span>
+                        <CaretDown className={`h-4 w-4 text-white/60 motion-safe:transition-transform ${showScheduleActions ? "rotate-180" : ""}`} weight="bold" />
                       </button>
 
                       {showScheduleActions && (
@@ -3850,7 +3991,7 @@ export default function UploadsPage() {
                           >
                             <span className="mt-1 inline-block h-2 w-2 rounded-full bg-blue-300" />
                             <span>
-                              <span className="block text-sm font-semibold text-white">Set Date and Time</span>
+                              <span className="block text-sm font-semibold text-white">Set date and time</span>
                               <span className="mt-0.5 block text-xs text-white/55">Choose a specific time to publish.</span>
                             </span>
                           </button>
@@ -3864,10 +4005,10 @@ export default function UploadsPage() {
                             }}
                             className={`flex w-full items-start gap-3 border-t border-white/10 px-4 py-3 text-left transition-colors ${scheduleType === "now" ? "bg-white/[0.08]" : "hover:bg-white/[0.06]"}`}
                           >
-                            <span className="mt-1 inline-block h-2 w-2 rounded-full bg-emerald-300" />
+                            <span className="mt-1 inline-block h-2 w-2 rounded-full bg-blue-300" />
                             <span>
                               <span className="block text-sm font-semibold text-white">Now</span>
-                              <span className="mt-0.5 block text-xs text-white/55">Publish immediately after confirmation.</span>
+                              <span className="mt-0.5 block text-[13px] text-white/65">Post as soon as you submit.</span>
                             </span>
                           </button>
                           <button
@@ -3877,7 +4018,7 @@ export default function UploadsPage() {
                           >
                             <span className="mt-1 inline-block h-2 w-2 rounded-full bg-purple-300" />
                             <span>
-                              <span className="block text-sm font-semibold text-white">Add to Queue</span>
+                              <span className="block text-sm font-semibold text-white">Add to queue</span>
                               <span className="mt-0.5 block text-xs text-white/55">Use the next free time in your queue.</span>
                             </span>
                           </button>
@@ -3887,9 +4028,7 @@ export default function UploadsPage() {
                   </div>
 
                   {scheduleType === "now" && !queuePreview && (
-                    <div className="rounded-2xl border border-emerald-300/20 bg-emerald-400/[0.06] p-4">
-                      <p className="text-sm text-emerald-100">This post will publish immediately when you click the main action.</p>
-                    </div>
+                    <p className="text-[13px] text-white/65">We&apos;ll start posting when you press the publish button.</p>
                   )}
 
                   {queuePreview && (
@@ -3905,7 +4044,7 @@ export default function UploadsPage() {
                         onClick={() => setShowSchedulePicker((v) => !v)}
                         className="group w-full rounded-2xl border border-white/12 bg-gradient-to-r from-[#121722] to-[#0d111a] px-4 py-3 text-left transition-all hover:border-blue-300/35"
                       >
-                        <span className="block text-[11px] uppercase tracking-[0.2em] text-white/45">Scheduled For</span>
+                        <span className="block text-[13px] font-medium text-white/65">Scheduled for</span>
                         <span className="mt-1 block text-xl font-semibold text-white">{scheduleSummary}</span>
                         <span className="mt-1 inline-flex items-center gap-2 text-xs text-white/55">
                           <span>{timezoneLabel}</span>
@@ -3969,12 +4108,12 @@ export default function UploadsPage() {
                                       aria-pressed={isSelected}
                                       aria-label={date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
                                       onClick={() => { setScheduledForLocal(combineLocalDateTime(dateKey, scheduledTimePart)); setScheduleNotice(null); }}
-                                      className={`rounded-lg py-2 text-center text-sm transition-all disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent ${
+                                      className={`rounded-xl py-2 text-center text-sm transition-colors disabled:cursor-not-allowed disabled:text-white/55 disabled:hover:bg-transparent ${
                                         isSelected
                                           ? "bg-blue-500 font-semibold text-white shadow-[0_10px_25px_rgba(59,130,246,0.45)]"
                                           : inCurrentMonth
                                             ? "text-white/85 hover:bg-white/10"
-                                            : "text-white/35 hover:bg-white/5"
+                                            : "text-white/60 hover:bg-white/5"
                                       } ${!isSelected && isToday ? "ring-1 ring-white/30" : ""}`}
                                     >
                                       {date.getDate()}
@@ -4000,7 +4139,7 @@ export default function UploadsPage() {
                                       disabled={isPastLocalTime(combineLocalDateTime(scheduledDatePart, option.value), Date.now())}
                                       aria-pressed={isSelected}
                                       onClick={() => { setScheduledForLocal(combineLocalDateTime(scheduledDatePart, option.value)); setScheduleNotice(null); }}
-                                      className={`w-full rounded-md px-2.5 py-1.5 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent ${
+                                      className={`w-full rounded-xl px-2.5 py-1.5 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:text-white/55 disabled:hover:bg-transparent ${
                                         isSelected
                                           ? "bg-blue-500 text-white"
                                           : "text-white/75 hover:bg-white/10 hover:text-white"
@@ -4011,7 +4150,7 @@ export default function UploadsPage() {
                                   );
                                 })}
                               </div>
-                              <p className="mt-3 text-xs text-white/45">{timezoneLabel}</p>
+                              <p className="mt-3 text-[13px] text-white/65">{timezoneLabel}</p>
                             </div>
                           </div>
 
@@ -4102,14 +4241,11 @@ export default function UploadsPage() {
                       </p>
                     )}
                   </div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs text-white/40 mb-1.5">Category</label>
-                      <select aria-label="Category" value={ytCategory} onChange={(e) => setYtCategory(e.target.value as YouTubeCategory)} className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40">
-                        {YOUTUBE_CATEGORIES.map((cat) => (<option key={cat.value} value={cat.value} className="bg-neutral-900">{cat.label}</option>))}
-                      </select>
-                    </div>
-                    <YouTubeVisibility value={ytVisibility} onChange={setYtVisibility} />
+                  <div>
+                    <label htmlFor="yt-category" className="mb-2 block text-sm font-medium text-white/80">Category</label>
+                    <select id="yt-category" value={ytCategory} onChange={(e) => setYtCategory(e.target.value as YouTubeCategory)} className="min-h-11 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-blue-300/40">
+                      {YOUTUBE_CATEGORIES.map((cat) => (<option key={cat.value} value={cat.value} className="bg-neutral-900">{cat.label}</option>))}
+                    </select>
                   </div>
 
                   <div className="flex flex-wrap gap-x-6 gap-y-3 pt-2">
@@ -5224,60 +5360,74 @@ export default function UploadsPage() {
             {(() => {
               const verticalPending = conversionRunning(verticalEnabled, conversionStatus);
               const burnPending = burnJobId !== null && burnStatus !== "done" && burnStatus !== "failed";
-              // A platform with several connected accounts needs at least one picked, or the post
-              // would go out with no account and fail in the worker.
-              const missingAccountPlatform = selectedPlatforms.find(
-                (p) => (platformAccountsList[p]?.length ?? 0) > 1 && (selectedAccountIds[p] || []).length === 0
-              );
               const showJobDetails = verticalPending || burnPending ||
                 (verticalEnabled && conversionStatus === "failed") || (burnJobId && burnStatus === "failed");
-              const publishBlocked = scheduling || selectedPlatforms.length === 0 || !!ttValidationError || !!missingAccountPlatform || scheduleTimePassed || !!captionProblem || !!pinBoardProblem || !!ytVisibilityProblem || verticalPending || burnPending;
+              const publishBlocked = scheduling || planBlocked || selectedPlatforms.length === 0 || !!ttValidationError || !!accountProblem || scheduleTimePassed || !!captionProblem || !!pinBoardProblem || !!ytVisibilityProblem || verticalPending || burnPending;
               const blockReason = selectedPlatforms.length === 0
                 ? "Select at least one platform"
-                : ttValidationError
-                  || (missingAccountPlatform
-                    ? `Choose which ${PLATFORMS.find((pl) => pl.key === missingAccountPlatform)?.name ?? missingAccountPlatform} ${isOneAccountPerPost(missingAccountPlatform) ? "account" : "accounts"} to post to`
-                    : scheduleTimePassed
-                    ? PAST_TIME_MESSAGE
-                    : captionProblem ?? pinBoardProblem ?? ytVisibilityProblem);
+                : accountProblem || ttValidationError || (scheduleTimePassed ? PAST_TIME_MESSAGE : captionProblem ?? pinBoardProblem);
+              const chooseVisibility = !!ytVisibilityProblem && !scheduling;
+              const locked = publishBlocked && !chooseVisibility;
               return (
-                <div className={`sticky bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 overflow-hidden rounded-2xl border border-white/10 bg-neutral-950 ${showJobDetails ? "" : "lg:grid lg:grid-cols-[auto_1fr]"}`}>
-                  <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 lg:border-0">
-                    <button type="button" onClick={() => document.getElementById("publishing-time")?.scrollIntoView({ block: "start" })}
-                      className="flex min-h-11 items-center gap-2 text-left text-xs text-white/80 hover:text-white sm:text-sm">
-                      <Clock className="h-4 w-4 shrink-0 text-blue-300" />
-                      {scheduleType === "now" ? "Publish now" : queuePreview ? "Add to queue" : scheduleSummary}
+                <div ref={actionBarRef} className={`sticky bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-20 rounded-2xl border border-white/10 bg-neutral-950 shadow-[0_-8px_28px_rgba(0,0,0,0.32)] sm:bottom-[max(1rem,env(safe-area-inset-bottom))] ${showJobDetails ? "" : "lg:grid lg:grid-cols-[minmax(0,1fr)_auto]"}`}>
+                  <div className="flex min-w-0 items-center justify-between gap-1 border-b border-white/10 px-2 sm:gap-2 sm:px-3 lg:border-0">
+                    <button
+                      type="button"
+                      aria-controls="publishing-time"
+                      onClick={() => {
+                        const picker = document.getElementById("when-to-publish");
+                        picker?.scrollIntoView({ block: "center" });
+                        picker?.focus({ preventScroll: true });
+                        setShowScheduleActions(true);
+                      }}
+                      className="flex min-h-11 min-w-0 items-center gap-1 rounded-xl px-1 text-left text-[13px] leading-4 text-white/85 hover:text-white sm:gap-2 sm:text-sm"
+                    >
+                      <Clock className="hidden h-4 w-4 shrink-0 text-blue-300 sm:block" />
+                      <span>When: {scheduleType === "now" ? "Now" : scheduleSummary}</span>
+                      <CaretDown className="h-3.5 w-3.5 shrink-0" weight="bold" />
                     </button>
+                    {chooseVisibility && (
+                      <button type="button" onClick={focusVisibility} aria-controls="yt-visibility" aria-label={ytVisibilityProblem ?? undefined}
+                        className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-xl px-1 text-[13px] text-amber-300 hover:underline lg:hidden">
+                        <Warning className="h-4 w-4" weight="duotone" /> Who can see it?
+                      </button>
+                    )}
                     <button type="button" aria-haspopup="dialog" onClick={() => setPreviewOpen(true)}
-                      className="flex min-h-11 shrink-0 items-center gap-1.5 px-1 text-sm font-medium text-blue-300 lg:hidden">
+                      className="flex min-h-11 shrink-0 items-center gap-1 rounded-xl px-1 text-[13px] font-medium text-blue-300 sm:text-sm lg:hidden">
                       <Eye className="h-5 w-5" /> Preview
                     </button>
                   </div>
                   <div role="status" className="lg:order-first lg:col-span-2">
-                    {blockReason && (
-                      <div className="flex items-center gap-2 border-b border-amber-500/20 bg-amber-500/10 px-4 py-2">
-                        <Warning className="w-3.5 h-3.5 text-amber-400 shrink-0" weight="duotone" />
-                        <p className="text-xs text-amber-300">{blockReason}</p>
+                    {chooseVisibility ? (
+                      <button type="button" onClick={focusVisibility} aria-controls="yt-visibility"
+                        className="hidden min-h-11 w-full items-center gap-2 rounded-t-2xl border-b border-amber-400/15 bg-amber-400/[0.07] px-4 text-left text-sm text-amber-200 hover:bg-amber-400/10 lg:flex">
+                        <Warning className="h-4 w-4 shrink-0" weight="duotone" />
+                        {ytVisibilityProblem}
+                      </button>
+                    ) : blockReason && (
+                      <div className="flex items-center gap-2 bg-amber-400/[0.07] px-3 py-1 text-[13px] leading-4 text-amber-200 lg:rounded-t-2xl lg:px-4 lg:py-2">
+                        <Warning className="h-4 w-4 shrink-0" weight="duotone" />
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{blockReason}</span>
                       </div>
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 p-3 sm:flex-nowrap lg:justify-end">
-                    <button onClick={() => handleSchedule(true)} disabled={scheduling} className="shrink-0 rounded-full border border-white/15 bg-white/5 px-2.5 py-3 text-sm text-white/80 transition-colors hover:bg-white/10 disabled:opacity-50 sm:px-6">Save as draft</button>
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-2 sm:flex-nowrap sm:gap-3 sm:p-3 lg:justify-end">
+                    <button type="button" onClick={() => handleSchedule(true)} disabled={scheduling || planBlocked} className="min-h-11 shrink-0 rounded-full border border-white/15 bg-white/5 px-3 text-[13px] text-white transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:text-white/60 sm:px-5 sm:text-sm">Save as draft</button>
 
                     {/* Conversion progress — sits between the two buttons */}
                     {verticalEnabled && (conversionStatus === "pending" || conversionStatus === "processing") && (
                       <div className="order-first flex flex-1 basis-full flex-col gap-1.5 min-w-0 sm:order-none sm:basis-0">
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-1.5">
-                            <div className="h-2.5 w-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-white/20 border-t-purple-400" />
+                            <div className="h-2.5 w-2.5 shrink-0 rounded-full border-[1.5px] border-white/20 border-t-purple-400 motion-safe:animate-spin" />
                             <span className="text-xs text-white/60">Converting to 9:16</span>
                           </div>
                           <span className="text-xs font-medium text-white/50 tabular-nums">{Math.round(conversionProgress)}%</span>
                         </div>
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                           <div
-                            className="h-full rounded-full bg-gradient-to-r from-blue-500 to-purple-500 transition-[width] duration-500 ease-out"
+                            className="h-full rounded-full bg-gradient-to-r from-blue-500 to-purple-500 motion-safe:transition-[width] duration-500 ease-out"
                             style={{ width: `${conversionProgress}%` }}
                           />
                         </div>
@@ -5299,7 +5449,7 @@ export default function UploadsPage() {
                       <div className="order-first flex flex-1 basis-full flex-col gap-1.5 min-w-0 sm:order-none sm:basis-0">
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-1.5">
-                            <div className="h-2.5 w-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-white/20 border-t-purple-400" />
+                            <div className="h-2.5 w-2.5 shrink-0 rounded-full border-[1.5px] border-white/20 border-t-purple-400 motion-safe:animate-spin" />
                             <span className="text-xs text-white/60">
                               {burnStatus === "transcribing" ? "Transcribing audio…" : burnStatus === "burning" ? "Burning overlays…" : "Starting burn…"}
                             </span>
@@ -5308,7 +5458,7 @@ export default function UploadsPage() {
                         </div>
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                           <div
-                            className="h-full rounded-full bg-gradient-to-r from-purple-500 to-violet-500 transition-[width] duration-500 ease-out"
+                            className="h-full rounded-full bg-gradient-to-r from-purple-500 to-violet-500 motion-safe:transition-[width] duration-500 ease-out"
                             style={{ width: `${burnProgress}%` }}
                           />
                         </div>
@@ -5322,19 +5472,21 @@ export default function UploadsPage() {
                     )}
 
                     <button
-                      onClick={() => handleSchedule(false)}
-                      disabled={publishBlocked}
-                      title={blockReason ?? undefined}
-                      className={`shrink-0 rounded-full px-3 py-3 text-sm font-semibold sm:px-8 transition-all flex items-center gap-2 ${
-                        publishBlocked
-                          ? "bg-white/10 text-white/30 cursor-not-allowed border border-white/10"
-                          : "bg-gradient-to-r from-blue-400 to-purple-400 text-black hover:from-blue-300 hover:to-purple-300 shadow-[0_0_20px_rgba(96,165,250,0.3)]"
+                      type="button"
+                      onClick={chooseVisibility ? focusVisibility : () => handleSchedule(false)}
+                      disabled={locked}
+                      aria-controls={chooseVisibility ? "yt-visibility" : undefined}
+                      title={chooseVisibility ? ytVisibilityProblem ?? undefined : blockReason ?? undefined}
+                      className={`flex h-12 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-2 text-[13px] font-semibold leading-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 sm:flex-none sm:px-5 sm:text-sm xl:px-7 ${
+                        locked ? "cursor-not-allowed border border-white/10 bg-white/10 text-white/60"
+                          : planBlocked ? "border border-white/15 text-white hover:bg-white/10"
+                          : "bg-gradient-to-r from-blue-400 to-purple-400 text-black hover:from-blue-300 hover:to-purple-300"
                       }`}
                     >
-                      {publishBlocked && !scheduling && !verticalPending && !burnPending && (
-                        <Lock className="w-4 h-4" weight="bold" />
+                      {locked && !scheduling && !verticalPending && !burnPending && (
+                        <Lock className="h-4 w-4 shrink-0" weight="bold" />
                       )}
-                      {scheduling ? "Scheduling..." : scheduleType === "now" ? "Publish now" : "Schedule"}
+                      {scheduling ? "Submitting..." : chooseVisibility ? "Choose who can see it" : scheduleType === "now" ? "Publish now" : "Schedule"}
                     </button>
                   </div>
                 </div>
@@ -5371,9 +5523,12 @@ export default function UploadsPage() {
           setCloudImport(null);
           clearFileAndPreview();
           setLastUploadId(uploadId);
-          setTitle(importedTitle);
-          // Files from Drive and Dropbox are titled after the file; links bring the video's own title.
-          if (cloudImport) autoTitle.current = importedTitle;
+          setSavedVideoName(importedTitle);
+          if (!changingVideo.current) {
+            setTitle(importedTitle);
+            if (cloudImport) autoTitle.current = importedTitle;
+          }
+          changingVideo.current = false;
           setStep("details");
           // Fetch signed URL and bootstrap thumbnail + dimensions + duration so
           // the post-upload "Convert to 9:16" card and Enhance Video preview both

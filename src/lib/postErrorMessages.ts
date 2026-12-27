@@ -251,3 +251,25 @@ export function humanizePostError(
   const firstClause = stripped.split(/[:;]/)[0]?.trim() || stripped;
   return firstClause.length > 80 ? firstClause.slice(0, 77) + "…" : firstClause || "Post failed";
 }
+
+/** Preserve specific instructions, especially warnings about posting twice. */
+export function resultFailure(provider: string, raw: string | null, textPost: boolean) {
+  const message = humanizePostError(provider, raw);
+  if (provider === "youtube" && /quotaexceeded|uploadlimitexceeded|daily upload limit|exceeded your .*quota/i.test(raw ?? "")) {
+    return { action: null, text: "YouTube's daily upload limit has been reached. Try again later." };
+  }
+  if (/disconnected|reconnect|connect in Settings/i.test(message) ||
+      /invalid credentials|x token refresh failed: 400|please reconnect|token expired|login expired/i.test(raw ?? "")) {
+    const keep = /check |schedule the post again|permission|keep the page|won't post twice/i.test(message);
+    return { action: "reconnect" as const, text: keep ? message : "Your account is disconnected." };
+  }
+  const temporary = !raw ||
+    /network error|had a server error|unknown error|post failed|^failed$|timed? ?out|temporary|temporarily unavailable/i.test(message) ||
+    /socket hang up|econnreset|etimedout|eai_again|no answer within|backend error|internal error/i.test(raw);
+  return {
+    action: "retry" as const,
+    text: temporary && !OWN_MESSAGES.test(message)
+      ? (textPost ? "We couldn't finish publishing your post." : "We couldn't finish posting your video.")
+      : message,
+  };
+}

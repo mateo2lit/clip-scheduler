@@ -60,15 +60,13 @@ test("the link to copy opens the form that was showing, without messages or an e
   assert.equal(linkToOpenElsewhere("https://clipdash.test/login?mode=signup&redirect=%2Finvites", "login"), "https://clipdash.test/login?redirect=%2Finvites");
 });
 
-test("the message names the app and the browser, has a copy button, and leaves email sign-in alone", () => {
+test("the short Google notice names the browser and gives a copy fallback", () => {
   const { InAppBrowserMessage } = loadTs("src/components/InAppBrowserNotice.tsx", { mocks: { react: React, "react/jsx-runtime": require("react/jsx-runtime") } });
   const render = (props) => require("react-dom/server").renderToStaticMarkup(React.createElement(InAppBrowserMessage, { link: null, onCopy() {}, ...props }));
   const html = render({ found: { app: "Instagram", openIn: "Safari" } });
-  assert.match(html, /Open this page in Safari/);
-  assert.match(html, /Instagram&#x27;s browser/);
+  assert.match(html.replace(/<[^>]+>/g, ""), /Want to use Google\? Open this page in Safari\./);
   assert.match(html, /<button[^>]*>Copy link<\/button>/);
-  assert.match(html, /Signing in with your email works here too/);
-  assert.match(render({ found: { app: null, openIn: "Chrome" } }), /another app&#x27;s browser/);
+  assert.match(render({ found: { app: null, openIn: "Chrome" } }), /Open this page in Chrome\./);
   assert.match(render({ found: { app: "TikTok", openIn: "Chrome" }, link: { url: "https://clipdash.test/login", copied: true } }), /Copied\. Now open Chrome/);
   assert.match(render({ found: { app: "TikTok", openIn: "Chrome" }, link: { url: "https://clipdash.test/login", copied: false } }), /Couldn&#x27;t copy.*https:\/\/clipdash\.test\/login/);
 });

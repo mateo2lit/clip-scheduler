@@ -65,6 +65,7 @@ export default function DashboardPage() {
   // For the first-steps checklist. null = not known, and then the checklist stays hidden.
   const [accountCount, setAccountCount] = useState<number | null>(null);
   const [hasUpload, setHasUpload] = useState<boolean | null>(null);
+  const [waitingGroupId, setWaitingGroupId] = useState<string | null>(null);
   const [planNeeded, setPlanNeeded] = useState<"trial" | "subscribe" | null>(null);
   const [checklistKey, setChecklistKey] = useState<string | null>(null);
   const [checklistDismissed, setChecklistDismissed] = useState(true);
@@ -134,7 +135,7 @@ export default function DashboardPage() {
         .then((json) => {
           if (cancelled || !json.ok) return;
           setToReconnect(accountsToReconnect(json.data, (p) => PLATFORM_LABELS[p] ?? p));
-          if (Array.isArray(json.data)) setAccountCount(json.data.length);
+          if (Array.isArray(json.data)) setAccountCount(json.data.filter((a: { needs_reconnect?: boolean }) => !a.needs_reconnect).length);
         })
         .catch(() => {});
 
@@ -172,6 +173,7 @@ export default function DashboardPage() {
 
       if (cancelled) return;
 
+      setWaitingGroupId(waitingRows?.[0]?.group_id ?? null);
       setCounts({
         scheduled: waitingRows && countWaitingPosts(waitingRows),
         posted: postedRows && countPostGroups(postedRows),
@@ -244,6 +246,7 @@ export default function DashboardPage() {
     dismissed: checklistDismissed,
     posted: counts.posted,
     waiting: counts.scheduled,
+    waitingGroupId,
     accounts: accountCount,
     hasUpload,
     canConnect: canManageAccounts,
@@ -296,6 +299,7 @@ export default function DashboardPage() {
           <GettingStarted
             steps={checklist}
             plan={planNeeded}
+            isOwner={isOwner}
             onDismiss={() => {
               if (checklistKey) safeSet(window.localStorage, checklistKey, "1");
               setChecklistDismissed(true);
@@ -304,76 +308,81 @@ export default function DashboardPage() {
         )}
 
         {/* Stats row */}
-        <div className="grid grid-cols-3 gap-2 sm:gap-4">
-          {/* Total Views */}
-          <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
-            <p className="text-[10px] sm:text-xs text-white/60 uppercase tracking-normal sm:tracking-wider">Views <span className="normal-case tracking-normal text-white/60">· 30d</span></p>
-            <div className="flex flex-wrap items-end gap-x-2 mt-1.5">
-              <p className="text-xl sm:text-3xl font-bold tabular-nums text-white">
-                {totalsLoading ? (
-                  <span className="inline-block w-12 h-8 rounded bg-white/[0.06] animate-pulse" />
-                ) : totals ? (
-                  formatStat(totals.views)
+        <div className={checklist ? "flex gap-4 [&>div]:flex-1" : "grid grid-cols-3 gap-2 sm:gap-4"}>
+          {(!checklist || (totals?.views ?? 0) > 0) && (
+            <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
+              <p className="text-[10px] sm:text-xs text-white/60 uppercase tracking-normal sm:tracking-wider">Views <span className="normal-case tracking-normal text-white/60">· 30d</span></p>
+              <div className="flex flex-wrap items-end gap-x-2 mt-1.5">
+                <p className="text-xl sm:text-3xl font-bold tabular-nums text-white">
+                  {totalsLoading ? (
+                    <span className="inline-block w-12 h-8 rounded bg-white/[0.06] animate-pulse" />
+                  ) : totals ? (
+                    formatStat(totals.views)
+                  ) : (
+                    <span className="text-white/60 text-2xl">—</span>
+                  )}
+                </p>
+                {!totalsLoading && totals && totals.prevViews > 0 && (
+                  <span className={`mb-1 flex items-center gap-0.5 text-xs font-medium ${totals.views >= totals.prevViews ? "text-emerald-400" : "text-red-400"}`}>
+                    {totals.views >= totals.prevViews ? (
+                      <ArrowUp className="w-3 h-3" weight="bold" />
+                    ) : (
+                      <ArrowDown className="w-3 h-3" weight="bold" />
+                    )}
+                    {Math.abs(Math.round(((totals.views - totals.prevViews) / totals.prevViews) * 100))}%
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {!checklist && (
+            <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
+              <p className="text-[10px] sm:text-xs text-white/60 uppercase tracking-normal sm:tracking-wider">Posted</p>
+              <p className="text-xl sm:text-3xl font-bold mt-1.5 tabular-nums text-emerald-400">
+                {loading ? (
+                  <span className="inline-block w-8 h-8 rounded bg-white/[0.06] animate-pulse" />
                 ) : (
-                  <span className="text-white/60 text-2xl">—</span>
+                  counts.posted ?? <span className="text-white/60 text-2xl">—</span>
                 )}
               </p>
-              {!totalsLoading && totals && totals.prevViews > 0 && (
-                <span className={`mb-1 flex items-center gap-0.5 text-xs font-medium ${totals.views >= totals.prevViews ? "text-emerald-400" : "text-red-400"}`}>
-                  {totals.views >= totals.prevViews ? (
-                    <ArrowUp className="w-3 h-3" weight="bold" />
-                  ) : (
-                    <ArrowDown className="w-3 h-3" weight="bold" />
-                  )}
-                  {Math.abs(Math.round(((totals.views - totals.prevViews) / totals.prevViews) * 100))}%
-                </span>
-              )}
             </div>
-          </div>
+          )}
 
-          {/* Posted */}
-          <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
-            <p className="text-[10px] sm:text-xs text-white/60 uppercase tracking-normal sm:tracking-wider">Posted</p>
-            <p className="text-xl sm:text-3xl font-bold mt-1.5 tabular-nums text-emerald-400">
-              {loading ? (
-                <span className="inline-block w-8 h-8 rounded bg-white/[0.06] animate-pulse" />
-              ) : (
-                counts.posted ?? <span className="text-white/60 text-2xl">—</span>
-              )}
-            </p>
-          </div>
-
-          {/* Scheduled */}
-          <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
-            <p className="text-[10px] sm:text-xs text-white/60 uppercase tracking-normal sm:tracking-wider">Scheduled</p>
-            <p className="text-xl sm:text-3xl font-bold mt-1.5 tabular-nums text-blue-400">
-              {loading ? (
-                <span className="inline-block w-8 h-8 rounded bg-white/[0.06] animate-pulse" />
-              ) : (
-                counts.scheduled ?? <span className="text-white/60 text-2xl">—</span>
-              )}
-            </p>
-          </div>
+          {(!checklist || (counts.scheduled ?? 0) > 0) && (
+            <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
+              <p className="text-[10px] sm:text-xs text-white/60 uppercase tracking-normal sm:tracking-wider">Scheduled</p>
+              <p className="text-xl sm:text-3xl font-bold mt-1.5 tabular-nums text-blue-400">
+                {loading ? (
+                  <span className="inline-block w-8 h-8 rounded bg-white/[0.06] animate-pulse" />
+                ) : (
+                  counts.scheduled ?? <span className="text-white/60 text-2xl">—</span>
+                )}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Upload CTA */}
-        <div className="mt-6">
-          <Link
-            href="/uploads"
-            className="group flex items-center justify-between gap-4 rounded-3xl border border-violet-500/20 bg-gradient-to-r from-violet-500/[0.06] to-fuchsia-500/[0.03] shadow-[0_0_50px_rgba(139,92,246,0.07)] p-6 hover:border-violet-400/30 hover:from-violet-500/[0.09] hover:to-fuchsia-500/[0.06] transition-all"
-          >
-            <div className="flex items-center gap-4">
-              <div className="h-11 w-11 shrink-0 rounded-xl bg-gradient-to-br from-violet-500/20 to-fuchsia-500/20 flex items-center justify-center group-hover:from-violet-500/30 group-hover:to-fuchsia-500/30 transition-all">
-                <Plus className="w-5 h-5 text-violet-400" weight="bold" />
+        {!checklist && (
+          <div className="mt-6">
+            <Link
+              href="/uploads"
+              className="group flex items-center justify-between gap-4 rounded-3xl border border-violet-500/20 bg-gradient-to-r from-violet-500/[0.06] to-fuchsia-500/[0.03] shadow-[0_0_50px_rgba(139,92,246,0.07)] p-6 hover:border-violet-400/30 hover:from-violet-500/[0.09] hover:to-fuchsia-500/[0.06] transition-all"
+            >
+              <div className="flex items-center gap-4">
+                <div className="h-11 w-11 shrink-0 rounded-xl bg-gradient-to-br from-violet-500/20 to-fuchsia-500/20 flex items-center justify-center group-hover:from-violet-500/30 group-hover:to-fuchsia-500/30 transition-all">
+                  <Plus className="w-5 h-5 text-violet-400" weight="bold" />
+                </div>
+                <div>
+                  <p className="font-semibold text-white/90">Upload a new video</p>
+                  <p className="text-sm text-white/60 mt-0.5">Schedule across all your platforms in one go</p>
+                </div>
               </div>
-              <div>
-                <p className="font-semibold text-white/90">Upload a new video</p>
-                <p className="text-sm text-white/60 mt-0.5">Schedule across all your platforms in one go</p>
-              </div>
-            </div>
-            <CaretRight className="w-5 h-5 shrink-0 text-white/20 group-hover:text-violet-400/60 group-hover:translate-x-0.5 transition-all" weight="bold" />
-          </Link>
-        </div>
+              <CaretRight className="w-5 h-5 shrink-0 text-white/20 group-hover:text-violet-400/60 group-hover:translate-x-0.5 transition-all" weight="bold" />
+            </Link>
+          </div>
+        )}
 
         {/* The next posts, or the way to the calendar while there are none */}
         {upcoming.length > 0 ? (
@@ -544,7 +553,7 @@ export default function DashboardPage() {
                       : "text-amber-300/80"
                   }`}
                 >
-                  {loading ? (
+                  {checklist && card.count === 0 ? null : loading ? (
                     <span className="inline-block w-8 h-8 rounded bg-white/[0.06] animate-pulse" />
                   ) : (
                     card.count ?? "—"

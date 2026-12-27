@@ -9,17 +9,17 @@ import { YOUTUBE_LANGUAGES } from "@/lib/youtubeLanguages";
 import {
   Check,
   CheckCircle,
-  Clock,
   X as XIcon,
   ArrowSquareOut,
   PencilSimple,
   Plus,
   CreditCard,
-  ChartBar,
   Warning,
 } from "@phosphor-icons/react/dist/ssr";
 import { AppNav } from "@/components/AppNav";
 import { Modal } from "@/components/Modal";
+import { ConnectedNotice, CurrentPlan, latestConnection } from "@/components/FirstPostSettings";
+import { isFirstPost, readPastPosts } from "@/lib/uploadDefaults";
 import { PastDueBanner } from "@/components/PastDueBanner";
 import { PlanChargeNote } from "@/components/PlanChargeNote";
 import { track } from "@/lib/funnel";
@@ -192,12 +192,13 @@ export default function SettingsPage() {
   const [inviteSuccess, setInviteSuccess] = useState<string | null>(null);
 
   // Plan state
-  const [plan, setPlan] = useState<string>("none");
+  const [plan, setPlan] = useState<string | null>(null);
+  const [planReadFailed, setPlanReadFailed] = useState(false);
   const [planStatus, setPlanStatus] = useState<string>("inactive");
   const [trialEndsAt, setTrialEndsAt] = useState<string | null>(null);
   const [renewalDate, setRenewalDate] = useState<string | null>(null);
   const [cancelsAt, setCancelsAt] = useState<string | null>(null);
-  const [postedCount, setPostedCount] = useState<number>(0);
+  const [postedCount, setPostedCount] = useState<number | null>(null);
   const [planBillingInterval, setPlanBillingInterval] = useState<"month" | "year" | null>(null);
   const [planPriceAmount, setPlanPriceAmount] = useState<number | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
@@ -205,7 +206,8 @@ export default function SettingsPage() {
   // Whether the next checkout starts with a free trial; null until it is known
   const [trial, setTrial] = useState<boolean | null>(null);
 
-  type AccountInfo = { id: string; profileName?: string; avatarUrl?: string; label?: string; needsReconnect?: boolean };
+  type AccountInfo = { id: string; profileName?: string; avatarUrl?: string; label?: string; needsReconnect?: boolean; updatedAt?: string };
+  const [connection, setConnection] = useState<{ provider: ProviderKey; id: string; hasUpload: boolean } | null>(null);
   const [accounts, setAccounts] = useState<Record<ProviderKey, AccountInfo[]>>({
     youtube: [],
     tiktok: [],
@@ -301,7 +303,7 @@ export default function SettingsPage() {
     row.scrollLeft += offset - (row.clientWidth - tab.offsetWidth) / 2;
   }, [activeTab]);
 
-  async function loadConnectedAccounts() {
+  async function loadConnectedAccounts(connected?: string | null) {
     setLoading(true);
     try {
       const { data: sess } = await supabase.auth.getSession();
@@ -324,7 +326,7 @@ export default function SettingsPage() {
       const { json } = await safeReadJson(res);
       if (!res.ok || !json?.ok) return;
 
-      const rows = (json.data || []) as Array<{ id?: string; provider?: string; profile_name?: string; avatar_url?: string; label?: string; needs_reconnect?: boolean }>;
+      const rows = (json.data || []) as Array<{ id?: string; provider?: string; profile_name?: string; avatar_url?: string; label?: string; needs_reconnect?: boolean; updated_at?: string; created_at?: string }>;
       const next: Record<ProviderKey, AccountInfo[]> = {
         youtube: [],
         tiktok: [],
@@ -338,10 +340,20 @@ export default function SettingsPage() {
 
       for (const r of rows) {
         const p = (r.provider || "").toLowerCase() as ProviderKey;
-        if (p in next && r.id) next[p].push({ id: r.id, profileName: r.profile_name, avatarUrl: r.avatar_url, label: r.label, needsReconnect: r.needs_reconnect === true });
+        if (p in next && r.id) next[p].push({ id: r.id, profileName: r.profile_name, avatarUrl: r.avatar_url, label: r.label, needsReconnect: r.needs_reconnect === true, updatedAt: r.updated_at || r.created_at });
       }
 
       setAccounts(next);
+
+      const provider = PLATFORMS.find((p) => p.key === connected)?.key;
+      if (!provider || !user) return;
+      const account = latestConnection(next[provider]);
+      if (!account || !isFirstPost(await readPastPosts(supabase, user.id))) return;
+      const uploads = await fetch("/api/uploads", { headers: { Authorization: `Bearer ${token}` } });
+      const list = await uploads.json();
+      if (uploads.ok && list.ok && typeof list.has_any === "boolean") {
+        setConnection({ provider, id: account.id, hasUpload: list.has_any });
+      }
     } catch (e) {
       console.error(e);
     } finally {
@@ -371,6 +383,7 @@ export default function SettingsPage() {
   }, []);
 
   const loadPlanInfo = useCallback(async () => {
+    setPlanReadFailed(false);
     try {
       const { data: sess } = await supabase.auth.getSession();
       const token = sess.session?.access_token;
@@ -387,11 +400,12 @@ export default function SettingsPage() {
         setTrialEndsAt(json.trial_ends_at);
         setRenewalDate(json.current_period_end ?? null);
         setCancelsAt(json.cancels_at ?? null);
-        setPostedCount(json.posted_count ?? 0);
+        setPostedCount(json.posted_count ?? null);
         setPlanBillingInterval(json.billing_interval ?? null);
         setPlanPriceAmount(json.price_amount ?? null);
-      }
+      } else setPlanReadFailed(true);
     } catch (e) {
+      setPlanReadFailed(true);
       console.error(e);
     }
   }, []);
@@ -743,7 +757,7 @@ export default function SettingsPage() {
       track(res.ok && json?.ok ? "connect_done" : "connect_failed", { platform: "bluesky" });
       if (!res.ok || !json?.ok) { setBlueskyError(json?.error || "Connection failed"); return; }
       setBlueskyHandle(""); setBlueskyPassword(""); setBlueskyFormOpen(false);
-      loadConnectedAccounts();
+      await loadConnectedAccounts("bluesky");
     } catch (e: any) { setBlueskyError(e?.message || "Connection failed"); }
     finally { setBlueskyConnecting(false); }
   }
@@ -925,15 +939,17 @@ export default function SettingsPage() {
         window.location.href = "/login";
         return;
       }
-      loadConnectedAccounts();
+      loadConnectedAccounts(query.get("connected"));
       loadTeamInfo();
       loadPlanInfo();
       loadNotifPrefs();
       loadPlatformDefaults();
     }
     init();
-  }, [loadTeamInfo, loadPlanInfo, loadNotifPrefs, loadPlatformDefaults]);
+  }, [loadTeamInfo, loadPlanInfo, loadNotifPrefs, loadPlatformDefaults, query]);
 
+  const justConnected = connection && accounts[connection.provider].find((a) => a.id === connection.id && !a.needsReconnect);
+  const connectedName = justConnected && (justConnected.profileName || justConnected.label);
   const connectedCount = Object.values(accounts).filter((arr) => arr.length > 0).length;
 
   async function saveAccountName(acctId: string, name: string) {
@@ -1042,7 +1058,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Banner */}
-        {banner && (
+        {banner && !(banner.kind === "success" && connectedName && activeTab === "connected") && (
           <div role={banner.kind === "error" ? "alert" : "status"} className={`mt-6 rounded-xl px-4 py-3 text-sm ${banner.kind === "error" ? "border border-red-500/20 bg-red-500/10 text-red-400" : banner.kind === "warning" ? "border border-amber-500/20 bg-amber-500/10 text-amber-300" : "border border-emerald-500/20 bg-emerald-500/10 text-emerald-400"}`}>
             {banner.text}
           </div>
@@ -1159,8 +1175,15 @@ export default function SettingsPage() {
           {/* Past due warning */}
           {planStatus === "past_due" && <PastDueBanner isOwner={teamRole === "owner"} />}
 
+          {plan === null && (planReadFailed ? (
+            <p role="alert" className="text-sm text-white/75">
+              We couldn&apos;t load your plan.{" "}
+              <button type="button" className="min-h-11 underline hover:text-white" onClick={loadPlanInfo}>Try again</button>
+            </p>
+          ) : <p role="status" className="text-sm text-white/65">Loading your plan…</p>)}
+
           {/* No plan — show plan picker */}
-          {(plan === "none" && planStatus !== "canceled") && (
+          {(plan === "none" && !["active", "trialing", "canceled"].includes(planStatus)) && (
             <div>
               {/* Billing period toggle */}
               <div className="flex justify-center mb-5">
@@ -1233,126 +1256,27 @@ export default function SettingsPage() {
             </div>
           )}
 
-          {/* Active or trialing plan */}
-          {(planStatus === "trialing" || planStatus === "active") && (() => {
-            const timeSavedHrs = Math.round((postedCount * 5) / 60 * 10) / 10;
-            const isAnnual = planBillingInterval === "year";
-            const planPrice = planPriceAmount != null
-              ? `$${(planPriceAmount / 100).toFixed(2).replace(/\.00$/, "")}`
-              : plan === "team" ? (isAnnual ? "$199" : "$19.99") : (isAnnual ? "$98" : "$9.99");
-            const planPriceLabel = isAnnual ? `${planPrice}/yr` : `${planPrice}/month`;
-            const planStorage = plan === "team" ? "50 GB" : "25 GB";
-            const isTrialing = planStatus === "trialing";
-            const nextDate = cancelsAt ?? (isTrialing ? trialEndsAt : null) ?? renewalDate;
-            const dateStr = nextDate
-              ? new Date(nextDate).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
-              : null;
-            return (
-              <div className="space-y-3">
-                {/* Plan header card */}
-                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                      <div className={`rounded-full p-2 ${isTrialing ? "bg-amber-500/10" : "bg-emerald-500/10"}`}>
-                        {isTrialing ? (
-                          <Clock className="w-4 h-4 text-amber-400" weight="duotone" />
-                        ) : (
-                          <Check className="w-4 h-4 text-emerald-400" weight="bold" />
-                        )}
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold">{plan === "creator" ? "Creator" : plan === "team" ? "Team" : "Creator"} Plan</span>
-                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${isTrialing ? "bg-amber-500/15 text-amber-300" : "bg-emerald-500/15 text-emerald-300"}`}>
-                            {isTrialing ? "Trial" : "Active"}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 text-sm text-white/60">
-                          {planPriceLabel}
-                          {dateStr && (
-                            <span className="ml-2 text-white/25">·</span>
-                          )}
-                          {dateStr && (
-                            <span className="ml-2">{cancelsAt ? "Ends on" : isTrialing ? "Trial ends" : "Renews"} {dateStr}</span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                    {teamRole === "owner" && (
-                      <div className="flex shrink-0 items-center gap-2">
-                        {plan === "creator" && (
-                          <button
-                            onClick={() => handleManageSubscription("change_plan")}
-                            disabled={planLoading}
-                            className="rounded-full border border-violet-400/30 bg-violet-500/15 px-4 py-1.5 text-xs font-medium text-violet-100 hover:bg-violet-500/25 transition-colors disabled:opacity-50"
-                          >
-                            Upgrade to Team
-                          </button>
-                        )}
-                        <button
-                          onClick={() => handleManageSubscription()}
-                          disabled={planLoading}
-                          className="rounded-full border border-white/10 bg-white/5 px-4 py-1.5 text-xs font-medium text-white/60 hover:bg-white/10 hover:text-white/80 transition-colors disabled:opacity-50"
-                        >
-                          {planLoading ? "Loading..." : "Manage"}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Cancellation pending */}
-                {cancelsAt && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
-                    <p>
-                      Your plan is canceled and ends on {dateStr}. You can keep using it until then.
-                      {teamRole !== "owner" && " The team owner can resume it."}
-                    </p>
-                    {teamRole === "owner" && (
-                      <button
-                        type="button"
-                        onClick={() => handleManageSubscription()}
-                        disabled={planLoading}
-                        className="shrink-0 rounded-full bg-amber-400 px-4 py-1.5 text-xs font-semibold text-black transition-colors hover:bg-amber-300 disabled:opacity-50"
-                      >
-                        {planLoading ? "Opening..." : "Resume plan"}
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {/* Stats grid */}
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-4 py-3">
-                    <p className="text-2xl font-semibold text-white">{postedCount}</p>
-                    <p className="mt-0.5 text-xs text-white/60">Posts published</p>
-                  </div>
-                  <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-4 py-3">
-                    <p className="text-2xl font-semibold text-blue-300">{connectedCount}</p>
-                    <p className="mt-0.5 text-xs text-white/60">Platforms active</p>
-                  </div>
-                  <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-4 py-3">
-                    <p className="text-2xl font-semibold text-purple-300">{timeSavedHrs}h</p>
-                    <p className="mt-0.5 text-xs text-white/60">Est. time saved</p>
-                  </div>
-                  <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-4 py-3">
-                    <p className="text-2xl font-semibold text-white/80">{planStorage}</p>
-                    <p className="mt-0.5 text-xs text-white/60">Storage included</p>
-                  </div>
-                </div>
-
-                {/* Retention nudge */}
-                {postedCount > 0 && (
-                  <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-4 py-3 flex items-start gap-3">
-                    <ChartBar className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" weight="duotone" />
-                    <p className="text-sm text-white/60">
-                      You&apos;ve published <span className="text-white/80 font-medium">{postedCount} post{postedCount !== 1 ? "s" : ""}</span> across <span className="text-white/80 font-medium">{connectedCount} platform{connectedCount !== 1 ? "s" : ""}</span> with Clip Dash — saving an estimated <span className="text-emerald-400 font-medium">{timeSavedHrs} hours</span> of manual work.
-                    </p>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
+          {plan && (planStatus === "trialing" || planStatus === "active") && (
+            <>
+              <CurrentPlan
+                plan={plan}
+                trial={planStatus === "trialing"}
+                trialEndsAt={trialEndsAt}
+                renewalDate={renewalDate}
+                cancelsAt={cancelsAt}
+                amount={planPriceAmount}
+                interval={planBillingInterval}
+                owner={teamRole === "owner"}
+                busy={planLoading}
+                onManage={handleManageSubscription}
+              />
+              <p className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-sm text-white/65">
+                {postedCount !== null && <span>{postedCount} {postedCount === 1 ? "post" : "posts"} published</span>}
+                {!loading && <span>{connectedCount} {connectedCount === 1 ? "platform" : "platforms"} connected</span>}
+                {(plan === "team" || plan === "creator") && <span>{plan === "team" ? "50 GB" : "25 GB"} storage included</span>}
+              </p>
+            </>
+          )}
 
           {/* Canceled */}
           {planStatus === "canceled" && (
@@ -1383,10 +1307,13 @@ export default function SettingsPage() {
         <section className="mt-0">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-sm font-medium text-white/60 uppercase tracking-wider">Connected Accounts</h2>
-            <button onClick={loadConnectedAccounts} className="text-xs text-white/60 hover:text-white/90 transition-colors">
+            <button onClick={() => loadConnectedAccounts()} className="text-xs text-white/60 hover:text-white/90 transition-colors">
               {loading ? "Refreshing..." : "Refresh"}
             </button>
           </div>
+          {connection && justConnected && connectedName && (
+            <ConnectedNotice name={connectedName} avatar={proxiedAvatar(justConnected.avatarUrl)} hasUpload={connection.hasUpload} />
+          )}
           <div className="space-y-2">
             {visiblePlatforms.map((platform) => {
               const accts = accounts[platform.key];

@@ -8,13 +8,14 @@ import { PLATFORM_LABELS } from "@/components/PlatformIcon";
 import { PostResult } from "@/components/uploads/PostResult";
 import { track } from "@/lib/funnel";
 import { describeFailures, mayBeLiveQuestion, retryPosts } from "@/lib/postActions";
-import { RESULT_COLUMNS, nextCheckMs, resultState, type ResultRow } from "@/lib/postResult";
+import { RESULT_COLUMNS, checkOnReturn, nextCheckMs, resultState, type ResultRow } from "@/lib/postResult";
 
 const getToken = async () => (await supabase.auth.getSession()).data.session?.access_token ?? null;
 
 /** Opened after someone's first post (/uploads/done?group=...): whether it's out, and if not, why. */
 export default function PostDonePage() {
   const [rows, setRows] = useState<ResultRow[] | null>(null);
+  const [accountNames, setAccountNames] = useState<Map<string, string>>(new Map());
   const [problem, setProblem] = useState<"missing" | "failed" | null>(null);
   const [stalled, setStalled] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -30,7 +31,24 @@ export default function PostDonePage() {
     if (timer.current) clearTimeout(timer.current);
     const group = new URLSearchParams(window.location.search).get("group") ?? "";
     if (!/^[0-9a-f-]{36}$/i.test(group)) { setProblem("missing"); return; }
-    if (!(await getToken())) { window.location.href = "/login"; return; }
+    const token = await getToken();
+    if (mine !== run.current) return;
+    if (!token) { window.location.href = "/login"; return; }
+
+    // Account names are optional and don't need to be polled with the post.
+    if (!latest.current) {
+      fetch("/api/platform-accounts", { headers: { Authorization: `Bearer ${token}` } })
+        .then((res) => res.json())
+        .then((json) => {
+          if (!json.ok) return;
+          const names = new Map<string, string>();
+          for (const a of json.data ?? []) {
+            const name = a.profile_name || a.label;
+            if (name) names.set(a.id, name);
+          }
+          setAccountNames(names);
+        }).catch(() => {});
+    }
 
     const { data, error } = await supabase.from("scheduled_posts").select(RESULT_COLUMNS).eq("group_id", group).order("provider", { ascending: true });
     if (mine !== run.current) return; // the page closed, or a newer check has started
@@ -57,7 +75,7 @@ export default function PostDonePage() {
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState !== "visible" || !latest.current) return;
-      if (nextCheckMs(latest.current, askingSince.current, Date.now()) !== null) check();
+      if (checkOnReturn(latest.current, Date.now())) check();
     };
     check();
     document.addEventListener("visibilitychange", onVisible);
@@ -95,6 +113,7 @@ export default function PostDonePage() {
         {rows ? (
           <PostResult
             rows={rows}
+            accountNames={accountNames}
             now={Date.now()}
             stalled={stalled}
             checkFailed={problem === "failed"}
@@ -104,8 +123,8 @@ export default function PostDonePage() {
             onCheckAgain={checkAgain}
           />
         ) : problem ? (
-          <section role="alert" className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 sm:p-8">
-            <h1 className="text-2xl font-semibold">{problem === "failed" ? "Couldn't load your post" : "Post not found"}</h1>
+          <section role="alert" className="rounded-3xl border border-white/10 bg-white/[0.03] p-5 sm:p-6">
+            <h1 className="text-[28px] font-semibold tracking-tight sm:text-4xl">{problem === "failed" ? "Couldn't load your post" : "Post not found"}</h1>
             <p className="mt-2 text-sm text-white/70">
               {problem === "failed"
                 ? "Your post isn't affected. Check your connection and try again."
@@ -113,19 +132,19 @@ export default function PostDonePage() {
             </p>
             <div className="mt-6 flex flex-wrap gap-3">
               {problem === "failed" && (
-                <button type="button" onClick={checkAgain} className="min-h-[44px] rounded-full bg-white px-6 text-sm font-semibold text-black transition-colors hover:bg-white/90">
+                <button type="button" onClick={checkAgain} className="min-h-12 rounded-full bg-gradient-to-r from-blue-400 to-purple-400 px-6 text-sm font-semibold text-black focus-visible:outline-2 focus-visible:outline-offset-4">
                   Try again
                 </button>
               )}
               <Link href="/scheduled" className="flex min-h-[44px] items-center rounded-full border border-white/15 bg-white/5 px-6 text-sm text-white/90 transition-colors hover:bg-white/10">
-                All posts
+                Scheduled posts
               </Link>
             </div>
           </section>
         ) : (
           <div className="flex justify-center py-24" role="status">
             <span className="sr-only">Loading your post</span>
-            <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/10 border-t-white/60" />
+            <div className="h-8 w-8 motion-safe:animate-spin rounded-full border-2 border-white/10 border-t-white/60" />
           </div>
         )}
       </div>

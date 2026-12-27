@@ -1,7 +1,7 @@
 /** What the upload page fills in before anyone touches it. No imports with side effects, so it can be unit-tested. */
 import { isOneAccountPerPost } from "@/lib/accountLimits";
 import { isComingSoon } from "@/lib/platformAvailability";
-import { CHOOSE_VISIBILITY_MESSAGE } from "@/lib/postingRules";
+import { CHOOSE_VISIBILITY_MESSAGE, platformName } from "@/lib/postingRules";
 
 export type PastPost = {
   id: string;
@@ -35,6 +35,72 @@ export function isFirstPost(past: PastPost[] | null): boolean {
 }
 
 export type Selection = { platforms: string[]; accountIds: Record<string, string[]> };
+
+type Account = { id: string; profileName: string | null; avatarUrl: string | null };
+export type UploadAccounts = Record<string, Account[]>;
+type AccountRow = { provider: string; id: string; profile_name?: string; avatar_url?: string; needs_reconnect?: boolean };
+
+/** An unreadable list isn't evidence that someone needs to connect. */
+export function uploadAccounts(rows: AccountRow[] | null): UploadAccounts | null {
+  if (!Array.isArray(rows)) return null;
+  const lists: UploadAccounts = {};
+  for (const row of rows) {
+    if (!row.provider || !row.id || row.needs_reconnect) continue;
+    (lists[row.provider] ??= []).push({ id: row.id, profileName: row.profile_name || null, avatarUrl: row.avatar_url || null });
+  }
+  return lists;
+}
+
+/** Keep explicit choices when returning from Settings. Facebook can bring in unwanted Pages. */
+export function accountChoices(lists: UploadAccounts, previous: Selection["accountIds"] = {}): Selection["accountIds"] {
+  const ids = { ...previous };
+  for (const [platform, accounts] of Object.entries(lists)) {
+    if (ids[platform] !== undefined) continue;
+    ids[platform] = accounts.length > 1 && (platform === "facebook" || isOneAccountPerPost(platform))
+      ? []
+      : accounts.map((a) => a.id);
+  }
+  return ids;
+}
+
+/** A draft may name an account that has since been removed. Never substitute another one. */
+export function postAccounts(lists: UploadAccounts | null, platforms: string[], ids: Selection["accountIds"]) {
+  const preview: Record<string, Account> = {};
+  const disconnected: string[] = [];
+  const unpicked: string[] = [];
+  if (lists) {
+    for (const platform of platforms) {
+      const accounts = lists[platform] ?? [];
+      const picked = ids[platform] ?? [];
+      const first = accounts.find((a) => a.id === picked[0]);
+      if (accounts.length === 0) disconnected.push(platform);
+      else if (picked.length === 0 || picked.some((id) => !accounts.some((a) => a.id === id))) unpicked.push(platform);
+      if (first) preview[platform] = first;
+    }
+  }
+  return { preview, disconnected, unpicked };
+}
+
+export function uploadTitle(filename: string): string {
+  return filename.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ");
+}
+
+export function videoLength(duration: number | null): string | null {
+  if (!duration || !Number.isFinite(duration) || duration <= 0) return null;
+  const seconds = Math.max(1, Math.round(duration));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${hours ? `${hours}:${pad(minutes)}` : minutes}:${pad(seconds % 60)}`;
+}
+
+export function postError(platform: string, account: string | null, message: string): string {
+  const name = platformName(platform);
+  const prefix = `${name}: `;
+  const detail = message.startsWith(prefix) ? message.slice(prefix.length) : message;
+  if (detail.includes(name)) return account ? `${account}: ${detail}` : detail;
+  return account ? `${name} (${account}): ${detail}` : prefix + detail;
+}
 
 /**
  * The accounts to start with: the only one connected, or else the ones the last post went to, as far

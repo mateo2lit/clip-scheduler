@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { createRequire } from "node:module";
 import { callRoute, loadTs, nextServer, root, teamAuthAs, UPLOAD_COLUMNS } from "./harness.mjs";
 import { fakeSupabase } from "./fakeSupabase.mjs";
@@ -94,15 +95,140 @@ test("a video can't go to YouTube until someone chose who can see it", () => {
   assert.match(page, /useState<Privacy \| "">\(""\)/);
 });
 
-test("the picker asks until there is a choice, then says what it means", () => {
+test("the three native radios start empty and describe the selected audience", () => {
   const { YouTubeVisibility } = loadTs("src/components/uploads/YouTubeVisibility.tsx", { mocks: { "react/jsx-runtime": require("react/jsx-runtime") } });
   const render = (value) => require("react-dom/server").renderToStaticMarkup(require("react").createElement(YouTubeVisibility, { value, onChange() {} }));
   const open = render("");
-  assert.match(open, /<option value="" disabled="" class="[^"]*" selected="">Choose one/);
+  assert.match(open, /<legend[^>]*>Who can see this on YouTube\?/);
+  assert.equal(open.match(/type="radio" name="yt-visibility"/g)?.length, 3);
+  assert.doesNotMatch(open, / checked=/);
   assert.match(open, /remember it for next time/);
-  assert.match(open, /<label for="yt-visibility"/);
-  assert.doesNotMatch(render("private"), /Choose one/);
-  assert.match(render("private"), /Only you can watch it/);
+  for (const [choice, hint] of [["public", "Anyone can find"], ["unlisted", "people with the link"], ["private", "Only you can watch"]]) {
+    const html = render(choice);
+    assert.equal(html.match(/ checked=""/g)?.length, 1);
+    assert.ok(html.match(/<input[^>]* checked=""[^>]*>/)?.[0].includes(`value="${choice}"`));
+    assert.ok(html.includes(hint));
+  }
+  assert.equal(page.match(/<YouTubeVisibility /g)?.length, 1);
+  assert.ok(page.indexOf("Publish to</h2>") < page.indexOf("<YouTubeVisibility "));
+  assert.ok(page.indexOf("<YouTubeVisibility ") < page.indexOf('htmlFor="video-title"'));
+  assert.match(page, /chooseVisibility \? "Choose who can see it"/);
+  assert.match(page, /onClick=\{chooseVisibility \? focusVisibility/);
+  assert.match(page, /onClick=\{focusVisibility\} aria-controls="yt-visibility"/);
+});
+
+test("only a successful account load can tell us a destination needs connecting", () => {
+  const selected = ["youtube", "instagram"];
+  for (const rows of [null, undefined, {}]) {
+    const lists = lib.uploadAccounts(rows);
+    assert.equal(lists, null);
+    assert.deepEqual(plain(lib.postAccounts(lists, selected, {})), { preview: {}, disconnected: [], unpicked: [] });
+  }
+  const lists = lib.uploadAccounts([
+    { provider: "youtube", id: "old", needs_reconnect: true },
+    { provider: "youtube", id: "working", profile_name: "Test channel" },
+    { provider: "instagram", id: "expired", needs_reconnect: true },
+  ]);
+  const ids = lib.accountChoices(lists);
+  assert.deepEqual(plain(ids), { youtube: ["working"] });
+  assert.deepEqual(plain(lib.postAccounts(lists, selected, ids).disconnected), ["instagram"]);
+  assert.deepEqual(plain(lib.postAccounts({}, selected, {}).disconnected), selected);
+  assert.deepEqual(plain(lib.postAccounts(lists, selected, { youtube: ["old"] }).unpicked), ["youtube"]);
+});
+
+test("the preview follows the chosen account and a return from Settings keeps that choice", () => {
+  const lists = lib.uploadAccounts(["youtube", "facebook", "x"].flatMap((provider) =>
+    ["first", "second"].map((id) => ({ provider, id, profile_name: id, avatar_url: id + ".jpg" }))));
+  const defaults = lib.accountChoices(lists);
+  assert.deepEqual(plain(defaults), { youtube: ["first", "second"], facebook: [], x: [] });
+  const ids = lib.accountChoices(lists, { youtube: ["second"], x: [] });
+  const { preview, unpicked } = lib.postAccounts(lists, ["youtube", "x"], ids);
+  assert.deepEqual(plain(preview), { youtube: { id: "second", profileName: "second", avatarUrl: "second.jpg" } });
+  assert.deepEqual(plain(unpicked), ["x"]);
+  assert.equal(lib.postAccounts(lists, ["youtube"], { youtube: ["second", "first"] }).preview.youtube.id, "second");
+  assert.equal(lib.postAccounts(lists, ["youtube"], { youtube: ["old"] }).preview.youtube, undefined);
+});
+
+test("a stored upload gets the same title as a new file", () => {
+  const { videoName } = loadTs("src/lib/uploadList.ts");
+  const name = videoName("team/1734054200123-My_first-video.v2.mp4");
+  assert.equal(name, "My_first-video.v2.mp4");
+  assert.equal(lib.uploadTitle(name), "My first video.v2");
+  assert.match(page, /const name = videoName\(uploadJson\.upload\.file_path\);\s*setSavedVideoName\(name\)/);
+  assert.match(page, /autoTitle\.current = uploadTitle\(name\)/);
+  assert.match(page, /autoTitle\.current = uploadTitle\(file\.name\)/);
+  assert.match(page, /Go back to Drafts and try again/);
+  assert.doesNotMatch(page, /"Uploaded video"/);
+});
+
+test("a regular YouTube preview shows a real duration or no badge", () => {
+  const React = require("react");
+  const { default: Panel } = loadTs("src/app/uploads/PostPreviewPanel.tsx", { mocks: {
+    react: React, "react/jsx-runtime": require("react/jsx-runtime"),
+  } });
+  const render = (duration) => require("react-dom/server").renderToStaticMarkup(React.createElement(Panel, {
+    selectedPlatforms: ["youtube"], platformAccounts: { youtube: { profileName: "Second channel" } },
+    titleOverrides: {}, descriptionOverrides: {}, title: "Clip", description: "", hashtags: [],
+    ytIsShort: false, durationLabel: lib.videoLength(duration),
+  }));
+  for (const unknown of [null, 0, -1, NaN, Infinity]) assert.equal(lib.videoLength(unknown), null);
+  assert.equal(lib.videoLength(0.3), "0:01");
+  assert.equal(lib.videoLength(3599.8), "1:00:00");
+  assert.doesNotMatch(render(null), /0:00/);
+  assert.match(render(94), />1:34</);
+  assert.match(render(94), /Second channel/);
+});
+
+test("post errors identify the destination once", () => {
+  assert.equal(lib.postError("youtube", null, "YouTube: Check the title."), "YouTube: Check the title.");
+  assert.equal(lib.postError("youtube", null, "Connect YouTube to publish this post."), "Connect YouTube to publish this post.");
+  assert.equal(lib.postError("youtube", "Second", "YouTube: Check the title."), "YouTube (Second): Check the title.");
+  assert.equal(lib.postError("instagram", null, "Please try again."), "Instagram: Please try again.");
+});
+
+// Render a section of the editor with the same JSX used on the page.
+function section(start, end, scope) {
+  const from = page.indexOf(start);
+  const to = page.indexOf(end, from);
+  assert.ok(from > 0 && to > from, start);
+  const source = `const view = <>${page.slice(from, to)}</>;`;
+  const js = ts.transpileModule(source, { fileName: "section.tsx", compilerOptions: {
+    target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React,
+  } }).outputText;
+  const view = new Function("React", ...Object.keys(scope), `${js}\nreturn view;`)(require("react"), ...Object.values(scope));
+  return require("react-dom/server").renderToStaticMarkup(view);
+}
+
+test("plan prompts reflect eligibility, team role and failed payments", () => {
+  const { TRIAL_DAYS } = loadTs("src/lib/plans.ts");
+  const render = (over) => section("{planActive === false && planPastDue", "{/* Upload Step */}", {
+    teamLoading: false, planActive: false, planPastDue: false, role: "owner", canStartTrial: true,
+    TRIAL_DAYS, Link: "a", openingPortal: false, openBillingPortal() {}, ...over,
+  });
+  assert.match(page, /setCanStartTrial\(trialAvailable\(json\) === true\)/);
+  assert.ok(render({}).includes(`Start your ${TRIAL_DAYS}-day free trial to upload and post.`));
+  assert.match(render({}), /A card is required, and you pay nothing today\.[^]*Start free trial/);
+  assert.match(render({ canStartTrial: false }), /Choose a plan to upload and post\.[^]*See plans/);
+  assert.doesNotMatch(render({ canStartTrial: false }), /free trial/);
+  assert.match(render({ role: "member" }), /Ask your team owner/);
+  assert.doesNotMatch(render({ role: "member" }), /tab=subscription/);
+  assert.match(render({ planPastDue: true }), /amber[^]*Update card/);
+  assert.equal(render({ planActive: true }), "");
+});
+
+test("file limits show each known platform and the smaller Instagram Story limit", () => {
+  const limits = loadTs("src/lib/mediaLimits.ts");
+  const { platformName } = loadTs("src/lib/postingRules.ts");
+  const html = section("<details className=", "\n          </div>\n        )}", { ...limits, platformName, CaretDown: () => null });
+  assert.match(html, /<summary[^>]*>File size limits/);
+  for (const [key, limit] of Object.entries(limits.PLATFORM_SIZE_LIMITS)) {
+    const name = platformName(key) + (key === "instagram" ? " Reels" : "");
+    assert.ok(html.includes(`>${name}</dt><dd class="tabular-nums">${limit.label}</dd>`), name);
+  }
+  assert.ok(html.includes(`>Instagram Stories</dt><dd class="tabular-nums">${limits.INSTAGRAM_LIMITS.story.label}</dd>`));
+  assert.doesNotMatch(page, /limits omitted/);
+  assert.equal(page.match(/Publish now/g)?.length, 1);
+  assert.match(page, /When: \{scheduleType === "now" \? "Now" : scheduleSummary\}/);
 });
 
 async function create(body) {

@@ -12,8 +12,8 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 const video = (id, over = {}) => ({ id, user_id: "u", team_id: "t", bucket: "clips", file_path: `t/1700000000000-${id}.mp4`, file_size: 5_000_000, storage_deleted: false, created_at: "2026-12-20T10:00:00Z", render_status: null, ...over });
 
 async function list({ uploads = [], posts = [], role = "member", breakTable } = {}) {
-  const db = fakeSupabase({ uploads, scheduled_posts: posts.map(([upload_id, status], i) => ({ id: `p${i}`, upload_id, status })) },
-    { columns: { uploads: UPLOAD_COLUMNS, scheduled_posts: ["id", "upload_id", "status"] } });
+  const db = fakeSupabase({ uploads, scheduled_posts: posts.map(([upload_id, status, thumbnail_path, team_id = "t"], i) => ({ id: `p${i}`, upload_id, status, thumbnail_path, team_id })) },
+    { columns: { uploads: UPLOAD_COLUMNS, scheduled_posts: ["id", "upload_id", "status", "thumbnail_path", "team_id", "created_at"] } });
   const broken = new Proxy({}, { get: (_, p, self) => (p === "then" ? (r) => r({ data: null, error: { message: "timeout" } }) : () => self) });
   const client = { ...db.client, from: (t) => (t === breakTable ? broken : db.client.from(t)) };
   const route = loadTs("src/app/api/uploads/route.ts", { mocks: {
@@ -29,7 +29,7 @@ test("only the team's stored videos that no draft or waiting post uses are liste
   assert.equal(status, 200);
   assert.equal(body.has_any, true);
   assert.deepEqual(plain(body.videos.map((v) => [v.id, v.failed_posts])).sort(), [["failed", 2], ["free", 0], ["out", 0]]);
-  assert.deepEqual(Object.keys(body.videos[0]).sort(), ["can_delete", "created_at", "failed_posts", "id", "name", "ready", "size"]);
+  assert.deepEqual(Object.keys(body.videos[0]).sort(), ["can_delete", "created_at", "failed_posts", "id", "name", "ready", "render_status", "size", "thumbnail_path"]);
 });
 
 test("a video only in use still counts as having one, and no videos is not an error", async () => {
@@ -73,7 +73,8 @@ const components = (over = {}) => loadTs("src/components/uploads/StoredVideos.ts
   react: React, "react/jsx-runtime": require("react/jsx-runtime"),
   "next/link": { __esModule: true, default: ({ href, children }) => React.createElement("a", { href }, children) },
   "@phosphor-icons/react/dist/ssr": new Proxy({}, { get: () => () => null }),
-  "@/app/login/supabaseClient": { supabase: {} },
+  "./AppNav": { PostsTabs: () => null },
+  "@/app/login/supabaseClient": { supabase: { storage: { from: () => ({ getPublicUrl: (path) => ({ data: { publicUrl: "/covers/" + path } }) }) } } },
   "@/components/Modal": { Modal: ({ children, labelledBy }) => React.createElement("dialog", { "aria-labelledby": labelledBy }, children) }, ...over,
 } });
 const item = (over = {}) => ({ id: "a", name: "my_clip.mp4", size: 5_000_000, created_at: "2026-12-20T10:00:00Z", failed_posts: 0, ready: true, can_delete: true, ...over });
@@ -84,6 +85,8 @@ const render = (over) => require("react-dom/server").renderToStaticMarkup(React.
 
 test("each video can be posted or deleted, by name", () => {
   const html = render();
+  assert.match(html, /These videos are saved. Choose one to start a post.*Create post/);
+  assert.doesNotMatch(html, /Post it/);
   assert.match(html, /aria-label="Delete my_clip\.mp4"/);
   assert.match(html, /href="\/uploads\?uploadId=a"/);
   assert.doesNotMatch(render({ videos: [item({ can_delete: false, ready: false })] }), /Delete my_clip|uploadId/);
@@ -124,4 +127,55 @@ test("the refusal reaches the page from the real route, with the question it may
     assert.match(result.message, words);
     assert.equal(result.needsConfirm, needsConfirm);
   }
+});
+
+test("available covers come from this team's posts, and unfinished videos explain why they can't be used", async () => {
+  const uploads = [video("a"), video("b"), video("c", { render_status: "rendering" }), video("d", { render_status: "failed" })];
+  const posts = [["a", "posted", "a.jpg"], ["b", "failed", "b.jpg"], ["c", "posted", "other.jpg", "t2"]];
+  const { body } = await list({ uploads, posts });
+  const videos = Object.fromEntries(body.videos.map((v) => [v.id, v]));
+  assert.equal(videos.a.thumbnail_path, "a.jpg");
+  assert.equal(videos.b.thumbnail_path, "b.jpg");
+  assert.equal(videos.c.thumbnail_path, null);
+  assert.match(render({ videos: [videos.a] }), /src="\/covers\/a.jpg"/);
+  const pending = render({ videos: [videos.c, videos.d] });
+  assert.match(pending, /still making this video/);
+  assert.match(pending, /couldn&#x27;t finish making this video/);
+  assert.doesNotMatch(pending, /Create post|uploadId/);
+});
+
+test("Drafts only shows one empty state, after both lists load successfully", () => {
+  function page(drafts, videos, loadFailed = false, draftError = false) {
+    const values = [drafts, false, draftError];
+    const { default: Page } = loadTs("src/app/drafts/page.tsx", { mocks: {
+      react: { ...React, useState: (initial) => [values.length ? values.shift() : initial, () => {}] },
+      "react/jsx-runtime": require("react/jsx-runtime"),
+      "next/link": { __esModule: true, default: ({ href, children }) => React.createElement("a", { href }, children) },
+      "@phosphor-icons/react/dist/ssr": new Proxy({}, { get: () => () => null }),
+      "@/app/login/supabaseClient": { supabase: {} },
+      "@/components/AppNav": { AppNav: () => null },
+      "./AppNav": { PostsTabs: () => null },
+      "@/components/uploads/StoredVideos": { ...components(), useStoredVideos: () => ({ videos, loadFailed }) },
+    } });
+    return require("react-dom/server").renderToStaticMarkup(React.createElement(Page));
+  }
+  assert.match(page([], []), />Drafts<.*New post.*No drafts or uploaded videos yet/);
+  for (const html of [page([], null), page([], null, true), page([], [], false, true), page([], [item()])]) {
+    assert.doesNotMatch(html, /No drafts|With Description/);
+  }
+  assert.match(page([], [item()]), />Drafts<.*Uploaded videos.*my_clip/);
+  assert.match(page([{ id: "a", title: "My draft", created_at: item().created_at }], [item()]), /My draft.*Uploaded videos/);
+});
+
+test("posted covers don't push a waiting post past the database row limit", async () => {
+  const posts = Array.from({ length: 1000 }, () => ["a", "posted", "saved.jpg"]);
+  posts.unshift(["a", "draft"]);
+  const { body } = await list({ uploads: [video("a")], posts });
+  assert.deepEqual(plain(body.videos), []);
+});
+
+test("a captioned video can show its saved cover before it has a post", async () => {
+  const name = "ai_burned_11111111-1111-4111-8111-111111111111";
+  const { body } = await list({ uploads: [video("a", { file_path: `t/${name}.mp4` })] });
+  assert.equal(body.videos[0].thumbnail_path, `t/thumbnails/${name}.jpg`);
 });

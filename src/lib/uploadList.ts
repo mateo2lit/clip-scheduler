@@ -1,5 +1,7 @@
 /** The videos a team has in storage that no waiting post uses. */
 
+import { readAllRows } from "@/lib/postCounts";
+
 export type StoredVideo = {
   id: string;
   name: string;
@@ -9,6 +11,8 @@ export type StoredVideo = {
   failed_posts: number;
   /** False while its captions are being added, or when that went wrong. */
   ready: boolean;
+  render_status: "rendering" | "failed" | null;
+  thumbnail_path: string | null;
   can_delete: boolean;
 };
 
@@ -26,6 +30,13 @@ export function videoName(filePath: string | null | undefined): string {
   if (/^overlay_burned_/.test(file)) return "Video with captions or overlays";
   if (/^[0-9a-f-]{36}\.\w+$/i.test(file)) return "Imported video";
   return file || "Video";
+}
+
+/** The caption workflow saves a matching cover even before a post uses the video. */
+function captionCover(path: string | null, teamId: string) {
+  const file = path?.split("/").pop();
+  const clip = file && /^(ai_burned_[0-9a-f-]{36})\.mp4$/i.exec(file);
+  return clip ? `${teamId}/thumbnails/${clip[1]}.jpg` : null;
 }
 
 const NEWEST = 200;
@@ -49,19 +60,26 @@ export async function storedVideos(
   }
 
   const waiting = new Set<string>();
+  const thumbnails = new Map<string, string>();
   const failed = new Map<string, number>();
   for (let i = 0; i < uploads.length; i += IDS_PER_READ) {
     const ids = uploads.slice(i, i + IDS_PER_READ).map((u: any) => u.id);
-    const { data: posts, error: postsError } = await db
-      .from("scheduled_posts")
-      .select("upload_id, status")
-      .in("upload_id", ids)
-      .neq("status", "posted");
-    if (postsError || !posts) {
-      console.error("[uploads/list] posts:", postsError?.message);
+    // By video only: an older post without a team still needs its video.
+    const posts = await readAllRows<{ status: string; upload_id: string; team_id: string | null; thumbnail_path: string | null }>((from, to) =>
+      db.from("scheduled_posts")
+        .select("upload_id, status, team_id, thumbnail_path")
+        .in("upload_id", ids)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, to)
+    );
+    if (!posts) {
+      console.error("[uploads/list] Couldn't read posts.");
       return null;
     }
     for (const p of posts) {
+      if (p.thumbnail_path && p.team_id === who.teamId && !thumbnails.has(p.upload_id)) thumbnails.set(p.upload_id, p.thumbnail_path);
+      if (p.status === "posted") continue;
       if (p.status === "failed") failed.set(p.upload_id, (failed.get(p.upload_id) ?? 0) + 1);
       else waiting.add(p.upload_id);
     }
@@ -71,14 +89,19 @@ export async function storedVideos(
     has_any: uploads.length > 0,
     videos: uploads
       .filter((u: any) => !waiting.has(u.id))
-      .map((u: any) => ({
-        id: u.id,
-        name: videoName(u.file_path),
-        size: u.file_size ?? null,
-        created_at: u.created_at ?? null,
-        failed_posts: failed.get(u.id) ?? 0,
-        ready: u.render_status !== "rendering" && u.render_status !== "failed",
-        can_delete: u.user_id === who.userId || who.role === "owner" || who.role === "admin",
-      })),
+      .map((u: any): StoredVideo => {
+        const status = u.render_status === "rendering" || u.render_status === "failed" ? u.render_status : null;
+        return {
+          id: u.id,
+          name: videoName(u.file_path),
+          size: u.file_size ?? null,
+          created_at: u.created_at ?? null,
+          failed_posts: failed.get(u.id) ?? 0,
+          thumbnail_path: thumbnails.get(u.id) ?? (status ? null : captionCover(u.file_path, who.teamId)),
+          render_status: status,
+          ready: !status,
+          can_delete: u.user_id === who.userId || who.role === "owner" || who.role === "admin",
+        };
+      }),
   };
 }

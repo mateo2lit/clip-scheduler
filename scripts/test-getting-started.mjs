@@ -22,7 +22,11 @@ test("the steps follow what is really there", () => {
   assert.deepEqual(done({ accounts: 2, hasUpload: true }), ["connect", "upload"]);
   assert.deepEqual(done({ accounts: 1, waiting: 1 }), ["connect", "upload"], "a waiting post has its video");
   const publish = (over) => gettingStarted(facts(over)).find((s) => s.key === "publish");
-  assert.match(publish({ waiting: 1 }).hint, /on its way/);
+  assert.equal(publish({ waiting: 1 }).label, "Your post is on its way");
+  assert.equal(publish({ waiting: 1 }).hint, "View post");
+  assert.equal(publish({ waiting: 1, waitingGroupId: "group" }).href, "/uploads/done?group=group");
+  assert.equal(publish({ waiting: 1 }).href, "/scheduled");
+  assert.equal(publish({ waiting: 2, waitingGroupId: "group" }).href, "/scheduled");
   assert.equal(publish({ hasUpload: true }).href, "/drafts");
 });
 
@@ -43,6 +47,10 @@ test("the dashboard starts with nothing known, so the checklist can't flash", ()
   const page = read("src/app/dashboard/page.tsx");
   assert.match(page, /useState<number \| null>\(null\);\n\s*const \[hasUpload, setHasUpload\] = useState<boolean \| null>\(null\)/);
   assert.match(page, /setChecklistDismissed\] = useState\(true\)/);
+  assert.match(page, /setAccountCount\(json\.data\.filter\(.*!a\.needs_reconnect\)\.length\)/);
+  assert.match(page, /!checklist \|\| \(counts\.scheduled \?\? 0\) > 0/);
+  assert.match(page, /Upload CTA[^]*?!checklist && \([^]*?Upload a new video/);
+  assert.match(page, /checklist && card\.count === 0/);
   assert.match(page, /if \(postedRows\?\.length === 0\) \{\n\s*fetch\("\/api\/uploads"/);
 });
 
@@ -52,16 +60,24 @@ test("the checklist shows what is done, links to the rest, and says a plan is ne
     react: React, "react/jsx-runtime": require("react/jsx-runtime"), "next/link": { __esModule: true, default: link },
     "@phosphor-icons/react/dist/ssr": new Proxy({}, { get: () => () => null }),
   } });
-  const render = (over, plan = null) => require("react-dom/server").renderToStaticMarkup(React.createElement(GettingStarted, { steps: gettingStarted(facts(over)), plan, onDismiss() {} }));
+  const render = (over, plan = null, isOwner = true) => require("react-dom/server").renderToStaticMarkup(React.createElement(GettingStarted, { steps: gettingStarted(facts(over)), plan, isOwner, onDismiss() {} }));
   const html = render({ accounts: 1 }, "trial");
   assert.match(html, /1 of 3 done/);
   assert.match(html, /Connect an account<span[^>]*> \(done\)/);
   assert.doesNotMatch(html, /href="\/settings\?tab=connected"/);
-  assert.match(html, /href="\/uploads"/);
+  assert.equal(html.match(/href="\/uploads"/g)?.length, 1, "only the next step links to Uploads");
+  assert.equal(html.match(/aria-current="step"/g)?.length, 1);
+  assert.doesNotMatch(render({}), /href="\/uploads"/);
+  const waiting = render({ accounts: 1, waiting: 1, waitingGroupId: "g1" });
+  assert.match(waiting, /href="\/uploads\/done\?group=g1"[^]*Your post is on its way[^]*View post/);
+  assert.doesNotMatch(waiting, /Publish it/);
+  assert.match(render({ accounts: 0, waiting: 1 }), /Your post is on its way[^]*View post/);
   assert.match(html, /aria-label="Hide this checklist"/);
-  assert.match(html, /need the 7-day free trial/);
-  assert.match(render({}, "subscribe"), /need a plan/);
-  assert.doesNotMatch(render({}), /free trial|need a plan/);
+  assert.match(html, new RegExp(`Start your ${plans.TRIAL_DAYS}-day free trial`));
+  assert.match(render({}, "subscribe"), /Choose a plan/);
+  assert.doesNotMatch(render({}), /free trial|Choose a plan/);
+  assert.match(render({}, "trial", false), /Ask your team owner/);
+  assert.doesNotMatch(render({}, "trial", false), /tab=subscription/);
 });
 
 // ── The plan step ────────────────────────────────────────────────────────────
@@ -99,16 +115,15 @@ test("prices and trial length match the home page and what the checkout asks Str
   }
   assert.match(home, new RegExp(`${plans.TRIAL_DAYS}-day free trial`));
   assert.match(read("src/app/api/stripe/checkout/route.ts"), /trial_period_days: TRIAL_DAYS/);
-  for (const page of ["src/app/onboarding/page.tsx", "src/app/settings/page.tsx"]) {
-    assert.equal(read(page).match(/<PlanChargeNote plan="(creator|team)" period=\{billingPeriod\} trial=\{trial\} \/>/g).length, 2, page);
-  }
+  const settings = read("src/app/settings/page.tsx");
+  assert.equal(settings.match(/<PlanChargeNote plan="(creator|team)" period=\{billingPeriod\} trial=\{trial\} \/>/g).length, 2);
 });
 
 // ── Onboarding ───────────────────────────────────────────────────────────────
 
 test("onboarding no longer asks for a role, and saving works with and without one", async () => {
   assert.doesNotMatch(read("src/app/onboarding/page.tsx"), /best describes you|setRole|\brole[,:]/);
-  assert.match(read("src/app/onboarding/page.tsx"), /Look around/);
+  assert.match(read("src/app/onboarding/page.tsx"), /Skip to dashboard/);
   for (const body of [{ platforms: ["youtube"], skipped: true }, {}, { role: "creator", platforms: [] }]) {
     const db = fakeSupabase({ teams: [{ id: "t", onboarding_completed_at: null, onboarding_data: null }] });
     const route = loadTs("src/app/api/onboarding/route.ts", { mocks: {

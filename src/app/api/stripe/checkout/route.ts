@@ -157,7 +157,9 @@ export async function POST(req: Request) {
       subscription_data: hadPriorSubscription ? {} : { trial_period_days: TRIAL_DAYS },
       allow_promotion_codes: true,
       success_url: `${siteUrl}/welcome`,
-      cancel_url: `${siteUrl}/settings?tab=subscription&checkout=canceled`,
+      cancel_url: body.returnTo === "onboarding"
+        ? `${siteUrl}/onboarding?step=plan&period=${body.billingPeriod === "annual" ? "annual" : "monthly"}`
+        : `${siteUrl}/settings?tab=subscription&checkout=canceled`,
       metadata: { team_id: teamId },
     });
 

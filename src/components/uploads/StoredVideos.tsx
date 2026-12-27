@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { FilmSlate, Trash } from "@phosphor-icons/react/dist/ssr";
+import { Trash } from "@phosphor-icons/react/dist/ssr";
 import { supabase } from "@/app/login/supabaseClient";
+import { PostThumbnail } from "@/components/PostThumbnail";
 import { Modal } from "@/components/Modal";
 import { sendAction } from "@/lib/postActions";
 import type { StoredVideo } from "@/lib/uploadList";
@@ -21,8 +22,7 @@ function details(video: StoredVideo): string {
   return [added, size, failed].filter(Boolean).join(" · ");
 }
 
-/** Uploaded videos that no waiting post uses: finish one, or delete it. Shows nothing when there are none. */
-export function StoredVideos({ refreshKey }: { refreshKey: number }) {
+export function useStoredVideos() {
   const [videos, setVideos] = useState<StoredVideo[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -41,7 +41,7 @@ export function StoredVideos({ refreshKey }: { refreshKey: number }) {
         const res = await fetch("/api/uploads", { headers: { Authorization: `Bearer ${token}` } });
         const json = await res.json();
         if (cancelled) return;
-        if (!json.ok) throw new Error(json.error);
+        if (!res.ok || !json.ok || !Array.isArray(json.videos)) throw new Error(json.error);
         setVideos(json.videos);
         setLoadFailed(false);
       } catch {
@@ -49,7 +49,13 @@ export function StoredVideos({ refreshKey }: { refreshKey: number }) {
       }
     })();
     return () => { cancelled = true; };
-  }, [refreshKey, attempt]);
+  }, [attempt]);
+
+  function reload() {
+    setVideos(null);
+    setLoadFailed(false);
+    setAttempt((n) => n + 1);
+  }
 
   function ask(video: StoredVideo) {
     setRefusal(null);
@@ -72,23 +78,14 @@ export function StoredVideos({ refreshKey }: { refreshKey: number }) {
     setTimeout(() => headingRef.current?.focus(), 0);
   }
 
-  return (
-    <StoredVideosView
-      videos={videos}
-      loadFailed={loadFailed}
-      showAll={showAll}
-      deletedName={deletedName}
-      asking={asking}
-      deleting={deleting}
-      refusal={refusal}
-      headingRef={headingRef}
-      onReload={() => setAttempt((n) => n + 1)}
-      onShowAll={() => setShowAll(true)}
-      onAsk={ask}
-      onCancel={() => { if (!deleting) setAsking(null); }}
-      onDelete={remove}
-    />
-  );
+  return {
+    videos, loadFailed, showAll, deletedName, asking, deleting, refusal, headingRef,
+    onReload: reload,
+    onShowAll: () => setShowAll(true),
+    onAsk: ask,
+    onCancel: () => { if (!deleting) setAsking(null); },
+    onDelete: remove,
+  };
 }
 
 export function StoredVideosView({ videos, loadFailed, showAll, deletedName, asking, deleting, refusal, headingRef, onReload, onShowAll, onAsk, onCancel, onDelete }: {
@@ -109,38 +106,46 @@ export function StoredVideosView({ videos, loadFailed, showAll, deletedName, ask
 }) {
   if (loadFailed && !videos) {
     return (
-      <p role="alert" className="mt-10 text-sm text-white/70">
+      <p role="alert" className="text-sm text-white/70">
         Couldn&apos;t load your uploaded videos.{" "}
-        <button type="button" onClick={onReload} className="min-h-[40px] underline hover:text-white">Try again</button>
+        <button type="button" onClick={onReload} className="min-h-11 underline hover:text-white">Try again</button>
       </p>
     );
   }
-  if (!videos || (videos.length === 0 && !deletedName)) return null;
+  if (!videos) return <p role="status" className="text-sm text-white/65">Loading uploaded videos…</p>;
+  if (!videos.length) {
+    return deletedName ? (
+      <p role="status" ref={headingRef} tabIndex={-1} className="break-all text-sm text-emerald-300">Deleted {deletedName}.</p>
+    ) : null;
+  }
   const shown = showAll ? videos : videos.slice(0, SHOWN_AT_FIRST);
   const refused = refusal && !refusal.needsConfirm;
 
   return (
-    <section aria-labelledby="stored-videos-title" className="mt-10">
-      <h2 id="stored-videos-title" ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-white outline-none">Uploaded videos</h2>
-      <p className="mt-1 text-sm text-white/70">Not used by a draft or a waiting post. Post them, or delete them to free up space.</p>
+    <section aria-labelledby="stored-videos-title">
+      <h2 id="stored-videos-title" ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-white sm:text-xl">Uploaded videos</h2>
+      <p className="mt-2 text-[15px] leading-[22px] text-white/70 sm:text-base">These videos are saved. Choose one to start a post.</p>
       <p role="status" className="text-sm text-emerald-300">{deletedName && <span className="mt-2 block break-all">Deleted {deletedName}.</span>}</p>
 
-      <ul className="mt-4 space-y-2">
+      <ul className="mt-4 space-y-4">
         {shown.map((video) => (
-          <li key={video.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-3 sm:p-4">
-            <FilmSlate className="h-5 w-5 shrink-0 text-white/50" weight="duotone" />
-            <div className="min-w-0 flex-1 basis-44">
-              <p className="truncate text-sm font-medium text-white/90" title={video.name}>{video.name}</p>
-              <p className="mt-0.5 text-xs text-white/60">{details(video)}</p>
+          <li key={video.id} className="grid grid-cols-[4rem_minmax(0,1fr)] items-center gap-4 rounded-3xl border border-white/10 bg-white/[0.03] p-5 sm:grid-cols-[4rem_minmax(0,1fr)_auto] sm:p-6">
+            <PostThumbnail posts={[video]} className="h-16 w-16 rounded-xl border border-white/10 object-cover" />
+            <div className="min-w-0">
+              <p className="line-clamp-2 font-medium [overflow-wrap:anywhere]" title={video.name}>{video.name}</p>
+              <p className="mt-1 text-[13px] leading-5 text-white/65">{details(video)}</p>
+              {!video.ready && (video.render_status === "failed"
+                ? <p className="mt-1 text-sm text-red-300">We couldn&apos;t finish making this video.</p>
+                : <p className="mt-1 text-sm text-blue-200">We&apos;re still making this video.</p>)}
             </div>
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="col-span-full flex flex-wrap items-center gap-4 empty:hidden sm:col-span-1">
               {video.ready && (
                 <Link
                   href={`/uploads?uploadId=${encodeURIComponent(video.id)}`}
-                  aria-label={`Post ${video.name}`}
-                  className="inline-flex min-h-[40px] items-center rounded-full border border-white/10 bg-white/5 px-4 text-xs font-medium text-white/80 transition-colors hover:bg-white/10"
+                  aria-label={`Create post with ${video.name}`}
+                  className="inline-flex min-h-11 flex-1 items-center justify-center rounded-full bg-white px-5 text-sm font-semibold text-black hover:bg-white/90 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-300 sm:flex-none"
                 >
-                  Post it
+                  Create post
                 </Link>
               )}
               {video.can_delete && (
@@ -148,7 +153,7 @@ export function StoredVideosView({ videos, loadFailed, showAll, deletedName, ask
                   type="button"
                   onClick={() => onAsk(video)}
                   aria-label={`Delete ${video.name}`}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-4 text-xs font-medium text-white/70 transition-colors hover:border-red-500/30 hover:text-red-300"
+                  className="inline-flex min-h-11 items-center gap-1.5 px-2 text-sm font-medium text-white/65 hover:text-red-300 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-300"
                 >
                   <Trash className="h-3.5 w-3.5" weight="bold" />
                   Delete
@@ -159,7 +164,7 @@ export function StoredVideosView({ videos, loadFailed, showAll, deletedName, ask
         ))}
       </ul>
       {videos.length > shown.length && (
-        <button type="button" onClick={onShowAll} className="mt-3 min-h-[40px] text-sm text-white/70 underline hover:text-white">
+        <button type="button" onClick={onShowAll} className="mt-3 min-h-11 text-sm text-white/70 underline hover:text-white">
           Show all {videos.length}
         </button>
       )}

@@ -12,22 +12,30 @@ const OPTIONS: Array<{ value: Visibility; label: string; who: string }> = [
 export function YouTubeVisibility({ value, onChange }: { value: Visibility | ""; onChange: (value: Visibility) => void }) {
   const chosen = OPTIONS.find((o) => o.value === value);
   return (
-    <div>
-      <label htmlFor="yt-visibility" className="mb-1.5 block text-xs text-white/60">Who can see it</label>
-      <select
-        id="yt-visibility"
-        required
-        value={value}
-        aria-describedby="yt-visibility-hint"
-        onChange={(e) => onChange(e.target.value as Visibility)}
-        className={`w-full rounded-lg border bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-white/40 ${chosen ? "border-white/10" : "border-amber-400/60"}`}
-      >
-        {!chosen && <option value="" disabled className="bg-neutral-900">Choose one</option>}
-        {OPTIONS.map((o) => <option key={o.value} value={o.value} className="bg-neutral-900">{o.label}</option>)}
-      </select>
-      <p id="yt-visibility-hint" className={`mt-1.5 text-xs ${chosen ? "text-white/60" : "text-amber-300"}`}>
+    <fieldset id="yt-visibility" className="mt-4 min-w-0">
+      <legend className="text-sm font-medium text-white">Who can see this on YouTube?</legend>
+      <div className="mt-2 grid grid-cols-3 gap-2">
+        {OPTIONS.map((option) => (
+          <label key={option.value} className="relative cursor-pointer">
+            <input
+              type="radio"
+              name="yt-visibility"
+              value={option.value}
+              checked={value === option.value}
+              onChange={() => onChange(option.value)}
+              required
+              aria-describedby="yt-visibility-hint"
+              className="peer sr-only"
+            />
+            <span className="flex h-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-sm font-medium text-white/80 transition-colors hover:border-blue-300/40 peer-checked:border-blue-400/50 peer-checked:bg-blue-400/20 peer-checked:text-blue-200 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue-300">
+              {option.label}
+            </span>
+          </label>
+        ))}
+      </div>
+      <p id="yt-visibility-hint" aria-live="polite" className="mt-2 text-[13px] text-white/65">
         {chosen ? chosen.who : "Pick one. We'll remember it for next time."}
       </p>
-    </div>
+    </fieldset>
   );
 }
