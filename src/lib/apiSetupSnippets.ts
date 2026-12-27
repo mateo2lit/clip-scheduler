@@ -256,6 +256,11 @@ export const EXPIRY_OPTIONS: ReadonlyArray<{ value: 30 | 90 | 365 | null; label:
 
 const ACTION_LABELS: Readonly<Record<string, string>> = {
   request_denied: "Request refused",
+  connection_created: "App connected",
+  connection_updated: "App's access changed",
+  connection_revoked: "App disconnected",
+  connection_token_reuse: "App disconnected to be safe",
+  connection_code_reuse: "App disconnected to be safe",
   key_created: "Key created",
   key_updated: "Key changed",
   key_revoked: "Key revoked",

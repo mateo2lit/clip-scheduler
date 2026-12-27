@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../login/supabaseClient";
 import { LogoLink } from "@/components/LogoLink";
+import { resetPassword } from "@/lib/oauth/passwordReset";
 
 export default function ResetPasswordPage() {
   const router = useRouter();
@@ -16,6 +17,7 @@ export default function ResetPasswordPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
+  const [canSkip, setCanSkip] = useState(false);
 
   useEffect(() => {
     const init = async () => {
@@ -35,10 +37,11 @@ export default function ResetPasswordPage() {
     init();
   }, []);
 
-  const onSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  /** `skipApps`: go on although the connected AI apps could not be disconnected. */
+  const change = async (skipApps: boolean) => {
     setError(null);
     setOk(null);
+    setCanSkip(false);
 
     if (password.length < 6) {
       setError("Password must be at least 6 characters.");
@@ -51,11 +54,15 @@ export default function ResetPasswordPage() {
 
     setLoading(true);
     try {
-      const { error } = await supabase.auth.updateUser({ password });
-      if (error) throw error;
-
-      setOk("Password updated. Redirecting to login...");
-      setTimeout(() => router.push("/login"), 900);
+      // The AI apps first, then the password.
+      const result = await resetPassword(password, { skipApps });
+      if (!result.ok) {
+        setError(result.message);
+        setCanSkip(result.canSkip === true);
+        return;
+      }
+      setOk(`${result.message}Redirecting to login...`);
+      setTimeout(() => router.push("/login"), result.message.includes("AI app") ? 4000 : 900);
     } catch (err: any) {
       setError(err?.message ?? "Failed to update password.");
     } finally {
@@ -78,7 +85,7 @@ export default function ResetPasswordPage() {
         {!ready ? (
           <p className="mt-6 text-center text-sm text-white/60">Loading...</p>
         ) : (
-          <form onSubmit={onSubmit} className="mt-6 space-y-4">
+          <form onSubmit={(e) => { e.preventDefault(); void change(false); }} className="mt-6 space-y-4">
             <div className="space-y-1.5">
               <label htmlFor="new-password" className="block text-sm font-medium text-white/80">New password</label>
               <input
@@ -131,8 +138,19 @@ export default function ResetPasswordPage() {
               className="w-full rounded-full bg-white px-5 py-3 text-sm font-semibold text-black transition-colors hover:bg-white/90 disabled:opacity-60"
               style={{ pointerEvents: "auto", position: "relative", zIndex: 999999 }}
             >
-              {loading ? "Updating..." : "Update password"}
+              {loading ? "Updating..." : canSkip ? "Try again" : "Update password"}
             </button>
+            {canSkip && (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void change(true)}
+                className="w-full rounded-full border border-white/15 px-5 py-3 text-sm font-semibold text-white/80 transition-colors hover:bg-white/[0.06] disabled:opacity-60"
+                style={{ pointerEvents: "auto", position: "relative", zIndex: 999999 }}
+              >
+                Change it anyway
+              </button>
+            )}
           </form>
         )}
       </div>

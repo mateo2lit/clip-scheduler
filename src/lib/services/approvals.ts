@@ -9,6 +9,7 @@
 // pending rows is group_not_found, the same as an unknown or foreign group id.
 import { createHash } from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { appNames } from "@/lib/oauth/appNames";
 import { ONE_ACCOUNT_PER_POST } from "@/lib/accountLimits";
 import { findPinterestBoard } from "@/lib/pinterestBoardLookup";
 import {
@@ -180,7 +181,7 @@ type UploadInfo = {
 };
 type Approvable = { rows: ApprovalRow[]; accounts: Map<string, ApproverAccount>; uploads: Map<string, UploadInfo> };
 
-const APPROVAL_COLUMNS = `${POST_COLUMNS}, created_by_key_id, thumbnail_path`;
+const APPROVAL_COLUMNS = `${POST_COLUMNS}, created_by_key_id, created_by_client_id, thumbnail_path`;
 const UPLOAD_INFO_COLUMNS = "id, bucket, file_path, file_size, storage_deleted, render_status, render_job_id, duration_seconds, width, height";
 const isPlatform = (p: string): p is Platform => (PLATFORMS as readonly string[]).includes(p);
 const bucketOf = (u: UploadInfo | undefined) => u?.bucket || getUploadsBucket();
@@ -469,7 +470,11 @@ async function lookupBoard(web: WebActor, accountId: string, boardId: string, ti
 async function createdBy(teamId: string, rows: ApprovalRow[]): Promise<ApprovalView["created_by"]> {
   const source = rows[0].source === "api" || rows[0].source === "mcp" ? rows[0].source : "web";
   const keyId = rows.map((r) => r.created_by_key_id).find((k): k is string => !!k);
-  if (!keyId) return { source, key_name: null };
+  if (!keyId) {
+    // Made by a connected AI app: its name.
+    const clientId = rows.map((r) => (r as { created_by_client_id?: string | null }).created_by_client_id).find((c): c is string => !!c);
+    return { source, key_name: clientId ? ((await appNames([clientId])).get(clientId) ?? null) : null };
+  }
   const { data, error } = await supabaseAdmin.from("api_keys").select("id, name").eq("id", keyId).eq("team_id", teamId).maybeSingle<{ id: string; name: string }>();
   if (error) throw new Error(`approval key lookup failed: ${error.code ?? ""}`.trim());
   return { source, key_name: data?.name ?? null };

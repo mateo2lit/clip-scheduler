@@ -32,7 +32,8 @@ test("Settings has the AI & API tab, shown only when the API is enabled; the tab
   const page = fs.readFileSync(path.join(root, "src/app/settings/page.tsx"), "utf8");
   assert.ok(SETTINGS_TAB_IDS.includes("api"));
   assert.match(page, /\{ id: "api", label: "AI & API", subtitle: "Keys and activity" \}/);
-  assert.match(page, /tab\.id !== "api" \|\| apiTabEnabled/);
+  assert.match(page, /tab\.id !== "api" \|\| showApi/);
+  assert.match(page, /<SettingsTabs showApi=\{apiTabEnabled\}/);
   assert.match(page, /activeTab === "api" && <ApiAccessTab \/>/);
   const tab = fs.readFileSync(path.join(root, "src/components/settings/ApiAccessTab.tsx"), "utf8");
   assert.match(tab, /\/api\/api-keys\/activity/);

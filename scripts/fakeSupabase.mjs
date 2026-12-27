@@ -89,9 +89,10 @@ const RPC_PARAMS = {
  * @param options  now: start of the clock (each inserted row takes the next millisecond);
  *                 unique: { table: [[col, …], …] }; columns: { table: [col, …] } (tables listed
  *                 here refuse unknown columns, others accept anything); objects, users, sessions;
- *                 maxRows: the most rows one select returns (PostgREST's db-max-rows; Supabase uses 1000).
+ *                 maxRows: the most rows one select returns (PostgREST's db-max-rows; Supabase uses 1000);
+ *                 rpcs: { name: { required, optional, run(ctx, params) } }, more SQL functions (scripts/fakeSignIn.mjs).
  */
-export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns = {}, objects = {}, users = {}, sessions = {}, maxRows = null } = {}) {
+export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns = {}, objects = {}, users = {}, sessions = {}, maxRows = null, rpcs = {} } = {}) {
   const known = (table) => (columns[table] ? new Set(columns[table]) : null);
   for (const [t, list] of Object.entries(seed)) {
     const cols = known(t);
@@ -256,7 +257,7 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns
   }
 
   function rpcSignatureError(name, params) {
-    const sig = RPC_PARAMS[name];
+    const sig = RPC_PARAMS[name] ?? rpcs[name];
     const names = Object.keys(params ?? {});
     if (sig && sig.required.every((p) => names.includes(p)) && names.every((p) => sig.required.includes(p) || sig.optional.includes(p))) return null;
     return {
@@ -271,6 +272,7 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns
     calls.push({ table: `rpc:${name}`, op: "rpc", args: [["rpc", params]] });
     const signatureError = rpcSignatureError(name, params);
     if (signatureError) return { data: null, error: signatureError };
+    if (rpcs[name]) return { data: structuredClone(rpcs[name].run({ rows, now: () => clock, iso, nextId }, structuredClone(params))), error: null };
     if (name === "api_rate_hit") {
       const { p_actor, p_bucket, p_window_seconds, p_max, p_cost = 1 } = params;
       const start = Math.floor(clock / 1000 / p_window_seconds) * p_window_seconds;

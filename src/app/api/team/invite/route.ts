@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext, requireOwner } from "@/lib/teamAuth";
 import { sendTeamInviteEmail } from "@/lib/email";
+import { revokeForFormerMember } from "@/lib/oauth/connections";
 import { canHaveMembers, ensureOwnWorkspace, latestMembership, MAX_TEAM_MEMBERS, UNIQUE_VIOLATION } from "@/lib/workspaces";
 
 export const runtime = "nodejs";
@@ -175,6 +176,7 @@ export async function DELETE(req: Request) {
       if (!removed?.length) {
         return jsonError("That person isn't a member of your team", 404);
       }
+      await revokeForFormerMember(teamId, targetUserId); // the AI apps they connected to this workspace
 
       // They go back to the workspace they had. Only someone left without one gets their own;
       // if this fails, it is set up on their next visit (getTeamContext).

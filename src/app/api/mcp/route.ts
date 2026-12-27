@@ -62,7 +62,7 @@ export async function POST(req: Request): Promise<Response> {
   const headers = new Headers(req.headers);
   headers.delete("content-length");
   headers.delete("transfer-encoding");
-  return handleMcpPost(new Request(req.url, { method: req.method, headers, body }));
+  return handleMcpPost(new Request(req.url, { method: req.method, headers, body }), door.getActor);
 }
 
 async function methodNotAllowed(): Promise<Response> {

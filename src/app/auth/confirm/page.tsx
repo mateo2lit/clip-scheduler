@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "../../login/supabaseClient";
 import { readConfirmParams } from "@/lib/authLinks";
-import { afterSignInDestination } from "@/lib/signInFlow";
+import { afterSignInDestination, isConsentPath } from "@/lib/signInFlow";
 import { track } from "@/lib/funnel";
 import { readSignupSource } from "@/lib/signupSource";
 
@@ -56,7 +56,9 @@ export default function AuthConfirmPage() {
         // Non-fatal: the dashboard still loads.
       }
       if (isNew) track("sign_up");
-      router.replace(afterSignInDestination({ next: params.next, isNew, pendingInvites }));
+      const to = afterSignInDestination({ next: params.next, isNew, pendingInvites });
+      if (isConsentPath(to)) window.location.assign(to); // a full page load: analytics stays out of that page
+      else router.replace(to);
     })();
   }, [router]);
 

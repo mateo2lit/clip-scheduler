@@ -354,6 +354,7 @@ async function planTarget(
     source: ctx.source,
     created_by_key_id: actor.keyId ?? null,
     created_by_client_id: actor.clientId ?? null,
+    ...(actor.connectionId ? { created_by_connection_id: actor.connectionId } : {}), // never named for keys
     needs_choices: tp.needsChoices,
     ...(stored && column ? { [column]: stored } : {}),
   };

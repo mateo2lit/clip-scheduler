@@ -13,6 +13,8 @@ import { isApiEnabledForTeam } from "@/lib/apiV1/rollout";
 import { VIDEO_CONTENT_TYPES, VIDEO_EXTENSIONS, type CreateUploadInput, type ListUploadsQuery } from "@/lib/apiV1/schemas";
 import type { DropSession, Page, UploadTicketCreated, UploadView } from "@/lib/apiV1/responses";
 import { dropUrl, v1Url } from "@/lib/apiV1/urls";
+import { signInEnabled } from "@/lib/oauth/config";
+import { liveConnection } from "@/lib/oauth/connections";
 import { actorKey, checkKeyStanding, requireMode, type Actor, type KeyStandingInput, type RequestMeta } from "@/lib/auth/actor";
 import { audit, auditEntryFor, type AuditEntry } from "./audit";
 import { MAX_UPLOAD_BYTES, UPLOAD_TICKET_TTL_SECONDS, enforce, rateLimit, storageUsage } from "./limits";
@@ -435,7 +437,9 @@ export async function completeUpload(actor: Actor, id: string): Promise<UploadVi
 
 const DROP_TOKEN_FORMAT = /^[A-Za-z0-9_-]{43}$/;
 
-type DropContext = { ticket: TicketRow; keyId: string; team: { name: string | null; plan: string | null } };
+/** Who made the ticket, for the activity log: an API key, or a connected AI app. */
+type DropMaker = Pick<AuditEntry, "actorKind" | "keyId" | "clientId" | "connectionId">;
+type DropContext = { ticket: TicketRow; maker: DropMaker; team: { name: string | null; plan: string | null } };
 
 /** The token from `Authorization: Drop <token>`; drop_link_invalid when missing. */
 export function dropTokenFrom(req: Request): string {
@@ -453,13 +457,21 @@ function sameHash(a: string, b: string): boolean {
 /**
  * A drop link lives only as long as its key could still act: the key that created the ticket must
  * pass checkKeyStanding (not revoked or expired, its user still in the team, access active). Every
- * refusal, and any ticket not made by an API key (OAuth clients are refused for now), reads as the
- * same drop_link_expired, so a link-holder learns nothing about the workspace. No audit row: the
- * drop rate limits already bound these requests. Returns the key id and the team (name, plan).
+ * refusal reads as the same drop_link_expired, so a link-holder learns nothing about the workspace.
+ * A ticket made by a connected AI app lives as long as its connection, in the same way. No audit row:
+ * the drop rate limits already bound these requests. Returns who made it and the team (name, plan).
  */
 async function liveDropKey(ticket: TicketRow): Promise<Omit<DropContext, "ticket">> {
   const [kind, keyId = ""] = ticket.actor.split(":");
-  if (kind !== "key" || !isUuid(keyId)) throw dropLinkExpired();
+  if (!isUuid(keyId)) throw dropLinkExpired();
+  if (kind === "oauth" && signInEnabled()) {
+    const connection = await liveConnection(keyId);
+    if (!connection || connection.team_id !== ticket.team_id || connection.user_id !== ticket.user_id) throw dropLinkExpired();
+    const standing = await checkKeyStanding(connection);
+    if (!standing.ok) throw dropLinkExpired();
+    return { maker: { actorKind: "oauth", clientId: connection.client_id, connectionId: keyId }, team: standing.team };
+  }
+  if (kind !== "key") throw dropLinkExpired();
   const { data: key, error } = await supabaseAdmin
     .from("api_keys")
     .select("team_id, user_id, expires_at, revoked_at")
@@ -469,7 +481,7 @@ async function liveDropKey(ticket: TicketRow): Promise<Omit<DropContext, "ticket
   if (!key || key.team_id !== ticket.team_id || key.user_id !== ticket.user_id) throw dropLinkExpired();
   const standing = await checkKeyStanding(key);
   if (!standing.ok) throw dropLinkExpired();
-  return { keyId, team: standing.team };
+  return { maker: { actorKind: "api_key", keyId }, team: standing.team };
 }
 
 /**
@@ -496,12 +508,11 @@ async function lookupDropTicket(token: string, meta: RequestMeta): Promise<DropC
 }
 
 /** Audited as the ticket's key, marked as coming from the drop page. */
-function dropAuditEntry({ ticket, keyId }: DropContext, meta: RequestMeta): Finisher["entry"] {
+function dropAuditEntry({ ticket, maker }: DropContext, meta: RequestMeta): Finisher["entry"] {
   return (action, outcome, detail) => ({
     teamId: ticket.team_id,
     userId: ticket.user_id,
-    actorKind: "api_key",
-    keyId,
+    ...maker,
     action,
     targetType: "upload",
     targetId: ticket.id,

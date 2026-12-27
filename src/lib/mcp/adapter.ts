@@ -6,7 +6,10 @@
 // outputSchema again by the library.
 import { createMcpHandler } from "mcp-handler";
 import type { Actor } from "@/lib/auth/actor";
+import { SCOPE, signInEnabled } from "@/lib/oauth/config";
 import { resolveMcpActor } from "./auth";
+import { connectionToolError } from "./connectionErrors";
+import { toolError } from "./errors";
 import { callTool, listTools, SERVER_INFO, SERVER_INSTRUCTIONS, TOOLS, type ToolListing } from "./server";
 import type { AnyMcpTool, ToolCallResult } from "./types";
 import { BOX_RESOURCES, UI_EXTENSION, boxResource, drawsBoxes } from "./ui/resource";
@@ -32,15 +35,22 @@ function toLibraryResult(r: ToolCallResult) {
   return r.isError && !ERROR_STRUCTURED ? { isError: true, content: r.content } : r;
 }
 
-export async function handleMcpPost(req: Request): Promise<Response> {
+/** A tool's own _meta (its box, who may call it) and, for ChatGPT, how it is reached: only while signing in is possible. */
+function toolMeta(tool: AnyMcpTool): { _meta?: Record<string, unknown> } {
+  const meta = { ...tool.meta, ...(signInEnabled() ? { securitySchemes: [{ type: "oauth2", scopes: [SCOPE] }] } : {}) };
+  return Object.keys(meta).length > 0 ? { _meta: meta } : {};
+}
+
+/** `connected`: the actor of a signed-in AI app, from the door (checkMcpDoor). Without it the request carries an API key. */
+export async function handleMcpPost(req: Request, connected?: () => Promise<Actor>): Promise<Response> {
   let actor: Promise<Actor> | null = null;
-  const getActor = () => (actor ??= resolveMcpActor(req)); // resolved lazily, once, only for tools/call
+  const getActor = () => (actor ??= connected ? connected() : resolveMcpActor(req)); // resolved lazily, once, only for tools/call
   const handler = createMcpHandler((server) => {
     for (const tool of TOOLS) {
       server.registerTool(tool.name, {
         title: tool.title, description: tool.description, inputSchema: libraryInput(tool), outputSchema: tool.output,
-        annotations: { title: tool.title, ...tool.annotations }, ...(tool.meta ? { _meta: tool.meta } : {}),
-      }, async (args: unknown, ctx) => toLibraryResult(await callTool(TOOLS, tool.name, args, getActor, { drawsBoxes: drawsBoxes(ctx.mcpReq.envelope) })));
+        annotations: { title: tool.title, ...tool.annotations }, ...toolMeta(tool),
+      }, async (args: unknown, ctx) => toLibraryResult(await callTool(TOOLS, tool.name, args, getActor, { drawsBoxes: drawsBoxes(ctx.mcpReq.envelope) }, connected ? connectionToolError : toolError)));
     }
     for (const { uri, name, title } of BOX_RESOURCES) {
       server.registerResource(name, uri, { title, mimeType: boxResource(uri).mimeType }, async () => ({ contents: [boxResource(uri)] }));

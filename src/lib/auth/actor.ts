@@ -20,7 +20,8 @@ export type Actor = RequestMeta & {
   teamId: string;
   role: "owner" | "admin" | "member";
   keyId?: string; // api_key actors
-  clientId?: string; // oauth actors (Phase 2)
+  clientId?: string; // oauth actors: the AI app
+  connectionId?: string; // oauth actors: the row in oauth_connections
   keyName: string | null;
   keyExpiresAt: string | null;
   mode: ActorMode;
@@ -53,9 +54,9 @@ const ACTIVE_STATUSES = ["trialing", "active"];
 const toRole = (r: unknown): Role => (r === "owner" || r === "admin" ? r : "member");
 const toMode = (m: unknown): ActorMode => (m === "prepare" || m === "auto" ? m : "read");
 
-/** "key:<keyId>" for API keys; "oauth:<clientId>:<userId>" for OAuth clients (Phase 2). */
+/** "key:<keyId>" for API keys; "oauth:<connectionId>" for connected AI apps (src/lib/oauth/connectionActor.ts). */
 export function actorKey(actor: Actor): string {
-  return actor.kind === "api_key" ? `key:${actor.keyId}` : `oauth:${actor.clientId}:${actor.userId}`;
+  return actor.kind === "api_key" ? `key:${actor.keyId}` : `oauth:${actor.connectionId}`;
 }
 
 /** Throws forbidden_mode for read-only keys; `action` completes "it cannot …" ("create uploads"). */

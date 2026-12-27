@@ -6,6 +6,7 @@
 // the report lists what was skipped or stopped early, and the next night carries on.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getUploadsBucket } from "@/lib/uploadsBucket";
+import { pruneSignIn } from "@/lib/oauth/cleanup";
 import { audit } from "./audit";
 import { IDEMPOTENCY_ABANDONED_MS, IDEMPOTENCY_TTL_MS } from "./idempotency";
 import { PENDING_APPROVAL_DAYS } from "./limits";
@@ -22,6 +23,8 @@ export type ApiCleanupReport = {
   rate_rows_pruned: number;
   idempotency_rows_pruned: number;
   audit_rows_pruned: number;
+  /** Old sign-in requests, codes, tokens, connections and app registrations. */
+  sign_in_rows_pruned: number;
   /** Tags of the steps that failed (in whole or for some items). */
   errors: string[];
   /** Tags of the steps not started because the time was up. */
@@ -33,7 +36,7 @@ export type ApiCleanupReport = {
 /** False once the run's time is up (and the step is then recorded as stopped early). */
 type More = () => boolean;
 
-type Tag = "expire_approvals" | "stale_tickets" | "sweep_tickets" | "unused_uploads" | "prune_rate" | "prune_idempotency" | "prune_audit";
+type Tag = "expire_approvals" | "stale_tickets" | "sweep_tickets" | "unused_uploads" | "prune_rate" | "prune_idempotency" | "prune_audit" | "prune_sign_in";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -416,6 +419,7 @@ const STEPS: [Tag, (r: ApiCleanupReport, more: More) => Promise<void>][] = [
   ["prune_rate", pruneRate],
   ["prune_idempotency", pruneIdempotency],
   ["prune_audit", pruneAudit],
+  ["prune_sign_in", async (report) => { report.sign_in_rows_pruned += await pruneSignIn(); }],
 ];
 
 /**
@@ -436,6 +440,7 @@ export async function runApiCleanup(
     rate_rows_pruned: 0,
     idempotency_rows_pruned: 0,
     audit_rows_pruned: 0,
+    sign_in_rows_pruned: 0,
     errors: [],
     skipped: [],
     stopped_early: [],

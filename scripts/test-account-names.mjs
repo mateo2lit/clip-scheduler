@@ -37,7 +37,7 @@ test("a rename without a name or by a member is refused, and another team's acco
 });
 
 test("the website shows the person's own label first, everywhere it names an account", () => {
-  for (const file of ["src/lib/accountNames.ts", "src/app/posted/page.tsx", "src/app/uploads/page.tsx", "src/app/api/comments/route.ts", "src/app/api/analytics/metrics/route.ts"]) {
+  for (const file of ["src/lib/accountNames.ts", "src/app/posted/page.tsx", "src/lib/uploadDefaults.ts", "src/app/uploads/done/page.tsx", "src/app/api/comments/route.ts", "src/app/api/analytics/metrics/route.ts"]) {
     const source = fs.readFileSync(path.join(root, file), "utf8");
     assert.match(source, /\.label \|\| \w+\.profile_name/, file);
     assert.doesNotMatch(source, /profile_name \|\| \w+\.label/, file);

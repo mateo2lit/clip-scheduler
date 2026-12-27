@@ -6,7 +6,7 @@ import { AI_CONSENT_VERSION } from "@/lib/aiConsent";
 import type { WebActor } from "@/lib/auth/actor";
 import { auditEntryFor, writeAudit } from "./audit";
 
-/** `target`: the key's id, or (for a connected app) the client's id. `appName` null = an API key. */
-export async function recordAiConsent(web: WebActor, target: { type: "api_key" | "oauth_client"; id: string }, appName: string | null = null): Promise<void> {
+/** `target`: the key's id, or (for a connected app) the connection's id. `appName` null = an API key. */
+export async function recordAiConsent(web: WebActor, target: { type: "api_key" | "oauth_connection"; id: string }, appName: string | null = null): Promise<void> {
   await writeAudit(auditEntryFor(web, "ai_consent", "ok", target, `text version ${AI_CONSENT_VERSION}${appName ? `, ${appName}` : ""}`));
 }

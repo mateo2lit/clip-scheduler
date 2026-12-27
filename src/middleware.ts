@@ -56,9 +56,10 @@ export async function middleware(req: NextRequest) {
 
   const { pathname } = req.nextUrl;
 
-  const isProtected = PROTECTED_PATHS.some(
-    (p) => pathname === p || pathname.startsWith(p + "/")
-  );
+  const isProtected =
+    PROTECTED_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/")) ||
+    // Connecting an AI app. While that is switched off the page does not exist, so nobody is sent to log in for it.
+    (pathname === "/oauth/consent" && (process.env.OAUTH_SIGN_IN ?? "").trim().toLowerCase() === "on");
 
   if (isProtected && !session) {
     const loginUrl = new URL("/login", req.url);
