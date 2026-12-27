@@ -88,9 +88,9 @@ test("editing a pending row restarts its pending_since (expiry clock and approva
   assert.deepEqual([db.tables.scheduled_posts[0].status, db.tables.scheduled_posts[0].pending_since], ["pending_approval", iso(NOW)]);
 });
 
-test("a time-only change stays scheduled, re-checks caps and the past rule", async () => {
+test("with an Auto key a time-only change stays scheduled; caps and the past rule are re-checked", async () => {
   const db = makeDb({ scheduled_posts: [row()] });
-  await svc(db).updatePost(testActor(), P, { scheduled_for: "2026-12-11T09:00:00+01:00" });
+  await svc(db).updatePost(testActor({ mode: "auto" }), P, { scheduled_for: "2026-12-11T09:00:00+01:00" });
   assert.deepEqual([db.tables.scheduled_posts[0].status, db.tables.scheduled_posts[0].scheduled_for], ["scheduled", "2026-12-11T08:00:00.000Z"]);
   await assert.rejects(svc(db).updatePost(testActor(), P, { scheduled_for: iso(NOW - HOUR) }), (e) => e.code === "validation_failed");
   const busyAt = NOW + 30 * HOUR;
@@ -121,9 +121,9 @@ test("cancel deletes a pending or scheduled row and logs it", async () => {
   assert.ok(db.tables.uploads.some((u) => u.id === UP.ready));
 });
 
-test("retry: failed only, back to scheduled without approval; not when the file is gone or the platform is off", async () => {
+test("retry with an Auto key: failed only, back to scheduled without approval; not when the file is gone or the platform is off", async () => {
   const db = makeDb({ scheduled_posts: [row({ status: "failed", last_error: "boom", scheduled_for: iso(NOW - 30 * HOUR) })] });
-  const out = plain(await svc(db).retryPost(testActor(), P));
+  const out = plain(await svc(db).retryPost(testActor({ mode: "auto" }), P));
   // It goes out now, so it is counted (caps) at now; the key's posts-per-day allowance is spent.
   assert.deepEqual([out.status, out.approval_required, db.tables.scheduled_posts[0].last_error, db.tables.scheduled_posts[0].scheduled_for], ["scheduled", false, null, iso(NOW)]);
   assert.deepEqual(db.tables.api_rate_counters.filter((c) => c.bucket === "posts").map((c) => c.count), [1]);
@@ -208,10 +208,65 @@ test("a website text override that would hide the edit is refused", async () => 
   assert.equal(db.tables.scheduled_posts[0].scheduled_for, iso(NOW + 2 * HOUR));
 });
 
-test("drafts: read-only for PATCH, but they can be cancelled", async () => {
+test("drafts: read-only for PATCH, but an Auto key can cancel them", async () => {
   const db = makeDb({ scheduled_posts: [row({ status: "draft", source: "web" })] });
   await assert.rejects(svc(db).updatePost(testActor(), P, { caption: "x" }), (e) => e.code === "post_not_editable" && /draft/.test(e.message));
-  assert.deepEqual(plain(await svc(db).cancelPost(testActor(), P)), { id: P, deleted: true });
+  assert.deepEqual(plain(await svc(db).cancelPost(testActor({ mode: "auto" }), P)), { id: P, deleted: true });
+});
+
+// ---- A prepare key: nothing it does publishes at a time, or in a state, no person approved ----
+
+const website = { source: "web", approved_at: null, approved_by: null };
+
+test("a Prepare key moving a scheduled post to another time sends it back to approval, whoever made or approved it", async () => {
+  const bsky = { provider: "bluesky", platform_account_id: A.bsky };
+  for (const over of [{}, website, { source: null, approved_at: null }, bsky, { ...bsky, ...website }]) {
+    const db = makeDb({ scheduled_posts: [row(over)] }); const emails = emailMock();
+    const out = plain(await svc(db, emails).updatePost(testActor(), P, { scheduled_for: iso(NOW + 2 * HOUR) }));
+    const r = db.tables.scheduled_posts[0];
+    assert.deepEqual([out.status, out.approval_url, r.status, r.scheduled_for, r.pending_since, r.approved_at, r.approved_by],
+      ["pending_approval", `https://clipdash.test/approve/${G}`, "pending_approval", iso(NOW + 2 * HOUR), iso(NOW), null, null], JSON.stringify(over));
+    assert.deepEqual(emails.sent.map((m) => m.name), ["sendApprovalNeededEmail"]);
+  }
+  // Sending the time it already has changes nothing.
+  const same = makeDb({ scheduled_posts: [row()] }); const quiet = emailMock();
+  assert.equal(plain(await svc(same, quiet).updatePost(testActor(), P, { scheduled_for: iso(NOW + HOUR) })).status, "scheduled");
+  assert.deepEqual([same.tables.scheduled_posts[0].approved_at, quiet.sent.length], [iso(NOW - HOUR), 0]);
+  assert.equal(same.calls.filter((q) => q.table === "scheduled_posts" && q.op === "update").length, 0);
+});
+
+test("a Prepare key retrying a failed post always sends it to approval, even one a person approved or made", async () => {
+  for (const over of [{}, website, { approved_at: null, approved_by: null }, { provider: "bluesky", platform_account_id: A.bsky }]) {
+    const db = makeDb({ scheduled_posts: [row({ status: "failed", last_error: "boom", scheduled_for: iso(NOW - 30 * HOUR), ...over })] }); const emails = emailMock();
+    const out = plain(await svc(db, emails).retryPost(testActor(), P));
+    const r = db.tables.scheduled_posts[0];
+    assert.deepEqual([out.status, r.status, r.pending_since, r.approved_at, r.approved_by, r.last_error], ["pending_approval", "pending_approval", iso(NOW), null, null, null], JSON.stringify(over));
+    assert.deepEqual(emails.sent.map((m) => m.name), ["sendApprovalNeededEmail"]);
+  }
+  // Held by the platform: approving it would upload it again, so it is refused and stays failed.
+  const held = makeDb({ scheduled_posts: [row({ status: "failed", ig_container_id: "their-id", last_error: "Still processing at Instagram." })] });
+  await assert.rejects(svc(held).retryPost(testActor(), P), (e) => e.code === "post_not_retryable" && e.details.reason === "may_be_live");
+  assert.equal(held.tables.scheduled_posts[0].status, "failed");
+});
+
+test("a Prepare key can cancel only posts made through the API or MCP, never the person's own from the website", async () => {
+  for (const source of ["api", "mcp"]) {
+    for (const status of ["scheduled", "pending_approval"]) {
+      const db = makeDb({ scheduled_posts: [row({ source, status })] });
+      assert.deepEqual(plain(await svc(db).cancelPost(testActor(), P)), { id: P, deleted: true }, `${source} ${status}`);
+    }
+  }
+  for (const source of ["web", null]) {
+    for (const status of ["scheduled", "draft", "pending_approval"]) {
+      const db = makeDb({ scheduled_posts: [row({ source, status })] });
+      await assert.rejects(svc(db).cancelPost(testActor(), P),
+        (e) => e.code === "post_not_editable" && e.status === 409 && e.details.reason === "made_on_website" && /Nothing was deleted/.test(e.message) && /on the website/.test(e.message));
+      assert.equal(db.tables.scheduled_posts.length, 1, `${source} ${status}`);
+      assert.equal(db.tables.api_audit_log.length, 0);
+      // An Auto key keeps being able to.
+      assert.equal((await svc(db).cancelPost(testActor({ mode: "auto" }), P)).deleted, true);
+    }
+  }
 });
 
 test("going back to pending: emailed again even if emailed minutes ago; a row without a group becomes its own group", async () => {
@@ -268,7 +323,7 @@ test("retry re-checks the account cap and the project YouTube guard", async () =
   const twice = makeDb({ scheduled_posts: [
     row({ status: "failed", scheduled_for: iso(NOW - 40 * HOUR) }), row({ id: P2, status: "failed", scheduled_for: iso(NOW - 40 * HOUR) }), ...busy.slice(1),
   ] });
-  assert.equal(plain(await svc(twice).retryPost(testActor(), P)).status, "scheduled");
+  assert.equal(plain(await svc(twice).retryPost(testActor({ mode: "auto" }), P)).status, "scheduled");
   await assert.rejects(svc(twice).retryPost(testActor(), P2), code("cap_reached"));
   assert.equal(twice.tables.scheduled_posts.find((r) => r.id === P2).status, "failed");
   const ytRows = Array.from({ length: 80 }, (_, n) => ({ id: id(2000 + n), team_id: T.otherTeam, provider: "youtube", source: "api", status: "posted",
@@ -301,9 +356,9 @@ test("retry of a post no person approved: scheduled only if it could still skip 
 
   // A person approved it (or it was made on the website): retried as before.
   const approved = makeDb({ scheduled_posts: [{ ...auto, approved_at: iso(NOW - 31 * HOUR), approved_by: U.me }] });
-  assert.equal(plain(await svc(approved).retryPost(testActor(), P)).status, "scheduled");
+  assert.equal(plain(await svc(approved).retryPost(testActor({ mode: "auto" }), P)).status, "scheduled");
   const web = makeDb({ scheduled_posts: [{ ...auto, source: "web" }] });
-  assert.equal(plain(await svc(web).retryPost(testActor(), P)).status, "scheduled");
+  assert.equal(plain(await svc(web).retryPost(testActor({ mode: "auto" }), P)).status, "scheduled");
 
   // TikTok always needs its per-post choices again.
   const tt = makeDb({ scheduled_posts: [row({ provider: "tiktok", platform_account_id: A.tt, status: "failed", approved_at: null, approved_by: null })] });

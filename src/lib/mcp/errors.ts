@@ -22,9 +22,8 @@ export const TOOL_HINTS: Partial<Record<ApiErrorCode, string>> = {
   post_not_found: "list_posts lists current posts.",
   group_not_found: "list_posts lists current posts.",
   post_not_editable:
-    "get_post shows the post's current status. A draft made on the website cannot be edited here, but cancel_post deletes it.",
-  post_not_retryable:
-    "get_post shows the post's current status. A draft made on the website cannot be edited here, but cancel_post deletes it.",
+    "get_post shows the post's current status and source. A draft made on the website cannot be edited here, and only a key with mode auto can cancel what was made there.",
+  post_not_retryable: "get_post shows the post's current status.",
   duplicate_post:
     "get_post with post_id = error.details.existing_post_id shows the existing post. create_post with allow_duplicate: true posts the same video to that account again.",
   x_duplicate_across_accounts:

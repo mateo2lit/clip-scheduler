@@ -198,7 +198,7 @@ export function mcpAgentInstructions(): string {
     `- To get a video in, call create_upload. If you can run commands on the computer that has the file, PUT the file to put.url with the headers given (the curl field has a ready command), then call complete_upload. If you can't, give me browser_upload_url; I'll drop the file there within 2 hours. Then call get_upload until its status is "completed" and usable is true.`,
     "- Call validate_post before create_post and fix what it reports, including each target's warnings and published_text.will_fail.",
     "- Give create_post a new idempotency_key for each new post, and reuse the same key if you retry after an error or a timeout. If create_post says duplicate_post, the post already exists: use get_post instead of posting again.",
-    "- If the result says the post is waiting for approval, show me approval_url. Nothing is published until I approve it there. Editing a post, or retrying one that never had my approval, can send it back for approval: check approval_required in the result.",
+    "- If the result says the post is waiting for approval, show me approval_url. Nothing is published until I approve it there. Editing a post, moving it to another time or retrying it can send it back for approval: check approval_required in the result.",
     '- Times need a UTC offset, like 2026-12-10T15:00:00Z. {"type":"now"} posts as soon as it\'s approved.',
     "- TikTok privacy and interaction choices are mine to make on the approval page; don't send them.",
     "- When a tool returns an error, read error.message and error.tool_hint: they say what to do next.",
@@ -233,7 +233,7 @@ export function modeOptions(publishModes: Record<string, string>): Array<{ value
       : `Like Prepare posts, but ${joinNames(autoNames)} ${autoNames.length === 1 ? "publishes" : "publish"} without your approval. Every other platform needs your approval or isn't available through the API yet.`;
   return [
     { value: "read", label: MODE_LABELS.read, description: "Can look at your accounts, uploads and posts. Can't create or change anything." },
-    { value: "prepare", label: MODE_LABELS.prepare, description: "Can upload videos and prepare posts. Nothing is published until you approve it." },
+    { value: "prepare", label: MODE_LABELS.prepare, description: "Can upload videos and prepare posts. Nothing is published until you approve it, and a post it edits, moves or retries waits for you again. It can't cancel posts you made on the website." },
     { value: "auto", label: MODE_LABELS.auto, description: auto },
   ];
 }

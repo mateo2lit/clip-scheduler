@@ -123,20 +123,31 @@ test("update_post: an auto key's text edit on a scheduled Bluesky post stays sch
   assert.deepEqual([pending.tables.scheduled_posts[0].status, pending.tables.scheduled_posts[0].pending_since], ["pending_approval", iso(NOW)]);
 });
 
-test("cancel_post deletes, website drafts included; a second cancel finds nothing", async () => {
+test("update_post with a prepare key: a new time goes back to approval and says where", async () => {
+  const db = mcpDb({ scheduled_posts: [stored()] });
+  const out = await tools(db)("update_post", { post_id: P, scheduled_for: iso(NOW + 2 * HOUR) });
+  assert.deepEqual([out.structuredContent.status, db.tables.scheduled_posts[0].approved_at], ["pending_approval", null]);
+  assert.match(out.content[0].text, new RegExp(`Nothing is published until it is approved at https://clipdash\\.test/approve/${G}`));
+});
+
+test("cancel_post deletes; a second cancel finds nothing; what was made on the website needs an auto key", async () => {
   const db = mcpDb({ scheduled_posts: [stored({ status: "pending_approval" })] });
   const out = await tools(db)("cancel_post", { post_id: P });
   assert.deepEqual(out.structuredContent, { id: P, deleted: true });
   assert.equal(out.content[0].text, `Post ${P} was cancelled and deleted.`);
   assert.equal((await tools(db)("cancel_post", { post_id: P })).structuredContent.error.code, "post_not_found");
   const draft = mcpDb({ scheduled_posts: [stored({ status: "draft", source: "web", approved_at: null, approved_by: null })] });
-  assert.deepEqual((await tools(draft)("cancel_post", { post_id: P })).structuredContent, { id: P, deleted: true });
+  const refused = await tools(draft)("cancel_post", { post_id: P });
+  assert.equal(refused.structuredContent.error.code, "post_not_editable");
+  assert.match(refused.content[0].text, /made on the Clip Dash website.*Nothing was deleted/);
+  assert.equal(draft.tables.scheduled_posts.length, 1);
+  assert.deepEqual((await tools(draft)("cancel_post", { post_id: P }, mcpActor({ mode: "auto" }))).structuredContent, { id: P, deleted: true });
   assert.equal(draft.tables.scheduled_posts.length, 0);
 });
 
 test("retry_post: failed only; scheduled for now and one post of the key's allowance spent", async () => {
   const db = mcpDb({ scheduled_posts: [stored({ status: "failed", last_error: "boom", scheduled_for: iso(NOW - 30 * HOUR) })] });
-  const out = await tools(db)("retry_post", { post_id: P });
+  const out = await tools(db)("retry_post", { post_id: P }, mcpActor({ mode: "auto" }));
   assert.deepEqual([out.structuredContent.status, out.structuredContent.approval_required, db.tables.scheduled_posts[0].scheduled_for], ["scheduled", false, iso(NOW)]);
   assert.equal(out.content[0].text, `Post ${P} is scheduled again for now; the publisher picks it up within a few minutes.`);
   assert.ok(db.calls.some((c) => c.table === "rpc:api_rate_hit" && c.args[0][1].p_bucket === "posts"));
@@ -175,10 +186,10 @@ test("create_post: an auto key with a set time is scheduled for that time, witho
   assert.match(out.content[0].text, new RegExp(`, scheduled for ${at.replace(/[.]/g, "\\.")}\\. No approval is needed for these accounts\\.$`));
 });
 
-test("update_post on a website draft: post_not_editable, and the hint says cancel_post can delete it", async () => {
+test("update_post on a website draft: post_not_editable, and the hint says who can cancel it", async () => {
   const out = await tools(mcpDb({ scheduled_posts: [stored({ status: "draft", source: "web", approved_at: null, approved_by: null })] }))("update_post", { post_id: P, caption: "new" });
   assert.equal(out.structuredContent.error.code, "post_not_editable");
-  assert.match(out.content[0].text, /cancel_post deletes it/);
+  assert.match(out.content[0].text, /only a key with mode auto can cancel/);
 });
 
 test("update_post that changes nothing says so", async () => {
@@ -205,12 +216,12 @@ test("update_post and retry_post results are kept within the result budget", asy
   assert.deepEqual([small.structuredContent.caption, small.structuredContent.text_shortened], ["new", false]);
 });
 
-test("retry_post: a post that skipped approval and cannot skip it now goes back to approval, and the approver is emailed", async () => {
-  const db = mcpDb({ scheduled_posts: [stored({ status: "failed", last_error: "boom", approved_at: null, approved_by: null, scheduled_for: iso(NOW - 30 * HOUR) })] });
+test("retry_post with a prepare key: back to approval even though a person approved it before, and the approver is emailed", async () => {
+  const db = mcpDb({ scheduled_posts: [stored({ status: "failed", last_error: "boom", scheduled_for: iso(NOW - 30 * HOUR) })] });
   const emails = emailMock();
   const out = await tools(db, emails)("retry_post", { post_id: P });
   assert.deepEqual([out.structuredContent.status, out.structuredContent.approval_required, out.structuredContent.approval_url],
     ["pending_approval", true, `https://clipdash.test/approve/${G}`]);
-  assert.match(out.content[0].text, new RegExp(`^Post ${P} was created without a person's approval and cannot skip approval now, so it is waiting for approval: nothing is published until it is approved at https://clipdash\\.test/approve/${G}\\.`));
+  assert.match(out.content[0].text, new RegExp(`^Post ${P} is waiting for approval: nothing is published until it is approved at https://clipdash\\.test/approve/${G}\\.`));
   assert.deepEqual(emails.sent.map((m) => m.name), ["sendApprovalNeededEmail"]);
 });

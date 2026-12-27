@@ -195,22 +195,22 @@ export const ROUTES: RouteDoc[] = [
     summary: "Change a post's text or time",
     description:
       "Changes caption (description is another name for it), title and/or scheduled_for of a post that is pending_approval or scheduled. "
-      + "A text change on a scheduled post sends it back for approval unless it could skip approval now. Any change to a pending post restarts its 7-day approval window. "
-      + "A time change keeps the status. Sending values equal to the current ones changes nothing.",
+      + "With a prepare key, any change to a scheduled post (its time too) sends it back for approval. With an auto key, a text change does so unless the post was made through the API and could skip approval now, and a time change keeps the status. "
+      + "Any change to a pending post restarts its 7-day approval window. Sending values equal to the current ones changes nothing.",
     errors: [...WRITE_ERRORS, "forbidden_mode", "validation_failed", "post_not_found", "post_not_editable", "platform_disabled", "caption_too_long", "cap_reached"],
   },
   {
     method: "delete", path: "/posts/{id}", operationId: "cancelPost", tag: "Posts", response: "DeletedPost", status: 200,
     summary: "Cancel a post",
-    description: "Deletes a post that is pending_approval or scheduled, or a draft made on the website. The upload is not deleted with it. " + RETENTION,
+    description: "Deletes a post that is pending_approval or scheduled. A prepare key can cancel only posts made through the API (post_not_editable otherwise, and nothing is deleted); an auto key also posts and drafts made on the website. The upload is not deleted with it. " + RETENTION,
     errors: [...WRITE_ERRORS, "forbidden_mode", "post_not_found", "post_not_editable"],
   },
   {
     method: "post", path: "/posts/{id}/retry", operationId: "retryPost", tag: "Posts", response: "PostView", status: 200,
     summary: "Retry a failed post",
     description:
-      "Sends a failed post again now. A post a person approved, or one made on the website, goes back to scheduled. A post created through the API that skipped approval "
-      + "goes back to scheduled only if it could skip approval now; otherwise it waits for approval again. Counts toward this key's posts per day and the account's 24-hour limit. "
+      "Sends a failed post again now. With a prepare key it always waits for approval first, even if a person approved it before. With an auto key, a post a person approved, or one made on the website, goes back to scheduled, "
+      + "and a post that skipped approval does so only if it could skip it now; otherwise it waits for approval again. Counts toward this key's posts per day and the account's 24-hour limit. "
       + "A post is never sent twice: when the platform already has the video, the post goes back to processing and Clip Dash checks on it; when it may already be live, the retry is refused (post_not_retryable) and a person decides on the website.",
     errors: [...WRITE_ERRORS, "forbidden_mode", "post_not_found", "post_not_retryable", "platform_disabled", "upload_deleted", "upload_not_ready", "cap_reached"],
   },
@@ -403,7 +403,7 @@ const INTRO = [
   "Upload a video to Clip Dash and schedule it to the social accounts a person connected there (YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, Pinterest). Written for developers and for AI agents.",
   "",
   "Keys: send `Authorization: Bearer cd_live_...`. A person creates keys in Clip Dash under Settings > AI & API. A key acts for the person who created it and reaches only the accounts that person connected, narrowed by the key's account list. "
-    + "Modes: read (read and validate only), prepare (posts wait for approval), auto (posts skip approval only where the account's publish_mode is auto).",
+    + "Modes: read (read and validate only), prepare (new posts wait for approval, and so do posts the key changes or retries), auto (posts skip approval only where the account's publish_mode is auto).",
   "",
   "Approval: created posts wait for the account owner's approval in Clip Dash unless the response says otherwise. While they wait, approval_required is true and approval_url is the page where that person approves or rejects them; "
     + "posts not approved within 7 days are deleted. TikTok's privacy, comment, duet, stitch and branded-content choices are made by a person on the approval page, so the API does not accept them.",

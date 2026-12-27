@@ -162,11 +162,13 @@ export const API_ERRORS = {
   post_not_editable: {
     status: 409,
     message: (d) =>
-      d.status === "draft"
-        ? `Post ${d.post_id} is a draft made on the Clip Dash website, so it can't be changed through the API. Finish it on the website, or cancel it with DELETE /api/v1/posts/${d.post_id}.`
-        : d.status === "pending_approval" || d.status === "scheduled"
-          ? `Post ${d.post_id} changed while you were editing it. Read it again with GET /api/v1/posts/${d.post_id} and retry.`
-          : `Post ${d.post_id} is ${d.status}, so it can no longer be changed or cancelled. Only posts that are pending_approval or scheduled can be.`,
+      d.reason === "made_on_website"
+        ? `Post ${d.post_id} was made on the Clip Dash website, and a key with mode "prepare" can only cancel posts made through the API. Nothing was deleted. The person can cancel it on the website.`
+        : d.status === "draft"
+          ? `Post ${d.post_id} is a draft made on the Clip Dash website, so it can't be changed through the API. Finish it on the website.`
+          : d.status === "pending_approval" || d.status === "scheduled"
+            ? `Post ${d.post_id} changed while you were editing it. Read it again with GET /api/v1/posts/${d.post_id} and retry.`
+            : `Post ${d.post_id} is ${d.status}, so it can no longer be changed or cancelled. Only posts that are pending_approval or scheduled can be.`,
   },
   post_not_retryable: {
     status: 409,

@@ -221,7 +221,7 @@ test("through the route: update_post, cancel_post and retry_post", async () => {
   const failed = mcpDb({ scheduled_posts: [stored({ status: "failed", last_error: "boom", scheduled_for: iso(NOW - 30 * HOUR) })] });
   const retried = await toolCall(POST_(failed), "retry_post", { post_id: P });
   assert.notEqual(retried.isError, true, retried.content?.[0]?.text);
-  assert.deepEqual([retried.structuredContent.status, failed.tables.scheduled_posts[0].scheduled_for], ["scheduled", iso(NOW)]);
+  assert.deepEqual([retried.structuredContent.status, failed.tables.scheduled_posts[0].scheduled_for], ["pending_approval", iso(NOW)]);
   assert.ok(failed.tables.api_audit_log.some((r) => r.action === "post_retried" && r.channel === "mcp"));
 });
 

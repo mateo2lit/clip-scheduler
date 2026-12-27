@@ -662,6 +662,9 @@ function checkEditedText(row: PostRow, account: AccountRow, text: { title: strin
   if (tooLong) throw tooLong;
 }
 
+/** True for a post or draft made on the website (source "web", or none on a legacy row). */
+const madeOnWebsite = (row: PostRow): boolean => row.source !== "api" && row.source !== "mcp";
+
 type EditPlan = { values: Record<string, unknown>; changed: string[]; backToPending: boolean };
 
 /** What an edit writes, or null when it changes nothing. Throws for a status, platform, text or time it may not take. */
@@ -691,19 +694,19 @@ async function planEdit(actor: Actor, row: PostRow, account: AccountRow, input: 
 
   // Any edit of a pending row restarts its pending_since: its 7-day clock, and the value an approval
   // page loaded earlier must match (so that page cannot write back an old time or approve old text).
-  // On a scheduled row a time change keeps the status; a text change takes it back to approval
-  // unless it could skip approval now, as at creation (then it is no longer "approved" by anyone).
-  // A website post (source "web", or none on a legacy row) whose text an assistant changed always
-  // goes back to a person, whatever the key's mode: the worker's claim-time check cannot tell that
-  // its content now came from a key.
+  // On a scheduled row, a prepare key's change always goes back to approval, the time included:
+  // nothing such a key does may publish at a time, or with a text, that no person approved. With an
+  // auto key a time change keeps the status, and a text change takes the row back to approval unless
+  // it could skip approval now, as at creation (then it is no longer "approved" by anyone). A website
+  // post whose text an assistant changed always goes back to a person, whatever the key's mode: the
+  // worker's claim-time check cannot tell that its content now came from a key.
   let backToPending = false;
   const nowIso = new Date(now).toISOString();
   if (row.status === "pending_approval") {
     values.pending_since = nowIso;
-  } else if (changed.includes("text")) {
+  } else if (changed.includes("text") || actor.mode !== "auto") {
     const needs = rowNeedsChoices(row);
-    const websitePost = row.source !== "api" && row.source !== "mcp";
-    if (!websitePost && isAutoEligible(actor, account, needs)) {
+    if (!madeOnWebsite(row) && isAutoEligible(actor, account, needs)) {
       Object.assign(values, { approved_at: null, approved_by: null });
     } else {
       backToPending = true;
@@ -746,11 +749,18 @@ export async function editPost(actor: Actor, postId: string, input: UpdatePostIn
   throw await conflictError(actor, postId, "post_not_editable");
 }
 
-/** Deletes a pending_approval, scheduled or draft post (as the website's cancel does). Its upload stays for the nightly cleanup. */
+/**
+ * Deletes a pending_approval, scheduled or draft post (as the website's cancel does). A prepare key
+ * may only cancel posts made through the API or MCP, never a person's own from the website. The
+ * upload stays for the nightly cleanup.
+ */
 export async function cancelPost(actor: Actor, postId: string): Promise<{ id: string; deleted: true }> {
   requireMode(actor, "cancel posts");
   const { row } = await loadVisiblePost(actor, postId);
   if (!CANCELLABLE_STATUSES.includes(row.status)) throw apiError("post_not_editable", { post_id: row.id, status: apiStatus(row.status) });
+  if (actor.mode !== "auto" && madeOnWebsite(row)) {
+    throw apiError("post_not_editable", { post_id: row.id, status: apiStatus(row.status), reason: "made_on_website" });
+  }
   const { data, error } = await supabaseAdmin
     .from("scheduled_posts")
     .delete()
@@ -768,9 +778,11 @@ export async function cancelPost(actor: Actor, postId: string): Promise<{ id: st
  * Retries a failed post now: scheduled_for becomes now (the time it really goes out, which the
  * caps count). Checks that the platform is not off, the video is still there, the account's cap and
  * (YouTube) the project guard at now, then spends one post of the key's posts-per-day allowance.
- * A post a person approved, or one made on the website, goes back to scheduled without a new
- * approval. An API post that skipped approval goes to scheduled only if it could skip it now
- * (isAutoEligible); otherwise it goes to pending_approval and the approver is emailed.
+ * With a prepare key it always goes to pending_approval, whoever made it and even if a person
+ * approved it before: they approved another time. With an auto key, a post a person approved, or
+ * one made on the website, goes back to scheduled without a new approval, and an API post that
+ * skipped approval goes to scheduled only if it could skip it now (isAutoEligible), else to
+ * pending_approval. The approver is emailed about a post that waits.
  *
  * A post is never sent twice, as on the website (PATCH /api/scheduled-posts/[id]/retry): one the
  * platform already holds goes back to processing and is checked on, not uploaded again; one that may
@@ -782,7 +794,7 @@ export async function retryPost(actor: Actor, postId: string): Promise<PostView>
   if (row.status !== "failed") throw apiError("post_not_retryable", { post_id: row.id, status: apiStatus(row.status) });
   requirePlatformOn(actor, account);
   const needs = rowNeedsChoices(row);
-  const toPending = skippedApproval(row) && !isAutoEligible(actor, account, needs);
+  const toPending = actor.mode !== "auto" || (skippedApproval(row) && !isAutoEligible(actor, account, needs));
   const heldByPlatform = retryMode(row) === "recheck";
   if (retryNeedsConfirm(row) || (heldByPlatform && toPending && checkCantPostTwice(account.provider))) {
     throw apiError("post_not_retryable", { post_id: row.id, status: "failed", reason: "may_be_live", platform: PLATFORM_LABELS[account.provider] });
