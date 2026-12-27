@@ -26,7 +26,8 @@ export type TemplateSettings = {
   youtube?: {
     isShort: boolean;
     category: string;
-    visibility: "private" | "unlisted" | "public";
+    /** Left out while nobody has chosen one. */
+    visibility?: "private" | "unlisted" | "public";
     notifySubscribers: boolean;
     allowEmbedding: boolean;
     madeForKids: boolean;

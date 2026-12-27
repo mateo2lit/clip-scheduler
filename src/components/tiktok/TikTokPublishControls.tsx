@@ -35,13 +35,13 @@ export function TikTokPublishControls({ choices, onChange, aggregate, creatorErr
       <div className="p-5 space-y-5">
         {/* ── Point 1: Who can watch this video ── */}
         <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-2">
-          <p className="text-xs font-semibold text-white/50 uppercase tracking-wider">Who can watch this video</p>
+          <p className="text-xs font-semibold text-white/50 uppercase tracking-wider">Who can watch this on TikTok?</p>
           <select aria-label="Who can watch this video on TikTok"
             value={choices.privacyLevel}
             onChange={(e) => onChange({ privacyLevel: e.target.value })}
             className={`w-full rounded-lg border px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40 ${!choices.privacyLevel ? "border-amber-500/30 bg-amber-500/5" : "border-white/10 bg-white/5"}`}
           >
-            <option value="" className="bg-neutral-900">Select who can watch...</option>
+            <option value="" className="bg-neutral-900">Choose an option</option>
             {aggregate ? (
               aggregate.privacyOptions.map((opt) => (
                 <option

@@ -21,6 +21,7 @@ export function platformName(provider: string | null | undefined): string {
 /** A little lateness is normal: "post now" sends the browser's clock, and the page uploads a cover first. */
 export const PAST_TIME_GRACE_MS = 5 * 60 * 1000;
 export const PAST_TIME_MESSAGE = "That time has already passed. Pick a time in the future.";
+export const CHOOSE_VISIBILITY_MESSAGE = "Choose who can see your YouTube video.";
 
 /** True when `iso` is more than the grace period in the past. False for something that isn't a date. */
 export function isPastTime(iso: string, nowMs: number = Date.now()): boolean {

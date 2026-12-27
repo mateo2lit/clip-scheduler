@@ -39,13 +39,14 @@ test("after signing in: new users onboard, invites are shown first, others go wh
   assert.equal(to("/reset-password", false, 1), "/reset-password");
 });
 
-async function renderPage(file, search) {
+async function renderPage(file, search, browser = null) {
   const React = (await import("react")).default;
   const { renderToStaticMarkup } = await import("react-dom/server");
   const link = ({ href, children }) => React.createElement("a", { href }, children);
   const page = loadTs(file, {
     mocks: {
-      react: React,
+      react: { ...React, useState: (...args) => React.useState(args.length ? args[0] : browser) },
+      "@phosphor-icons/react/dist/ssr": { EnvelopeSimple: () => null },
       "react/jsx-runtime": await import("react/jsx-runtime"),
       "next/navigation": { useSearchParams: () => q(search), useRouter: () => ({}) },
       "next/link": { __esModule: true, default: link },
@@ -59,10 +60,27 @@ async function renderPage(file, search) {
 test("the sign-up link shows the sign-up form with the terms, and plain /login still shows sign-in", async () => {
   const signup = await renderPage("src/app/login/LoginClient.tsx", "mode=signup");
   assert.match(signup, /<h1[^>]*>Create an account<\/h1>/);
+  assert.match(signup, /Schedule your videos across 8 platforms\./);
+  assert.match(signup, /<label[^>]*><span[^>]*>Email<\/span><input/);
+  assert.match(signup, /<label[^>]*><span[^>]*>Password<\/span><input/);
+  assert.match(signup, /Continue with Google/);
+  assert.match(signup, />or</);
   assert.match(signup, /href="\/terms"/);
   assert.match(signup, /href="\/privacy"/);
   const login = await renderPage("src/app/login/LoginClient.tsx", "");
   assert.match(login, /<h1[^>]*>Welcome back<\/h1>/);
+  assert.match(login, /Sign in with your email and password\./);
+  assert.doesNotMatch(login, /Schedule your videos/);
   assert.doesNotMatch(login, /href="\/terms"/);
   assert.match(await renderPage("src/app/login/LoginClient.tsx", "redirect=/invites"), /To answer your team invite, sign in/);
+});
+
+test("inside an app the Google button and divider give way to the notice, with email still available", async () => {
+  for (const search of ["mode=signup", ""]) {
+    const html = await renderPage("src/app/login/LoginClient.tsx", search, { app: "Instagram", openIn: "Safari" });
+    assert.match(html, /Want to use Google\?/);
+    assert.doesNotMatch(html, /Continue with Google|>or</);
+    assert.match(html, /type="email"/);
+    assert.match(html, /type="password"/);
+  }
 });

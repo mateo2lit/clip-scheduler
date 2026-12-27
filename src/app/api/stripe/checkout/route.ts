@@ -6,6 +6,7 @@ import { getTeamContext, requireOwner } from "@/lib/teamAuth";
 import { getPlanFromPriceId, getStripe } from "@/lib/stripe";
 import { pickLiveSubscription, teamFieldsFor } from "@/lib/subscriptionState";
 import { completeOnboarding } from "@/lib/completeOnboarding";
+import { TRIAL_DAYS } from "@/lib/plans";
 
 const isMissing = (err: any) => err?.code === "resource_missing";
 
@@ -153,10 +154,12 @@ export async function POST(req: Request) {
       customer: customerId,
       mode: "subscription",
       line_items: [{ price: priceId, quantity: 1 }],
-      subscription_data: hadPriorSubscription ? {} : { trial_period_days: 7 },
+      subscription_data: hadPriorSubscription ? {} : { trial_period_days: TRIAL_DAYS },
       allow_promotion_codes: true,
       success_url: `${siteUrl}/welcome`,
-      cancel_url: `${siteUrl}/settings?tab=subscription&checkout=canceled`,
+      cancel_url: body.returnTo === "onboarding"
+        ? `${siteUrl}/onboarding?step=plan&period=${body.billingPeriod === "annual" ? "annual" : "monthly"}`
+        : `${siteUrl}/settings?tab=subscription&checkout=canceled`,
       metadata: { team_id: teamId },
     });
 

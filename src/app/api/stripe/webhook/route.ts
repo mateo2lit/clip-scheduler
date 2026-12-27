@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getStripe, getPlanFromPriceId } from "@/lib/stripe";
 import { isLiveStatus, pickLiveSubscription, planStatusFor, teamFieldsFor } from "@/lib/subscriptionState";
 import { completeOnboarding } from "@/lib/completeOnboarding";
+import { emailTrialEnding, emailTrialStarted } from "@/lib/trialEmails";
 import Stripe from "stripe";
 
 /** Supabase reports a failed write in `error` rather than throwing; surface it as a 500 so Stripe retries. */
@@ -88,6 +89,19 @@ export async function POST(req: Request) {
         );
         // They have paid, so the app must not ask them to pick a plan again.
         if (live) await completeOnboarding(teamId);
+        await emailTrialStarted(teamId, subscription);
+
+        break;
+      }
+
+      case "customer.subscription.trial_will_end": {
+        // Stripe sends this a few days before a trial ends. It only leads to an email. The
+        // subscription is read again, because it may have been cancelled or paid since.
+        const eventSubscription = event.data.object as Stripe.Subscription;
+        const subscription = await getStripe().subscriptions.retrieve(eventSubscription.id);
+        const team = await teamForCustomer(subscription.customer as string);
+        if (!team || (team.stripe_subscription_id && team.stripe_subscription_id !== subscription.id)) break;
+        await emailTrialEnding(team.id, subscription, event.created);
 
         break;
       }

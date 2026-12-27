@@ -177,9 +177,12 @@ check("another X 403 is unchanged", humanizePostError("x", "X tweet post failed:
 
 check("Bluesky verified email", humanizePostError("bluesky", "Bluesky video upload failed: 401 unconfirmed_email"), (s) => /verif/.test(s) && !/reconnect/.test(s));
 
-// --- Clip Dash's own messages are shown whole --------------------------------
+check("TikTok daily limit", humanizePostError("tiktok", "reached_active_user_cap"), (s) => s.includes("from ClipDash"));
+check("legacy warnings keep the full instructions", humanizePostError("x", rules.MAYBE_POSTED_MESSAGE),
+  "This post may have been published, but ClipDash couldn't save that. Check the platform before retrying, or it may post twice.");
+
+// --- ClipDash's own messages are shown whole --------------------------------
 for (const own of [
-  "This post may have been published, but Clip Dash couldn't save that. Check the platform before retrying, or it may post twice.",
   "The upload stopped before it finished (it may have taken too long). Check the platform, then retry.",
   rules.PLAN_ENDED_MESSAGE, rules.ACCOUNT_REMOVED_MESSAGE, rules.accountRemovedWhileProcessing("x"), rules.stillProcessingMessage("pinterest"),
   rules.couldNotConfirmMessage("x"), rules.reconnectToConfirmMessage("tiktok"), rules.DAILY_LIMIT_MOVED_MESSAGE, rules.briefRetryMessage(1),

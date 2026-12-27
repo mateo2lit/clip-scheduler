@@ -76,7 +76,7 @@ const STATUS_CONFIG: Record<
 > = {
   pending:   { label: "Queued",                   sublabel: "Starting import worker…",       min: 0,   max: 18,  color: "from-blue-500 to-purple-500" },
   fetching:  { label: "Fetching clip info",        sublabel: "Reading metadata from source…", min: 18,  max: 42,  color: "from-blue-500 to-purple-500" },
-  uploading: { label: "Downloading & uploading",   sublabel: "Streaming clip to Clip Dash…",  min: 42,  max: 88,  color: "from-blue-500 to-purple-500" },
+  uploading: { label: "Downloading & uploading",   sublabel: "Streaming clip to ClipDash…",   min: 42,  max: 88,  color: "from-blue-500 to-purple-500" },
   done:      { label: "Clip ready!",               sublabel: "Import complete.",               min: 100, max: 100, color: "from-emerald-400 to-teal-400" },
   failed:    { label: "Import failed",             sublabel: "",                               min: 100, max: 100, color: "from-red-500 to-rose-500" },
 };
@@ -235,7 +235,7 @@ export default function ImportModal({ token, onClose, onImported, cloudImport }:
               {cloudImport ? `Import from ${SOURCE_LABELS[cloudImport.source]}` : "Import from URL"}
             </h2>
             <p className="text-xs text-white/60 mt-0.5">
-              {cloudImport ? "Copying your video into Clip Dash" : "Twitch, Kick, Reddit and Vimeo links"}
+              {cloudImport ? "Copying your video into ClipDash" : "Twitch, Kick, Reddit and Vimeo links"}
             </p>
           </div>
           {!isActive && (

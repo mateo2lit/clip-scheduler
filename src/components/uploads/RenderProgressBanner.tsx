@@ -71,7 +71,7 @@ export default function RenderProgressBanner({ burnJobId, token, onDone }: Props
         setRetryError(j.error || "Couldn't start the caption render. Please try again.");
       }
     } catch {
-      setRetryError("Couldn't reach Clip Dash. Check your connection and try again.");
+      setRetryError("Couldn't reach ClipDash. Check your connection and try again.");
     } finally {
       setRetrying(false);
     }

@@ -6,6 +6,29 @@ export const SETTINGS_TAB_IDS = [
 
 export type SettingsTab = (typeof SETTINGS_TAB_IDS)[number];
 
+export function postSettingsHref(tab: "subscription" | "connected") {
+  return tab === "connected" ? "/settings?tab=connected&from=post" : "/settings?tab=subscription";
+}
+
+const OPEN_POST = "clipdash:connecting-from-post";
+
+// The provider returns to Settings without the original query string.
+export function connectionFromPost(query: URLSearchParams, tab: Pick<Window, "sessionStorage">): boolean {
+  const marked = query.get("tab") === "connected" && query.get("from") === "post";
+  try {
+    if (marked) tab.sessionStorage.setItem(OPEN_POST, "1");
+    else if (query.get("connected") || query.get("error")) return tab.sessionStorage.getItem(OPEN_POST) === "1";
+    else tab.sessionStorage.removeItem(OPEN_POST);
+  } catch {
+    // Storage may be blocked.
+  }
+  return marked;
+}
+
+export function clearPostConnection(tab: Pick<Window, "sessionStorage">) {
+  try { tab.sessionStorage.removeItem(OPEN_POST); } catch {}
+}
+
 // Names used by older links and emails.
 const ALIASES: Record<string, SettingsTab> = { connections: "connected", billing: "subscription" };
 

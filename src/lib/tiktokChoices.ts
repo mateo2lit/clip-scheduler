@@ -162,7 +162,7 @@ export function tiktokValidationError(a: {
   if (aggregate && aggregate.privacyOptions.length === 0) {
     return `Your selected TikTok accounts have no overlapping privacy options (${aggregate.nicknames.join(", ")}). Uncheck one and post separately.`;
   }
-  if (!choices.privacyLevel) return "Please select a privacy level for TikTok";
+  if (!choices.privacyLevel) return "Choose who can watch your TikTok video.";
   // A level the account doesn't offer is refused by the callers (approvalForm.ts, approvals.ts), in their own words.
   if (choices.commercialToggle && !choices.brandOrganic && !choices.brandContent) return "You need to indicate if your content promotes yourself, a third party, or both.";
   if (aggregate && aggregate.maxDuration > 0 && videoDuration !== null && videoDuration > aggregate.maxDuration) {

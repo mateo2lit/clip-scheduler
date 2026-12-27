@@ -1,5 +1,6 @@
 import { Resend } from "resend";
 import { humanizePostError } from "./postErrorMessages";
+import type { TrialEmailDetails } from "./trialEmails";
 
 const resend = process.env.RESEND_API_KEY
   ? new Resend(process.env.RESEND_API_KEY)
@@ -175,9 +176,10 @@ function canSend(): boolean {
 
 /**
  * True only when Resend accepted the email. Resend reports a refusal in `error` instead of
- * throwing, so it is checked and logged here, without the recipient.
+ * throwing, so it is checked and logged here, without the recipient. Resend sends an email with the
+ * same `idempotencyKey` only once in 24 hours.
  */
-async function sendEmail(to: string, subject: string, rendered: { html: string; text: string }): Promise<boolean> {
+async function sendEmail(to: string, subject: string, rendered: { html: string; text: string }, idempotencyKey?: string): Promise<boolean> {
   if (!resend) return false;
   const send = () =>
     resend.emails.send({
@@ -186,7 +188,7 @@ async function sendEmail(to: string, subject: string, rendered: { html: string; 
       subject,
       html: rendered.html,
       text: rendered.text,
-    });
+    }, idempotencyKey ? { idempotencyKey } : undefined);
 
   let { error } = await send();
   if (error?.name === "rate_limit_exceeded") {
@@ -198,6 +200,72 @@ async function sendEmail(to: string, subject: string, rendered: { html: string; 
     return false;
   }
   return true;
+}
+
+function renderTrialEmail(d: TrialEmailDetails, ending: boolean) {
+  const subject = ending ? `Your free trial ends on ${d.chargeDate}` : "Your free trial has started";
+  const amount = d.amount ? `${d.amount}${d.hasDiscount ? " (less your discount)" : ""}` : "Your plan's price";
+  const date = `${d.chargeDate} at ${d.chargeTime}`;
+  const renewal = `Your plan renews every ${d.every} until you\u00a0cancel.`;
+  const intro = ending ? "will renew automatically." : "is on a free trial. You haven't been charged.";
+  const cancel = "Cancel in Settings before then and you won't be charged.";
+  const preview = `Your first charge${d.amount ? ` of ${amount}` : ""} is on ${date}. ${cancel}`;
+  const manage = "See or cancel your plan";
+  const planUrl = appUrl("/settings?tab=subscription");
+  const button = ending ? manage : "Post your first video";
+  const href = ending ? planUrl : appUrl("/uploads");
+  const footer = "You're receiving this because you started a free\u00a0trial.";
+
+  const html = `<!doctype html>
+  <html lang="en">
+    <head>
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <style>@media only screen and (max-width:480px){.trial-card{padding:20px!important}}</style>
+    </head>
+    <body style="margin:0;background:#050505;">
+      <div style="display:none;max-height:0;overflow:hidden;">${escapeHtml(preview)}</div>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#050505" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+        <tr><td align="center" style="padding:24px 12px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:620px;">
+            <tr><td class="trial-card" bgcolor="#0d0d0f" style="border:1px solid #262629;border-radius:24px;padding:24px;color:#e2e8f0;font-size:16px;line-height:24px;">
+              <div style="font-size:18px;font-weight:700;color:#fff;">${BRAND_NAME}</div>
+              <div style="margin-top:8px;width:56px;height:3px;font-size:0;line-height:3px;background-color:#60a5fa;background-image:linear-gradient(90deg,#60a5fa,#c084fc);">&nbsp;</div>
+              <h1 style="margin:24px 0 8px;font-size:24px;line-height:30px;color:#fff;">${escapeHtml(subject)}</h1>
+              <p style="margin:0;">Your <strong>${escapeHtml(d.planName)}</strong> plan ${intro}</p>
+              <div style="margin:24px 0;padding-left:16px;border-left:3px solid #60a5fa;">
+                <div style="color:#cbd5e1;">First charge</div>
+                <div style="font-weight:700;color:#fff;">${escapeHtml(amount)}</div>
+                <div>${escapeHtml(date)}</div>
+                <div>${escapeHtml(renewal)}</div>
+              </div>
+              <p style="margin:0 0 24px;">${escapeHtml(cancel)}</p>
+              <a href="${href}" style="display:inline-block;background:#fff;color:#050505;border-radius:24px;padding:0 20px;font-size:16px;font-weight:600;line-height:44px;text-decoration:none;">${button}</a>
+              ${ending ? "" : `<div style="margin-top:8px;"><a href="${planUrl}" style="display:inline-block;line-height:44px;font-size:14px;color:#e2e8f0;text-decoration:underline;">${manage}</a></div>`}
+              <p style="margin:24px 0 0;padding-top:16px;border-top:1px solid #262629;color:#a8b2c1;font-size:14px;line-height:20px;">${footer}</p>
+            </td></tr>
+          </table>
+        </td></tr>
+      </table>
+    </body>
+  </html>`;
+  const text = [
+    BRAND_NAME, subject, "", `Your ${d.planName} plan ${intro}`, "",
+    "First charge", amount, date, renewal, "", cancel, "", button, href,
+    ...(ending ? [] : ["", manage, planUrl]), "", footer,
+  ].join("\n");
+  return { subject, html, text };
+}
+
+export async function sendTrialStartedEmail(to: string, details: TrialEmailDetails): Promise<boolean> {
+  if (!canSend()) return false;
+  const rendered = renderTrialEmail(details, false);
+  return sendEmail(to, rendered.subject, rendered, details.idempotencyKey);
+}
+
+export async function sendTrialEndingEmail(to: string, details: TrialEmailDetails): Promise<boolean> {
+  if (!canSend()) return false;
+  const rendered = renderTrialEmail(details, true);
+  return sendEmail(to, rendered.subject, rendered, details.idempotencyKey);
 }
 
 export async function sendPostSuccessEmail(

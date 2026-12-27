@@ -72,7 +72,7 @@ test("TikTok: waits for creator info, shows its error, then the composer's rules
   const v = viewOf([tt]);
   assert.match(f.rowProblem(v, tt, { tiktok: TT_DONE }, {}, {}), /Loading this TikTok account/);
   assert.equal(f.rowProblem(v, tt, { tiktok: TT_DONE }, {}, { t1: "Reconnect TikTok" }), "Reconnect TikTok");
-  assert.equal(f.rowProblem(v, tt, {}, { t1: TT_INFO }, {}), "Please select a privacy level for TikTok");
+  assert.equal(f.rowProblem(v, tt, {}, { t1: TT_INFO }, {}), "Choose who can watch your TikTok video.");
   assert.equal(f.rowProblem(v, tt, { tiktok: { ...TT_DONE, commercialToggle: true } }, { t1: TT_INFO }, {}), "You need to indicate if your content promotes yourself, a third party, or both.");
   assert.equal(f.rowProblem(v, tt, { tiktok: { ...TT_DONE, consentChecked: false } }, { t1: TT_INFO }, {}), "Agree to TikTok's Music Usage Confirmation to continue");
   assert.equal(f.rowProblem(v, tt, { tiktok: { ...TT_DONE, contentRightsChecked: false } }, { t1: TT_INFO }, {}), "Confirm your content rights to continue");

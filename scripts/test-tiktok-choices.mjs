@@ -7,6 +7,8 @@ import { loadTs, root } from "./harness.mjs";
 // Imported natively too: the module must stay import-free, erasable TypeScript.
 import * as native from "../src/lib/tiktokChoices.ts";
 
+/** The composer and the audience picker it uses. */
+const composer = () => ["src/app/uploads/page.tsx", "src/components/uploads/TikTokVisibility.tsx"].map((f) => fs.readFileSync(path.join(root, f), "utf8")).join("\n");
 const t = () => loadTs("src/lib/tiktokChoices.ts");
 const info = (over = {}) => ({ nickname: null, privacy_level_options: ["PUBLIC_TO_EVERYONE", "SELF_ONLY", "FOLLOWER_OF_CREATOR"], comment_disabled: false,
   duet_disabled: false, stitch_disabled: false, max_video_post_duration_sec: 600, can_post: true, ...over });
@@ -34,7 +36,7 @@ test("validation messages and their order", () => {
   assert.equal(v({ creatorError: "Alpha: boom" }), "Alpha: boom");
   assert.equal(v({ aggregate: { ...one, canPost: false, cannotPostReasons: ["TikTok's daily posting limit is reached"] } }), "TikTok's daily posting limit is reached");
   assert.equal(v({ aggregate: { ...one, privacyOptions: [], nicknames: ["Alpha"] } }), "Your selected TikTok accounts have no overlapping privacy options (Alpha). Uncheck one and post separately.");
-  assert.equal(v({ choices: { ...ok, privacyLevel: "" } }), "Please select a privacy level for TikTok");
+  assert.equal(v({ choices: { ...ok, privacyLevel: "" } }), "Choose who can watch your TikTok video.");
   assert.equal(v({ choices: { ...ok, commercialToggle: true } }), "You need to indicate if your content promotes yourself, a third party, or both.");
   assert.equal(v({ aggregate: one }), "Video exceeds TikTok's maximum duration of 10s for your account (video is 30s).");
   assert.equal(v({ choices: { ...ok, consentChecked: false } }), "Agree to TikTok's Music Usage Confirmation to continue");
@@ -50,15 +52,15 @@ test("per-account settings honour account-level disables; branded content can't 
 
 test("the approval page's controls and the composer show the same required wording", () => {
   const comp = fs.readFileSync(path.join(root, "src/components/tiktok/TikTokPublishControls.tsx"), "utf8");
-  const page = fs.readFileSync(path.join(root, "src/app/uploads/page.tsx"), "utf8");
-  for (const text of ["Music Usage Confirmation", "Branded Content Policy", "I confirm I am the creator or authorized rights holder", "Who can watch this video", "Select who can watch..."]) {
+  const page = composer();
+  for (const text of ["Music Usage Confirmation", "Branded Content Policy", "I confirm I am the creator or authorized rights holder", "Who can watch this on TikTok?", "Choose an option"]) {
     assert.ok(comp.includes(text), text);
     assert.ok(page.includes(text), `${text} in the composer`);
   }
 });
 
 test("the messages that block publishing are the composer's own", () => {
-  const page = fs.readFileSync(path.join(root, "src/app/uploads/page.tsx"), "utf8");
+  const page = composer();
   const rules = fs.readFileSync(path.join(root, "src/lib/tiktokChoices.ts"), "utf8");
   const block = rules.slice(rules.indexOf("export function tiktokValidationError"), rules.indexOf("export function tiktokSettingsForAccount"));
   const fixed = [...block.matchAll(/return "([^"]+)"/g)].map((m) => m[1]);
@@ -82,8 +84,8 @@ test("table: the composer's initial TikTok state is the empty choice set (privac
     brandOrganic: false, brandContent: false, consentChecked: false, contentRightsChecked: false,
   });
   // Publishing is blocked from the start: the first unmet rule is the privacy choice.
-  assert.equal(val({ choices: native.EMPTY_TIKTOK_CHOICES, aggregate: agg(["a"], { a: info() }) }), "Please select a privacy level for TikTok");
-  assert.equal(val({ choices: native.EMPTY_TIKTOK_CHOICES }), "Please select a privacy level for TikTok");
+  assert.equal(val({ choices: native.EMPTY_TIKTOK_CHOICES, aggregate: agg(["a"], { a: info() }) }), "Choose who can watch your TikTok video.");
+  assert.equal(val({ choices: native.EMPTY_TIKTOK_CHOICES }), "Choose who can watch your TikTok video.");
 });
 
 test("table: aggregate of creator info", () => {
@@ -161,7 +163,7 @@ test("table: publish-blocking messages, in the composer's order", () => {
     ["no overlapping privacy options", { aggregate: agg(["a", "b"], { a: info({ privacy_level_options: [SELF] }), b: info({ privacy_level_options: [PUB] }) }) },
       "Your selected TikTok accounts have no overlapping privacy options (Alpha, Beta). Uncheck one and post separately."],
     ["no default privacy: nothing chosen blocks before anything else the user does", { choices: { ...native.EMPTY_TIKTOK_CHOICES, commercialToggle: true } },
-      "Please select a privacy level for TikTok"],
+      "Choose who can watch your TikTok video."],
     ["commercial toggle on with no option", { choices: { ...ok, commercialToggle: true }, videoDuration: 9999, aggregate: oneAt60 },
       "You need to indicate if your content promotes yourself, a third party, or both."],
     ["commercial toggle on with Your Brand", { choices: { ...ok, commercialToggle: true, brandOrganic: true } }, null],
@@ -193,7 +195,7 @@ test("table: branded content can't be private (the composer's effect, as a pure 
   // A private-only account with Branded Content on can't be posted: privacy is cleared and stays required.
   const privateOnly = agg(["a"], { a: info({ privacy_level_options: [SELF] }) });
   const cleared = native.withBrandedContentRule({ ...ok, commercialToggle: true, brandContent: true, privacyLevel: SELF });
-  assert.equal(val({ aggregate: privateOnly, choices: cleared }), "Please select a privacy level for TikTok");
+  assert.equal(val({ aggregate: privateOnly, choices: cleared }), "Choose who can watch your TikTok video.");
 });
 
 test("table: tiktok_settings and privacy_status sent to /api/scheduled-posts/create per account", () => {
