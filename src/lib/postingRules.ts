@@ -116,9 +116,9 @@ export const MAYBE_POSTED_MESSAGE =
 export const UPLOAD_STOPPED_MESSAGE =
   "The upload stopped before it finished (it may have taken too long). Check the platform, then retry.";
 
-/** True for a failed post that may be live all the same. */
+/** True for a failed post that may be live all the same (the last one: accountRemovedWhileProcessing). */
 export const mayBeLive = (lastError: string | null | undefined) =>
-  /^(This post may have been published|The upload stopped before it finished)/.test(lastError ?? "");
+  /^(This post may have been published|The upload stopped before it finished|The account was disconnected before we could confirm this post)/.test(lastError ?? "");
 
 /** Failures where the platform itself said this upload will never go out, so sending it again is right. */
 const REJECTED = /^(YouTube processing failed|YouTube video not found|TikTok publish failed|Instagram media processing failed|Instagram dropped the video|Bluesky couldn't process|X couldn't process|X dropped the video|Pinterest couldn't process|Pinterest dropped the video)/;

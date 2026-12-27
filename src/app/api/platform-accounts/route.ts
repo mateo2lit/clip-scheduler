@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext, requireOwnerOrAdmin } from "@/lib/teamAuth";
 import { revokeAccounts } from "@/lib/platformRevoke";
-import { ACCOUNT_REMOVED_MESSAGE } from "@/lib/postingRules";
+import { ACCOUNT_REMOVED_MESSAGE, accountRemovedWhileProcessing, mayBeLive, retryMode } from "@/lib/postingRules";
 import { needsReconnect } from "@/lib/needsReconnect";
 import { inConnectionOrder } from "@/lib/pinterestBoards";
 
@@ -55,6 +55,40 @@ export async function GET(req: Request) {
   } catch (e: any) {
     console.error("GET /api/platform-accounts failed:", e?.message ?? e);
     return jsonError(e?.message ?? "Server error", 500);
+  }
+}
+
+/**
+ * Failed posts whose video YouTube already holds: that id is what stops Retry from sending the video
+ * a second time (postingRules.ts), and it may not stay. So the id goes in the same write as an error
+ * that makes every retry ask the person first. Returns a database error's message, or null.
+ */
+async function dropHeldYouTubeUploads(teamId: string, accountIds: string[]): Promise<string | null> {
+  const PAGE = 500;
+  for (let after = ""; ; ) {
+    let q = supabaseAdmin
+      .from("scheduled_posts")
+      .select("id, provider, ig_container_id, last_error")
+      .eq("team_id", teamId)
+      .in("platform_account_id", accountIds)
+      .eq("status", "failed")
+      .not("ig_container_id", "is", null);
+    if (after) q = q.gt("id", after);
+    const { data, error } = await q.order("id", { ascending: true }).limit(PAGE);
+    if (error) return error.message;
+    const rows = data ?? [];
+    // Not those YouTube refused (sending again is right), nor those that already say to look first.
+    const held = rows.filter((p) => retryMode(p) === "recheck" && !mayBeLive(p.last_error)).map((p) => p.id as string);
+    for (let i = 0; i < held.length; i += 100) {
+      const { error: writeError } = await supabaseAdmin
+        .from("scheduled_posts")
+        .update({ last_error: accountRemovedWhileProcessing("youtube"), platform_post_id: null, ig_container_id: null })
+        .in("id", held.slice(i, i + 100))
+        .eq("status", "failed");
+      if (writeError) return writeError.message;
+    }
+    if (rows.length < PAGE) return null;
+    after = rows[rows.length - 1].id as string;
   }
 }
 
@@ -122,6 +156,8 @@ export async function DELETE(req: Request) {
     // the post history are cleared here, while the posts still say which account they were for.
     const youtubeIds = (disconnecting ?? []).filter((a) => a.provider === "youtube").map((a) => a.id);
     if (youtubeIds.length > 0) {
+      const heldError = await dropHeldYouTubeUploads(teamId, youtubeIds);
+      if (heldError) return jsonError(heldError, 500);
       const { error: idsError } = await supabaseAdmin
         .from("scheduled_posts")
         .update({ platform_post_id: null, ig_container_id: null })

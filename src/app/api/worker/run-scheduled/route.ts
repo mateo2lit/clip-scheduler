@@ -393,7 +393,7 @@ async function notifyPosted(post: any) {
  * Marks a post failed, but only while this run still holds it (`from`), so a post that another
  * run has published can't be turned into a failure. `forgetUpload` drops the platform's upload
  * id: use it only when the platform said this upload will never go out, because Retry then sends
- * the video again instead of checking on it.
+ * the video again instead of checking on it (or with a message that is mayBeLive: Retry asks first).
  */
 async function markFailed(
   post: any,
@@ -452,8 +452,11 @@ type ProcessingOutcome =
   | { status: "processing"; refusal?: string }
   /** `unconfirmed`: up, but the platform hasn't said it accepted the video, so the file is kept. */
   | { status: "posted"; platformPostId: string | null; platformMediaId?: string | null; unconfirmed?: boolean }
-  /** `rejected`: the platform will never publish this upload. Otherwise Retry checks on it again. */
-  | { status: "failed"; error: string; rejected?: boolean };
+  /**
+   * `rejected`: the platform will never publish this upload. Otherwise Retry checks on it again.
+   * `dropId`: the platform's id has to go all the same (its error then makes Retry ask first).
+   */
+  | { status: "failed"; error: string; rejected?: boolean; dropId?: boolean };
 
 /** Takes the row for publishing (false when another run has it), and says whether this run did. */
 type ProcessingClaim = { take: () => Promise<boolean>; taken: () => boolean };
@@ -463,7 +466,8 @@ async function loadProcessingAccount(
   post: any,
   columns: string
 ): Promise<{ acct: any; failure?: undefined } | { acct?: undefined; failure: ProcessingOutcome }> {
-  const removed = { failure: { status: "failed" as const, error: accountRemovedWhileProcessing(post.provider) } };
+  // YouTube's ids are not kept once its account is disconnected, as in /api/platform-accounts.
+  const removed = { failure: { status: "failed" as const, error: accountRemovedWhileProcessing(post.provider), dropId: post.provider === "youtube" } };
   // No account on the post: it was disconnected. Another account of the team can't answer for it.
   if (!post.platform_account_id) return removed;
   const { data: acct, error } = await supabaseAdmin
@@ -937,7 +941,7 @@ async function runWorker(req: Request) {
         const held: "posting" | "ig_processing" = claim.taken() ? "posting" : "ig_processing";
 
         if (outcome.status === "failed") {
-          await markFailed(igPost, outcome.error, { from: [held], forgetUpload: outcome.rejected });
+          await markFailed(igPost, outcome.error, { from: [held], forgetUpload: outcome.rejected || outcome.dropId });
           igProcessingResults.push({ id: igPost.id, ok: false, error: outcome.error });
           return;
         }

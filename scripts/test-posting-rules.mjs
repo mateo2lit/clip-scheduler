@@ -30,6 +30,13 @@ test("Retry checks on an upload the platform still holds, and re-sends one it re
   }
 });
 
+test("a post cut off by a disconnect may be live: without the platform's id a retry asks first", () => {
+  const gone = { last_error: rules.accountRemovedWhileProcessing("youtube"), provider: "youtube" };
+  assert.equal(rules.retryNeedsConfirm({ ...gone, ig_container_id: null }), true);
+  assert.equal(rules.retryNeedsConfirm({ ...gone, ig_container_id: "vid" }), false, "with it, the retry only asks YouTube");
+  assert.equal(rules.retryNeedsConfirm({ provider: "x", ig_container_id: "m", last_error: rules.accountRemovedWhileProcessing("x") }), false, "X only held the video");
+});
+
 test("reconnect errors are recognised in each platform's own words; others are not", () => {
   for (const m of ["youtube not connected for x", "invalid_grant", "LinkedIn post failed: 401 EXPIRED_ACCESS_TOKEN",
     'X token refresh failed: 400 {"error":"invalid_request"}', 'x {"error":{"code": 190}}', "Token has been revoked"]) {
