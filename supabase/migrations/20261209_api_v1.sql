@@ -236,12 +236,13 @@ declare
   n int;
 begin
   -- CASE, not OR: Postgres does not promise to evaluate OR left to right, and
-  -- jsonb_array_length raises on a non-array.
-  if case
+  -- jsonb_array_length raises on a non-array. The parentheses are needed: without them PL/pgSQL
+  -- takes the CASE's first THEN as the IF's own, and the function cannot be created.
+  if (case
        when p_rows is null then true
        when jsonb_typeof(p_rows) <> 'array' then true
        else jsonb_array_length(p_rows) = 0
-     end then
+     end) then
     return false;
   end if;
   for r in select value from jsonb_array_elements(p_rows) order by value->>'id' loop

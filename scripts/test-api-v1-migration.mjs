@@ -62,7 +62,7 @@ test("api_approve_rows: empty input is false, a missing scheduled_for keeps the 
   const fn = sql().slice(sql().indexOf("create or replace function api_approve_rows"), sql().indexOf("revoke all on function api_approve_rows"));
   // A CASE, not OR: Postgres does not promise to evaluate OR left to right, and jsonb_array_length
   // raises on a non-array, so a non-array p_rows must never reach it.
-  assert.match(fn, /if case\s+when p_rows is null then true\s+when jsonb_typeof\(p_rows\) <> 'array' then true\s+else jsonb_array_length\(p_rows\) = 0\s+end then\s+return false;/);
+  assert.match(fn, /if \(case\s+when p_rows is null then true\s+when jsonb_typeof\(p_rows\) <> 'array' then true\s+else jsonb_array_length\(p_rows\) = 0\s+end\) then\s+return false;/);
   assert.doesNotMatch(fn, /jsonb_typeof\(p_rows\) <> 'array' or jsonb_array_length/);
   assert.match(fn, /scheduled_for\s+= coalesce\(\(r->>'scheduled_for'\)::timestamptz, sp\.scheduled_for\)/);
   assert.match(fn, /for r in select value from jsonb_array_elements\(p_rows\) order by value->>'id' loop/);
