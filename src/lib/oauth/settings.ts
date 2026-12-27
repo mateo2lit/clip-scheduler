@@ -9,6 +9,7 @@ import { chatApprovalPossible } from "./chatApproval";
 import { CONNECTION_COLUMNS, revokeAllOf, revokeOne, type ConnectionRow } from "./connections";
 import { dbFailure } from "./db";
 import { AI_CONSENT_VERSION } from "./consentText";
+import { tellAboutConnection } from "./emails";
 import { PageError } from "./http";
 
 export type ConnectionView = {
@@ -117,6 +118,12 @@ export async function updateConnection(web: WebActor, id: string, body: Record<s
   const about = { clientId: c.client_id, connectionId: id };
   if (patch.consent_version) await audit({ ...auditEntryFor(web, "ai_consent", "ok", target, `text version ${AI_CONSENT_VERSION}, ${c.client_name}`), ...about });
   await audit({ ...auditEntryFor(web, "connection_updated", "ok", target, `${c.client_name}: ${changed.join(", ")}`), ...about });
+  if (patch.consent_version) {
+    // More access than before: the same notice as for a new connection. A name that can't be read only leaves a gap in it.
+    const { data: team } = await supabaseAdmin.from("teams").select("name").eq("id", web.teamId).maybeSingle<{ name: string | null }>();
+    const names = (await accountChoices(web).catch(() => [])).filter((a) => ids.includes(a.id)).map((a) => a.display_name);
+    await tellAboutConnection({ userId: web.userId, appName: c.client_name, workspace: team?.name || "My Team", access: mode, accounts: names, changed: true });
+  }
   return toView(data, web, new Map());
 }
 

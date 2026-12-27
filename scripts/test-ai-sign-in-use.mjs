@@ -287,6 +287,25 @@ test("changing access works at once; giving more needs the agreement again, givi
   assert.deepEqual([s.connection(c.id).user_id, s.connection(c.id).resource], [U.me, RESOURCE]);
 });
 
+test("giving an app more in Settings sends the same notice as connecting it; giving it less, or nothing new, sends none", async () => {
+  const s = signIn();
+  const c = await s.connect({ accounts: [A.bsky, A.ig] });
+  s.emails.sent.length = 0;
+  const patch = (body) => s.page(ONE, "PATCH", { params: { id: c.id }, body });
+  await patch({ account_ids: [A.bsky] });
+  await patch({ mode: "read" });
+  await patch({});
+  await patch({ mode: "auto" }); // refused: no agreement
+  assert.equal(s.emails.sent.length, 0);
+  await patch({ mode: "prepare", consent: CONSENT });
+  await patch({ account_ids: [A.bsky, A.x1], consent: CONSENT });
+  await patch({ mode: "auto", consent: CONSENT, auto_consent: true });
+  assert.deepEqual(plain(s.emails.sent.map((e) => [e.name, e.args[0], e.args[1].appName, e.args[1].workspace, e.args[1].access, e.args[1].accounts.length, e.args[1].changed])), [
+    ["sendAppConnectedEmail", "me@example.test", "Claude", "Studio", "prepare", 1, true],
+    ["sendAppConnectedEmail", "me@example.test", "Claude", "Studio", "prepare", 2, true],
+    ["sendAppConnectedEmail", "me@example.test", "Claude", "Studio", "auto", 2, true]]);
+});
+
 test("only the person can change their connection; owners and admins can disconnect it; others can do neither", async () => {
   const s = signIn();
   const mates = await s.connect({ accounts: [A.mateBsky], session: SESSION.mate });

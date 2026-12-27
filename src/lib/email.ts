@@ -704,28 +704,28 @@ const ACCESS_TEXT: Record<string, string> = {
   auto: "It can upload videos and prepare posts, and where Clip Dash allows it posts go out without your approval.",
 };
 
-/** Sent after every new connection, so a person who was tricked into one, or whose login was used, finds out. */
+/** Sent after every new connection, and (`changed`) when an app got more access in Settings, so a person who was tricked into one, or whose login was used, finds out. */
 export async function sendAppConnectedEmail(
   to: string,
-  args: { appName: string; workspace: string; access: string; accounts: string[] }
+  args: { appName: string; workspace: string; access: string; accounts: string[]; changed?: boolean }
 ): Promise<boolean> {
   if (!canSend()) return false;
   try {
     const rendered = renderEmail({
-      preview: `${args.appName} can now use your ${BRAND_NAME} account.`,
+      preview: args.changed ? `${args.appName} can now do more with your ${BRAND_NAME} account.` : `${args.appName} can now use your ${BRAND_NAME} account.`,
       theme: "neutral",
-      heading: `${args.appName} is connected`,
+      heading: args.changed ? `${args.appName} has more access` : `${args.appName} is connected`,
       bodyHtml: `
-        <p style="margin:0 0 12px 0;">You connected <strong>${escapeHtml(args.appName)}</strong> to your ${BRAND_NAME} account, in the workspace ${escapeHtml(args.workspace)}.</p>
+        <p style="margin:0 0 12px 0;">You ${args.changed ? "gave" : "connected"} <strong>${escapeHtml(args.appName)}</strong> ${args.changed ? "more access" : ""} to your ${BRAND_NAME} account, in the workspace ${escapeHtml(args.workspace)}.</p>
         <p style="margin:0 0 12px 0;">${escapeHtml(ACCESS_TEXT[args.access] ?? ACCESS_TEXT.prepare)}</p>
         <p style="margin:0 0 12px 0;">Accounts: ${escapeHtml(humanList(args.accounts))}</p>
         <p style="margin:0;"><strong>Was this not you?</strong> Disconnect it now, then change your password.</p>
       `,
       primaryCtaLabel: "See or disconnect it",
       primaryCtaUrl: appUrl("/settings?tab=api"),
-      footerNote: "We send this every time an AI app is connected to your account.",
+      footerNote: "We send this every time an AI app is connected to your account or gets more access.",
     });
-    return await sendEmail(to, `${args.appName} was connected to your ${BRAND_NAME} account`, rendered);
+    return await sendEmail(to, args.changed ? `${args.appName} got more access to your ${BRAND_NAME} account` : `${args.appName} was connected to your ${BRAND_NAME} account`, rendered);
   } catch (e) {
     console.error("Failed to send app connected email:", loggable(e));
     return false;
