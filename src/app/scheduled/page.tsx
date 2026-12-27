@@ -1,5 +1,6 @@
 "use client";
 
+import { teamMe } from "@/lib/teamMe";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
@@ -290,7 +291,7 @@ export default function ScheduledPage() {
 
       const headers = { Authorization: `Bearer ${auth.session.access_token}` };
       try {
-        const res = await fetch("/api/team/me", { headers });
+        const res = await teamMe({ headers });
         const json = await res.json();
         if (json.ok) teamIdRef.current = json.teamId;
       } catch {}

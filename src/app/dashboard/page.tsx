@@ -1,5 +1,6 @@
 "use client";
 
+import { teamMe } from "@/lib/teamMe";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
@@ -105,7 +106,7 @@ export default function DashboardPage() {
       } catch {}
       let teamId: string | null = null;
       try {
-        const res = await fetch("/api/team/me", {
+        const res = await teamMe({
           headers: { Authorization: `Bearer ${token}` },
         });
         const json = await res.json();
