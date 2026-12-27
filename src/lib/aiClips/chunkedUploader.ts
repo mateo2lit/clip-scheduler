@@ -3,6 +3,7 @@ import type { ExtractedChunk } from "@/lib/aiClips/audioExtractor";
 import type { ChunkUploadToken } from "@/types/aiClipsLarge";
 
 export type UploadOptions = {
+  signal?: AbortSignal;
   endpoint?: string;            // default "/api/ai-clips/audio-chunk"
   maxAttempts?: number;         // default 3
   onChunkUploaded?: (index: number, total: number | null) => void;
@@ -24,9 +25,10 @@ export async function uploadChunkStream(
     let attempt = 0;
     let lastErr: Error | null = null;
     while (attempt < maxAttempts) {
+      opts.signal?.throwIfAborted();
       attempt++;
       try {
-        await uploadOne(endpoint, token, chunk);
+        await uploadOne(endpoint, token, chunk, opts.signal);
         count++;
         opts.onChunkUploaded?.(chunk.index, null);
         lastErr = null;
@@ -45,7 +47,7 @@ export async function uploadChunkStream(
   return { chunksUploaded: count };
 }
 
-async function uploadOne(endpoint: string, token: ChunkUploadToken, chunk: ExtractedChunk): Promise<void> {
+async function uploadOne(endpoint: string, token: ChunkUploadToken, chunk: ExtractedChunk, signal?: AbortSignal): Promise<void> {
   const fd = new FormData();
   fd.append("token", token);
   fd.append("index", String(chunk.index));
@@ -53,7 +55,7 @@ async function uploadOne(endpoint: string, token: ChunkUploadToken, chunk: Extra
   fd.append("endSec", String(chunk.endSec));
   fd.append("chunk", chunk.blob, `chunk_${String(chunk.index).padStart(3, "0")}.opus`);
 
-  const res = await fetch(endpoint, { method: "POST", body: fd });
+  const res = await fetch(endpoint, { method: "POST", body: fd, signal });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);

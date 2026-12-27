@@ -21,7 +21,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
         // processing_path and result_moments_json are what the detail page needs to
         // render the large-video branch and the per-clip virality scores — without
         // them the large path renders an empty grid.
-        "id, team_id, clip_count, source_duration_minutes, status, clips_generated, result_upload_ids, result_titles, result_subtitles, result_moments_json, processing_path, error, created_at, updated_at, source_url, genre, clip_length, auto_hook, moment_prompt"
+        "id, user_id, team_id, clip_count, source_duration_minutes, status, clips_generated, result_upload_ids, result_titles, result_subtitles, result_moments_json, processing_path, error, created_at, updated_at, source_url, genre, clip_length, auto_hook, moment_prompt"
       )
       .eq("id", params.id)
       .eq("team_id", teamId)
@@ -31,7 +31,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
       return NextResponse.json({ ok: false, error: "Job not found." }, { status: 404 });
     }
 
-    return NextResponse.json({ ok: true, job: data });
+    return NextResponse.json({ ok: true, job: { ...data, user_id: undefined, canCancel: data.user_id === result.ctx.userId } });
   } catch (e: any) {
     return NextResponse.json(
       { ok: false, error: e?.message || "Unknown error" },

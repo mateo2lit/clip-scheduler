@@ -42,6 +42,11 @@ for (const status of ACTIVE_AI_CLIP_STATUSES) {
   );
 }
 
+for (const status of ["pending","uploading"]) {
+  check("Browser upload releases the slot", isStaleActiveJob({status, processing_path:"large", updated_at:ago(11*MIN)},NOW), true);
+}
+check("Worker preparation is not a browser upload", isStaleActiveJob({status:"uploading", processing_path:"small", updated_at:ago(11*MIN)},NOW), false);
+
 // --- The boundary ----------------------------------------------------------
 check(
   "active job just inside the window is not stale",

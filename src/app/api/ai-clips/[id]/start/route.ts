@@ -70,13 +70,14 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     }
 
     // Update status to uploading (workflow will update further)
-    await supabaseAdmin
+    const {data: claimed} = await supabaseAdmin
       .from("ai_clip_jobs")
       .update({ status: "uploading", updated_at: new Date().toISOString() })
-      .eq("id", job.id);
+      .eq("id", job.id).eq("status", "pending").select("id").maybeSingle();
+    if (!claimed) return NextResponse.json({ok:false,error:"Project already started or closed."},{status:409});
 
     // Dispatch GitHub Actions workflow
-    if (GITHUB_PAT) {
+    {
       try {
         // The job id only: inputs are public. The workflow reads the rest from the job row.
         await dispatchWorkflow({ job_id: job.id });
@@ -86,11 +87,9 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         await supabaseAdmin
           .from("ai_clip_jobs")
           .update({ status: "pending", updated_at: new Date().toISOString() })
-          .eq("id", job.id);
+          .eq("id", job.id).eq("status","uploading");
         throw dispatchErr;
       }
-    } else {
-      console.warn("GITHUB_PAT not set — ai-clips workflow not dispatched");
     }
 
     return NextResponse.json({ ok: true });

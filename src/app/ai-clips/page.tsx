@@ -4,13 +4,12 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/app/login/supabaseClient";
-import { GENERATION_COPY, generationEstimateSec, formatAbout, isSlow, SLOW_COPY, UPLOAD_INSTEAD, YOUTUBE_LINK_UNSUPPORTED, isDownloadFailure, type GenerationStage } from "@/app/ai-clips/waitCopy";
+import { UPLOAD_INSTEAD, YOUTUBE_LINK_UNSUPPORTED, isDownloadFailure } from "@/app/ai-clips/waitCopy";
 import { SubtitleStyle, DEFAULT_SUBTITLE_STYLE } from "@/app/ai-clips/types";
 import { SubtitleStylePicker } from "@/components/ai-clips/SubtitleStylePicker";
 import { LinkSimple, CaretRight, Check, CloudArrowUp } from "@phosphor-icons/react/dist/ssr";
-import type { FinishProgress } from "@/lib/aiClips/finishLargeJob";
+import { stageFile } from "@/lib/aiClips/sourceTransfer";
 import { pollJob } from "@/lib/aiClips/pollJob";
-import { chunkSecondsFor } from "@/lib/aiClips/chunkPlan";
 import type { VideoTracks } from "@/lib/aiClips/largeFileSupport";
 import { loadCaptionStyle, saveCaptionStyle } from "@/app/ai-clips/captionStylePref";
 
@@ -42,16 +41,7 @@ type AiClipJob = {
   updated_at: string;
 };
 
-// Large files never leave the user's computer: the tab reads the audio out, and
-// once moments are found it cuts the clips itself. These replace the server-side
-// wording for the stages the browser does.
-const LARGE_READING_COPY = {
-  title: "Reading your video's audio",
-  why: "Your video stays on your computer. We send just its audio, which is much faster than uploading the whole file.",
-};
 const NO_AUDIO_MESSAGE = "This video has no sound. AI Clips finds the best moments by listening to what's said, so pick a video with audio.";
-const LARGE_KEEP_OPEN = "Keep this tab open: once the moments are found, your clips are cut right here in your browser.";
-
 /** A large job whose moments are found but whose clips haven't been cut yet. */
 function needsLargeFinish(job: AiClipJob): boolean {
   return job.processing_path === "large" && job.status === "done" && !job.result_upload_ids?.length;
@@ -60,16 +50,6 @@ function needsLargeFinish(job: AiClipJob): boolean {
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const MONTHLY_CREDIT_LIMIT = 300;
-
-const STATUS_CONFIG: Record<AiClipJobStatus, { label: string; min: number; max: number; color: string }> = {
-  pending:      { label: `${GENERATION_COPY.pending.title}…`,      min: 0,  max: 5,  color: "from-blue-500 to-purple-500" },
-  uploading:    { label: `${GENERATION_COPY.uploading.title}…`,    min: 5,  max: 15, color: "from-blue-500 to-purple-500" },
-  transcribing: { label: `${GENERATION_COPY.transcribing.title}…`, min: 15, max: 50, color: "from-blue-500 to-purple-500" },
-  detecting:    { label: `${GENERATION_COPY.detecting.title}…`,    min: 50, max: 65, color: "from-violet-500 to-purple-500" },
-  cutting:      { label: `${GENERATION_COPY.cutting.title}…`,      min: 65, max: 95, color: "from-blue-500 to-purple-500" },
-  done:         { label: "Done",                  min: 100, max: 100, color: "from-emerald-400 to-teal-400" },
-  failed:       { label: "Failed",                min: 100, max: 100, color: "from-red-500 to-rose-500" },
-};
 
 // ─── Large-path imports + constants ──────────────────────────────────────────
 
@@ -109,45 +89,11 @@ async function readVideoDurationSafe(file: File): Promise<{ minutes: number; use
   return { minutes: Math.ceil(minutes * 10) / 10, useLargePath, failed, hasAudio, tracks };
 }
 
-function uploadFileWithProgress(file: File, signedUrl: string, onProgress: (pct: number) => void): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); };
-    xhr.onload = () => { if (xhr.status >= 200 && xhr.status < 300) resolve(); else reject(new Error(`Upload failed: ${xhr.status}`)); };
-    xhr.onerror = () => reject(new Error("Upload network error"));
-    xhr.open("PUT", signedUrl);
-    xhr.setRequestHeader("Content-Type", file.type || "video/mp4");
-    xhr.send(file);
-  });
-}
-
 /** The current sign-in token. Supabase renews it about hourly, so long jobs ask again each time. */
 async function freshToken(fallback: string): Promise<string> {
   const { data } = await supabase.auth.getSession();
   return data.session?.access_token ?? fallback;
 }
-
-// Chrome's wording for a file it lost access to mid-read ("The requested file could not
-// be read, typically due to permission problems...") tells the user nothing actionable.
-function describeSubmitError(e: any): string {
-  if (e?.name === "NotReadableError" || e?.name === "NotFoundError") {
-    return "Your browser lost access to the video file while reading it. Make sure it has finished downloading and is saved on this computer (not online-only in OneDrive), then pick it again.";
-  }
-  return e?.message || "Something went wrong.";
-}
-
-// Closes a job whose browser-side half failed, so it doesn't block new jobs until the
-// 3-hour stale reaper. Best effort: the reaper is still the backstop if this call fails.
-async function abandonJob(jobId: string, authToken: string, error: string): Promise<void> {
-  try {
-    await fetch(`/api/ai-clips/${jobId}/abandon`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ error }),
-    });
-  } catch {}
-}
-
 function formatMinutes(minutes: number): string {
   const m = Math.round(minutes);
   if (m < 60) return `${m} min`;
@@ -155,38 +101,6 @@ function formatMinutes(minutes: number): string {
   const rem = m % 60;
   return rem > 0 ? `${h}h ${rem}m` : `${h}h`;
 }
-
-// ─── Progress hook ────────────────────────────────────────────────────────────
-
-function useSimulatedProgress(status: AiClipJobStatus | null, uploadPct: number) {
-  const [progress, setProgress] = useState(0);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  useEffect(() => {
-    if (!status) return;
-    if (status === "uploading") { setProgress(5 + uploadPct * 0.1); return; }
-    const cfg = STATUS_CONFIG[status];
-    if (!cfg) return;
-    if (status === "done" || status === "failed") {
-      setProgress(100);
-      if (intervalRef.current) clearInterval(intervalRef.current);
-      return;
-    }
-    const target = cfg.min + (cfg.max - cfg.min) * 0.8;
-    if (intervalRef.current) clearInterval(intervalRef.current);
-    intervalRef.current = setInterval(() => {
-      setProgress((prev) => {
-        if (prev >= target) { clearInterval(intervalRef.current!); return prev; }
-        return prev + Math.max((target - prev) * 0.04, 0.2);
-      });
-    }, 200);
-    return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
-  }, [status, uploadPct]);
-
-  return progress;
-}
-
-// ─── Project Card ─────────────────────────────────────────────────────────────
 
 function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
   const gradients = [
@@ -313,14 +227,9 @@ export default function AiClipsPage() {
   const [urlError, setUrlError] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [fileDurationMinutes, setFileDurationMinutes] = useState(0);
-  const [uploadProgress, setUploadProgress] = useState(0);
   const [clipCount, setClipCount] = useState(5);
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(DEFAULT_SUBTITLE_STYLE);
   const [showSubtitleConfig, setShowSubtitleConfig] = useState(false);
-  const [showFileOptions, setShowFileOptions] = useState(false);
-
-  // Settings panel state
-  const [settingsTab, setSettingsTab] = useState<"ai" | "none">("ai");
   const [genre, setGenre] = useState("auto");
   const [clipLength, setClipLength] = useState("auto");
   const [autoHook, setAutoHook] = useState(true);
@@ -332,13 +241,6 @@ export default function AiClipsPage() {
   // Large-path state
   const [largePathCaps, setLargePathCaps] = useState<import("@/types/aiClipsLarge").CodecCapabilities | null>(null);
   const [largePathRefusal, setLargePathRefusal] = useState<string | null>(null);
-  const [extractionProgress, setExtractionProgress] = useState({ done: 0, total: 0, sec: 0, totalSec: 0 });
-  // The file a large job is reading from; kept so its clips can be cut in this tab.
-  const largeFileRef = useRef<File | null>(null);
-  const largeFinishJobRef = useRef<string | null>(null);
-  const [finishing, setFinishing] = useState<FinishProgress | null>(null);
-  const [finishError, setFinishError] = useState<{ jobId: string; message: string } | null>(null);
-
   const [activeJob, setActiveJob] = useState<AiClipJob | null>(null);
   const [pastJobs, setPastJobs] = useState<AiClipJob[]>([]);
   // Set when a pasted link couldn't be downloaded and the user chose to upload the file instead.
@@ -346,58 +248,6 @@ export default function AiClipsPage() {
 
   const stopPollingRef = useRef<(() => void) | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const isLargeJob = activeJob?.processing_path === "large";
-  const readingPct = extractionProgress.totalSec > 0
-    ? Math.min(100, Math.round((extractionProgress.sec / extractionProgress.totalSec) * 100))
-    : 0;
-  const simulatedProgress = useSimulatedProgress(activeJob?.status ?? null, isLargeJob ? readingPct : uploadProgress);
-  // Cutting in the browser has real progress: each clip is a cut then an upload.
-  const progress = finishing
-    ? (() => {
-        const { min, max } = STATUS_CONFIG.cutting;
-        // Cutting is ~1 s per clip; uploading is the slow part, so it gets most of each clip's share.
-        const step = finishing.phase === "saving"
-          ? finishing.total
-          : finishing.clip - 1 + (finishing.phase === "uploading" ? 0.1 + 0.9 * (finishing.fraction ?? 0) : 0);
-        return min + (max - min) * (step / finishing.total);
-      })()
-    : simulatedProgress;
-
-  // Leaving mid-way strands the job: the browser is doing the work.
-  const browserIsWorking = !!finishing || (isLargeJob && !!activeJob && activeJob.status !== "done" && activeJob.status !== "failed");
-  useEffect(() => {
-    if (!browserIsWorking) return;
-    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [browserIsWorking]);
-
-  /** Cuts and uploads a large job's clips from the file this tab still holds. */
-  async function finishLargeInTab(job: AiClipJob, token: string) {
-    const file = largeFileRef.current;
-    if (!file) return;
-    setFinishError(null);
-    setFinishing({ phase: "cutting", clip: 1, total: job.result_moments_json?.length || 1 });
-    try {
-      const { finishLargeJob } = await import("@/lib/aiClips/finishLargeJob");
-      await finishLargeJob(file, job, () => freshToken(token), setFinishing);
-      largeFileRef.current = null;
-      const res = await fetch(`/api/ai-clips/${job.id}`, { headers: { Authorization: `Bearer ${await freshToken(token)}` } });
-      const json = await res.json().catch(() => null);
-      const finished: AiClipJob = json?.ok && json.job ? json.job : job;
-      setActiveJob(finished);
-      setPastJobs((prev) => [finished, ...prev.filter((j) => j.id !== finished.id)]);
-    } catch (e: any) {
-      // The moments are saved; the project page can finish the job once the file is reconnected.
-      setFinishError({ jobId: job.id, message: describeSubmitError(e) });
-      setPastJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
-    } finally {
-      setFinishing(null);
-    }
-  }
-
-  // ── Boot ────────────────────────────────────────────────────────────────
 
   useEffect(() => {
     let cancelled = false;
@@ -461,20 +311,28 @@ export default function AiClipsPage() {
         return json.ok && json.job ? json.job : null;
       },
       (job) => {
-        setActiveJob(job);
-        if (job.status !== "done") return;
-        setCreditsUsed((prev) => prev + (job.source_duration_minutes ?? 0));
-        if (needsLargeFinish(job) && largeFileRef.current) {
-          // Moments are in; this tab still has the video, so cut the clips now.
-          if (largeFinishJobRef.current === job.id) return;
-          largeFinishJobRef.current = job.id;
-          void finishLargeInTab(job, token);
-          return;
-        }
-        setPastJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
+        if (job.status === "done" || job.status === "failed") {
+          setPastJobs(prev => [job,...prev.filter(j => j.id !== job.id)]);
+          setActiveJob(null);
+          if (job.status === "done") setCreditsUsed(prev => prev + job.source_duration_minutes);
+        } else setActiveJob(job);
       },
     );
   }, []);
+
+  useEffect(() => {
+    try {
+      const p = JSON.parse(localStorage.getItem("ai-start") || "{}");
+      if (Number.isInteger(p.clipCount) && p.clipCount >= 3 && p.clipCount <= 10) setClipCount(p.clipCount);
+      if (typeof p.genre === "string") setGenre(p.genre);
+      if (typeof p.clipLength === "string") setClipLength(p.clipLength);
+      if (typeof p.autoHook === "boolean") setAutoHook(p.autoHook);
+    } catch {}
+  }, []);
+  function openProject(id: string) {
+    try { localStorage.setItem("ai-start", JSON.stringify({clipCount, genre, clipLength, autoHook})); } catch {}
+    router.push("/ai-clips/" + id);
+  }
 
   function handleUrlChange(val: string) {
     setUrlInput(val);
@@ -483,18 +341,22 @@ export default function AiClipsPage() {
 
   // ── File handling ────────────────────────────────────────────────────────
 
+  const selection = useRef(0);
   async function handleFileSelected(selectedFile: File) {
+    const serial = ++selection.current;
     setFile(selectedFile);
+    setFileDurationMinutes(0);
     setSubmitError(null);
     setLargePathRefusal(null);
     setLargePathCaps(null);
 
     const { minutes, useLargePath, failed, hasAudio, tracks } = await readVideoDurationSafe(selectedFile);
-    setFileDurationMinutes(minutes);
+    if (selection.current !== serial) return;
 
     // Refused here, before a job exists, so a file that can't be clipped never uses minutes.
     if (useLargePath && LARGE_ENABLED && hasAudio !== false) {
       const caps = await detectCodecCapabilities(selectedFile, tracks);
+      if (selection.current !== serial) return;
       setLargePathCaps(caps);
       if (!caps.canExtract) {
         setLargePathRefusal(caps.reasons.join(" "));
@@ -525,12 +387,13 @@ export default function AiClipsPage() {
       setFile(null);
       return;
     }
+    setFileDurationMinutes(minutes);
   }
 
   function handleDrop(e: React.DragEvent) {
     e.preventDefault();
     const f = e.dataTransfer.files[0];
-    if (f && f.type.startsWith("video/")) { handleFileSelected(f); setInputMode("file"); setShowFileOptions(true); }
+    if (f && (f.type.startsWith("video/") || /\.(mp4|mkv|mov)$/i.test(f.name))) { handleFileSelected(f); setInputMode("file");  }
   }
 
   // ── Upload instead of a link that couldn't be downloaded ────────────────
@@ -550,7 +413,7 @@ export default function AiClipsPage() {
       setActiveJob((prev) => (prev?.id === jobId ? null : prev));
       setSubmitError(null);
       setInputMode("file");
-      setShowFileOptions(true);
+
     } catch {}
   }
 
@@ -582,190 +445,37 @@ export default function AiClipsPage() {
       const json = await res.json();
       if (!json.ok) { setSubmitError(json.error || "Failed to start job."); setSubmitting(false); return; }
 
-      const optimisticJob: AiClipJob = {
-        id: json.jobId,
-        clip_count: clipCount,
-        source_duration_minutes: 0,
-        status: "uploading",
-        clips_generated: null,
-        result_upload_ids: null,
-        result_titles: null,
-        result_subtitles: null,
-        error: null,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      };
-      setActiveJob(optimisticJob);
-      setUrlInput("");
-      setSubmitting(false);
-      startPolling(json.jobId, authToken);
-    } catch (e: any) {
-      setSubmitError(e?.message || "Something went wrong.");
+      openProject(json.jobId);
+    } catch {
+      setSubmitError("Could not start. Check your connection and try again.");
       setSubmitting(false);
     }
   }
-
-  // ── Generate from file ───────────────────────────────────────────────────
 
   async function handleGenerateFromFile() {
-    if (!file || !authToken || submitting) return;
+    if (!file || !authToken || submitting || !fileDurationMinutes) return;
     setSubmitError(null);
     setSubmitting(true);
-    setUploadProgress(0);
-    let jobId: string | null = null;
-
     try {
-      const prepRes = await fetch("/api/ai-clips/prepare", {
+      const large = largePathCaps?.canExtract;
+      const res = await fetch(large ? "/api/ai-clips/prepare-large" : "/api/ai-clips/prepare", {
         method: "POST",
-        headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ clip_count: clipCount, source_duration_minutes: fileDurationMinutes, genre, clip_length: clipLength, auto_hook: autoHook, moment_prompt: momentPrompt }),
+        headers: { Authorization: "Bearer "+authToken, "Content-Type": "application/json" },
+        body: JSON.stringify({ clip_count:clipCount, source_duration_minutes:fileDurationMinutes, genre,
+          clip_length:clipLength, auto_hook:autoHook, moment_prompt:momentPrompt, notify_email:true }),
       });
-      const prepJson = await prepRes.json();
-      if (!prepJson.ok) { setSubmitError(prepJson.error || "Failed to create job."); setSubmitting(false); return; }
-
-      jobId = prepJson.jobId as string;
-      const { uploadUrl } = prepJson;
-      const optimisticJob: AiClipJob = {
-        id: jobId, clip_count: clipCount, source_duration_minutes: fileDurationMinutes,
-        status: "uploading", clips_generated: null, result_upload_ids: null,
-        result_titles: null, result_subtitles: null, error: null,
-        created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
-      };
-      setActiveJob(optimisticJob);
-
-      await uploadFileWithProgress(file, uploadUrl, (pct) => setUploadProgress(pct));
-
-      const startRes = await fetch(`/api/ai-clips/${jobId}/start`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${await freshToken(authToken)}` },
-      });
-      const startJson = await startRes.json();
-      if (!startJson.ok) {
-        const message = startJson.error || "Failed to start processing.";
-        await abandonJob(jobId, authToken, message);
-        setSubmitError(message); setActiveJob(null); setSubmitting(false); return;
-      }
-
-      setFile(null);
-      setFileDurationMinutes(0);
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || "Could not start.");
+      stageFile(json.jobId, {file, minutes:fileDurationMinutes, uploadUrl:json.uploadUrl, chunkUploadToken:json.chunkUploadToken});
+      openProject(json.jobId);
+    } catch(e: any) {
+      setSubmitError(e.message);
       setSubmitting(false);
-      startPolling(jobId, authToken);
-    } catch (e: any) {
-      const message = describeSubmitError(e);
-      if (jobId) await abandonJob(jobId, authToken, message);
-      setSubmitError(message);
-      setSubmitting(false);
-      setActiveJob(null);
     }
   }
-
-  // ── Generate from file (large path) ─────────────────────────────────────
-
-  async function handleGenerateFromFileLarge() {
-    if (!file || !authToken || submitting || !largePathCaps?.canExtract) return;
-    setSubmitError(null);
-    setSubmitting(true);
-    setUploadProgress(0);
-    setExtractionProgress({ done: 0, total: 0, sec: 0, totalSec: 0 });
-    let jobId: string | null = null;
-
-    try {
-      // 1. Prepare large path job
-      const prepRes = await fetch("/api/ai-clips/prepare-large", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          clip_count: clipCount,
-          source_duration_minutes: fileDurationMinutes,
-          genre,
-          clip_length: clipLength,
-          auto_hook: autoHook,
-          moment_prompt: momentPrompt,
-          notify_email: true,
-        }),
-      });
-      const prepJson = await prepRes.json();
-      if (!prepJson.ok) {
-        setSubmitError(prepJson.error || "Failed to create job.");
-        setSubmitting(false);
-        return;
-      }
-
-      jobId = prepJson.jobId as string;
-      const { chunkUploadToken } = prepJson;
-      largeFileRef.current = file;
-      largeFinishJobRef.current = null;
-      setFinishError(null);
-
-      const optimisticJob: AiClipJob = {
-        id: jobId, clip_count: clipCount, source_duration_minutes: fileDurationMinutes, processing_path: "large",
-        status: "uploading", clips_generated: null, result_upload_ids: null,
-        result_titles: null, result_subtitles: null, error: null,
-        created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
-      };
-      setActiveJob(optimisticJob);
-
-      // 2. Extract + upload chunks
-      const { extractAudioChunks } = await import("@/lib/aiClips/audioExtractor");
-      const { uploadChunkStream } = await import("@/lib/aiClips/chunkedUploader");
-
-      // MP4/MOV audio is read straight from the file (no WebCodecs needed); the extractor
-      // hands non-AAC audio to FFmpeg.wasm itself.
-      const generator = extractAudioChunks(file, {
-        chunkSeconds: chunkSecondsFor(fileDurationMinutes * 60),
-        onProgress: (sec, totalSec) => setExtractionProgress((p) => ({ ...p, sec, totalSec })),
-      });
-
-      await uploadChunkStream(generator, chunkUploadToken, {
-        onChunkUploaded: (idx) => setExtractionProgress((p) => ({ ...p, done: idx + 1 })),
-      });
-
-      // 3. Start the matrix
-      const startRes = await fetch(`/api/ai-clips/large/${jobId}/start`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${await freshToken(authToken)}` },
-      });
-      const startJson = await startRes.json();
-      if (!startJson.ok) {
-        const message = startJson.error || "Failed to start processing.";
-        await abandonJob(jobId, authToken, message);
-        setSubmitError(message);
-        setActiveJob(null);
-        setSubmitting(false);
-        return;
-      }
-
-      setFile(null);
-      setFileDurationMinutes(0);
-      setSubmitting(false);
-      startPolling(jobId, authToken);
-    } catch (e: any) {
-      const message = describeSubmitError(e);
-      if (jobId) await abandonJob(jobId, authToken, message);
-      setSubmitError(message);
-      setSubmitting(false);
-      setActiveJob(null);
-    }
-  }
-
-  // ── Computed ─────────────────────────────────────────────────────────────
-
   const creditsRemaining = Math.max(0, MONTHLY_CREDIT_LIMIT - creditsUsed);
   const wouldExceedLimit = fileDurationMinutes > 0 && creditsUsed + fileDurationMinutes > MONTHLY_CREDIT_LIMIT;
-  const hasActiveJob = !!finishing || (!!activeJob && activeJob.status !== "done" && activeJob.status !== "failed");
-  // While this tab cuts a large job's clips the server already says "done"; show it as cutting.
-  const displayStatus: AiClipJobStatus | undefined = finishing ? "cutting" : activeJob?.status;
-  const statusCfg = displayStatus ? STATUS_CONFIG[displayStatus] : null;
-  const stageLabel = finishing
-    ? finishing.phase === "saving"
-      ? "Saving your clips…"
-      : finishing.phase === "cutting"
-        ? `Cutting clip ${finishing.clip} of ${finishing.total}…`
-        : `Uploading clip ${finishing.clip} of ${finishing.total}${finishing.fraction ? ` (${Math.round(finishing.fraction * 100)}%)` : ""}…`
-    : isLargeJob && (displayStatus === "pending" || displayStatus === "uploading")
-      ? `${LARGE_READING_COPY.title}…`
-      : statusCfg?.label || activeJob?.status;
-
+  const hasActiveJob = (!!activeJob && activeJob.status !== "done" && activeJob.status !== "failed");
   // The upload-instead banner has done its job once the new generation starts.
   useEffect(() => { if (hasActiveJob) setUploadInsteadFor(null); }, [hasActiveJob]);
 
@@ -777,7 +487,7 @@ export default function AiClipsPage() {
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleDrop}
     >
-      <AppNav confirmLeave={() => !browserIsWorking || confirm("This tab is still working on your video. Leave this page and stop it?")} />
+      <AppNav />
 
       <div className="relative z-10 mx-auto max-w-5xl px-6 pt-8 pb-16 space-y-6">
 
@@ -891,7 +601,7 @@ export default function AiClipsPage() {
                   </div>
                   <input
                     id="vod-url"
-                    type="url"
+                    type="url" disabled={!!file}
                     placeholder="https://www.twitch.tv/videos/..."
                     value={urlInput}
                     onChange={(e) => handleUrlChange(e.target.value)}
@@ -901,7 +611,7 @@ export default function AiClipsPage() {
                 </div>
                 <button
                   onClick={handleGenerateFromUrl}
-                  disabled={submitting || !urlInput.trim() || hasActiveJob || planOk !== true}
+                  disabled={!!file || submitting || !urlInput.trim() || hasActiveJob || planOk !== true}
                   className="rounded-xl bg-gradient-to-r from-violet-500 to-purple-500 px-4 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
                 >
                   {submitting && inputMode === "url" ? (
@@ -925,17 +635,7 @@ export default function AiClipsPage() {
               <div className="flex-1 h-px bg-white/10" />
             </div>
 
-            {/* File upload toggle */}
             <div>
-              <button
-                onClick={() => setShowFileOptions((v) => !v)}
-                className="flex items-center gap-2 text-sm text-white/60 hover:text-white/90 transition-colors"
-              >
-                <CaretRight className={`w-4 h-4 transition-transform ${showFileOptions ? "rotate-90" : ""}`} weight="bold" />
-                Upload a video file
-              </button>
-
-              {showFileOptions && (
                 <div className="mt-3 space-y-4">
                   <label
                     onClick={() => setInputMode("file")}
@@ -944,7 +644,7 @@ export default function AiClipsPage() {
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="video/*"
+                      accept="video/*,.mkv,.mov"
                       className="sr-only"
                       onChange={(e) => {
                         const f = e.target.files?.[0];
@@ -958,7 +658,7 @@ export default function AiClipsPage() {
                           <Check className="w-5 h-5 text-violet-400" weight="bold" />
                         </div>
                         <div>
-                          <p className="text-sm font-medium text-white">{file.name}</p>
+                          <p className="text-sm break-all font-medium text-white">{file.name}</p>
                           <p className="text-xs text-white/60 mt-0.5">
                             {fileDurationMinutes > 0 ? formatMinutes(fileDurationMinutes) : "Reading duration…"}
                             {" · "}
@@ -1009,8 +709,7 @@ export default function AiClipsPage() {
                     <button
                       onClick={() => {
                         setInputMode("file");
-                        if (largePathCaps?.canExtract) handleGenerateFromFileLarge();
-                        else handleGenerateFromFile();
+                        handleGenerateFromFile();
                       }}
                       disabled={
                         submitting || !file || fileDurationMinutes <= 0 || wouldExceedLimit ||
@@ -1021,13 +720,7 @@ export default function AiClipsPage() {
                       {submitting && inputMode === "file" ? (
                         <span className="flex items-center justify-center gap-2">
                           <span className="inline-block h-4 w-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-                          {largePathCaps?.canExtract
-                            ? extractionProgress.totalSec > 0
-                              ? `Extracting audio ${Math.round((extractionProgress.sec / extractionProgress.totalSec) * 100)}%`
-                              : "Preparing…"
-                            : uploadProgress > 0 && uploadProgress < 100
-                              ? `Uploading ${uploadProgress}%…`
-                              : "Starting…"}
+                          Starting…
                         </span>
                       ) : (
                         "✨ Generate AI Clips"
@@ -1035,36 +728,9 @@ export default function AiClipsPage() {
                     </button>
                   )}
                 </div>
-              )}
             </div>
-
-            {/* Settings panel — OpusClip style */}
-            <div className="pt-2 border-t border-white/[0.06]">
-              {/* Tabs */}
-              <div className="flex gap-1 border-b border-white/[0.06] mb-4">
-                <button
-                  onClick={() => setSettingsTab("ai")}
-                  className={`px-3 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
-                    settingsTab === "ai"
-                      ? "text-white border-white"
-                      : "text-white/60 border-transparent hover:text-white/90"
-                  }`}
-                >
-                  AI clipping
-                </button>
-                <button
-                  onClick={() => setSettingsTab("none")}
-                  className={`px-3 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
-                    settingsTab === "none"
-                      ? "text-white border-white"
-                      : "text-white/60 border-transparent hover:text-white/90"
-                  }`}
-                >
-                  Don't clip
-                </button>
-              </div>
-
-              {settingsTab === "ai" && (
+            <details className="border-t border-white/10 pt-4">
+              <summary className="cursor-pointer text-sm text-violet-200 mb-4">Clip options · {clipCount} clips · {clipLength === "auto" ? "Auto length" : clipLength}</summary>
                 <div className="space-y-4">
                   {/* Settings row */}
                   <div className="flex items-center gap-x-5 gap-y-3 flex-wrap text-sm">
@@ -1166,126 +832,17 @@ export default function AiClipsPage() {
                     )}
                   </div>
                 </div>
-              )}
-
-              {settingsTab === "none" && (
-                <div className="text-center py-6">
-                  <p className="text-sm text-white/60">AI clipping disabled.</p>
-                  <p className="text-xs text-white/60 mt-1">
-                    Upload a file and go to the{" "}
-                    <Link href="/uploads" className="text-violet-400 hover:text-violet-300 underline">
-                      Uploads page
-                    </Link>{" "}
-                    to schedule it directly.
-                  </p>
-                </div>
-              )}
-            </div>
+            </details>
 
             {submitError && <p role="alert" className="text-sm text-red-400">{submitError}</p>}
           </div>
         )}
 
-        {/* Active job progress */}
-        {hasActiveJob && (
-          <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
-            <div className="flex items-center justify-between mb-3">
-              <p role="status" className="text-sm font-semibold text-white">{stageLabel}</p>
-              <span className="text-xs text-white/60 tabular-nums">{Math.round(progress)}%</span>
-            </div>
-            <div
-              role="progressbar"
-              aria-label="Clip progress"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(progress)}
-              className="w-full h-2 bg-white/10 rounded-full overflow-hidden"
-            >
-              <div
-                className={`h-full bg-gradient-to-r ${statusCfg?.color || "from-blue-500 to-purple-500"} transition-all duration-300`}
-                style={{ width: `${progress}%` }}
-              />
-            </div>
-            {activeJob?.status === "failed" && activeJob.error && (
-              <p className="mt-3 text-sm text-red-400">{activeJob.error}</p>
-            )}
-            <div className="mt-4 flex gap-2 flex-wrap">
-              {(["uploading", "transcribing", "detecting", "cutting"] as const).map((s) => {
-                const stages = ["uploading", "transcribing", "detecting", "cutting"];
-                const idx = stages.indexOf(s);
-                const activeIdx = stages.indexOf(displayStatus as any);
-                const done = idx < activeIdx;
-                const active = s === displayStatus;
-                return (
-                  <span key={s} className={`rounded-full px-3 py-1 text-[11px] font-medium border ${
-                    done ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                    : active ? "border-violet-400/40 bg-violet-400/10 text-violet-300"
-                    : "border-white/10 bg-transparent text-white/60"
-                  }`}>
-                    {done ? "✓ " : ""}{isLargeJob && s === "uploading" ? "Reading audio…" : STATUS_CONFIG[s].label}
-                  </span>
-                );
-              })}
-            </div>
-            {finishing && (
-              <div className="mt-3 space-y-1 text-center">
-                <p className="text-xs text-white/60">Your video stays on your computer, so each clip is cut right here in your browser and then uploaded.</p>
-                <p className="text-xs text-white/60">Keep this tab open until your clips are ready.</p>
-              </div>
-            )}
-            {!finishing && activeJob && activeJob.status in GENERATION_COPY && (() => {
-              const stage = activeJob.status as GenerationStage;
-              const est = generationEstimateSec(stage, activeJob.source_duration_minutes ?? 0, activeJob.clip_count ?? 5);
-              // updated_at changes on every stage transition, so it marks when this stage began
-              const elapsed = (Date.now() - new Date(activeJob.updated_at).getTime()) / 1000;
-              return (
-                <div className="mt-3 space-y-1 text-center">
-                  <p className="text-xs text-white/60">
-                    {isLargeJob && (stage === "pending" || stage === "uploading") ? LARGE_READING_COPY.why : GENERATION_COPY[stage].why}
-                  </p>
-                  <p className="text-xs text-white/60">
-                    {isLargeJob
-                      ? LARGE_KEEP_OPEN
-                      : isSlow(elapsed, est)
-                        ? SLOW_COPY
-                        : `This step takes ${formatAbout(est)}. You can leave this page; your clips will be in Projects when they're done.`}
-                  </p>
-                </div>
-              );
-            })()}
-          </div>
+        {hasActiveJob && activeJob && (
+          <Link className="block rounded-2xl bg-violet-500/10 border border-violet-400/30 p-5 text-violet-200" href={"/ai-clips/"+activeJob.id}>
+            Video in progress · Open project →
+          </Link>
         )}
-
-        {/* Large job whose clips couldn't be cut in this tab — the moments are saved */}
-        {finishError && !finishing && (
-          <div role="alert" className="rounded-2xl border border-red-500/30 bg-red-500/10 px-5 py-4 flex items-center justify-between gap-4">
-            <p className="text-sm text-red-400">
-              {finishError.message} Your moments are saved: open the project and pick the video again to finish your clips.
-            </p>
-            <Link
-              href={`/ai-clips/${finishError.jobId}`}
-              className="flex-shrink-0 text-sm font-semibold text-red-300 hover:text-red-200 transition-colors"
-            >
-              Open project →
-            </Link>
-          </div>
-        )}
-
-        {/* Done job — navigate to project page */}
-        {activeJob?.status === "done" && !finishing && !(finishError?.jobId === activeJob.id) && (
-          <div role="status" className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-5 py-4 flex items-center justify-between">
-            <p className="text-sm text-emerald-400 font-medium">
-              ✓ {activeJob.clips_generated} clip{activeJob.clips_generated !== 1 ? "s" : ""} ready
-            </p>
-            <Link
-              href={`/ai-clips/${activeJob.id}`}
-              className="text-sm font-semibold text-emerald-400 hover:text-emerald-300 transition-colors"
-            >
-              View project →
-            </Link>
-          </div>
-        )}
-
         {/* Projects */}
         {pastJobs.length > 0 && (
           <div>

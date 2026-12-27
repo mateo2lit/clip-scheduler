@@ -28,6 +28,7 @@ function normaliseTwitchUrl(rawUrl: string): string | null {
 }
 
 async function dispatchWorkflow(inputs: Record<string, string>) {
+  if (!GITHUB_PAT) throw new Error("Processing unavailable");
   const res = await fetch(
     `https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/ai-clips.yml/dispatches`,
     {
@@ -162,7 +163,7 @@ export async function POST(req: Request) {
     }
 
     // Dispatch workflow immediately (no file upload needed)
-    if (GITHUB_PAT) {
+    {
       // The job id only: inputs are public, and the link and prompt are the user's. The workflow
       // reads them, and the team and user, from the row inserted above.
       try {
@@ -177,8 +178,6 @@ export async function POST(req: Request) {
           .eq("id", jobId);
         return NextResponse.json({ ok: false, error: message }, { status: 502 });
       }
-    } else {
-      console.warn("GITHUB_PAT not set — ai-clips workflow not dispatched");
     }
 
     return NextResponse.json({ ok: true, jobId });

@@ -50,6 +50,7 @@ function parseTime(value: string | null | undefined): number | null {
 export function isStaleActiveJob(
   job: {
     status: string | null | undefined;
+    processing_path?: string | null;
     updated_at?: string | null;
     created_at?: string | null;
   },
@@ -60,5 +61,6 @@ export function isStaleActiveJob(
   const lastTouched = parseTime(job.updated_at) ?? parseTime(job.created_at);
   if (lastTouched === null) return true;
 
-  return now.getTime() - lastTouched > STALE_ACTIVE_JOB_MS;
+  const sending = job.status === "pending" || (job.status === "uploading" && job.processing_path === "large");
+  return now.getTime() - lastTouched > (sending ? 10 * 60_000 : STALE_ACTIVE_JOB_MS);
 }

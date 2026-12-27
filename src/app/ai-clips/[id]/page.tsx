@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
-import { RENDER_WHY, UPLOAD_INSTEAD, isDownloadFailure } from "@/app/ai-clips/waitCopy";
+import { releaseFile, sendFile, transferFor } from "@/lib/aiClips/sourceTransfer";
+import { formatAbout, generationEstimateSec, RENDER_WHY, UPLOAD_INSTEAD, isDownloadFailure } from "@/app/ai-clips/waitCopy";
 import { SubtitleStyle, DEFAULT_SUBTITLE_STYLE, DEFAULT_CONVERT_MODE, type ConvertMode } from "@/app/ai-clips/types";
 import { changeForClip, styleForClip } from "@/lib/captionStyle";
 import { SubtitleStylePicker } from "@/components/ai-clips/SubtitleStylePicker";
@@ -36,6 +37,7 @@ type MomentResult = {
 type AiClipJob = {
   id: string;
   team_id?: string;
+  canCancel?: boolean;
   clip_count: number;
   source_duration_minutes: number;
   status: AiClipJobStatus;
@@ -50,8 +52,8 @@ type AiClipJob = {
 };
 
 const STATUS_CONFIG: Record<string, { label: string; color: string }> = {
-  pending:      { label: "Queued",                color: "from-blue-500 to-purple-500" },
-  uploading:    { label: "Downloading video…",    color: "from-blue-500 to-purple-500" },
+  pending:      { label: "Sending video",                color: "from-blue-500 to-purple-500" },
+  uploading:    { label: "Preparing video…",    color: "from-blue-500 to-purple-500" },
   transcribing: { label: "Transcribing audio…",   color: "from-blue-500 to-purple-500" },
   detecting:    { label: "Finding best moments…", color: "from-violet-500 to-purple-500" },
   cutting:      { label: "Cutting clips…",        color: "from-blue-500 to-purple-500" },
@@ -129,7 +131,7 @@ export default function AiClipProjectPage() {
 
     async function boot() {
       const { data: auth } = await supabase.auth.getSession();
-      if (!auth.session) { window.location.href = "/login"; return; }
+      if (!auth.session) { window.location.href = "/login?redirect="+encodeURIComponent("/ai-clips/"+jobId); return; }
       if (cancelled) return;
 
       const token = auth.session.access_token;
@@ -203,13 +205,50 @@ export default function AiClipProjectPage() {
     }
   }
 
-  // Leaving mid-way loses the clips cut so far.
+  const [now, setNow] = useState(0);
+  const [cancelError, setCancelError] = useState("");
+  const [cancelling, setCancelling] = useState(false);
+  const transfer = transferFor(jobId);
+  const autoCut = useRef("");
+  const localWork = !!finishing || (!!transfer && job?.status !== "failed" && job?.status !== "done");
   useEffect(() => {
-    if (!finishing) return;
+    if (!job || !authToken) return;
+    if (job.status === "failed") releaseFile(jobId);
+    if (job.status === "pending" && transfer) void sendFile(jobId, authToken);
+    if (job.status === "done") {
+      if (job.result_upload_ids?.length) releaseFile(jobId);
+      else if (job.processing_path === "large" && transfer && autoCut.current !== jobId) {
+        autoCut.current = jobId;
+        void finishWithFile(transfer.file);
+      }
+    }
+  }, [job, authToken, jobId]);
+  useEffect(() => {
+    if (!localWork) return;
+    const tick = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(tick);
+  }, [localWork]);
+  async function cancel() {
+    if (cancelling || !authToken) return;
+    setCancelling(true);
+    setCancelError("");
+    try {
+      const res = await fetch("/api/ai-clips/"+jobId+"/cancel", { method:"POST",
+        headers: {Authorization: "Bearer "+await freshToken(authToken)} });
+      if (!res.ok) throw new Error();
+      releaseFile(jobId);
+      stopPollingRef.current?.();
+      setJob(prev => prev && {...prev, status:"failed", error:"Cancelled. No minutes used."});
+    } catch { setCancelError("Could not cancel. Refresh to check the project and try again."); }
+    finally { setCancelling(false); }
+  }
+
+  useEffect(() => {
+    if (!localWork) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [finishing]);
+  }, [localWork]);
 
   function handleScheduled(uploadId: string, title: string, render?: { burnJobId: string; sourceUploadId: string }) {
     const q = new URLSearchParams({ uploadId, title });
@@ -246,14 +285,25 @@ export default function AiClipProjectPage() {
     );
   }
 
-  const statusCfg = STATUS_CONFIG[job.status];
+  const large = job.processing_path === "large";
+  const sending = job.status === "pending" || (large && job.status === "uploading");
+  const stage = sending ? "pending" : job.status;
+  const steps = large ? ["pending","transcribing","detecting","cutting"] : ["pending","uploading","transcribing","detecting","cutting"];
+  const pct = transfer?.progress ?? 0;
+  const estimate = sending
+    ? transfer?.started && pct >= 3 && pct < 100 && now > transfer.started
+      ? formatAbout((now-transfer.started)/1000 * (100-pct)/pct) + " left to send" : ""
+    : stage === "uploading" ? "Usually 1–2 min to start. Long Twitch videos can take longer."
+    : stage === "transcribing" || stage === "cutting" || stage === "detecting"
+      ? "Typical time for this step · "+formatAbout(generationEstimateSec(stage, job.source_duration_minutes, job.clip_count)) : "";
+  const statusCfg = STATUS_CONFIG[stage];
   const isProcessing = job.status !== "done" && job.status !== "failed";
   // Large job with moments but no clips yet: they get cut from the user's file in the browser.
   const awaitingCut = job.processing_path === "large" && job.status === "done" && !job.result_upload_ids?.length;
 
   return (
     <main className="min-h-screen bg-[#050505] text-white relative">
-      <AppNav confirmLeave={() => !finishing || confirm("Your clips are still being made. Leave this page and lose the ones cut so far?")} />
+      <AppNav confirmLeave={() => !localWork || confirm("This video still needs your file. Leave the project?")} />
 
       <div className="relative z-10 mx-auto max-w-6xl px-6 pt-8 pb-16 space-y-6">
         <Link href="/ai-clips" className="inline-flex min-h-[40px] items-center gap-1.5 text-sm text-white/60 hover:text-white/90 transition-colors">
@@ -297,28 +347,28 @@ export default function AiClipProjectPage() {
         {/* Processing progress */}
         {isProcessing && (
           <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
-            <div className="flex items-center justify-between mb-3">
-              <p className="text-sm font-semibold text-white">{statusCfg?.label}</p>
+            <div className="flex items-center justify-between gap-3">
+              <p role="status" className="font-semibold">{sending && large ? "Reading audio" : statusCfg?.label}
+                {sending && transfer && " · "+pct+"%"}
+              </p>
+              {job.canCancel && <button disabled={cancelling} onClick={cancel} className="border border-white/20 rounded-xl px-4 py-2 text-sm hover:bg-white/10">{cancelling ? "Cancelling…" : "Cancel"}</button>}
             </div>
-            <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden">
-              <div className={`h-full bg-gradient-to-r ${statusCfg?.color} animate-pulse`} style={{ width: "60%" }} />
-            </div>
-            <div className="mt-4 flex gap-2 flex-wrap">
-              {(["uploading", "transcribing", "detecting", "cutting"] as const).map((s) => {
-                const order = ["uploading", "transcribing", "detecting", "cutting"];
-                const done = order.indexOf(s) < order.indexOf(job.status as any);
-                const active = s === job.status;
-                return (
-                  <span key={s} className={`rounded-full px-3 py-1 text-[11px] font-medium border ${
-                    done ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                    : active ? "border-violet-400/40 bg-violet-400/10 text-violet-300"
-                    : "border-white/10 text-white/60"
-                  }`}>
-                    {done ? "✓ " : ""}{STATUS_CONFIG[s]?.label}
-                  </span>
-                );
+            {sending && transfer && <progress aria-label="File progress" value={pct} max={100} className="w-full accent-violet-400"/>}
+            <ol className="grid gap-2 mt-4 sm:grid-cols-5">
+              {steps.map((key,i) => {
+                const done = i < steps.indexOf(stage);
+                return <li key={key} aria-current={key === stage ? "step" : undefined}
+                  className={"border-t-2 pt-2 text-xs "+(done ? "border-emerald-500 text-emerald-300" : key === stage ? "border-violet-400 text-white" : "border-white/10 text-white/60")}>
+                  {done && "✓ "}{key === "pending" && large ? "Send audio" : STATUS_CONFIG[key].label.replace("…","")}
+                </li>;
               })}
-            </div>
+            </ol>
+            <p className="text-sm text-white/70 mt-4">{estimate}</p>
+            <p className="text-sm text-violet-200 mt-2">{sending
+              ? transfer ? "Keep this tab open while we send "+(large ? "the audio." : "your video.") : "Keep the original upload tab open. If it closed, cancel and restart the upload."
+              : large ? "Keep this project open to cut clips automatically. If you leave, reopen it and pick the same file to finish."
+              : "You can close this page. Open AI Clips to see your results."}</p>
+            {(cancelError || transfer?.error) && <p className="mt-2 text-red-300" role="alert">{cancelError || transfer?.error}</p>}
           </div>
         )}
 

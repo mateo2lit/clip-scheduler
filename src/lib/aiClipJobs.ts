@@ -35,34 +35,22 @@ export async function reapStaleAiClipJobs(teamId: string): Promise<number> {
   try {
     const { data: candidates } = await supabaseAdmin
       .from("ai_clip_jobs")
-      .select("id, status, updated_at, created_at")
+      .select("id, status, processing_path, updated_at, created_at")
       .eq("team_id", teamId)
       .in("status", ACTIVE_AI_CLIP_STATUSES as unknown as string[]);
 
     if (!candidates?.length) return 0;
 
     const now = new Date();
-    const staleIds = candidates.filter((j) => isStaleActiveJob(j, now)).map((j) => j.id);
-    if (!staleIds.length) return 0;
-
-    const { error } = await supabaseAdmin
-      .from("ai_clip_jobs")
-      .update({
-        status: "failed",
-        error: STALE_JOB_ERROR,
-        updated_at: now.toISOString(),
-      })
-      .in("id", staleIds);
-
-    if (error) {
-      console.error("reapStaleAiClipJobs update failed:", error.message);
-      return 0;
+    let count = 0;
+    for (const job of candidates.filter(j => isStaleActiveJob(j, now))) {
+      let update = supabaseAdmin.from("ai_clip_jobs")
+        .update({ status:"failed", error:STALE_JOB_ERROR, updated_at:now.toISOString() })
+        .eq("id",job.id).eq("team_id",teamId).eq("status",job.status);
+      update = job.updated_at ? update.eq("updated_at",job.updated_at) : update.is("updated_at",null);
+      const {data} = await update.select("id");
+      count += data?.length ?? 0;
     }
-
-    console.warn(`Closed ${staleIds.length} stale AI clip job(s) for team ${teamId}: ${staleIds.join(", ")}`);
-    return staleIds.length;
-  } catch (e: any) {
-    console.error("reapStaleAiClipJobs error:", e?.message);
-    return 0;
-  }
+    return count;
+  } catch { return 0; }
 }

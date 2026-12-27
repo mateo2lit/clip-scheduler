@@ -67,13 +67,13 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         await supabaseAdmin
           .from("ai_clip_jobs")
           .update({ status: "failed", error: message, updated_at: new Date().toISOString() })
-          .eq("id", jobId);
+          .eq("id", jobId).eq("status","uploading");
         return NextResponse.json({ ok: false, error: message }, { status: 429 });
       }
     }
 
     // Commit job: set total + transcribing
-    await supabaseAdmin
+    const {data: claimed} = await supabaseAdmin
       .from("ai_clip_jobs")
       .update({
         audio_chunks_total: chunksTotal,
@@ -81,13 +81,15 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         status: "transcribing",
         updated_at: new Date().toISOString(),
       })
-      .eq("id", jobId);
+      .eq("id", jobId).eq("status", "uploading").select("id").maybeSingle();
+    if (!claimed) return NextResponse.json({ok:false,error:"Project already started or closed."},{status:409});
 
     // Dispatch matrix workflow
     const ghPat = process.env.GITHUB_PAT;
     const ghRepo = process.env.GITHUB_REPO;  // e.g. "mateo2lit/clip-scheduler"
     if (!ghPat || !ghRepo) {
-      return NextResponse.json({ ok: false, error: "github dispatch env not configured" }, { status: 500 });
+      await supabaseAdmin.from("ai_clip_jobs").update({status:"failed",error:"Could not start."}).eq("id",jobId).eq("status","transcribing");
+      return NextResponse.json({ ok: false, error: "Processing unavailable" }, { status: 500 });
     }
 
     const dispatchRes = await fetch(
@@ -107,17 +109,16 @@ export async function POST(req: Request, { params }: { params: { id: string } })
           },
         }),
       }
-    );
+    ).catch(() => null);
 
-    if (!dispatchRes.ok) {
-      const body = await dispatchRes.text();
+    if (!dispatchRes?.ok) {
       // Roll back to uploading so user can retry
       await supabaseAdmin
         .from("ai_clip_jobs")
         .update({ status: "uploading", updated_at: new Date().toISOString() })
-        .eq("id", jobId);
+        .eq("id", jobId).eq("status","transcribing");
       return NextResponse.json(
-        { ok: false, error: `dispatch failed: ${dispatchRes.status} ${body}` },
+        { ok: false, error: "Could not start. Try again." },
         { status: 500 }
       );
     }
