@@ -18,7 +18,7 @@ const sub = (id, status, over = {}) => ({
   ...over,
 });
 
-async function checkout({ team = {}, listed = [], stored = {}, open = [], role = "owner", priceId = "price_creator", saveError = null, customer = { id: "cus_1" }, stuck = {} } = {}) {
+async function checkout({ team = {}, listed = [], stored = {}, open = [], role = "owner", priceId = "price_creator", saveError = null, customer = { id: "cus_1" }, stuck = {}, returnTo, billingPeriod } = {}) {
   const calls = { sessions: [], portals: [], customers: [], expired: [] };
   const db = fakeDb({
     teams: (q) => q.payload
@@ -50,10 +50,27 @@ async function checkout({ team = {}, listed = [], stored = {}, open = [], role =
       stripe: { __esModule: true, default: Stripe },
     },
   });
-  const res = await POST(new Request("https://clipdash.test/api/stripe/checkout", { method: "POST", body: JSON.stringify({ priceId }) }));
+  const res = await POST(new Request("https://clipdash.test/api/stripe/checkout", { method: "POST", body: JSON.stringify({ priceId, returnTo, billingPeriod }) }));
   return { status: res.status, body: await res.json(), calls, db };
 }
 const plain = (v) => JSON.parse(JSON.stringify(v));
+
+test("cancel returns to the chosen setup period or Settings, never a supplied address", async () => {
+  const settings = "/settings?tab=subscription&checkout=canceled";
+  for (const [returnTo, billingPeriod, path] of [
+    [undefined, undefined, settings],
+    ["settings", "annual", settings],
+    ["https://other.test", "annual", settings],
+    ["//other.test", "monthly", settings],
+    ["onboarding", "annual", "/onboarding?step=plan&period=annual"],
+    ["onboarding", "monthly", "/onboarding?step=plan&period=monthly"],
+    ["onboarding", "annual&redirect=//other.test", "/onboarding?step=plan&period=monthly"],
+  ]) {
+    const { calls } = await checkout({ returnTo, billingPeriod });
+    assert.equal(calls.sessions[0].cancel_url, ENV.NEXT_PUBLIC_SITE_URL + path);
+    assert.equal(calls.sessions[0].success_url, ENV.NEXT_PUBLIC_SITE_URL + "/welcome");
+  }
+});
 
 test("a first purchase: new customer, 7-day trial, checkout page", async () => {
   const { status, body, calls } = await checkout();

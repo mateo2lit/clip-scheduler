@@ -7,6 +7,7 @@ import Link from "next/link";
 import { supabase } from "../../login/supabaseClient";
 import { readConfirmParams } from "@/lib/authLinks";
 import { afterSignInDestination } from "@/lib/signInFlow";
+import { track } from "@/lib/funnel";
 import { readSignupSource } from "@/lib/signupSource";
 
 /**
@@ -54,6 +55,7 @@ export default function AuthConfirmPage() {
       } catch {
         // Non-fatal: the dashboard still loads.
       }
+      if (isNew) track("sign_up");
       router.replace(afterSignInDestination({ next: params.next, isNew, pendingInvites }));
     })();
   }, [router]);

@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { loadTs, root } from "./harness.mjs";
 
 const rules = loadTs("src/lib/uploadPageRules.ts");
@@ -137,4 +138,124 @@ test("a clip title from the address bar is used as it is, so a % in it is fine",
   assert.equal(new URLSearchParams(new URLSearchParams({ title: "Why 90% of streamers quit" }).toString()).get("title"), "Why 90% of streamers quit");
   assert.match(page, /if \(preloadTitle\) setTitle\(preloadTitle\);/);
   assert.doesNotMatch(page, /decodeURIComponent\(preloadTitle\)/);
+});
+
+// Run the page's submit handler with a local stand-in for the create route.
+const handler = page.slice(page.indexOf("async function handleSchedule("), page.indexOf("async function handleSelectQueue("));
+const checks = page.slice(page.indexOf("const { preview: platformAccounts"), page.indexOf("const enabledPlatforms ="));
+const compiled = ts.transpileModule(checks + handler, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+}).outputText;
+const defaults = loadTs("src/lib/uploadDefaults.ts");
+const { attachDraftBase } = loadTs("src/lib/draftTexts.ts");
+const { withHashtags } = loadTs("src/lib/captionText.ts");
+const { platformName } = loadTs("src/lib/postingRules.ts");
+const { isOneAccountPerPost } = loadTs("src/lib/accountLimits.ts");
+
+function composer(over = {}, failure = null) {
+  const requests = [], alerts = [], location = { href: "/uploads" };
+  const scope = {
+    ...rules, ...defaults, attachDraftBase, withHashtags, platformName, isOneAccountPerPost,
+    postMode: "video", userId: "me", scheduling: false, checkingPlan: false, planActive: true,
+    selectedPlatforms: ["youtube"], selectedAccountIds: {}, connectedAccounts: {},
+    title: "Title", description: "My caption", hashtags: ["tag"], platformTitleOverrides: {}, platformDescOverrides: {},
+    textPostBody: "My text", linkPreview: null, TEXT_POST_PLATFORMS: new Set(["facebook"]),
+    lastUploadId: "video", postedUploadId: "video", lastThumbnailPath: null, thumbnail: null, autoThumb: null,
+    ytVisibility: "", ytVisibilityProblem: "Choose visibility", ytIsShort: false, ytCategory: "gaming",
+    ytNotifySubscribers: true, ytAllowEmbedding: true, ytMadeForKids: false, ytPublicStats: true,
+    aiGenerated: false, ytPaidPromotion: false, ytTags: "", ytLanguage: "", ytLicense: "youtube", ytRecordingDate: "", ytPlaylistId: "",
+    captionProblem: null, pinBoardProblem: null, verticalEnabled: false, conversionStatus: "idle", burnJobId: null,
+    scheduleType: "now", scheduleAttempt: { current: null }, draftEditGroupId: null,
+    window: { location }, document: { getElementById: () => null }, console: { error() {} },
+    setScheduling() {}, setConnectedAccounts() {}, alert: (msg) => alerts.push(msg),
+    supabase: { auth: { getSession: async () => ({ data: { session: { access_token: "mock" } } }) } },
+    fetch: async (url, { body }) => {
+      requests.push({ url, body: JSON.parse(body) });
+      return Response.json(failure ?? { scheduledPost: { id: "post" } }, { status: failure ? 400 : 200 });
+    },
+    ...over,
+  };
+  scope.platformAccountsList = scope.connectedAccounts ?? {};
+  const submit = new Function(...Object.keys(scope), `${compiled}\nreturn handleSchedule;`)(...Object.values(scope));
+  return { submit, requests, alerts, location };
+}
+
+test("an inactive plan or one missing connection stops the whole post before submission", async () => {
+  for (const options of [
+    { planActive: false, connectedAccounts: null },
+    { checkingPlan: true, connectedAccounts: null },
+    { selectedPlatforms: ["youtube", "instagram"], connectedAccounts: { youtube: [{ id: "a" }] }, selectedAccountIds: { youtube: ["a"] } },
+    { connectedAccounts: { youtube: [{ id: "a" }, { id: "b" }] } },
+  ]) {
+    const editor = composer({ ...options, ytVisibility: "public", ytVisibilityProblem: null });
+    await editor.submit();
+    assert.deepEqual(editor.requests, []);
+    assert.deepEqual(editor.alerts, []);
+    assert.equal(editor.location.href, "/uploads");
+  }
+});
+
+test("save and connect keeps the video and draft text, even with no account or visibility", async () => {
+  const editor = composer({ selectedAccountIds: { youtube: ["removed"] } });
+  await editor.submit(true, true);
+  assert.deepEqual(editor.alerts, []);
+  assert.equal(editor.requests.length, 1);
+  const { body } = editor.requests[0];
+  assert.equal(body.status, "draft");
+  assert.equal(body.platform_account_id, null);
+  assert.equal(body.upload_id, "video");
+  assert.equal(body.privacy_status, "");
+  assert.deepEqual(body.youtube_settings.draft_base, { title: "Title", description: "My caption", hashtags: ["tag"] });
+  assert.equal(editor.location.href, "/settings?tab=connected");
+});
+
+test("the submit handler checks both audiences before any post and still allows a TikTok draft", async () => {
+  const focused = [];
+  const state = {
+    selectedPlatforms: ["tiktok", "youtube"], selectedAccountIds: { tiktok: ["tt"], youtube: ["yt"] },
+    connectedAccounts: { tiktok: [{ id: "tt" }], youtube: [{ id: "yt" }] }, focusPostField: (id) => focused.push(id),
+    ttValidationError: "Confirm your content rights to continue", ttProblem: { action: { target: "tt-rights" } },
+  };
+  for (const over of [{}, { ytVisibilityProblem: null }, { ytVisibilityProblem: null, ttProblem: { message: "Cannot post" } }]) {
+    const editor = composer({ ...state, ...over });
+    await editor.submit();
+    assert.deepEqual(editor.requests, []);
+  }
+  assert.deepEqual(focused, ["yt-visibility", "tt-rights"]);
+  const draft = composer({
+    ...state, selectedPlatforms: ["tiktok"], ttPrivacyLevel: "", ttCreatorInfoMap: {}, ttAllowComments: false,
+    ttAllowDuet: false, ttAllowStitch: false, ttBrandOrganic: false, ttBrandContent: false,
+    ttCoverSeconds: "", videoDuration: 10, secondsToMs() {},
+  });
+  await draft.submit(true);
+  assert.deepEqual(draft.alerts, []);
+  assert.equal(draft.requests[0].body.status, "draft");
+  assert.equal(draft.requests[0].body.tiktok_settings.privacy_level, "");
+});
+
+test("plain draft saves keep their destination and a failed save never leaves for Settings", async () => {
+  const text = composer({ postMode: "text", selectedPlatforms: ["facebook"] });
+  await text.submit(true);
+  assert.equal(text.requests[0].body.text_post_content.body, "My text");
+  assert.equal(text.location.href, "/drafts");
+  const refused = composer({}, { error: "Could not save." });
+  await refused.submit(true, true);
+  assert.deepEqual(refused.alerts, ["YouTube: Could not save."]);
+  assert.equal(refused.location.href, "/uploads");
+});
+
+test("an unreadable account list defers to the server and a disconnect gives one useful message", async () => {
+  const editor = composer({ connectedAccounts: null, ytVisibility: "private", ytVisibilityProblem: null },
+    { code: "account_not_connected", error: "YouTube isn't connected. Connect it in Settings, then schedule this post again." });
+  await editor.submit();
+  assert.equal(editor.requests[0].body.publish_now, true);
+  assert.deepEqual(editor.alerts, ["Connect YouTube to publish this post."]);
+});
+
+test("Change clears video state without clearing the editor or replacing its title on upload or import", () => {
+  const change = page.split("function resetUpload()")[1].split("\n  }\n")[0];
+  assert.match(change, /changingVideo\.current = true/);
+  assert.doesNotMatch(change, /set(Title|Description|Hashtags|PlatformTitleOverrides|PlatformDescOverrides|DraftEditGroupId|YtVisibility|PinBoardChoices|YtTags)\(/);
+  assert.match(page, /if \(!changingVideo\.current\) \{\s*autoTitle\.current = uploadTitle\(file.name\)/);
+  assert.match(page, /if \(!changingVideo\.current\) \{\s*setTitle\(importedTitle\)/);
 });
