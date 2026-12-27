@@ -24,7 +24,7 @@ export default function TermsOfServicePage() {
 
         <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-8">
           <h1 className="text-3xl font-semibold tracking-tight">Terms of Service</h1>
-          <p className="mt-2 text-sm text-white/60">Last updated: December 27, 2026</p>
+          <p className="mt-2 text-sm text-white/60">Last updated: December 2026</p>
           <p className="mt-5 text-sm text-white/70 max-w-3xl">
             These Terms of Service govern your access to and use of Clip Dash. By using the Service, you agree to be bound by these terms. If you do not agree, do not use the Service.
           </p>
@@ -66,9 +66,6 @@ export default function TermsOfServicePage() {
               </ul>
               <p className="mt-2">
                 You authorize Clip Dash to access and act on your connected social media accounts through each platform&apos;s official OAuth authorization flow (or, for Bluesky, via app password). You can revoke access at any time through Settings or through each platform&apos;s own security settings.
-              </p>
-              <p className="mt-2">
-                You may connect AI apps or use API keys to prepare posts. You are responsible for the apps and keys you allow and for what they do with your account. Posts that need approval are published only after you approve them. Keep keys secret and remove any you no longer use.
               </p>
             </section>
 
@@ -112,8 +109,7 @@ export default function TermsOfServicePage() {
                 <li>Attempt to gain unauthorized access to any system, account, or data</li>
                 <li>Use the Service to post content that violates platform community guidelines (including YouTube Community Guidelines, TikTok Community Guidelines, Meta Community Standards, LinkedIn Professional Community Policies)</li>
                 <li>Resell, sublicense, or commercialize the Service or your access to it without our written consent</li>
-                <li>Use automated means to create accounts or access the Service in ways not intended by us, except through our API or an AI app connection</li>
-                <li>Use the API or an AI app to publish without reviewing what each platform requires you to review, or to offer our platform connections to others as your own service</li>
+                <li>Use automated means to create accounts or access the Service in ways not intended by us</li>
                 <li>Impersonate any person or entity</li>
               </ul>
               <p className="mt-2">
@@ -141,7 +137,7 @@ export default function TermsOfServicePage() {
             <section>
               <h2 className="text-base font-medium text-white mb-3">8. Automated Publishing Disclosure</h2>
               <p>
-                Clip Dash automatically publishes content to your connected platforms at your scheduled times without requiring you to be present or take manual action. By scheduling a post, you acknowledge and authorize this automated publication. Posts prepared by an AI app are different: on most platforms you must approve each one first.
+                Clip Dash automatically publishes content to your connected platforms at your scheduled times without requiring you to be present or take manual action. By scheduling a post, you acknowledge and authorize this automated publication.
               </p>
               <p className="mt-2">
                 You are solely responsible for reviewing your content before scheduling. Once a post is published by the Service, we cannot retract it from the destination platform — only you can delete it directly on that platform.
@@ -239,7 +235,7 @@ export default function TermsOfServicePage() {
                 Either party may terminate the relationship at any time:
               </p>
               <ul className="space-y-2 text-white/60">
-                <li><strong className="text-white/80">By you:</strong> Cancel your subscription and delete your account via Settings. Your data will be deleted within 30 days (data from YouTube within 7 days) per our Privacy Policy.</li>
+                <li><strong className="text-white/80">By you:</strong> Cancel your subscription and delete your account via Settings. Your data will be deleted within 30 days per our Privacy Policy.</li>
                 <li><strong className="text-white/80">By us:</strong> We may suspend or terminate your account immediately, with or without notice, if you violate these Terms, fail to pay applicable fees, engage in abusive behavior, or if required by law or platform partner demand.</li>
               </ul>
               <p className="mt-2">
