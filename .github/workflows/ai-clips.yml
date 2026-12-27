@@ -417,10 +417,10 @@ jobs:
           # doesn't count its minutes, rather than handing over clips nobody picked.
           validated = []
           for attempt in (1, 2):
-              # Haiku 5.5 thinks before it answers and the thinking counts toward max_tokens,
+              # Sonnet 5.6 thinks before it answers and the thinking counts toward max_tokens,
               # so the cap leaves room for it. No temperature/top_p/top_k (non-default values 400).
               msg = client.messages.create(
-                  model="claude-haiku-5-5",
+                  model="claude-sonnet-5-6",
                   max_tokens=16000,
                   output_config={"effort": "medium"},
                   messages=[{"role": "user", "content": prompt}]
