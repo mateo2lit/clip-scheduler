@@ -109,6 +109,22 @@ export function uploadIdToPost(v: {
   return v.burnStatus === "done" && v.burnUploadId && v.burnSourceId === working ? v.burnUploadId : working;
 }
 
+/**
+ * Where the AI tools take their stills from, so they see the video that will be posted. `from` is
+ * tried in order until one gives stills. `key` changes whenever that video does.
+ * An edited video is only read from its own upload: the chosen file and the preview can show
+ * another version.
+ */
+export function stillsSource(v: { uploadId: string | null; postedId: string | null; hasFile: boolean }): {
+  key: string;
+  from: Array<"file" | "upload" | "preview">;
+} {
+  const edited = v.postedId !== null && v.postedId !== v.uploadId;
+  if (v.hasFile && !edited) return { key: "file", from: ["file"] };
+  // The preview stands in for an AI clip whose captioned file is still being made.
+  return { key: `upload:${v.postedId ?? ""}`, from: edited ? ["upload"] : v.postedId ? ["upload", "preview"] : ["preview"] };
+}
+
 /** Only a conversion that is still running holds up a post. After a failed one, the original is posted. */
 export function conversionRunning(verticalEnabled: boolean, status: string): boolean {
   return verticalEnabled && (status === "pending" || status === "processing");

@@ -55,6 +55,7 @@ import {
   selectionAfterFailure,
   targetKey,
   uniqueValues,
+  stillsSource,
   uploadIdToPost,
   workingUploadId,
   type PostTarget,
@@ -479,7 +480,7 @@ export default function UploadsPage() {
   // Goes up when the video or post type changes, so answers about the previous one are dropped.
   const aiEpoch = useRef(0);
   // Stills of the current video, so asking again doesn't sample it again.
-  const aiStills = useRef<Promise<VideoStill[]> | null>(null);
+  const aiStills = useRef<{ key: string; stills: Promise<VideoStill[]> } | null>(null);
   // The title filled in from the file name; while it is unchanged it says nothing about the video.
   const autoTitle = useRef<string | null>(null);
   // The last caption taken from the AI. It isn't the creator's word about the video either.
@@ -1838,25 +1839,36 @@ export default function UploadsPage() {
     setCaptionNotice(null);
   }
 
-  /** Stills of the current video. Sampled once per video; tried again if none came out. */
+  /** The version of the video a post goes out with: the upload, its 9:16 conversion or its overlay burn. */
+  const postedUploadId = uploadIdToPost({
+    uploadId: lastUploadId, verticalEnabled, verticalUploadId, burnStatus, burnUploadId, burnSourceId,
+  });
+
+  /** Stills of the video that will be posted. Sampled once per version; tried again if none came out. */
   function videoStills(token: string) {
-    if (aiStills.current) return aiStills.current;
-    const sampling = (async () => {
-      const source = file ?? videoPreviewUrl;
-      let stills = source ? await sampleVideoStills(source) : [];
-      // The link behind the preview of a draft or an imported video stops working after an hour.
-      if (stills.length === 0 && !file && lastUploadId) {
-        try {
-          const res = await fetch(`/api/uploads/${lastUploadId}`, { headers: { Authorization: `Bearer ${token}` } });
-          const json = await res.json();
-          if (json.signedUrl) stills = await sampleVideoStills(json.signedUrl);
-        } catch {}
+    const { key, from } = stillsSource({ uploadId: lastUploadId, postedId: postedUploadId, hasFile: file !== null });
+    if (aiStills.current?.key === key) return aiStills.current.stills;
+
+    // Always a fresh link: the one behind the preview stops working after an hour.
+    const uploadLink = async (): Promise<string | null> => {
+      try {
+        const res = await fetch(`/api/uploads/${postedUploadId}`, { headers: { Authorization: `Bearer ${token}` } });
+        return (await res.json()).signedUrl ?? null;
+      } catch {
+        return null;
       }
-      return stills;
+    };
+    const sampling = (async () => {
+      for (const place of from) {
+        const source = place === "file" ? file : place === "upload" ? await uploadLink() : videoPreviewUrl;
+        const stills = source ? await sampleVideoStills(source) : [];
+        if (stills.length > 0) return stills;
+      }
+      return [];
     })();
-    aiStills.current = sampling;
+    aiStills.current = { key, stills: sampling };
     sampling.then((stills) => {
-      if (stills.length === 0 && aiStills.current === sampling) aiStills.current = null;
+      if (stills.length === 0 && aiStills.current?.stills === sampling) aiStills.current = null;
     });
     return sampling;
   }
@@ -2235,9 +2247,7 @@ export default function UploadsPage() {
             };
           }
         } else {
-          body.upload_id = uploadIdToPost({
-            uploadId: lastUploadId, verticalEnabled, verticalUploadId, burnStatus, burnUploadId, burnSourceId,
-          });
+          body.upload_id = postedUploadId;
           body.title = title || null;
           // Hashtags are entered as a separate input but the worker doesn't read them as
           // a column — append them to whichever description field the worker reads so they
