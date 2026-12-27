@@ -11,9 +11,11 @@ import { PlatformIcon } from "./parts";
 
 /** The button comes up where the last one was: a double click there must not approve. */
 const SETTLE_MS = 1_500;
+/** How long the video may take to show its first picture, counted while the chat is on screen. */
+const VIDEO_WAIT_MS = 15_000;
 
-export function Review({ review, timeZone, locale, busy, onApprove, onSite, onOpen }: {
-  review: ChatReview; timeZone: string; locale?: string; busy: boolean; onApprove: () => void; onSite: () => void; onOpen: (url: string) => void;
+export function Review({ review, timeZone, locale, busy, onApprove, onNoVideo, onSite, onOpen }: {
+  review: ChatReview; timeZone: string; locale?: string; busy: boolean; onApprove: () => void; onNoVideo: () => void; onSite: () => void; onOpen: (url: string) => void;
 }) {
   const [settled, setSettled] = useState(false);
   const top = useRef<HTMLUListElement>(null);
@@ -22,18 +24,36 @@ export function Review({ review, timeZone, locale, busy, onApprove, onSite, onOp
     const t = setTimeout(() => setSettled(true), SETTLE_MS);
     return () => clearTimeout(t);
   }, []);
+
+  // Nobody approves a video they could not watch. Some chat apps block it, some browsers can't play it,
+  // and some never say so: each of these ends at the website.
+  const [playable, setPlayable] = useState(false);
+  useEffect(() => {
+    if (playable) return;
+    let waited = 0;
+    const t = setInterval(() => {
+      if (document.hidden) return;
+      waited += 500;
+      if (waited >= VIDEO_WAIT_MS) onNoVideo();
+    }, 500);
+    return () => clearInterval(t);
+  }, [playable]);
+  const firstPicture = (e: Event) => ((e.currentTarget as HTMLVideoElement).videoWidth > 0 ? setPlayable(true) : onNoVideo());
+
   const here = review.posts.filter((p) => p.finish_on_site === null);
   const rest = review.posts.length - here.length;
   const label = here.length === 1 ? "Approve this post" : `Approve ${here.length} posts`;
   return (
     <div class="stack">
       <p class="small">This is exactly what will be posted. Check it, then approve.</p>
+      {/* The time asks iPhones for a first picture, which they otherwise load only when played. */}
+      <video class="player" src={`${review.video.url}#t=0.1`} controls muted playsInline preload="auto" onLoadedData={firstPicture} onError={onNoVideo} aria-label="The video that will be posted" />
       <ul class="lines" ref={top} tabIndex={-1} aria-label="Posts to approve">
         {review.posts.map((p) => <li key={p.post_id}><Post post={p} hold={review.hold_minutes} timeZone={timeZone} locale={locale} /></li>)}
       </ul>
       <div class="tight">
         <div class="actions">
-          <button type="button" class="button" onClick={onApprove} disabled={busy || !settled} aria-busy={busy}>{busy ? "Approving…" : label}</button>
+          <button type="button" class="button" onClick={onApprove} disabled={busy || !settled || !playable} aria-busy={busy}>{busy ? "Approving…" : label}</button>
           <button type="button" class="plain" onClick={onSite} disabled={busy}>Approve on ClipDash</button>
         </div>
         {here.some((p) => p.platform === "youtube") && <YouTubeNotice label={label} onOpen={onOpen} />}

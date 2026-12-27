@@ -83,13 +83,7 @@ test("with everything in place the press approves, holds the posts for 5 minutes
 
 test("a chosen time is kept, except that nothing goes out within 5 minutes of the press", async () => {
   for (const [at, goes] of [[NOW + 90 * MINUTE, NOW + 90 * MINUTE], [NOW + 3 * MINUTE, NOW + 5 * MINUTE]]) {
-    const r = await ready({ schedule: { type: "at", at: iso(NOW + 90 * MINUTE) } });
-    if (at !== NOW + 90 * MINUTE) {
-      // As when the box stood open until shortly before the time: same content, later press.
-      posts(r.s)[0].scheduled_for = iso(at);
-      const view = await r.s.page("src/app/api/approvals/[groupId]/route.ts", "GET", { params: { groupId: r.box_id } });
-      r.approval.content_version = r.s.rows("oauth_chat_tickets")[0].content_version = view.body.data.content_version;
-    }
+    const r = await ready({ schedule: { type: "at", at: iso(at) } });
     assert.equal((await press(r)).structuredContent.approved, 1);
     assert.equal(posts(r.s)[0].scheduled_for, iso(goes));
   }
@@ -252,6 +246,72 @@ test("a chosen board is shown by name and goes through; board and account names 
   for (const a of [r.submit, load, boards, out]) for (const secret of Object.values(names)) assert.ok(!readable(a).includes(secret), secret);
 });
 
+/** Pinterest's board list, which can be made to fail. */
+const pinterest = (state) => (s) => {
+  const fetch = s.db.fetch;
+  s.db.fetch = async (url, init) => (String(url).startsWith("https://api.pinterest.com/v5/boards") ? (state.down ? new Response("no", { status: 503 }) : Response.json({ items: [{ id: "77", name: "My board" }], bookmark: null })) : fetch(url, init));
+};
+const BSKY_PIN = { post: { title: "T" }, targets: [{ account_id: A.bsky }, { account_id: A.pin, settings: { board_id: "77" } }] };
+
+test("a press approves only the posts that were shown as included, exactly as shown; any difference approves nothing", async () => {
+  // Pinterest did not answer while the box was drawn, so its post was not shown; it answers again at the press.
+  const state = { down: true };
+  const hidden = await ready({ ...BSKY_PIN, prepare: pinterest(state) });
+  assert.deepEqual(hidden.approval.posts.map((p) => p.finish_on_site), [null, "Choose the board on ClipDash"]);
+  state.down = false;
+  refused(await press(hidden), "changed", hidden.s);
+  assert.equal((await press(hidden)).structuredContent.reason, "ticket", "and the ticket is used up");
+  // The other way round: shown, and gone at the press. The rest does not go out alone.
+  const later = { down: false };
+  const shown = await ready({ ...BSKY_PIN, prepare: pinterest(later) });
+  assert.deepEqual(shown.approval.posts.map((p) => p.finish_on_site), [null, null]);
+  later.down = true;
+  refused(await press(shown), "changed", shown.s);
+  // Another name on the account is another screen.
+  const renamed = await ready();
+  renamed.s.rows("platform_accounts").find((a) => a.id === A.bsky).profile_name = "someone.else";
+  refused(await press(renamed), "changed", renamed.s);
+});
+
+test("an account taken off the connection and put back: never approved unless it was shown", async () => {
+  const two = { targets: [{ account_id: A.bsky }, { account_id: A.x1 }] };
+  // Put back before the press: the screen was right all along.
+  const back = await ready(two);
+  const before = back.s.connection(back.c.id).allowed_account_ids;
+  back.s.connection(back.c.id).allowed_account_ids = before.filter((a) => a !== A.x1);
+  back.s.connection(back.c.id).allowed_account_ids = before;
+  assert.equal((await press(back)).structuredContent.approved, 2);
+  // Off while the box was drawn, back at the press.
+  const r = await ready({ ...two, on: false });
+  await allow(r.s, r.c);
+  const actor = { kind: "oauth", userId: U.me, teamId: T.team, role: "owner", connectionId: r.c.id, clientId: CLAUDE, keyName: "Claude", mode: "prepare", allowedAccountIds: [A.bsky], ip: null, userAgent: null, requestId: "r", channel: "mcp" };
+  const review = plain(await r.s.load("src/lib/services/chatApprovals.ts").offerChatApproval(actor, r.box_id, true, 60_000));
+  assert.deepEqual(review.posts.map((p) => p.finish_on_site === null), [true, false]);
+  refused(await press({ ...r, approval: review }), "changed", r.s);
+});
+
+test("the video comes with the ticket, for the box only; without one it can show there is no ticket", async () => {
+  const r = await ready();
+  assert.match(r.approval.video.url, /\/signed\//);
+  assert.ok(!readable(r.submit).includes("/signed/"));
+  const none = await ready({ prepare: (s) => {
+    const from = s.db.client.storage.from;
+    s.db.client.storage.from = (b) => ({ ...from(b), createSignedUrl: async () => ({ data: null, error: { message: "down" } }) });
+  } });
+  assert.equal(none.approval, null);
+  assert.equal(none.s.rows("oauth_chat_tickets").length, 0);
+});
+
+test("the box: no Approve without a video that shows, and a video that fails or never comes ends at the website", () => {
+  const review = fs.readFileSync(path.join(root, "src/mcp-box/Review.tsx"), "utf8");
+  assert.match(review, /<video[^>]*onLoadedData=/);
+  assert.match(review, /onError=\{onNoVideo\}/);
+  assert.match(review, /disabled=\{busy \|\| !settled \|\| !playable\}/);
+  assert.match(review, /VIDEO_WAIT_MS/);
+  const box = fs.readFileSync(path.join(root, "src/mcp-box/Box.tsx"), "utf8");
+  assert.match(box, /onNoVideo=\{/);
+});
+
 test("the approval page's own refusals reach the box only, never the assistant: they name accounts", async () => {
   const prepare = (s) => { s.rows("platform_accounts").find((a) => a.id === A.li).profile_name = "Private LinkedIn Person"; };
   const r = await ready({ prepare, targets: [{ account_id: A.li }] });
@@ -298,6 +358,31 @@ test("the switch is offered only where it can work", async () => {
   const mates = await s.connect({ accounts: [A.mateBsky], session: SESSION.mate });
   const list = (await s.page("src/app/api/oauth/connections/route.ts", "GET")).body.data.connections;
   for (const c of [local, read, mates]) assert.equal(list.find((x) => x.id === c.id).chat_approval_possible, false);
+});
+
+test("switching it on tells the person by email, as every other way of giving an app more does; switching it off does not", async () => {
+  const r = await ready({ on: false });
+  r.emails.sent.length = 0;
+  await allow(r.s, r.c);
+  const [mail] = r.emails.sent;
+  assert.deepEqual([r.emails.sent.length, mail?.name, mail?.args[0], mail?.args[1].changed, mail?.args[1].chatApproval], [1, "sendAppConnectedEmail", "me@example.test", true, true]);
+  await allow(r.s, r.c); // nothing new
+  await allow(r.s, r.c, false);
+  assert.equal(r.emails.sent.length, 1);
+});
+
+test("Settings knows whether approved posts of an app still go out, so it can say so only when it is true", async () => {
+  const r = await ready();
+  const has = async () => (await r.s.page("src/app/api/oauth/connections/route.ts", "GET")).body.data.connections.find((c) => c.id === r.c.id).has_approved_posts;
+  assert.equal(await has(), false, "waiting is not approved");
+  await press(r);
+  assert.equal(await has(), true);
+  assert.equal((await allow(r.s, r.c, false)).body.data.has_approved_posts, true);
+  await r.s.page(STOP, "POST", { params: { groupId: r.box_id } });
+  assert.equal(await has(), false);
+  const page = fs.readFileSync(path.join(root, "src/components/settings/ConnectedApps.tsx"), "utf8");
+  assert.equal(page.match(/<StillGoingOut /g)?.length, 2, "beside Disconnect and beside the switch");
+  assert.match(page, /has_approved_posts/);
 });
 
 // ---- Stopping ----

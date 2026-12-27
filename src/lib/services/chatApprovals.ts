@@ -6,7 +6,7 @@
 // - it is a signed-in app whose every address is on claude.ai, claude.com or chatgpt.com, never an API key
 //   and never an app on the person's own computer (oauth/chatApproval.ts);
 // - a ticket: random, 15 minutes, one use, for one person, workspace, connection and post group and the
-//   exact content shown. It leaves this server once, in the _meta of the answer that made the posts, and
+//   exact screen shown. It leaves this server once, in the _meta of the answer that made the posts, and
 //   is stored only as a hash. Nothing ever gives out another one: without it the button opens our website;
 // - everything the approval page checks (approveGroup).
 // What is left is caught afterwards: an email at once, and five minutes for posts that go out right away.
@@ -43,7 +43,16 @@ export type ReviewPost = {
   /** Why this one can't be approved in the chat and stays for the approval page; null when it can. */
   finish_on_site: string | null;
 };
-export type ChatReview = { ticket: string; expires_at: string; content_version: string; hold_minutes: number; posts: ReviewPost[] };
+export type ChatReview = {
+  ticket: string;
+  expires_at: string;
+  /** Of everything shown (shownVersion), not only of the posts as stored. */
+  content_version: string;
+  hold_minutes: number;
+  /** A short-lived address for the box's player: without a video that plays there is no approving in the chat. */
+  video: { url: string };
+  posts: ReviewPost[];
+};
 
 /** The person behind a signed-in app, for the approval page's own functions, which see only what that person may approve. */
 const personOf = (actor: Actor): WebActor => ({
@@ -95,7 +104,16 @@ function reviewPost(row: ApprovalRowView, actor: Actor): ReviewPost {
   };
 }
 
-const inChat = (view: ApprovalView, actor: Actor) => view.rows.filter((r) => whyOnSite(r, actor) === null);
+/**
+ * What the person sees, and a hash of it: every post with its text, account, time and settings, whether
+ * it is approved here or stays for the website, and the stored content behind it (the video file too).
+ * Worked out again at the press. Anything else than the same hash approves nothing: what can change in
+ * between is not only the posts, but also what Pinterest answers or what this connection may use.
+ */
+function shown(view: ApprovalView, actor: Actor): { posts: ReviewPost[]; version: string } {
+  const posts = view.rows.map((r) => reviewPost(r, actor));
+  return { posts, version: sha256(JSON.stringify([view.content_version, posts])).slice(0, 32) };
+}
 
 const errorWords = (e: unknown) => (isApiError(e) ? e.code : e instanceof Error ? e.message : "");
 
@@ -109,17 +127,17 @@ export async function offerChatApproval(actor: Actor, groupId: string, drawsBoxe
   try {
     if (!(await chatApprovalAllowed(actor))) return null;
     const view = await getApprovalView(personOf(actor), groupId);
-    if (inChat(view, actor).length === 0) return null;
-    const posts = view.rows.map((r) => reviewPost(r, actor));
+    const { posts, version } = shown(view, actor);
+    if (posts.every((p) => p.finish_on_site !== null) || !view.upload?.preview_url) return null;
     // Too long to show whole: then nobody can have seen it whole either.
     if (Buffer.byteLength(JSON.stringify(posts)) > maxBytes) return null;
     const ticket = `cd_cat_${randomBytes(32).toString("base64url")}`;
     const expires_at = new Date(Date.now() + TICKET_MS).toISOString();
     const { error } = await supabaseAdmin.from("oauth_chat_tickets").insert({
-      ticket_hash: sha256(ticket), user_id: actor.userId, team_id: actor.teamId, connection_id: actor.connectionId, group_id: groupId, content_version: view.content_version, expires_at,
+      ticket_hash: sha256(ticket), user_id: actor.userId, team_id: actor.teamId, connection_id: actor.connectionId, group_id: groupId, content_version: version, expires_at,
     });
     if (error) throw dbFailure("chat ticket", error);
-    return { ticket, expires_at, content_version: view.content_version, hold_minutes: CHAT_HOLD_MS / 60_000, posts };
+    return { ticket, expires_at, content_version: version, hold_minutes: CHAT_HOLD_MS / 60_000, video: { url: view.upload.preview_url }, posts };
   } catch (e) {
     console.error("[chat approval] not offered", errorWords(e));
     return null;
@@ -137,15 +155,15 @@ export type ChatApproval =
   /** `detail` can name an account: for the box only. */
   | { ok: false; reason: ChatRefusal; detail: string | null };
 
-/** Approves what the ticket was made for. Every refusal leaves the posts waiting for the approval page. */
-export async function approveInChat(actor: Actor, groupId: string, ticket: string, contentVersion: string): Promise<ChatApproval> {
+/** Approves what the ticket was made for: the posts shown as included, exactly as shown. Every refusal leaves the posts waiting for the approval page. */
+export async function approveInChat(actor: Actor, groupId: string, ticket: string, shownVersion: string): Promise<ChatApproval> {
   const refuse = (reason: ChatRefusal, detail: string | null = null): ChatApproval => ({ ok: false, reason, detail });
   if (!(await chatApprovalAllowed(actor))) return refuse("not_allowed");
   if (!TICKET_FORMAT.test(ticket)) return refuse("ticket");
   // Uses the ticket up, in one statement that also asks again whether the person still allows this and
   // the connection still lives. From here on a refusal means the website.
   const { data, error } = await supabaseAdmin.rpc("oauth_chat_ticket_claim", {
-    p_ticket_hash: sha256(ticket), p_user_id: actor.userId, p_team_id: actor.teamId, p_connection_id: actor.connectionId, p_upload_id: null, p_group_id: groupId, p_content_version: contentVersion,
+    p_ticket_hash: sha256(ticket), p_user_id: actor.userId, p_team_id: actor.teamId, p_connection_id: actor.connectionId, p_upload_id: null, p_group_id: groupId, p_content_version: shownVersion,
   });
   if (error) throw dbFailure("chat ticket claim", error);
   if (data !== true) return refuse("ticket");
@@ -155,11 +173,12 @@ export async function approveInChat(actor: Actor, groupId: string, ticket: strin
   let times: Record<string, string>;
   try {
     const view = await getApprovalView(person, groupId);
-    if (view.content_version !== contentVersion) return refuse("changed");
-    rows = inChat(view, actor);
-    if (rows.length === 0) return refuse("changed");
+    const now = shown(view, actor);
+    if (now.version !== shownVersion) return refuse("changed");
+    const included = new Set(now.posts.filter((p) => p.finish_on_site === null).map((p) => p.post_id));
+    rows = view.rows.filter((r) => included.has(r.post_id));
     const choices = Object.fromEntries(rows.flatMap((r) => { const c = choicesOf(r); return c ? [[r.post_id, c]] : []; }));
-    const result = await approveGroup(person, groupId, { content_version: contentVersion, post_ids: rows.map((r) => r.post_id), choices }, { by: actor, holdMs: CHAT_HOLD_MS });
+    const result = await approveGroup(person, groupId, { content_version: view.content_version, post_ids: rows.map((r) => r.post_id), choices }, { by: actor, holdMs: CHAT_HOLD_MS });
     times = result.scheduled_for;
   } catch (e) {
     if (!isApiError(e)) throw e;

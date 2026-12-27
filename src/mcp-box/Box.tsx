@@ -239,7 +239,7 @@ function Open({ host, context, loaded, setLoaded, form, setForm, notes, timeZone
 
 const readReview = (v: unknown): ChatReview | null => {
   const r = v as Partial<ChatReview> | null | undefined;
-  return r && typeof r.ticket === "string" && typeof r.content_version === "string" && Array.isArray(r.posts) && r.posts.length > 0 ? (r as ChatReview) : null;
+  return r && typeof r.ticket === "string" && typeof r.content_version === "string" && typeof r.video?.url === "string" && Array.isArray(r.posts) && r.posts.length > 0 ? (r as ChatReview) : null;
 };
 
 /** What the assistant is told. Platform names and times only: never an account's real name. */
@@ -358,8 +358,9 @@ function useBoards(host: Host, loaded: Loaded, form: BoxForm): Record<string, Bo
 const STATE_WORDS: Record<BoxPost["state"], string> = { waiting: "Waiting for your approval", scheduled: "Scheduled", posting: "Posting now", posted: "Posted", failed: "Didn't go out", removed: "Removed" };
 
 /** Shown when approving in the chat did not work. The posts still wait, and the button below opens the website. */
-const REFUSED: Record<ChatRefusal, string> = {
+const REFUSED: Record<ChatRefusal | "no_video", string> = {
   not_allowed: "Approving in the chat is switched off for this app. You can approve on ClipDash.",
+  no_video: "The video can't be shown in this chat. Watch it and approve on ClipDash.",
   ticket: "This box can't approve these posts any more. You can approve them on ClipDash.",
   changed: "These posts changed since they were shown here. Check them on ClipDash.",
   refused: "ClipDash couldn't approve these posts here. Finish them on ClipDash.",
@@ -449,7 +450,7 @@ function Outcome({ host, box, onBox, review, onReview, address, onAddress, loade
   if (review && posts.every((p) => p.state === "waiting")) {
     return (
       <Frame title="Check and approve">
-        <Review review={review} timeZone={timeZone} locale={locale} busy={approving} onApprove={() => void approve()} onSite={() => void open(box.approval_url ?? loaded.siteUrl)} onOpen={(url) => void open(url)} />
+        <Review review={review} timeZone={timeZone} locale={locale} busy={approving} onApprove={() => void approve()} onNoVideo={() => { if (pressed.current) return; onReview(null); setNotice({ tone: "warn", text: REFUSED.no_video }); }} onSite={() => void open(box.approval_url ?? loaded.siteUrl)} onOpen={(url) => void open(url)} />
         {address && <p class="note tight" role="status"><span>Open this address in your browser:</span> <span class="address wrap">{address}</span></p>}
       </Frame>
     );

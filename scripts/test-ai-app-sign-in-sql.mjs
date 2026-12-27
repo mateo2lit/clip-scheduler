@@ -12,6 +12,7 @@ import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { root } from "./harness.mjs";
 import { fakeSupabase } from "./fakeSupabase.mjs";
@@ -62,14 +63,32 @@ const BASE = `
   insert into public.teams values ('${TEAM}', 'Studio', 'team', 'active'), ('${TEAM2}', 'Other', 'team', 'active');
   insert into public.uploads values ('${UPLOAD}', '${TEAM}'), ('${UPLOAD2}', '${TEAM}');`;
 
+/** The file as it was before it gained repeated_at and content_version: someone may have run that copy. */
+const OLD = "0605176";
+const oldSql = () => { try { return execFileSync("git", ["show", `${OLD}:${FILE}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { return null; } };
+const LF = (t) => t.replace(/\r\n/g, "\n"), CRLF = (t) => LF(t).replace(/\n/g, "\r\n");
+/** Rows of the old copy: a refresh token and a ticket without content_version, used and not. */
+const OLD_ROWS = `insert into public.oauth_connections (id, team_id, user_id, client_id, client_name, redirect_host, allowed_account_ids, allow_chat_approval, consent_version, scope, resource, activated_at, expires_at)
+    values ('${uuid(71)}', '${TEAM}', '${ME}', '${APP}', 'Claude', 'claude.ai', array['${ACCOUNT}'::uuid], true, 'v1', 'clipdash', '${RESOURCE}', now(), now() + interval '1 day');
+  insert into public.oauth_tokens (token_hash, kind, connection_id, expires_at) values ('old-refresh', 'refresh', '${uuid(71)}', now() + interval '1 day');
+  insert into public.oauth_chat_tickets (ticket_hash, user_id, team_id, connection_id, group_id) values ('old-ticket', '${ME}', '${TEAM}', '${uuid(71)}', '${GROUP}');`;
+/** What is run, in order, on a database that has only the earlier scripts. */
+const WAYS = {
+  "once": () => [LF(sql())],
+  "twice, then with Windows line endings": () => [LF(sql()), LF(sql()), CRLF(sql())],
+  "only with Windows line endings": () => [CRLF(sql())],
+  [`over the copy at ${OLD}`]: () => [LF(oldSql()), OLD_ROWS, LF(sql())],
+  [`over the copy at ${OLD}, twice, with Windows line endings`]: () => [CRLF(oldSql()), OLD_ROWS, CRLF(sql()), CRLF(sql())],
+};
+const USUAL = () => [LF(sql()), CRLF(sql())];
+
 let pgModule = null;
-async function postgres() {
+async function postgres(scripts = USUAL()) {
   pgModule ??= await import(pathToFileURL(path.resolve(process.env.PGLITE)).href);
   const pg = new pgModule.PGlite();
   await pg.exec(BASE);
   await pg.exec(fs.readFileSync(path.join(root, "supabase/migrations/20261209_api_v1.sql"), "utf8"));
-  await pg.exec(sql());
-  await pg.exec(sql()); // safe to run twice
+  for (const text of scripts) await pg.exec(text);
   return onDatabase(pg);
 }
 
@@ -104,7 +123,7 @@ function onDatabase(pg) {
  */
 let servers = 0;
 const open = [];
-async function server() {
+async function server(scripts = USUAL()) {
   const { default: pgLib } = await import(pathToFileURL(path.resolve(process.env.PG_MODULE)).href);
   const name = `sign_in_${process.pid}_${++servers}`;
   const url = (database, user) => { const u = new URL(process.env.PG_URL); u.pathname = `/${database}`; if (user) { u.username = user; u.password = "local-only"; } return u.href; };
@@ -117,7 +136,7 @@ async function server() {
   const isAuth = (l) => /auth\.users|schema if not exists auth/.test(l) && !/uploads values/.test(l);
   await run(url(name), ...rest.filter(isAuth), "grant usage on schema auth to app_owner, service_role", "grant select, references on auth.users to app_owner", "alter schema public owner to app_owner");
   const first = fs.readFileSync(path.join(root, "supabase/migrations/20261209_api_v1.sql"), "utf8");
-  await run(url(name, "app_owner"), rest.filter((l) => !isAuth(l)).join("\n"), first.replace(/\r\n/g, "\n"), sql().replace(/\r\n/g, "\n"), sql().replace(/\r?\n/g, "\r\n"));
+  await run(url(name, "app_owner"), rest.filter((l) => !isAuth(l)).join("\n"), LF(first), ...scripts);
   await run(url(name), "do $x$ begin if (select rolsuper from pg_roles where rolname = 'app_owner') then raise exception 'app_owner is a superuser'; end if; end $x$");
   const pool = new pgLib.Pool({ connectionString: url(name, "service_role"), max: 30, idleTimeoutMillis: 0 });
   // Cases run one after another; one case makes two databases, so the one before stays open.
@@ -128,6 +147,8 @@ async function server() {
 }
 after(() => Promise.all(open.map((p) => p.end())));
 
+const upgradedEmpty = (make) => () => make([LF(oldSql()), LF(sql())]);
+const real = [...(process.env.PGLITE ? [["on Postgres", postgres]] : []), ...(process.env.PG_URL ? [["on a Postgres server", server]] : [])];
 const engines = [["in memory", memory], ...(process.env.PGLITE ? [["on Postgres", postgres]] : []), ...(process.env.PG_URL ? [["on a Postgres server", server]] : [])];
 
 /** One app, one opened permission page. */
@@ -383,6 +404,37 @@ const CASES = {
 
 for (const [engine, make] of engines) for (const [name, run] of Object.entries(CASES)) test(`${engine}: ${name}`, () => run(make));
 
+/** Everything about our tables and functions that matters, in a fixed order; not the order of the columns. */
+const CATALOG = {
+  columns: "select table_name, column_name, data_type, is_nullable, column_default from information_schema.columns where table_schema = 'public' and (table_name like 'oauth%' or column_name in ('created_by_connection_id', 'connection_id')) order by 1, 2",
+  constraints: "select conrelid::regclass::text as t, conname, pg_get_constraintdef(oid) as def from pg_constraint where conrelid::regclass::text like '%oauth%' order by 1, 2",
+  indexes: "select tablename, indexname, indexdef from pg_indexes where schemaname = 'public' and tablename like 'oauth%' order by 1, 2",
+  functions: "select p.oid::regprocedure::text as f, pg_get_function_result(p.oid) as r, md5(replace(p.prosrc, chr(13), '')) as body, p.prosecdef, p.proconfig::text as conf, (select string_agg(a::text, ',' order by a::text) from unnest(p.proacl) a) as acl from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname like 'oauth%' order by 1",
+  rights: "select relname, relrowsecurity, (select string_agg(a::text, ',' order by a::text) from unnest(relacl) a) as acl from pg_class where relkind = 'r' and relname like 'oauth%' order by 1",
+};
+const old = oldSql();
+for (const [engine, make] of real) for (const [way, scripts] of Object.entries(WAYS)) {
+  test(`${engine}: run ${way}, the database is the same as after one run on a new one`, { skip: way.includes(OLD) && !old && `the git history has no ${OLD}` }, async () => {
+    const catalog = async (db) => Object.fromEntries(await Promise.all(Object.entries(CATALOG).map(async ([k, q]) => [k, (await db.pg.query(q)).rows])));
+    const db = await make(scripts());
+    const got = await catalog(db);
+    assert.deepEqual(got, await catalog(await make(WAYS.once())));
+    assert.equal(got.functions.length, Object.keys(SIGN_IN_RPCS).length, "no older version of a function is left to call");
+    if (!way.includes(OLD)) return;
+    // What was there stays, and the ticket from before, bound to no content, can never be used.
+    assert.deepEqual((await db.select("oauth_tokens")).map((t) => [t.token_hash, t.repeated_at]), [["old-refresh", null]]);
+    const [t] = await db.select("oauth_chat_tickets");
+    assert.ok(t.used_at);
+    for (const v of [t.content_version, SEEN, null]) {
+      assert.equal(await db.rpc("oauth_chat_ticket_claim", { p_ticket_hash: "old-ticket", p_user_id: ME, p_team_id: TEAM, p_connection_id: uuid(71), p_upload_id: null, p_group_id: GROUP, p_content_version: v }), false);
+    }
+  });
+}
+// The rules that use the two new columns, on a database that was brought up to date.
+for (const [engine, make] of real) for (const name of Object.keys(CASES).filter((n) => /^refresh|chat ticket/.test(n))) {
+  test(`${engine}, over the copy at ${OLD}: ${name}`, { skip: !old && `the git history has no ${OLD}` }, () => CASES[name](upgradedEmpty(make)));
+}
+
 test("on Postgres: rights, rules on the rows, and what goes when a login or a workspace is deleted", { skip: !process.env.PGLITE && "set PGLITE to run it" }, async () => {
   const db = await opened(postgres);
   const { pg } = db;
@@ -439,7 +491,9 @@ test("the SQL file is one transaction, plain ASCII, needs the earlier script, an
   assert.doesNotMatch(text, /[^\x00-\x7f]/);
   assert.doesNotMatch(text, /create policy/i);
   assert.deepEqual([...text.matchAll(/^alter table (.+);$/gm)].map((m) => m[1].replace(/\s+/g, " ")),
-    ["public.scheduled_posts add column if not exists created_by_connection_id uuid", "public.api_audit_log add column if not exists connection_id uuid"]);
+    ["public.oauth_tokens add column if not exists repeated_at timestamptz",
+      "public.oauth_chat_tickets add column if not exists content_version text check (content_version ~ '^[0-9a-f]{32}$')", "public.oauth_chat_tickets alter column content_version set not null",
+      "public.scheduled_posts add column if not exists created_by_connection_id uuid", "public.api_audit_log add column if not exists connection_id uuid"]);
   for (const t of Object.keys(SIGN_IN_COLUMNS)) assert.match(text, new RegExp(`create table if not exists public\\.${t} \\(`), t);
   assert.equal((text.match(/security definer set search_path = ''/g) ?? []).length, Object.keys(SIGN_IN_RPCS).length);
   assert.doesNotMatch(text, /\bif\s+case\b/i, "CASE inside IF needs parentheses");

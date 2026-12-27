@@ -3,6 +3,7 @@
 // Settings → AI & API → Connected apps: every AI app that signed in with ClipDash, what it may do, and
 // Disconnect. While signing in is switched off the server answers 404 and nothing of this is shown.
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
 import { Modal } from "@/components/Modal";
 import { AppAccessFields } from "@/components/settings/AppAccessFields";
@@ -105,6 +106,16 @@ function EditDialog({ connection, list, onClose, onSaved }: { connection: Connec
   );
 }
 
+/** Only while it is true: posts already approved do not stop with the app or the switch. */
+function StillGoingOut({ connection: c }: { connection: ConnectionView }) {
+  if (!c.has_approved_posts) return null;
+  return (
+    <p className="mt-2 text-xs leading-relaxed text-amber-200/90">
+      Posts from {c.app_name} that are already approved still go out. <Link href="/scheduled" className="underline underline-offset-2 hover:text-amber-100">See or stop them</Link>
+    </p>
+  );
+}
+
 /**
  * "Let me approve in chat", off until the person switches it on here. Nothing an AI app can call changes
  * it, and no tool speaks of it. The sentence says what it risks: we cannot see who presses a button in a chat.
@@ -133,6 +144,7 @@ function ChatApprovalSwitch({ connection: c, onSaved }: { connection: Connection
           Adds an Approve button to the ClipDash box in your {c.app_name} chats. ClipDash can&apos;t tell who presses it, so {c.app_name} could press Approve itself.
         </p>
         <p className="mt-1 text-xs leading-relaxed text-white/60">You get an email each time, and at least 5 minutes to stop the posts. TikTok posts are always approved on ClipDash.</p>
+        <StillGoingOut connection={c} />
         {error && <p className="mt-1 text-xs text-red-300" role="alert">{error}</p>}
       </div>
       <button
@@ -210,7 +222,8 @@ export function ConnectedApps({ state, reload, emails = {} }: { state: Connected
               {c.chat_approval_possible && state.list.can_change && <ChatApprovalSwitch connection={c} onSaved={reload} />}
               {confirming === c.id && (
                 <div className="mt-4 rounded-2xl border border-red-500/20 bg-red-500/[0.05] p-4">
-                  <p className="text-sm text-white/85">Disconnect this app? It stops working at once. Posts already approved still go out; posts that would go out without approval will wait for it.</p>
+                  <p className="text-sm text-white/85">Disconnect this app? It stops working at once. Posts that would go out without approval will wait for it.</p>
+                  <StillGoingOut connection={c} />
                   <div className="mt-3 flex flex-wrap gap-3">
                     <button type="button" className={SMALL} disabled={busy} onClick={() => setConfirming(null)}>Keep it</button>
                     <button type="button" className={DANGER} disabled={busy} onClick={() => void disconnect(c.id)}>{busy ? "Disconnecting…" : "Disconnect"}</button>

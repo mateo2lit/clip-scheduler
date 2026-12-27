@@ -1,7 +1,8 @@
 -- supabase/migrations/20261228000001_ai_app_sign_in.sql
 -- "Sign in with Clip Dash" for AI apps, and one-use tickets for approving a post inside the chat.
 -- Run by hand in the Supabase SQL Editor, AFTER 20261209_api_v1.sql and BEFORE turning the feature on
--- (OAUTH_SIGN_IN=on). Safe to run twice. Nothing existing changes: two columns are added, both empty.
+-- (OAUTH_SIGN_IN=on). Safe to run twice, and over an earlier copy of this file: it brings that up to
+-- date. Nothing older changes: two columns are added to existing tables, both empty.
 -- Every table: RLS on, no policies, no rights for the browser's roles, so only the server can use it.
 -- Codes, tokens and tickets are stored only as SHA-256.
 
@@ -97,6 +98,8 @@ create table if not exists public.oauth_tokens (
   next_salt     text,                    -- refresh: with the OLD token, re-creates that same next token
   created_at    timestamptz not null default now()
 );
+-- An earlier copy of this file made the table without this column.
+alter table public.oauth_tokens add column if not exists repeated_at timestamptz;
 create index if not exists idx_oauth_tokens_connection on public.oauth_tokens (connection_id);
 create index if not exists idx_oauth_tokens_parent on public.oauth_tokens (parent_hash);
 create index if not exists idx_oauth_tokens_expires on public.oauth_tokens (expires_at);
@@ -110,13 +113,18 @@ create table if not exists public.oauth_chat_tickets (
   connection_id uuid not null references public.oauth_connections(id) on delete cascade,
   upload_id     uuid references public.uploads(id) on delete cascade,
   group_id      uuid,                    -- scheduled_posts.group_id (a group has no table of its own)
-  content_version text not null check (content_version ~ '^[0-9a-f]{32}$'),  -- what the box showed (services/approvals.ts)
+  content_version text not null check (content_version ~ '^[0-9a-f]{32}$'),  -- a hash of all the box showed (services/chatApprovals.ts)
   expires_at    timestamptz not null default now() + interval '15 minutes',
   used_at       timestamptz,
   created_at    timestamptz not null default now(),
   check (upload_id is not null or group_id is not null),
   check (expires_at <= created_at + interval '1 hour')
 );
+-- An earlier copy of this file made the table without content_version. A ticket from then does not say
+-- what was shown, so it is marked as used (they lived 15 minutes, and nothing gave any out yet).
+alter table public.oauth_chat_tickets add column if not exists content_version text check (content_version ~ '^[0-9a-f]{32}$');
+update public.oauth_chat_tickets set content_version = repeat('0', 32), used_at = coalesce(used_at, now()) where content_version is null;
+alter table public.oauth_chat_tickets alter column content_version set not null;
 create index if not exists idx_oauth_chat_tickets_expires on public.oauth_chat_tickets (expires_at);
 create index if not exists idx_oauth_chat_tickets_connection on public.oauth_chat_tickets (connection_id);
 create index if not exists idx_oauth_chat_tickets_upload on public.oauth_chat_tickets (upload_id);
@@ -348,6 +356,8 @@ $$;
 -- 12. Uses a chat ticket: true once, and only for the exact person, workspace, connection, video,
 --     group and content it was made for, while the connection is live, may write, and the person still
 --     allows approving in the chat. Every other call returns false and changes nothing.
+--     An earlier copy of this file had it without the content, as another function: that one goes.
+drop function if exists public.oauth_chat_ticket_claim(text, uuid, uuid, uuid, uuid, uuid);
 create or replace function public.oauth_chat_ticket_claim(
   p_ticket_hash text, p_user_id uuid, p_team_id uuid, p_connection_id uuid, p_upload_id uuid, p_group_id uuid, p_content_version text
 )

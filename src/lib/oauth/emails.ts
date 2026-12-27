@@ -16,7 +16,7 @@ async function send(userId: string, run: (to: string) => Promise<unknown>): Prom
 }
 
 /** After every Allow, and (`changed`) after an app got more access in Settings, so someone who was tricked into one finds out. */
-export const tellAboutConnection = (c: { userId: string; appName: string; workspace: string; access: string; accounts: string[]; changed?: boolean }): Promise<void> =>
+export const tellAboutConnection = (c: { userId: string; appName: string; workspace: string; access: string; accounts: string[]; changed?: boolean; chatApproval?: boolean }): Promise<void> =>
   send(c.userId, (to) => sendAppConnectedEmail(to, c));
 
 export const tellAboutReuse = (c: { user_id: string; client_name: string }): Promise<void> =>

@@ -162,6 +162,7 @@ select.input option { color: #0b0f19; background: #ffffff; }
 .lines button:focus-visible { outline-offset: -2px; }
 
 .lines:focus { outline: none; }
+.stack > .player { max-height: 320px; }
 .lines .line.review { align-items: flex-start; padding: 12px; }
 .text { white-space: pre-wrap; }
 dl { margin: 0; display: grid; gap: 2px; }

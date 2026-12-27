@@ -810,7 +810,7 @@ const ACCESS_TEXT: Record<string, string> = {
 /** Sent after every new connection, and (`changed`) when an app got more access in Settings, so a person who was tricked into one, or whose login was used, finds out. */
 export async function sendAppConnectedEmail(
   to: string,
-  args: { appName: string; workspace: string; access: string; accounts: string[]; changed?: boolean }
+  args: { appName: string; workspace: string; access: string; accounts: string[]; changed?: boolean; chatApproval?: boolean }
 ): Promise<boolean> {
   if (!canSend()) return false;
   try {
@@ -821,6 +821,7 @@ export async function sendAppConnectedEmail(
       bodyHtml: `
         <p style="margin:0 0 12px 0;">You ${args.changed ? "gave" : "connected"} <strong>${escapeHtml(args.appName)}</strong> ${args.changed ? "more access" : ""} to your ${BRAND_NAME} account, in the workspace ${escapeHtml(args.workspace)}.</p>
         <p style="margin:0 0 12px 0;">${escapeHtml(ACCESS_TEXT[args.access] ?? ACCESS_TEXT.prepare)}</p>
+        ${args.chatApproval ? `<p style="margin:0 0 12px 0;">Approving in the chat is on: the ${BRAND_NAME} box in the chat has an Approve button, and ${escapeHtml(args.appName)} could press it itself.</p>` : ""}
         <p style="margin:0 0 12px 0;">Accounts: ${escapeHtml(humanList(args.accounts))}</p>
         <p style="margin:0;"><strong>Was this not you?</strong> Disconnect it now, then change your password.</p>
       `,

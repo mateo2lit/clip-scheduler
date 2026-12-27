@@ -29,6 +29,8 @@ export type ConnectionView = {
   allow_chat_approval: boolean;
   /** Whether that can be switched on: only for this person's own connections that live in Claude or ChatGPT and may prepare posts. */
   chat_approval_possible: boolean;
+  /** Posts this app made that a person approved and that have not gone out: they do, whatever happens to the connection. */
+  has_approved_posts: boolean;
 };
 
 export type ConnectionList = { connections: ConnectionView[]; accounts: AccountChoice[]; publish_modes: Record<string, string>; can_change: boolean };
@@ -36,7 +38,7 @@ export type ConnectionList = { connections: ConnectionView[]; accounts: AccountC
 const isAdmin = (web: WebActor) => web.role === "owner" || web.role === "admin";
 const NOT_FOUND = () => new PageError("connection_not_found", "That app is no longer connected. Reload the page to see the current list.", 404);
 
-const toView = (c: ConnectionRow, web: WebActor, workspaces: Map<string, string>, chat: boolean): ConnectionView => ({
+const toView = (c: ConnectionRow, web: WebActor, workspaces: Map<string, string>, chat: boolean, approvedPosts: boolean): ConnectionView => ({
   id: c.id,
   app_name: c.client_name,
   return_host: c.redirect_host,
@@ -50,7 +52,19 @@ const toView = (c: ConnectionRow, web: WebActor, workspaces: Map<string, string>
   other_workspace: c.team_id === web.teamId ? null : (workspaces.get(c.team_id) ?? "another workspace"),
   allow_chat_approval: c.allow_chat_approval,
   chat_approval_possible: chat,
+  has_approved_posts: approvedPosts,
 });
+
+/** Which of these connections made posts that are approved and still to go out. */
+async function withApprovedPosts(ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const { data, error } = await supabaseAdmin.from("scheduled_posts").select("created_by_connection_id").in("created_by_connection_id", ids).eq("status", "scheduled").not("approved_at", "is", null);
+  if (error) throw dbFailure("approved posts lookup", error);
+  return new Set(((data ?? []) as Array<{ created_by_connection_id: string }>).map((p) => p.created_by_connection_id));
+}
+
+/** One connection of this person, for an answer about that one. */
+const viewOf = async (c: ConnectionRow, web: WebActor) => toView(c, web, new Map(), await chatFor(c, web), (await withApprovedPosts([c.id])).has(c.id));
 
 const chatFor = async (c: ConnectionRow, web: WebActor): Promise<boolean> =>
   c.user_id === web.userId && c.team_id === web.teamId && c.mode !== "read" && (await chatApprovalPossible(c));
@@ -73,8 +87,9 @@ export async function listConnections(web: WebActor): Promise<ConnectionList> {
     for (const t of (data ?? []) as Array<{ id: string; name: string | null }>) if (t.name) names.set(t.id, t.name);
   }
   const newest = [...rows.values()].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  const approved = await withApprovedPosts(newest.map((c) => c.id));
   return {
-    connections: await Promise.all(newest.map(async (c) => toView(c, web, names, await chatFor(c, web)))),
+    connections: await Promise.all(newest.map(async (c) => toView(c, web, names, await chatFor(c, web), approved.has(c.id)))),
     accounts,
     publish_modes: publishModes(web.teamId),
     can_change: isApiEnabledForTeam(web.teamId),
@@ -117,7 +132,7 @@ export async function updateConnection(web: WebActor, id: string, body: Record<s
     }
     if (body.allow_chat_approval !== c.allow_chat_approval) { patch.allow_chat_approval = body.allow_chat_approval; changed.push(`approving in the chat ${body.allow_chat_approval ? "on" : "off"}`); }
   }
-  if (changed.length === 0) return toView(c, web, new Map(), await chatFor(c, web));
+  if (changed.length === 0) return viewOf(c, web);
 
   const { data, error } = await supabaseAdmin.from("oauth_connections").update(patch).eq("id", id).eq("user_id", web.userId).eq("team_id", web.teamId).is("revoked_at", null).select(CONNECTION_COLUMNS).maybeSingle<ConnectionRow>();
   if (error) throw dbFailure("connection update", error);
@@ -126,13 +141,13 @@ export async function updateConnection(web: WebActor, id: string, body: Record<s
   const about = { clientId: c.client_id, connectionId: id };
   if (patch.consent_version) await audit({ ...auditEntryFor(web, "ai_consent", "ok", target, `text version ${AI_CONSENT_VERSION}, ${c.client_name}`), ...about });
   await audit({ ...auditEntryFor(web, "connection_updated", "ok", target, `${c.client_name}: ${changed.join(", ")}`), ...about });
-  if (patch.consent_version) {
+  if (patch.consent_version || patch.allow_chat_approval === true) {
     // More access than before: the same notice as for a new connection. A name that can't be read only leaves a gap in it.
     const { data: team } = await supabaseAdmin.from("teams").select("name").eq("id", web.teamId).maybeSingle<{ name: string | null }>();
     const names = (await accountChoices(web).catch(() => [])).filter((a) => ids.includes(a.id)).map((a) => a.display_name);
-    await tellAboutConnection({ userId: web.userId, appName: c.client_name, workspace: team?.name || "My Team", access: mode, accounts: names, changed: true });
+    await tellAboutConnection({ userId: web.userId, appName: c.client_name, workspace: team?.name || "My Team", access: mode, accounts: names, changed: true, chatApproval: data.allow_chat_approval });
   }
-  return toView(data, web, new Map(), await chatFor(data, web));
+  return viewOf(data, web);
 }
 
 /** A person can disconnect their own, in any workspace; owners and admins anyone's in theirs. Works even when AI & API is off. */
