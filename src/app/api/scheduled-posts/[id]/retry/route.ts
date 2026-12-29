@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { ACCOUNT_REMOVED_MESSAGE, checkCantPostTwice, platformName, retryMode, retryNeedsConfirm } from "@/lib/postingRules";
 import { retryForApproval, skippedApproval, type PostRow } from "@/lib/services/posts";
+import { freePostRefusal } from "@/lib/freePosts";
 
 export const runtime = "nodejs";
 
@@ -99,7 +100,11 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       .eq("status", "failed")
       .select("id");
 
-    if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    if (error) {
+      const refusal = freePostRefusal(error.message);
+      if (refusal) return NextResponse.json({ ok: false, error: refusal.error }, { status: refusal.status });
+      return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    }
     if (!updated || updated.length === 0) return conflict("This post is already being retried.", "not_failed");
 
     return NextResponse.json(recheck ? { ok: true, rechecking: true } : { ok: true });

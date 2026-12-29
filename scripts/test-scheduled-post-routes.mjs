@@ -3,7 +3,7 @@
 // disconnecting an account that still has posts waiting. In-memory database, real route code.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadTs, callRoute, nextServer, teamAuthAs } from "./harness.mjs";
+import { loadTs, callRoute, fakeDb, nextServer, teamAuthAs } from "./harness.mjs";
 import { fakeSupabase } from "./fakeSupabase.mjs";
 import { ACCOUNT_REMOVED_MESSAGE, MAYBE_POSTED_MESSAGE } from "../src/lib/postingRules.ts";
 
@@ -172,6 +172,42 @@ test("retry: sends the post again, or checks on it when the platform already has
   const check = await retry({ ig_container_id: "pub", last_error: "Still processing at TikTok." });
   assert.deepEqual([check.body, check.saved.status, check.saved.ig_container_created_at], [{ ok: true, rechecking: true }, "ig_processing", at(0)]);
   assert.equal((await retry({ ig_container_id: "pub", last_error: "TikTok publish failed: spam_risk" })).saved.status, "scheduled");
+});
+
+test("free post refusals explain how to recover on create, edit, retry and recheck", async () => {
+  const cases = [
+    ["create", {}, "free_post_duplicate", 409, /already scheduled or posted/],
+    ["[id]", { provider: "x" }, "free_x_link", 403, /Remove the link/],
+    ["[id]/retry", {}, "free_posts_used", 403, /All three free posts/],
+    ["[id]/retry", {}, "free_post_changed", 409, /separate post/],
+    ["[id]/retry", { ig_container_id: "pub", last_error: "Still processing at TikTok." }, "free_posts_used", 403, /All three free posts/],
+  ];
+  for (const [route, over, message, status, reason] of cases) {
+    const post = row({ status: route.endsWith("retry") ? "failed" : "scheduled", ...over });
+    const db = fakeDb({
+      teams: () => ({ data: { id: "t", plan_status: "inactive" } }),
+      free_post_slots: () => ({ data: [] }),
+      uploads: () => ({ data: { id: "up1", team_id: "t", storage_deleted: false } }),
+      platform_accounts: () => ({ data: account() }),
+      scheduled_posts: q => q.payload ? { error: { message } } : { data: post },
+    });
+    const method = route === "create" ? "POST" : "PATCH";
+    const handler = loadTs(`src/app/api/scheduled-posts/${route}/route.ts`, {
+      now: NOW,
+      mocks: {
+        "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db }, resend: { Resend: class {} },
+        "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "u", role: "owner" }),
+      },
+    })[method];
+    const body = method === "POST" ? { ...post, provider: "youtube" } : { description: "example.com" };
+    const result = await callRoute(handler, { method, params: { id: post.id }, body });
+    assert.equal(result.status, status, JSON.stringify(result.body));
+    assert.equal(result.body.ok, false);
+    assert.match(result.body.error, reason);
+    if (over.ig_container_id) {
+      assert.equal(db.queries.find(q => q.payload)?.payload.status, "ig_processing");
+    }
+  }
 });
 
 test("retry: a post that may be live needs a yes; without it nothing changes", async () => {

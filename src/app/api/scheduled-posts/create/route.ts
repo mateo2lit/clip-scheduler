@@ -1,4 +1,4 @@
-import { freeSlots, paidLink } from "@/lib/freePosts";
+import { FREE_X_LINK, freePostRefusal, freeSlots, paidLink } from "@/lib/freePosts";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
@@ -272,7 +272,7 @@ export async function POST(req: Request) {
     }
 
     if (free && paidLink(insertRow)) {
-      return NextResponse.json({error:"X posts with links require a plan. Remove the link or start your trial."}, {status:403});
+      return NextResponse.json({ ok: false, error: FREE_X_LINK }, { status: 403 });
     }
     const { data, error } = await supabaseAdmin
       .from("scheduled_posts")
@@ -281,11 +281,9 @@ export async function POST(req: Request) {
       .single();
 
     if (error) {
-      if (free && (error.message?.startsWith("free_") || error.code === "23505")) {
-        return NextResponse.json({error: error.message === "free_posts_used"
-          ? "All three free posts are used or scheduled. Start your 7-day trial in Settings."
-          : "This post can't use a free spot. Check the accounts, links and video."}, {status:403});
-      }
+      // Earlier previews used the unique constraint directly for repeat destinations.
+      const refusal = freePostRefusal(free && error.code === "23505" ? "free_post_duplicate" : error.message);
+      if (refusal) return NextResponse.json({ ok: false, error: refusal.error }, { status: refusal.status });
       console.error("scheduled_posts insert error:", error);
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
