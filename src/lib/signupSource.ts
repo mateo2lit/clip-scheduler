@@ -103,6 +103,7 @@ export function sourceOfVisit(visit: { search: string; pathname: string; hostnam
 /** Browser only: the remembered source, or null when there is none, it is too old, or storage is blocked. */
 export function readSignupSource(): SignupSource | null {
   try {
+    if (window.localStorage.getItem("clipdash:analytics") !== "yes") return null;
     const text = window.localStorage.getItem(STORAGE_KEY);
     if (!text) return null;
     const saved = JSON.parse(text);
@@ -121,6 +122,7 @@ export function readSignupSource(): SignupSource | null {
  */
 export function rememberSignupSource(): void {
   try {
+    if (window.localStorage.getItem("clipdash:analytics") !== "yes") return;
     const { search, pathname, hostname } = window.location;
     const { tagged, source } = sourceOfVisit({ search, pathname, hostname, referrer: window.document.referrer });
     const remembered = readSignupSource(); // also clears one that is too old
@@ -129,4 +131,11 @@ export function rememberSignupSource(): void {
   } catch {
     // Blocked or full storage: the sign-up is saved without a source.
   }
+}
+
+/** An explicit false prevents email confirmation from restoring old campaign data. */
+export function signupAttribution() {
+  let allowed=false;
+  try { allowed=window.localStorage.getItem("clipdash:analytics")==="yes"; } catch {}
+  return { analytics_consent:allowed, signup_source:allowed?readSignupSource():null };
 }

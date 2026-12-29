@@ -3,7 +3,6 @@ import { Analytics } from "@/components/Analytics";
 import { HtmlRoot, OnEnglishPages } from "@/components/public/RouteLanguage";
 import { SoftwareSchema } from "@/components/public/SoftwareSchema";
 import { site } from "@/lib/i18n/messages/en/site";
-import { SignupSourceCapture } from "@/components/SignupSourceCapture";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -54,10 +53,9 @@ export default function RootLayout({
         />
       </head>
       <body>
-        <Analytics />
         <OnEnglishPages><SoftwareSchema locale="en" site={site} /></OnEnglishPages>
-        <SignupSourceCapture />
         {children}
+        <Analytics imprint={!!process.env.IMPRESSUM_PUBLIC_TEXT?.trim()} />
       </body>
     </HtmlRoot>
   );

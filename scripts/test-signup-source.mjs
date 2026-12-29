@@ -86,7 +86,7 @@ function browser({ storage = new Map() } = {}) {
       get localStorage() {
         if (blocked) throw new Error("SecurityError");
         return {
-          getItem: (k) => storage.get(k) ?? null,
+          getItem: (k) => k === "clipdash:analytics" ? "yes" : storage.get(k) ?? null,
           setItem: (k, v) => { storage.set(k, v); },
           removeItem: (k) => { storage.delete(k); },
         };
@@ -328,4 +328,16 @@ test("a table that isn't there yet is said plainly; other errors stay private", 
   const { status, body } = await report({ error: { code: "XX000", message: "secret detail" } });
   assert.equal(status, 500);
   assert.doesNotMatch(JSON.stringify(body), /secret detail/);
+});
+
+test("withdrawal before confirmation skips old campaign metadata and any browser attribution",async()=>{
+  for(const analytics_consent of [false,"yes",null]){
+    const s=setup({user:{user_metadata:{signup_source:{source:"earlier"}}}});
+    const res=await s.afterSignup({analytics_consent,signup_source:{source:"later"}});
+    assert.equal(res.body.is_new,true);
+    assert.deepEqual(s.saved(),[]);
+  }
+  const allowed=setup({user:{user_metadata:{signup_source:{source:"earlier"}}}});
+  await allowed.afterSignup({analytics_consent:true,signup_source:{source:"later"}});
+  assert.equal(allowed.saved()[0].source,"later");
 });

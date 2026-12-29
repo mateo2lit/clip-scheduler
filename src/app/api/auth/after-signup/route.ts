@@ -35,7 +35,11 @@ export async function POST(req: Request) {
       isNew = workspace.created;
       if (isNew) {
         const body = await req.json().catch(() => null);
-        await saveSignupSource(workspace.teamId, user, body?.signup_source);
+        // New confirmation pages send the current choice. Without permission
+        // skip both browser attribution and the email metadata fallback.
+        if (body?.analytics_consent === undefined || body.analytics_consent === true) {
+          await saveSignupSource(workspace.teamId, user, body?.signup_source);
+        }
       }
     }
 
