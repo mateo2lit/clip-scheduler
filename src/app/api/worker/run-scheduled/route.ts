@@ -57,6 +57,8 @@ import {
   PLAN_ENDED_MESSAGE,
   planEnded,
   processingTimedOut,
+  slowCheckTurn,
+  youtubeConfirmationCutoff,
   YOUTUBE_UNCONFIRMED,
   publishableTitle,
   reconnectToConfirmMessage,
@@ -778,6 +780,54 @@ const readFailed = (what: string, message: string) => {
   return Object.assign(new Error(`Couldn't load ${what}. Retry the post.`), { brief: true });
 };
 
+// YouTube can stay unconfirmed indefinitely. Its oldest uploads must never
+// fill the ordinary 500-row window. Split by age, even before the first
+// unconfirmed message is saved. A legacy upload with no timestamp gets its
+// first check immediately and moves to the backlog if still unconfirmed.
+async function processingQueue(now: number) {
+  const cutoff = youtubeConfirmationCutoff(now);
+  const turn = slowCheckTurn(now);
+  const { fresh, slow } = PROCESSING_CHECKS;
+  const ordinary = supabaseAdmin.from("scheduled_posts").select("*")
+    .eq("status", "ig_processing")
+    .in("provider", ["instagram", "tiktok", "youtube", "bluesky", "x", "pinterest"])
+    .or(`provider.neq.youtube,ig_container_created_at.gte.${cutoff},and(ig_container_created_at.is.null,last_error.is.null)`)
+    .order("ig_container_created_at", { ascending: true, nullsFirst: true })
+    .order("id", { ascending: true })
+    .limit(PROCESSING_READ_LIMIT);
+  const overdue = (withCount: boolean) => supabaseAdmin.from("scheduled_posts")
+    .select("*", withCount ? { count: "exact" } : {})
+    .eq("status", "ig_processing").eq("provider", "youtube")
+    .or(`ig_container_created_at.lt.${cutoff},and(ig_container_created_at.is.null,last_error.not.is.null)`)
+    .order("ig_container_created_at", { ascending: true, nullsFirst: true })
+    .order("id", { ascending: true });
+  const [current, first] = await Promise.all([ordinary, turn === null ? null : overdue(true).limit(slow)]);
+  const rows = current.data ?? [];
+  if (turn === null || !first?.count || !first.data?.length) {
+    return pickProcessingRows(rows, now, fresh, slow);
+  }
+
+  // Keep the 15 slow checks shared. Reserve five for overdue YouTube when
+  // both queues are busy, and use any spare capacity for either queue.
+  const otherSlow = pickProcessingRows(rows, now, 0, slow).length;
+  const capacity = Math.min(first.count, Math.max(5, slow - otherSlow));
+  const start = first.count <= capacity ? 0 : (turn * capacity) % first.count;
+  let batch = first.data.slice(0, capacity);
+  if (start > 0) {
+    const { data } = await overdue(false).range(start, start + capacity - 1);
+    // At the end of the list wrap to the start. A concurrent status change
+    // may have shifted the page, so never check one id twice in this run.
+    const seen = new Set(data?.map(row => row.id));
+    batch = [...(data ?? []), ...batch.filter(row => !seen.has(row.id))].slice(0, capacity);
+  }
+  // Give one overdue check a lane before the ordinary queue can spend the
+  // time budget. Leave the other lanes available for ordinary checks.
+  const currentIds = new Set(rows.map(row => row.id));
+  const [head, ...tail] = batch.filter(row => !currentIds.has(row.id));
+  const picked = pickProcessingRows(rows, now, fresh, slow - batch.length);
+  return head ? [head, ...picked, ...tail] : picked;
+}
+
 async function runWorker(req: Request) {
   requireWorkerAuth(req);
   const startedAt = Date.now();
@@ -846,18 +896,7 @@ async function runWorker(req: Request) {
   const busyLanes = new Set<string>();
   let checksDone: Promise<void> = Promise.resolve();
   {
-    const { data: igRows, error: igErr } = await supabaseAdmin
-      .from("scheduled_posts")
-      // Every column: naming one the table doesn't have fails the whole read.
-      .select("*")
-      .eq("status", "ig_processing")
-      .in("provider", ["instagram", "tiktok", "youtube", "bluesky", "x", "pinterest"])
-      // Oldest first (a row with no start time counts as oldest), so no row waits behind newer ones.
-      .order("ig_container_created_at", { ascending: true, nullsFirst: true })
-      .order("id", { ascending: true })
-      .limit(PROCESSING_READ_LIMIT);
-
-    const igPosts = igErr || !igRows ? [] : pickProcessingRows(igRows as any[], Date.now(), PROCESSING_CHECKS.fresh, PROCESSING_CHECKS.slow);
+    const igPosts = await processingQueue(Date.now());
     const unanswered = new Map<string, number>();
     const checkOne = async (igPost: any): Promise<void> => {
       const provider: string = igPost.provider;
