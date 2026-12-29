@@ -9,6 +9,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import * as memberAccess from "../src/lib/memberAccess.ts";
 import * as platformVersions from "../src/lib/platformVersions.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -80,15 +81,16 @@ const redirects = { NextResponse: {
 // The real Page comparison, so the callback test covers the warning end to end.
 const { findUnselectedFacebookPages } = loadRoute("src/lib/facebook.ts", {}).exports;
 
-function facebookCallback(pages, saved = []) {
+function facebookCallback(pages, saved = [], role = "owner") {
   const db = fakeDb({
-    team_members: () => ({ data: { team_id: "team-1", role: "owner" }, error: null }),
+    team_members: () => ({ data: { team_id: "team-1", role, teams: {plan:"creator",plan_status:"active"} }, error: null }),
     platform_accounts: (q) => q.ops.includes("select") ? { data: saved, error: null } : { data: null, error: null },
   });
   const route = loadRoute("src/app/api/auth/facebook/callback/route.ts", {
     "next/server": redirects,
     "next/headers": { cookies: () => ({ get: () => undefined }) },
     "@/lib/supabaseAdmin": { supabaseAdmin: db },
+    "@/lib/memberAccess": memberAccess,
     "@/lib/teamAuth": { requireOwnerOrAdmin: () => null },
     "@/lib/oauthState": { readOAuthFlow: () => ({ userId: "user-1", teamId: "team-1" }), endOAuthFlow: (_req, res) => res, oauthStateErrorCode: () => null },
     "@/lib/facebook": {
@@ -103,6 +105,12 @@ function facebookCallback(pages, saved = []) {
   const req = new Request("https://clipdash.test/api/auth/facebook/callback?code=abc&state=signed");
   return { db, run: () => route.exports.GET(req) };
 }
+
+test("Facebook refuses a returning admin when the workspace is no longer on Team",async()=>{
+  const {db,run}=facebookCallback([{id:"p",name:"Page",access_token:"fixture"}],[],"admin");
+  assert.match((await run()).redirectedTo,/no_team/);
+  assert.equal(db.queries.some(q=>q.table==="platform_accounts"),false);
+});
 
 test("Facebook: every granted Page is saved, not just the first", async () => {
   const { db, run } = facebookCallback([

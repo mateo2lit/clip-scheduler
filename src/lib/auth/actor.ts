@@ -1,3 +1,4 @@
+import { hasWorkspaceSeat } from "@/lib/memberAccess";
 // Who is making a request: an API key (or, in Phase 2, an OAuth client) on /api/v1, or a
 // signed-in website user on a session route. API keys are accepted only here; getTeamContext
 // refuses them. Nothing in this file logs or stores a key or its hash.
@@ -125,7 +126,7 @@ export async function checkKeyStanding(key: KeyStandingInput, now: number = Date
     .eq("id", key.team_id)
     .maybeSingle<{ name: string | null; plan: string | null; plan_status: string | null }>();
   if (teamErr) throw new Error(`team lookup failed: ${teamErr.code ?? ""}`.trim());
-  if (!team || !ACTIVE_STATUSES.includes(team.plan_status ?? "")) return { ok: false, detail: "access_paused", code: "access_paused" };
+  if (!team || !ACTIVE_STATUSES.includes(team.plan_status ?? "") || !hasWorkspaceSeat(member.role,team)) return { ok: false, detail: "access_paused", code: "access_paused" };
 
   return { ok: true, role: toRole(member.role), team };
 }

@@ -215,6 +215,9 @@ test("someone who is still in another team isn't given a new workspace when remo
     { id: "n2", team_id: "t-owner", user_id: "newbie", role: "member", joined_at: "2026-03-01" },
   );
   assert.equal((await s.remove("newbie")).status, 200);
+  // Their remaining workspace is currently on Creator. Membership survives the pause.
+  assert.deepEqual(await s.context("newbie"), { status: 403 });
+  s.db.tables.teams.find(t=>t.id==="t-anna").plan = "team";
   assert.deepEqual(await s.context("newbie"), { userId: "newbie", teamId: "t-anna", role: "member" });
   assert.equal(s.db.tables.teams.length, 2);
 });
@@ -278,4 +281,22 @@ test("no workspace is made for an OAuth client, an unconfirmed user, or when the
   };
   assert.deepEqual(await s.context("newbie"), { status: 500 });
   assert.equal(s.db.tables.teams.length, 2);
+});
+
+test("a paused member can reach their own membership without leaving or changing posts",async()=>{
+  const posts=[{id:"scheduled",team_id:"t-owner",status:"scheduled",user_id:"anna"}];
+  const s=setup({seed:{scheduled_posts:posts}});
+  s.db.tables.team_members.push({id:"m3",team_id:"t-owner",user_id:"anna",role:"member",joined_at:"2026-12-01"});
+  const owner=s.db.tables.teams.find(t=>t.id==="t-owner");
+  owner.plan="creator";
+  assert.equal((await s.context("anna")).status,403);
+  const res=await s.list("anna");
+  assert.equal(res.status,200);
+  assert.deepEqual(res.body.currentTeam,{name:"Studio",role:"member"});
+  assert.equal(res.body.ownPlanRunning,true);
+  assert.deepEqual(s.members("t-owner"),["anna","owner"]);
+  assert.deepEqual(s.db.tables.scheduled_posts,posts);
+  owner.plan="team";
+  assert.equal((await s.context("anna")).teamId,"t-owner");
+  assert.deepEqual(s.db.tables.scheduled_posts,posts);
 });

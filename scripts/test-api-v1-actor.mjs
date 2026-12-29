@@ -92,6 +92,7 @@ test("removed from the team: refused, even though the user still belongs to anot
 
 test("member of another team: the key acts in its own team, with that team's role", async () => {
   const db = makeDb({ api_keys: [keyRow({ user_id: U.mate })], team_members: [{ team_id: "00000000-0000-4000-8000-000000000002", user_id: U.mate, role: "owner", joined_at: iso(NOW) }] });
+  db.tables.teams.find(t=>t.id===T.team).plan = "team";
   const a = plain(await resolve(db, `Bearer ${RAW}`));
   assert.deepEqual([a.teamId, a.role], [T.team, "member"]);
 });

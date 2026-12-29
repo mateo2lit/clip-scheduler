@@ -45,6 +45,8 @@ export function signIn({ env = ON, seed = {}, documents = DOCUMENTS, now = NOW, 
     now, users, columns: { ...COLUMNS, api_audit_log: [...COLUMNS.api_audit_log, "connection_id"], ...SIGN_IN_COLUMNS }, unique: { ...UNIQUE, ...SIGN_IN_UNIQUE }, rpcs: SIGN_IN_RPCS,
     sessions: Object.fromEntries(Object.entries(SESSION).map(([k, t]) => [t, users[U[k]]])),
   });
+  // This fixture exercises a workspace in which two users both have access.
+  if (!sharedDb && !seed.teams) db.tables.teams[0].plan = "team";
   const fetched = [];
   const logs = [];
   const log = (...a) => logs.push(a.map(String).join(" "));

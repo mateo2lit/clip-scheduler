@@ -1,5 +1,6 @@
 "use client";
 
+import { teamMe } from "@/lib/teamMe";
 import { useEffect, useState } from "react";
 import { supabase } from "@/app/login/supabaseClient";
 
@@ -28,7 +29,7 @@ export function useTeam(): TeamInfo {
           return;
         }
 
-        const res = await fetch("/api/team/me", {
+        const res = await teamMe({
           headers: { Authorization: `Bearer ${token}` },
         });
 

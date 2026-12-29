@@ -1,5 +1,6 @@
 "use client";
 
+import { teamMe } from "@/lib/teamMe";
 import { useEffect, useRef, useState } from "react";
 import { DndContext, DragStartEvent, DragEndEvent, MouseSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { supabase } from "@/app/login/supabaseClient";
@@ -61,7 +62,7 @@ export default function CalendarPage() {
       const token = await getToken();
       if (!token) { window.location.href = "/login"; return; }
       const headers = { Authorization: `Bearer ${token}` };
-      const teamRes = await fetch("/api/team/me", { headers });
+      const teamRes = await teamMe({ headers });
       const teamJson = await teamRes.json();
       if (!teamJson.ok) throw new Error("team lookup failed");
       setTeamId(teamJson.teamId); // starts the posts load below

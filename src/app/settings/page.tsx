@@ -1,5 +1,6 @@
 "use client";
 
+import { teamMe } from "@/lib/teamMe";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react";
 import { supabase } from "@/app/login/supabaseClient";
 import Link from "next/link";
@@ -435,7 +436,7 @@ export default function SettingsPage() {
       const token = sess.session?.access_token;
       if (!token) return;
 
-      const res = await fetch("/api/team/me", {
+      const res = await teamMe({
         headers: { Authorization: `Bearer ${token}` },
       });
 
@@ -1515,6 +1516,12 @@ export default function SettingsPage() {
             </p>
           </div>
 
+          {teamRole === "owner" && teamMembers.length > 1 && planStatus &&
+            !(plan === "team" && ["active","trialing","past_due"].includes(planStatus)) && (
+              <p className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-4 text-sm text-amber-200">
+                Teammate access is paused. Everyone keeps their role and gets access back automatically when Team returns. Scheduled posts stay in the queue.
+              </p>
+            )}
           {/* Members */}
           <div className="space-y-2">
             {teamMembers.map((member) => (

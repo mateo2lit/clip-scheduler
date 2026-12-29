@@ -72,3 +72,30 @@ test("getTeamContext refuses an API key with the same message", async () => {
   assert.equal(r.error.status, 401);
   assert.deepEqual(await r.error.json(), API_KEY_REFUSED);
 });
+
+test("a downgrade pauses both extra roles, keeps the owner and automatically restores the seats",async()=>{
+  const plan={plan:"team",plan_status:"active"};
+  let role="admin";
+  const db = fakeDb({
+    team_members:()=>({data:{team_id:"t",role},error:null}),
+    teams:()=>({data:plan,error:null}),
+  });
+  db.auth.getUser=async()=>({data:{user:{id:"u"}}});
+  const {getTeamContext}=loadTs("src/lib/teamAuth.ts",{mocks:{"next/server":nextServer,"@/lib/supabaseAdmin":{supabaseAdmin:db}}});
+  const req=new Request("https://clipdash.test/api/x",{headers:{authorization:"Bearer "+jwt({sub:"u"})}});
+  for(role of ["admin","member"]){
+    plan.plan="team";plan.plan_status="active";
+    assert.equal((await getTeamContext(req)).ok,true);
+    plan.plan="creator";
+    const result=await getTeamContext(req);
+    assert.equal(result.error.status,403);
+    assert.equal((await result.error.json()).code,"team_paused");
+    assert.equal((await getTeamContext(req,{leaving:true})).ok,true);
+    plan.plan="team";plan.plan_status="canceled";
+    assert.equal((await getTeamContext(req)).ok,false);
+    plan.plan_status="trialing";
+    assert.equal((await getTeamContext(req)).ok,true);
+  }
+  role="owner";plan.plan="creator";
+  assert.equal((await getTeamContext(req)).ok,true);
+});
