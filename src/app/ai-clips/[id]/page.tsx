@@ -3,7 +3,7 @@
 import { wordsPerCaption } from "@/lib/captionStyle";
 import { orderClips, timecode, type Order, type Receipt, type Attempt, type BatchDraft, readBatchDraft } from "@/lib/aiClips/studio";
 import { useClipDrafts } from "@/components/ai-clips/useClipDrafts";
-import { ArrowCounterClockwise, ArrowClockwise, SlidersHorizontal, EyeSlash, CaretDown, SpeakerHigh, SquaresFour, Scissors, TextAa, ArrowsOutSimple, Info } from "@phosphor-icons/react/dist/ssr";
+import { ArrowCounterClockwise, ArrowClockwise, SlidersHorizontal, EyeSlash, CaretDown, SpeakerHigh, SquaresFour, ArrowsInSimple, Scissors, TextAa, ArrowsOutSimple, Info } from "@phosphor-icons/react/dist/ssr";
 import { BatchSchedule } from "@/components/ai-clips/BatchSchedule";
 import { ClipEditor, FacecamControls } from "@/components/ai-clips/ClipEditor";
 import { useTeamLayout } from "@/components/ai-clips/useTeamLayout";
@@ -12,7 +12,7 @@ import { CONVERT_MODE_OPTIONS } from "@/app/ai-clips/types";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { supabase } from "@/app/login/supabaseClient";
+import { ClipSession, type ClipAccess } from "@/components/ai-clips/ClipSession";
 import { canResumeFile, releaseFile, resumeFile, sendFile, transferFor } from "@/lib/aiClips/sourceTransfer";
 import { formatAbout, generationEstimateSec, RENDER_WHY, UPLOAD_INSTEAD, isDownloadFailure } from "@/app/ai-clips/waitCopy";
 import { SubtitleStyle, DEFAULT_SUBTITLE_STYLE, DEFAULT_CONVERT_MODE, type ConvertMode } from "@/app/ai-clips/types";
@@ -81,19 +81,16 @@ function formatMinutes(minutes: number): string {
   return rem > 0 ? `${h}h ${rem}m` : `${h}h`;
 }
 
-/** The current sign-in token. Supabase renews it about hourly, so long jobs ask again each time. */
-async function freshToken(fallback: string): Promise<string> {
-  const { data } = await supabase.auth.getSession();
-  return data.session?.access_token ?? fallback;
-}
-
 // ── Main Page ────────────────────────────────────────────────────────────────
 
 export default function AiClipProjectPage() {
+  return <ClipSession>{access=><Project {...access}/>}</ClipSession>;
+}
+
+function Project({authToken,initialToken,freshToken,user}:ClipAccess) {
   const params = useParams();
   const jobId = params.id as string;
 
-  const [authToken, setAuthToken] = useState<string | null>(null);
   const [job, setJob] = useState<AiClipJob | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -107,7 +104,6 @@ export default function AiClipProjectPage() {
       return style;
     });
   }, []);
-  const [user,setUser]=useState("");
   const {histories,change,undo,saved}=useClipDrafts(jobId,user);
   const [order,setOrder]=useState<Order>("score");
   const [panel,setPanel]=useState<"trim"|"style"|"layout">("trim");
@@ -117,7 +113,9 @@ export default function AiClipProjectPage() {
   const [source,setSource]=useState<HTMLVideoElement|null>(null);
   const [options,setOptions]=useState(false);
   const [batchOpen,setBatchOpen]=useState(false);
-  const [compact,setCompact]=useState(false);
+  const [transcriptOpen,setTranscriptOpen]=useState(false);
+  const [compactOverride,setCompact]=useState<boolean | null>(null);
+  const compact=compactOverride ?? (panel==="layout" || (panel==="trim" && transcriptOpen));
   const [seenEditor,setSeenEditor]=useState(false);
   const [offline,setOffline]=useState(false);
   const draft=(i:number)=>histories[job?.result_upload_ids?.[i] ?? ""]?.current;
@@ -235,13 +233,7 @@ export default function AiClipProjectPage() {
     }
 
     async function boot() {
-      const { data: auth } = await supabase.auth.getSession();
-      if (!auth.session) { window.location.href = "/login?redirect="+encodeURIComponent("/ai-clips/"+jobId); return; }
-      if (cancelled) return;
-
-      const token = auth.session.access_token;
-      setUser(auth.session.user.id);
-      setAuthToken(token);
+      const token = initialToken;
 
       try {
         const res = await fetch(`/api/ai-clips/${jobId}`, {
@@ -263,20 +255,13 @@ export default function AiClipProjectPage() {
 
     boot();
     return () => { cancelled = true; stopPollingRef.current?.(); };
-  }, [jobId]);
-
-  // Keep the token current while the page stays open; an old one is refused after about an hour.
-  useEffect(() => {
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.access_token) setAuthToken(session.access_token);
-    });
-    return () => data.subscription.unsubscribe();
-  }, []);
+  }, [jobId,initialToken,freshToken]);
 
   useEffect(() => {
     if(previewClipIndex!==null){setModalIndex(previewClipIndex);setSeenEditor(true);}
+    if(previewClipIndex!==null && previewClipIndex!==modalIndex) setTranscriptOpen(false);
     setSeek(undefined);setCompare(false);
-  }, [previewClipIndex]);
+  }, [previewClipIndex,modalIndex]);
 
   const cutController = useRef<AbortController | null>(null);
   useEffect(()=>()=>cutController.current?.abort(),[jobId]);
@@ -309,7 +294,7 @@ export default function AiClipProjectPage() {
       setFinishing(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
-  },[job,authToken,finishing,jobId]);
+  },[job,authToken,finishing,jobId,freshToken]);
 
   const [resuming,setResuming]=useState(false);
   const [resumeError,setResumeError]=useState("");
@@ -687,7 +672,7 @@ export default function AiClipProjectPage() {
                 <button className="action" onClick={()=>setBatchOpen(true)}>Schedule<CaretRight size={15}/></button>
               </div>
             </div>}
-            {batchOpen && <Modal labelledBy="batch-title" className="sheet tray max-w-[620px] max-h-[calc(100dvh-32px)] overflow-y-auto rail"
+            {batchOpen && <Modal labelledBy="batch-title" className="sheet tray schedule-sheet max-w-[620px] overflow-hidden"
               onClose={()=>{if(!batchBusy)setBatchOpen(false);}}>
               <BatchSchedule attempts={attempts.current} draft={batchDraft.current} getToken={freshToken} token={authToken} jobId={job.id} storageKey={batchKey} onBusy={setBatchBusy} sent={scheduled.current} close={()=>setBatchOpen(false)}
                 items={selection.map(i=>({index:i,id:job.result_upload_ids![i],title:titleFor(i),mode:modeFor(i),style:clipStyle(i)}))}/>
@@ -716,7 +701,7 @@ export default function AiClipProjectPage() {
             <h2 id="clip-preview-title" className="truncate font-medium text-sm max-md:sr-only">{titleFor(mi)}</h2>
             <div className="flex gap-1 items-center">
               <button className="tool md:!hidden" aria-label="Compact preview" aria-pressed={compact} onClick={()=>setCompact(!compact)}>
-                <CaretDown className={compact?"":"rotate-180"}/></button>
+                {compact?<ArrowsOutSimple size={18}/>:<ArrowsInSimple size={18}/>}</button>
               <button className="tool" aria-label="Undo" disabled={!history?.past.length} onClick={()=>{setSeek(undefined);undo(uid);}}><ArrowCounterClockwise size={18}/></button>
               <button className="tool" aria-label="Redo" disabled={!history?.future.length} onClick={()=>{setSeek(undefined);undo(uid,true);}}><ArrowClockwise size={18}/></button>
               <button className="tool" aria-label="Close" onClick={()=>setPreviewClipIndex(null)}><XIcon size={19}/></button>
@@ -746,13 +731,13 @@ export default function AiClipProjectPage() {
             <div className="flex flex-col min-h-0 border-t md:border-t-0 md:border-l border-white/10">
               <div className="grid grid-cols-3 p-2 gap-1 border-b border-white/10">
                 {([["trim","Trim",Scissors],["style","Style",TextAa],["layout","Layout",SquaresFour]] as const).map(([key,label,Icon])=>
-                  <button key={key} className="quiet !px-1" aria-pressed={panel===key} onClick={()=>setPanel(key)}><Icon size={17}/>{label}</button>)}
+                  <button key={key} className="quiet !px-1" aria-pressed={panel===key} onClick={()=>{if(panel!==key){setPanel(key);setTranscriptOpen(false);setCompact(null);}}}><Icon size={17}/>{label}</button>)}
               </div>
               <div key={panel+uid} className="rail min-h-0 overflow-y-auto p-4 sm:p-5 space-y-4">
                 <p className="text-sm font-medium md:hidden break-words">{titleFor(mi)}</p>
                 {compare && <button onClick={()=>setCompare(false)} className="text-sm text-violet-300">Showing original frame · Return to edit</button>}
                 {panel==="trim" && <>
-                  {edit && duration(mi)>=.5 ? <ClipEditor number={mi+1} wordsPerGroup={wordsPerCaption(clipStyle(mi))} edit={edit} duration={duration(mi)} seek={time=>setSeek({time})}
+                  {edit && duration(mi)>=.5 ? <ClipEditor onTranscript={setTranscriptOpen} number={mi+1} wordsPerGroup={wordsPerCaption(clipStyle(mi))} edit={edit} duration={duration(mi)} seek={time=>setSeek({time})}
                     onChange={(edit,key)=>change(uid,{edit},key)}/> : <p className="text-sm text-zinc-300">No trim information for this older clip.</p>}
                   {moment?.reason && <div className="border-t border-white/10 pt-4">
                     <strong className="text-sm">Why this clip</strong>

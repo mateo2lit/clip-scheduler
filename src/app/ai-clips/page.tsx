@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { supabase } from "@/app/login/supabaseClient";
+import { ClipSession, type ClipAccess } from "@/components/ai-clips/ClipSession";
 import { UPLOAD_INSTEAD, YOUTUBE_LINK_UNSUPPORTED, isDownloadFailure } from "@/app/ai-clips/waitCopy";
 import { SubtitleStyle, DEFAULT_SUBTITLE_STYLE } from "@/app/ai-clips/types";
 import { SubtitleStylePicker } from "@/components/ai-clips/SubtitleStylePicker";
@@ -95,11 +95,6 @@ async function readVideoDurationSafe(file: File): Promise<{ minutes: number; use
   return { minutes: Math.ceil(minutes * 10) / 10, useLargePath, failed, hasAudio, tracks };
 }
 
-/** The current sign-in token. Supabase renews it about hourly, so long jobs ask again each time. */
-async function freshToken(fallback: string): Promise<string> {
-  const { data } = await supabase.auth.getSession();
-  return data.session?.access_token ?? fallback;
-}
 function formatMinutes(minutes: number): string {
   if (minutes > 0 && minutes < 1) return "Under 1 min";
   const m = Math.round(minutes);
@@ -231,8 +226,11 @@ function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function AiClipsPage() {
+  return <ClipSession>{access=><Projects {...access}/>}</ClipSession>;
+}
+
+function Projects({authToken,initialToken,freshToken}:ClipAccess) {
   const router = useRouter();
-  const [authToken, setAuthToken] = useState<string | null>(null);
   const [planOk, setPlanOk] = useState<boolean | null>(null);
   const [creditsUsed, setCreditsUsed] = useState(0);
 
@@ -320,7 +318,7 @@ export default function AiClipsPage() {
         } else setActiveJob(job);
       },
     );
-  }, []);
+  }, [freshToken]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -328,12 +326,7 @@ export default function AiClipsPage() {
     let cancelled = false;
 
     async function boot() {
-      const { data: auth } = await supabase.auth.getSession();
-      if (!auth.session) { window.location.href = "/login"; return; }
-      if (cancelled) return;
-
-      const token = auth.session.access_token;
-      setAuthToken(token);
+      const token = initialToken;
 
       const jobsRequest = fetch("/api/ai-clips", { headers: { Authorization: `Bearer ${token}` } }).catch(()=>null);
       try {
@@ -368,15 +361,7 @@ export default function AiClipsPage() {
 
     boot();
     return () => { cancelled = true; stopPollingRef.current?.(); };
-  }, [startPolling]);
-
-  // Keep the token current while the page stays open; an old one is refused after about an hour.
-  useEffect(() => {
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.access_token) setAuthToken(session.access_token);
-    });
-    return () => data.subscription.unsubscribe();
-  }, []);
+  }, [startPolling,initialToken]);
 
   useEffect(() => { setSubtitleStyle(loadCaptionStyle(DEFAULT_SUBTITLE_STYLE)); }, []);
 
