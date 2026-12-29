@@ -102,7 +102,7 @@ import { attachDraftBase, restoreDraftTexts } from "@/lib/draftTexts";
 import { INSTAGRAM_LIMITS, PLATFORM_SIZE_LIMITS, mediaWarnings } from "@/lib/mediaLimits";
 import { BLUESKY_MAX_GRAPHEMES } from "@/lib/blueskyCaption";
 import { countBlueskyGraphemes } from "@/lib/blueskyUtils";
-import { storageFileName, toJpegThumbnail, uploadWithProgress } from "@/lib/browserUpload";
+import { registerCompletedUpload, RegistrationRefused, storageFileName, toJpegThumbnail, uploadWithProgress, waitForUploadSession } from "@/lib/browserUpload";
 import { defaultQuestion, maxHashtagsFor, tagsToAdd, type CaptionAnswer, type HashtagAnswer, type VideoStill } from "@/lib/aiCaptionPrompt";
 import { sampleVideoStills } from "@/lib/videoFrames";
 import {
@@ -500,6 +500,12 @@ export default function UploadsPage() {
   const [uploading, setUploading] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  // Keep a completed transfer available for registration retries in this tab only.
+  const [pendingUpload, setPendingUpload] = useState<{
+    file: File; owner: string; folder: string; path: string; id: string;
+  } | null>(null);
+  const completedUpload = pendingUpload && pendingUpload.file === file && pendingUpload.owner === userId &&
+    pendingUpload.folder === (teamId || userId) ? pendingUpload : null;
   const [lastUploadId, setLastUploadId] = useState<string | null>(null);
   const [savedVideoName, setSavedVideoName] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -1784,6 +1790,7 @@ export default function UploadsPage() {
   }
 
   function handleFileSelect(f: File | null) {
+    setPendingUpload(null);
     setFileSizeError(null);
     setVideoDuration(null);
     setVideoWidth(null);
@@ -2111,42 +2118,56 @@ export default function UploadsPage() {
   }
 
   async function doUpload(convertAfter = false) {
-    if (!userId || !file || planBlocked || uploading) return;
+    if (!userId || !file || planBlocked || uploading || uploadAbort.current) return;
+    const abort = new AbortController();
+    uploadAbort.current = abort;
     clearVideoState();
     setUploading(true);
-    setUploadProgress(0);
+    setUploadProgress(completedUpload ? 95 : 0);
     setReconnecting(false);
-    track("upload_started");
+    if (!completedUpload) track("upload_started");
 
     try {
       const pathPrefix = teamId || userId;
-      const { data: uploadSess } = await supabase.auth.getSession();
-      if (!uploadSess.session) throw new Error("Not logged in");
-      const abort = new AbortController();
-      uploadAbort.current = abort;
-      // Asked before the upload, so a video that can't be kept isn't sent first.
-      const refusal = await uploadRefusal(file.size, uploadSess.session.access_token);
-      if (abort.signal.aborted) return;
-      if (refusal) throw new Error(refusal);
-      const objectKey = `${pathPrefix}/${Date.now()}-${storageFileName(file.name)}`;
-      await uploadWithProgress({
-        signal: abort.signal,
-        supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        anonKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-        accessToken: uploadSess.session.access_token,
-        currentToken: async () => (await supabase.auth.getSession()).data.session?.access_token ?? null,
-        onReconnect: setReconnecting,
-        bucket: BUCKET,
-        path: objectKey,
-        file,
-        // The last few percent are for registering the finished upload.
-        onProgress: (fraction) => setUploadProgress(Math.floor(fraction * 94)),
+      const currentToken = async () => {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session || session.user.id !== userId) return null;
+        return session.access_token;
+      };
+      let receipt = completedUpload;
+      if (!receipt) {
+        const token = await waitForUploadSession(currentToken(), abort.signal);
+        if (!token) throw new Error("Sign in again to upload your video.");
+        const refusal = await uploadRefusal(file.size, token, undefined, abort.signal);
+        if (abort.signal.aborted) return;
+        if (refusal) throw new Error(refusal);
+        const objectKey = `${pathPrefix}/${Date.now()}-${storageFileName(file.name)}`;
+        const id = crypto.randomUUID();
+        await uploadWithProgress({
+          signal: abort.signal,
+          supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL!,
+          anonKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+          accessToken: token,
+          currentToken,
+          onReconnect: setReconnecting,
+          bucket: BUCKET,
+          path: objectKey,
+          file,
+          onProgress: (fraction) => setUploadProgress(Math.floor(fraction * 94)),
+        });
+        receipt = { file, owner: userId, folder: pathPrefix, path: objectKey, id };
+        setPendingUpload(receipt);
+      }
+      setUploadProgress(95);
+      const uploadId = await registerCompletedUpload({
+        bucket: BUCKET, path: receipt.path, fileSize: file.size, registrationId: receipt.id,
+        currentToken, onReconnect: setReconnecting, signal: abort.signal,
       });
+      setPendingUpload(null);
 
       // Save the extracted frame as the thumbnail (the thumbnail picker comes later)
       if (autoThumb) {
         try {
-          const pathPrefix = teamId || userId;
           const autoThumbKey = `${pathPrefix}/thumbnails/${Date.now()}-auto.jpg`;
           const thumbResult = await supabase.storage.from(BUCKET).upload(autoThumbKey, autoThumb, {
             cacheControl: "3600",
@@ -2161,22 +2182,7 @@ export default function UploadsPage() {
         }
       }
 
-      setUploadProgress(95);
-
-      const { data: sess } = await supabase.auth.getSession();
-      const token = sess.session?.access_token;
-      if (!token) throw new Error("Not logged in");
-
-      const res = await fetch("/api/uploads/create", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ bucket: BUCKET, file_path: objectKey, file_size: file.size }),
-      });
-
-      const out = await res.json().catch(() => null);
-      if (!res.ok || !out?.ok) throw new Error(out?.error || "Upload failed");
-
-      setLastUploadId(out.id);
+      setLastUploadId(uploadId);
       setUploadFileSize(file.size);
       if (!changingVideo.current) {
         autoTitle.current = uploadTitle(file.name);
@@ -2187,7 +2193,7 @@ export default function UploadsPage() {
       if (convertAfter) {
         setVerticalEnabled(true);
         // startConversion needs the ID immediately since state hasn't updated yet
-        await startConversion(out.id);
+        await startConversion(uploadId);
       }
 
       track("upload_done");
@@ -2197,11 +2203,13 @@ export default function UploadsPage() {
         setUploadProgress(0);
       }, 500);
     } catch (e: any) {
-      if (uploadAbort.current?.signal.aborted) { setUploadProgress(0); return; }
+      if (abort.signal.aborted) { setUploadProgress(0); return; }
+      if (e instanceof RegistrationRefused) setPendingUpload(null);
       track("upload_failed");
       console.error(e);
       alert(e?.message || "Upload failed");
     } finally {
+      uploadAbort.current = null;
       setUploading(false);
     }
   }
@@ -2786,6 +2794,7 @@ export default function UploadsPage() {
   /** The above plus the chosen file and its preview, for a next video that isn't a local file. */
   function clearFileAndPreview() {
     clearVideoState();
+    setPendingUpload(null);
     setFile(null);
     chosenFile.current = null;
     setAutoThumb(null);
@@ -3041,9 +3050,21 @@ export default function UploadsPage() {
                   <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-white/10">
                     <CloudArrowUp className="h-8 w-8 text-blue-300 motion-safe:animate-pulse" weight="duotone" />
                   </div>
-                  <div><p className="font-medium text-white">{reconnecting ? "Connection interrupted. Reconnecting…" : "Uploading..."}</p><p className="mt-1 text-sm text-white/70">{uploadProgress}%</p><p className="mt-1 text-[13px] text-white/65">Keep this tab open. If your connection drops, the upload will resume here.</p>
-                  {uploadProgress < 94 && <button type="button" onClick={() => uploadAbort.current?.abort()} className="mt-3 text-sm underline">Cancel upload</button>}
-                </div>
+                  <div>
+                    <p role="status" className="font-medium text-white">
+                      {reconnecting ? "Connection interrupted. Reconnecting…" : uploadProgress >= 94 ? "Saving video…" : "Uploading…"}
+                    </p>
+                    <p className="mt-1 text-sm text-white/70">{uploadProgress}%</p>
+                    <p className="mt-1 text-[13px] text-white/65">
+                      {uploadProgress >= 94 ? "Your video has uploaded. Keep this tab open while we save it." :
+                        "Keep this tab open. If your connection drops, the upload will resume here."}
+                    </p>
+                    {(uploadProgress < 94 || reconnecting) && (
+                      <button type="button" onClick={() => uploadAbort.current?.abort()} className="mt-2 min-h-11 px-3 text-sm underline">
+                        {uploadProgress < 94 ? "Cancel upload" : "Stop retrying"}
+                      </button>
+                    )}
+                  </div>
                   <div role="progressbar" aria-label="Upload progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={uploadProgress} className="w-full max-w-xs mx-auto h-2 bg-white/10 rounded-full overflow-hidden">
                     <div className="h-full bg-gradient-to-r from-blue-400 to-purple-400 transition-all duration-300" style={{ width: `${uploadProgress}%` }} />
                   </div>
@@ -3063,7 +3084,7 @@ export default function UploadsPage() {
                     <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
                       {planActive !== false && (
                         <button type="button" onClick={() => doUpload(false)} disabled={planBlocked} className="h-12 rounded-full bg-gradient-to-r from-blue-400 to-purple-400 px-6 text-[15px] font-semibold text-black hover:from-blue-300 hover:to-purple-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300 disabled:cursor-not-allowed disabled:opacity-70">
-                          Upload video
+                          {completedUpload ? "Finish saving" : "Upload video"}
                         </button>
                       )}
                       {planActive !== false && (videoWidth === null || videoHeight === null || videoWidth > videoHeight) && (
@@ -3075,12 +3096,12 @@ export default function UploadsPage() {
                           className="order-last inline-flex min-h-11 items-center gap-2 rounded-full border border-white/15 px-4 text-sm font-medium text-white transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:text-white/60 sm:order-none"
                         >
                           <Crop className="h-4 w-4" weight="bold" />
-                          Upload &amp; convert to 9:16
+                          {completedUpload ? "Save & convert to 9:16" : "Upload & convert to 9:16"}
                         </button>
                       )}
                       <button type="button" onClick={() => handleFileSelect(null)} className="min-h-11 rounded-full px-3 text-sm text-white/70 hover:text-white">Remove</button>
                     </div>
-                    {planActive !== false && <p className="text-[13px] text-white/65">You&apos;ll choose where and when to post next.</p>}
+                    {planActive !== false && <p className="text-[13px] text-white/65">{completedUpload ? "Your file is already uploaded. Finish saving here without uploading it again." : "You’ll choose where and when to post next."}</p>}
                     {showUploadConvertPicker && (videoWidth === null || videoHeight === null || videoWidth > videoHeight) && (
                       <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-white/[0.02] p-3">
                         <p className="mb-2 text-sm font-medium text-white/75">Style</p>
@@ -3106,7 +3127,7 @@ export default function UploadsPage() {
                           disabled={planBlocked}
                           className="mt-2 min-h-11 w-full rounded-full border border-white/15 bg-white/5 text-sm font-semibold text-white transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:text-white/60"
                         >
-                          Upload &amp; Convert
+                          {completedUpload ? "Save & Convert" : "Upload & Convert"}
                         </button>
                       </div>
                     )}

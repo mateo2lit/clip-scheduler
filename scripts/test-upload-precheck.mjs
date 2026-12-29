@@ -49,3 +49,18 @@ test("X text is counted with X's weights and typing isn't cut at 280 plain chara
   for (const box of page.split('aria-label="X caption"').slice(1)) assert.doesNotMatch(box.split("/>")[0], /maxLength/);
   assert.match(read("src/components/uploads/TextPostComposer.tsx"), /x: \{ label: "X", limit: 280, countFn: xWeightedLength \}/);
 });
+
+test("cancelling interrupts the upload precheck", async () => {
+  const controller = new AbortController();
+  let signal;
+  const {uploadRefusal} = loadTs("src/lib/uploadPrecheck.ts", {
+    fetch: (_url, options) => new Promise((_, reject) => {
+      signal = options.signal;
+      signal.addEventListener("abort", () => reject(new Error("cancelled")));
+    }),
+  });
+  const check = uploadRefusal(123, "test", 10000, controller.signal);
+  controller.abort();
+  assert.equal(signal.aborted,true);
+  assert.equal(await check,null);
+});

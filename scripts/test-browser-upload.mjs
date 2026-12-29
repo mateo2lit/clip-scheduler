@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createClient } from "@supabase/supabase-js";
-import { uploadWithProgress } from "../src/lib/browserUpload.ts";
+import { uploadWithProgress, registerCompletedUpload, RegistrationRefused, waitForUploadSession } from "../src/lib/browserUpload.ts";
 
 /** Stands in for the browser's XMLHttpRequest; `reply(xhr)` decides how the request ends. */
 function fakeXhr(reply) {
@@ -105,4 +105,68 @@ test("resume refuses a foreign destination and cancellation interrupts retry", a
     globalThis.fetch=async()=>{throw new TypeError("offline")};
     await assert.rejects(uploadWithProgress(options({currentToken,signal:ctrl.signal,onReconnect:()=>ctrl.abort()})),/cancelled/);
   } finally {globalThis.fetch=original}
+});
+
+const registration = (signal, extras = {}) => ({
+  registrationId: "10f4eeac-70f3-45c0-9305-b21cd973a645",
+  bucket: "clips", path: "team/1790000000000-test.mp4", fileSize: 123,
+  currentToken: async () => "test", onReconnect() {}, signal, ...extras,
+});
+
+test("a dropped registration reply retries the same receipt with a current login", async t => {
+  const calls = [], reconnecting = [];
+  let token = 0;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push([url, init.headers.Authorization, JSON.parse(init.body)]);
+    if (calls.length === 1) throw new TypeError("disconnected");
+    return Response.json({ok: true, id: calls[0][2].registration_id});
+  });
+  const opts = registration(new AbortController().signal, {
+    currentToken: async () => "token"+(++token), onReconnect: value => reconnecting.push(value),
+  });
+  assert.equal(await registerCompletedUpload(opts), opts.registrationId);
+  assert.deepEqual(calls.map(([url,token])=>[url,token]), [
+    ["/api/uploads/create", "Bearer token1"], ["/api/uploads/create", "Bearer token2"],
+  ]);
+  assert.deepEqual(calls[0][2], calls[1][2]);
+  assert.equal(calls[1][2].file_path, opts.path);
+  assert.deepEqual(reconnecting,[true,false]);
+});
+
+test("registration respects a refusal and stop retrying interrupts a lost reply", async t => {
+  let attempts = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    attempts++;
+    return Response.json({ok:false,error:"No space"}, {status: attempts===1 ? 403 : 503});
+  });
+  const ctrl = new AbortController();
+  await assert.rejects(registerCompletedUpload(registration(ctrl.signal)), RegistrationRefused);
+  await assert.rejects(registerCompletedUpload(registration(ctrl.signal, {
+    onReconnect() { ctrl.abort(); },
+  })), /cancelled/);
+  assert.equal(attempts, 2);
+});
+
+test("cancelling interrupts a stalled login lookup before the first byte", async () => {
+  const ctrl = new AbortController();
+  const pending = waitForUploadSession(new Promise(()=>{}),ctrl.signal);
+  ctrl.abort();
+  await assert.rejects(pending, /cancelled/);
+});
+
+test("a confirmed upload from an older server uses its assigned id without another attempt", async t => {
+  const send = t.mock.method(globalThis,"fetch",async () => Response.json({ok:true,id:"assigned"}));
+  assert.equal(await registerCompletedUpload(registration(new AbortController().signal)), "assigned");
+  assert.equal(send.mock.callCount(),1);
+});
+
+test("cancelling an offline transfer stops a stalled session refresh", async t => {
+  const send = t.mock.method(globalThis, "fetch", async () => { throw new Error("unexpected request"); });
+  const controller = new AbortController();
+  const pending = uploadWithProgress(options({
+    currentToken: () => new Promise(()=>{}), signal:controller.signal,
+  }));
+  controller.abort();
+  await assert.rejects(pending,/cancelled/);
+  assert.equal(send.mock.callCount(),0);
 });

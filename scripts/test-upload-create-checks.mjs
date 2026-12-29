@@ -179,3 +179,83 @@ test("the API upload-ticket folder (<team or user>/api/...) is refused, so one o
   // Only the second segment is reserved.
   for (const file_path of ["t/apix/1.mp4", "t/sub/api/1.mp4"]) assert.equal((await register({ bucket: "clips", file_path }, { objects })).status, 200, file_path);
 });
+
+const receipt = { bucket: "clips", file_path: FRESH, file_size: 1, registration_id: "10f4eeac-70f3-45c0-9305-b21cd973a645" };
+function composerReceipt(existing = []) {
+  const db = fakeSupabase({
+    teams: [{id:"t",plan:"creator",plan_status:"active"}], uploads: existing,
+  }, { unique:{ uploads:[["id"]] }, objects:{ ["clips/"+FRESH]:{size:1234} } });
+  const route = loadModule("src/app/api/uploads/create/route.ts", {
+    "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db.client },
+    "@/lib/teamAuth": teamAuthAs({teamId:"t",userId:"u",role:"member"}),
+    "@/lib/uploadAllowance": allowance, "@/lib/ownership": ownership,
+    "@/lib/uploadsBucket": loadModule("src/lib/uploadsBucket.ts", {}).exports,
+  });
+  const finish = async () => {
+    const result = await route.exports.POST(new Request("https://clipdash.test/api/uploads/create",
+      {method:"POST",body:JSON.stringify(receipt)}));
+    return {status:result.status,...await result.json()};
+  };
+  return { db, finish };
+}
+
+test("concurrent and repeated composer registrations save one file and count its real size once", async () => {
+  const {db,finish} = composerReceipt();
+  const saved = {status:200,ok:true,id:receipt.registration_id};
+  assert.deepEqual(await Promise.all([finish(),finish()]),[saved,saved]);
+  assert.equal(db.tables.uploads.length,1);
+  assert.equal(db.tables.uploads[0].file_size,1234);
+  db.tables.uploads.push({id:"full",team_id:"t",storage_deleted:false,file_size:25*GB});
+  assert.deepEqual(await finish(),saved);
+  assert.equal(db.tables.uploads.length,2);
+  assert.deepEqual(db.storage.removed,[]);
+});
+
+test("a receipt cannot return or change another upload", async () => {
+  const row = { id:receipt.registration_id,team_id:"t",user_id:"u",bucket:"clips",
+    file_path:FRESH,file_size:1234,storage_deleted:false };
+  for (const mismatch of [{team_id:"other"},{user_id:"other"},{bucket:"other"},{file_path:"t/other.mp4"},{storage_deleted:true}]) {
+    const existing = {...row,...mismatch};
+    const {db,finish} = composerReceipt([existing]);
+    const result = await finish();
+    assert.equal(result.status,409);
+    assert.equal(result.id,undefined);
+    assert.deepEqual(db.tables.uploads,[existing]);
+  }
+  for (const invalid of [{registration_id:"bad"},{file_path:"t/ai_clip_1.mp4"}]) {
+    const res = await register({...receipt,...invalid});
+    assert.equal(res.status,400);
+    assert.equal(res.storageCalls.length,0);
+  }
+});
+
+test("a temporary storage failure keeps a completed transfer eligible to finish saving", async () => {
+  const {db,finish} = composerReceipt();
+  const storage = db.client.storage;
+  const from = storage.from;
+  storage.from = () => ({info:async () => ({data:null,error:{message:"offline",status:503}})});
+  assert.equal((await finish()).status,503);
+  assert.deepEqual(db.tables.uploads,[]);
+  assert.deepEqual(db.storage.removed,[]);
+  storage.from = from;
+  assert.equal((await finish()).id,receipt.registration_id);
+  assert.equal(db.tables.uploads.length,1);
+});
+
+test("a delayed response can consume the last of the quota before the retry reaches the allowance check", async () => {
+  const {db,finish} = composerReceipt();
+  const from = db.client.storage.from;
+  db.client.storage.from = bucket => {
+    const api = from(bucket);
+    return {...api, info: async path => {
+      db.tables.uploads.push({
+        id: receipt.registration_id, user_id:"u", team_id:"t", bucket, file_path:path,
+        storage_deleted:false, file_size:25*GB,
+      });
+      return api.info(path);
+    }};
+  };
+  assert.deepEqual(await finish(),{ok:true,id:receipt.registration_id,status:200});
+  assert.equal(db.tables.uploads.length,1);
+  assert.deepEqual(db.storage.removed,[]);
+});

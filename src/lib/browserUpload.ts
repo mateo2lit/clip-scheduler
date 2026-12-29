@@ -73,10 +73,83 @@ function waitToRetry(signal: AbortSignal | undefined, ms: number) {
       if (signal?.aborted) reject(stopped());
       else resolve();
     };
-    const timer = setTimeout(finish, ms);
+    // Offline attempts do not consume retries. Let the online event wake us
+    // immediately and probe occasionally if the browser misses that event.
+    const timer = setTimeout(finish, globalThis.navigator?.onLine === false ? 30_000 : ms);
     signal?.addEventListener("abort",finish,{once:true});
     globalThis.addEventListener?.("online",finish,{once:true});
   });
+}
+
+/** Session refresh itself can wait on a network connection or another tab. */
+export function waitForUploadSession<T>(session: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return session;
+  return new Promise<T>((resolve, reject) => {
+    const cancel = () => reject(stopped());
+    if (signal.aborted) cancel();
+    else signal.addEventListener("abort", cancel, { once: true });
+    session.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+  });
+}
+
+function retryable(status: number) {
+  return [408, 423, 429].includes(status) || status >= 500;
+}
+
+/** A definitive refusal clears the composer's pending registration. */
+export class RegistrationRefused extends Error {}
+
+/** Retry only the receipt for a video already stored. A lost response must
+ * never create a second upload, even if the first request is still running. */
+export async function registerCompletedUpload(opts: {
+  bucket: string;
+  path: string;
+  fileSize: number;
+  registrationId: string;
+  currentToken: () => Promise<string | null>;
+  onReconnect: (waiting: boolean) => void;
+  signal: AbortSignal;
+}): Promise<string> {
+  const { signal } = opts;
+  const body = JSON.stringify({
+    bucket: opts.bucket, file_path: opts.path, file_size: opts.fileSize, registration_id: opts.registrationId,
+  });
+  let failures = 0;
+  while (!signal.aborted) {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    signal.addEventListener("abort", cancel, { once: true });
+    const timeout = setTimeout(cancel, 30_000);
+    try {
+      const token = await waitForUploadSession(opts.currentToken(), controller.signal);
+      if (!token) throw new Error("Waiting for your session");
+      const response = await fetch("/api/uploads/create", {
+        method: "POST", signal: controller.signal, body,
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      });
+      const result = await response.json().catch(() => null);
+      // Older servers assign their own ID. A confirmed success must never be retried.
+      if (response.ok && result?.ok && typeof result.id === "string" && result.id) {
+        opts.onReconnect(false);
+        return result.id;
+      }
+      if (!response.ok && response.status !== 401 && !retryable(response.status)) {
+        throw new RegistrationRefused(result?.error || "Could not save your video. Please try again.");
+      }
+    } catch (error) {
+      if (error instanceof RegistrationRefused) throw error;
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", cancel);
+    }
+    if (signal.aborted) throw stopped();
+    if (globalThis.navigator?.onLine !== false && ++failures > 5) {
+      throw new Error("Your video uploaded. Keep this tab open and choose Finish saving to retry.");
+    }
+    opts.onReconnect(true);
+    await waitToRetry(signal, 500 * 2 ** Math.max(0, failures - 1));
+  }
+  throw stopped();
 }
 
 /** One in-memory TUS session. After any lost reply, Storage's offset wins.
@@ -95,8 +168,11 @@ export async function resumeUpload(opts: UploadOptions) {
   let check = false;
   let failures = 0;
   const request = async (method: string, headers: Record<string,string>, body?: Blob) => {
-    const token = opts.currentToken ? await opts.currentToken() : opts.accessToken;
-    if (!token) throw new StorageRefusal("Sign in again to upload your video.");
+    const token = opts.currentToken ? await waitForUploadSession(opts.currentToken(), opts.signal) : opts.accessToken;
+    if (!token) {
+      if (globalThis.navigator?.onLine === false) throw new Error("Offline");
+      throw new StorageRefusal("Sign in again to upload your video.");
+    }
     const controller = new AbortController();
     const cancel = () => controller.abort();
     if (opts.signal?.aborted) throw stopped();
@@ -108,7 +184,7 @@ export async function resumeUpload(opts: UploadOptions) {
         headers:{ "Tus-Resumable":"1.0.0", apikey:opts.anonKey, Authorization:"Bearer "+token, ...headers },
       });
       if (response.ok) return response;
-      if ([408,409,423,429].includes(response.status) || response.status >= 500) throw new Error("Retry");
+      if (response.status === 409 || retryable(response.status)) throw new Error("Retry");
       throw new StorageRefusal(response.status === 413 ? "The file is too large for storage." :
         "Storage could not continue this upload ("+response.status+"). Choose the file again.");
     } finally {
