@@ -202,6 +202,10 @@ export function ClipCard({
   const cardHeight = (cardWidth * 16) / 9;
 
   const [burning, setBurning] = useState(false);
+  const activeToken=useRef(token);
+  useEffect(()=>{ activeToken.current=token; },[token]);
+  // A retry after a lost file response can reuse the completed render.
+  const render=useRef<{request:string; id:string; started:number; upload?:string} | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [dlProgress, setDlProgress] = useState(0);
   const [dlStageIdx, setDlStageIdx] = useState(0);
@@ -381,71 +385,65 @@ export function ClipCard({
     dlRealRef.current = { stage: null, pct: null };
     setBurnError(null);
 
-    if (!needsBurn) {
-      if (!videoUrl) { setDownloading(false); return; }
-      try {
-        const response = await fetch(videoUrl);
-        if(!response.ok) throw new Error();
-        const blob = await response.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `${title.replace(/[^a-zA-Z0-9 \-]/g, "").trim() || `clip-${index + 1}`}.mp4`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-      } catch {
-        setBurnError("Couldn’t download this file. Refresh and try again.");
+    const auth=()=>({Authorization:"Bearer "+activeToken.current});
+    const pollRender=async (id:string)=>{
+      const poll=await fetch("/api/ai-clips/burn/"+id,{headers:auth(), signal:AbortSignal.timeout(20000)}).catch(()=>null);
+      if(!poll || poll.status>=500) return null;
+      const result=await poll.json();
+      if(!result.ok || !result.job) {
+        if(poll.status===404) render.current=null;
+        throw new Error("Couldn’t check the render. Please retry.");
       }
-      setDownloading(false);
-      return;
-    }
+      const job=result.job;
+      dlRealRef.current={stage:job.progress_stage??null,pct:job.progress_pct??null};
+      if(job.status==="failed"){
+        render.current=null;
+        throw new Error("Couldn’t finish the video. Please try again.");
+      }
+      return job.status==="done" ? job.result_upload_id : null;
+    };
 
     try {
-      const res = await fetch(`/api/ai-clips/${jobId}/burn-clip`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ clip_index: index, subtitle_style: subtitleStyle, mode: convertMode }),
-      });
-      const json = await res.json();
-      if (!json.ok) {
-        setBurnError(json.error || "Failed to start burn.");
-        setDownloading(false);
-        return;
+      let fileId=uploadId;
+      if(needsBurn){
+        const request=JSON.stringify({clip_index:index,source_upload_id:uploadId, subtitle_style:subtitleStyle,mode:convertMode});
+        if(render.current?.request!==request || Date.now()-render.current.started>20*60000){
+          const res=await fetch("/api/ai-clips/"+jobId+"/burn-clip",{
+            method:"POST", headers:{...auth(),"Content-Type":"application/json"},body:request,signal:AbortSignal.timeout(45000),
+          });
+          const json=await res.json();
+          if(!res.ok || !json.ok || !json.burnJobId) throw new Error(json.error || "Couldn’t start the render.");
+          render.current={request,id:json.burnJobId,started:Date.now()};
+        }
+        const ticket=render.current;
+        while(!ticket.upload){
+          await new Promise(resolve=>setTimeout(resolve,2000));
+          if(!alive.current) return;
+          if(Date.now()-ticket.started>20*60000) throw new Error("Making the video took too long. Please try again.");
+          ticket.upload=await pollRender(ticket.id);
+        }
+        fileId=ticket.upload;
       }
-
-      const burnJobId = json.burnJobId;
-      const startTime = Date.now();
-
-      while (alive.current) {
-        await new Promise(resolve=>setTimeout(resolve,2000));
-        if(!alive.current) return;
-        if(Date.now()-startTime > 20*60000) throw new Error("Making the video took too long. Please try again.");
-        const poll=await fetch(`/api/ai-clips/burn/${burnJobId}`,{headers:{Authorization:"Bearer "+token}}).catch(()=>null);
-        if(!poll || poll.status>=500) continue;
-        const result=await poll.json();
-        if(!result.ok || !result.job) throw new Error("Couldn’t check the render. Refresh and try again.");
-        const job=result.job;
-        dlRealRef.current={stage:job.progress_stage??null,pct:job.progress_pct??null};
-        if(job.status==="failed") throw new Error(job.error || "Rendering failed.");
-        if(job.status!=="done") continue;
-        const file=await fetch("/api/uploads/"+job.result_upload_id,{headers:{Authorization:"Bearer "+token}});
-        const {signedUrl}=await file.json();
-        if(!signedUrl) throw new Error("The download link is unavailable.");
-        const response=await fetch(signedUrl);
-        if(!response.ok) throw new Error("Couldn’t download the finished file. Please retry.");
-        const link=document.createElement("a");
-        link.href=URL.createObjectURL(await response.blob());
-        link.download=(title.replace(/[^a-zA-Z0-9 -]/g,"").trim() || "clip-"+(index+1))+".mp4";
-        link.click();
-        setTimeout(()=>URL.revokeObjectURL(link.href),30000);
-        break;
-      }
+      if(!alive.current) return;
+      const file=await fetch("/api/uploads/"+fileId,{headers:auth(),signal:AbortSignal.timeout(20000)});
+      if(file.status===404 || file.status===410)render.current=null;
+      const {signedUrl}=await file.json();
+      if(!file.ok || !signedUrl) throw new Error("The download link is unavailable. Please retry.");
+      const response=await fetch(signedUrl,{signal:AbortSignal.timeout(5*60000)});
+      if(!response.ok) throw new Error("Couldn’t download the finished file. Please retry.");
+      const blob=await response.blob();
+      if(!blob.size)throw new Error("The download was empty. Please retry.");
+      if(!alive.current) return;
+      const link=document.createElement("a");
+      link.href=URL.createObjectURL(blob);
+      link.download=(title.replace(/[^\p{L}\p{M}\p{N} -]/gu,"").trim().slice(0,100) || "clip-"+(index+1))+".mp4";
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),30000);
     } catch (e: any) {
-      setBurnError(e?.message || "Download failed.");
+      setBurnError(e instanceof TypeError || e?.name==="TimeoutError" ? "Download interrupted. Please retry." : e?.message || "Download failed.");
+    } finally {
+      setDownloading(false);
     }
-    setDownloading(false);
   }
 
   async function handleSchedule(withCaptions: boolean) {
@@ -453,15 +451,7 @@ export function ClipCard({
     const style: SubtitleStyle = withCaptions ? subtitleStyle : { ...subtitleStyle, animation: "none" };
 
     if (!clipNeedsBurn(style, hasRealWords, convertMode)) {
-      try {
-        const res = await fetch(`/api/ai-clips/${jobId}`, { headers: { Authorization: `Bearer ${token}` } });
-        const json = await res.json();
-        if (json.ok && json.job?.result_upload_ids?.[index]) {
-          onScheduled(json.job.result_upload_ids[index], title);
-        }
-      } catch {
-        setBurnError("Failed to navigate. Please try again.");
-      }
+      onScheduled(uploadId,title);
       return;
     }
 
@@ -470,7 +460,8 @@ export function ClipCard({
       const res = await fetch(`/api/ai-clips/${jobId}/burn-clip`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ clip_index: index, subtitle_style: style, mode: convertMode }),
+        body: JSON.stringify({ clip_index: index, source_upload_id:uploadId, subtitle_style: style, mode: convertMode }),
+        signal:AbortSignal.timeout(45000),
       });
       const json = await res.json();
       if (!json.ok) {
@@ -488,7 +479,7 @@ export function ClipCard({
     }
   }
 
-  const captionHandle = !playing && canDrag && (
+  const captionHandle = canDrag && (
     <DragHandle
       label="Caption position"
       y={captionY(subtitleStyle)}

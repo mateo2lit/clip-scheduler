@@ -63,6 +63,10 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       return NextResponse.json({ ok: false, error: "Invalid clip index." }, { status: 400 });
     }
 
+    if (body.source_upload_id !== undefined && body.source_upload_id !== uploadIds[clip_index]) {
+      return NextResponse.json({ok:false,error:"This clip changed. Refresh the project before rendering."},{status:409});
+    }
+
     const subtitles: any[] = job.result_subtitles ?? [];
     let clipSubtitles = subtitles[clip_index] ?? [];
     const edit = subtitle_style?.edit;

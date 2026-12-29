@@ -432,3 +432,17 @@ test("a second retry cannot replace a new render or revive posts twice", async (
   assert.ok(!db.queries.some(q=>q.table==="scheduled_posts"));
   assert.equal(dispatched.length,0);
 });
+
+test("rendering refuses an index that no longer identifies the selected video",async()=>{
+  const db=fakeDb({
+    teams:activeTeam,
+    ai_clip_jobs:()=>({data:{id:"j",team_id:"t",status:"cutting",result_upload_ids:["new"],result_subtitles:[[]]}}),
+  });
+  const dispatched=[];
+  const route=load("src/app/api/ai-clips/[id]/burn-clip/route.ts",routeMocks(db,dispatched));
+  const res=await route.exports.POST(new Request("https://x",{method:"POST",
+    body:JSON.stringify({clip_index:0,source_upload_id:"old",mode:"portrait_blur"})}),{params:{id:"j"}});
+  assert.equal(res.status,409);
+  assert.equal(dispatched.length,0);
+  assert.ok(!db.queries.some(q=>q.ops.includes("insert")));
+});

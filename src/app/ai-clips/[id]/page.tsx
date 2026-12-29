@@ -217,6 +217,11 @@ export default function AiClipProjectPage() {
   // Tracks last non-null previewClipIndex so modal ClipCard stays mounted during close (preserves download state)
   const [modalIndex, setModalIndex] = useState(0);
   const [downloadInfo, setDownloadInfo] = useState<DownloadInfo>(null);
+  const [gridDownloads,setGridDownloads]=useState<string[]>([]);
+  const downloading=!!downloadInfo || gridDownloads.length>0;
+  function trackDownload(id:string,active:boolean){
+    setGridDownloads(all=>active===all.includes(id)?all:active?[...all,id]:all.filter(k=>k!==id));
+  }
 
   // Large path: the video never left the user's computer, so its clips are cut in
   // this tab once they pick the file (normally the AI Clips page does it right away).
@@ -294,10 +299,11 @@ export default function AiClipProjectPage() {
     if (!job || !authToken || finishing || cutController.current) return;
     setFinishError(null);
     setFinishing({ phase: "cutting", clip: 1, total: job.result_moments_json?.length || 1 });
+    const controller = new AbortController();
+    cutController.current = controller;
     try {
       const { finishLargeJob } = await import("@/lib/aiClips/finishLargeJob");
-      const controller = new AbortController();
-      cutController.current = controller;
+      controller.signal.throwIfAborted();
       await finishLargeJob(file, job, () => freshToken(authToken), setFinishing, async () => {
         const res = await fetch("/api/ai-clips/"+jobId, { headers: { Authorization:"Bearer "+await freshToken(authToken) } });
         const json = await res.json();
@@ -343,6 +349,7 @@ export default function AiClipProjectPage() {
   const autoCut = useRef("");
   const localWork = resuming || !!finishing || (!!transfer && !transfer.error && job?.status !== "failed" && job?.status !== "done");
   const confirmLeave=()=>batchBusy ? confirm("Some posts are still being scheduled. Leave anyway?") :
+    downloading ? confirm("Leaving stops your download. Leave the project?") :
     !localWork || confirm("This video still needs your file. Leave the project?");
   useEffect(() => {
     if (!job || !authToken) return;
@@ -377,14 +384,14 @@ export default function AiClipProjectPage() {
   }
 
   useEffect(() => {
-    if (!localWork && !batchBusy) return;
+    if (!localWork && !batchBusy && !downloading) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [localWork,batchBusy]);
+  }, [localWork,batchBusy,downloading]);
 
   function handleScheduled(uploadId: string, title: string, render?: { burnJobId: string; sourceUploadId: string }) {
-    if(!confirmLeave()) return;
+    // Full navigation is guarded once by beforeunload.
     const q = new URLSearchParams({ uploadId, title });
     // Captions still rendering: the scheduling screen previews the source clip and shows progress
     if (render) { q.set("renderJob", render.burnJobId); q.set("sourceUploadId", render.sourceUploadId); }
@@ -668,7 +675,8 @@ export default function AiClipProjectPage() {
                         onChange={e=>setSelection(e.target.checked?[...selection,i]:selection.filter(k=>k!==i))}/>
                       {selection.includes(i)?"Selected":"Select"}
                     </label>
-                    <button className="flex items-center gap-1.5 min-h-11 text-zinc-400 hover:text-white px-1" disabled={batchBusy}
+                    <button className="flex items-center gap-1.5 min-h-11 text-zinc-400 hover:text-white px-1 disabled:opacity-40"
+                      disabled={batchBusy || gridDownloads.includes(uploadId) || (!!downloadInfo && modalIndex===i)}
                       aria-label={"Hide clip "+(i+1)} onClick={()=>hide([...hidden,i])}><EyeSlash size={17}/>Hide</button>
                   </div>
                   <ClipCard visible={previewClipIndex===null && !batchOpen} index={i} uploadId={uploadId} title={titleFor(i)} duration={length?timecode(length):undefined}
@@ -677,6 +685,7 @@ export default function AiClipProjectPage() {
                     convertMode={modeFor(i)} onScheduled={handleScheduled}
                     onStyleChange={updates=>changeClipStyle(i,{...clipStyle(i),...updates})}
                     dragHint={false} onDragged={rememberDragged}
+                    onDownloadChange={info=>trackDownload(uploadId,!!info)}
                     onExpand={()=>setPreviewClipIndex(downloadInfo?modalIndex:i)} volume={playerVolume(volume)}
                   />
                   <div className="px-1 pt-3 pb-1">

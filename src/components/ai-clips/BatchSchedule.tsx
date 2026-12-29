@@ -186,7 +186,7 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
         let upload_id=prepared.current.get(item.id);
         if(!upload_id) try {
           const render = await post("/api/ai-clips/"+jobId+"/burn-clip",{
-            clip_index:item.index, subtitle_style:item.style, mode:item.mode,
+            clip_index:item.index, source_upload_id:item.id, subtitle_style:item.style, mode:item.mode,
           });
           upload_id=render.uploadId;
           if(!upload_id) throw new Error("Cannot prepare this clip.");
