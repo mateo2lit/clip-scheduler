@@ -1,4 +1,5 @@
 """Notify the person who submitted a finished project without logging recipient data."""
+from datetime import datetime, timezone
 import json
 import os
 import sys
@@ -18,8 +19,9 @@ def notify(env, send=urllib.request.urlopen):
         with send(req, timeout=15) as r:
             return json.load(r)
 
-    rows = get("/rest/v1/ai_clip_jobs?id=eq." + job + "&status=eq.done&select=*")
-    if not rows or rows[0].get("notify_email_sent_at"):
+    project = "/rest/v1/ai_clip_jobs?id=eq." + job + "&status=eq.done"
+    rows = get(project + "&select=user_id,notify_email,notify_email_sent_at,result_upload_ids")
+    if not rows or rows[0].get("notify_email") is False or rows[0].get("notify_email_sent_at"):
         return
     row = rows[0]
     user = get("/auth/v1/admin/users/" + str(UUID(row["user_id"])))
@@ -34,6 +36,16 @@ def notify(env, send=urllib.request.urlopen):
     req = urllib.request.Request("https://api.resend.com/emails", json.dumps(body).encode(), headers={
         "Content-Type": "application/json", "Authorization": "Bearer " + env["RESEND_API_KEY"],
         "Idempotency-Key": "ai-clips-" + job})
+    with send(req, timeout=15):
+        pass
+
+    # Record acceptance only after the provider succeeds. Its idempotency key
+    # covers simultaneous workers while this write is in flight.
+    req = urllib.request.Request(
+        env["SUPABASE_URL"] + project + "&notify_email_sent_at=is.null",
+        data=json.dumps({"notify_email_sent_at": datetime.now(timezone.utc).isoformat()}).encode(),
+        method="PATCH", headers={"Authorization": "Bearer " + key, "apikey": key,
+                                 "Content-Type": "application/json"})
     with send(req, timeout=15):
         pass
 

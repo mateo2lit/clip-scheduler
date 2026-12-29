@@ -33,6 +33,8 @@ function command(step) {
   return step.run.split("\n").filter(line=>!line.trim().startsWith("pip install ")).join("\n");
 }
 
+class StepFailure extends Error {}
+
 function run(workflow,job,vars) {
   let failure=false;
   for(const step of steps(workflow,job)){
@@ -49,7 +51,7 @@ function run(workflow,job,vars) {
     writeFileSync(env.GITHUB_ENV,"");
     writeFileSync(env.GITHUB_OUTPUT,"");
     const proc=spawnSync("/bin/bash",["-eo","pipefail","-c",command(step)],{
-      env,stdio:"ignore",timeout:90*60*1000,killSignal:"SIGKILL"
+      env,stdio:"ignore",timeout:(step["timeout-minutes"] || 90)*60*1000,killSignal:"SIGKILL"
     });
     if(proc.status!==0 && !step["continue-on-error"]) {
       console.error("Step failed:",step.name);
@@ -59,7 +61,7 @@ function run(workflow,job,vars) {
       Object.assign(vars,readOutputs(readFileSync(env[name],"utf8")));
     }
   }
-  if(failure) throw Error("Job failed");
+  if(failure) throw new StepFailure("Job failed");
 }
 
 async function main(kind,id){
@@ -90,18 +92,28 @@ async function main(kind,id){
   }
   if(project.status!=="transcribing") return;
   env.CHUNKS_TOTAL=String(project.audio_chunks_total);
-  try{
-    run("ai-clips-transcribe-chunk","build-matrix",env);
+  await runLarge(id, env, row, run);
+}
+
+async function runLarge(id, env, row, execute) {
+  try {
+    execute("ai-clips-transcribe-chunk","build-matrix",env);
     for(const batch of JSON.parse(env.batches)){
       if(!(await row("ai_clip_jobs?id=eq."+id+"&status=eq.transcribing&select=id"))) return;
-      run("ai-clips-transcribe-chunk","transcribe",{...env,AUDIO_LANGUAGE:env.language||"en",
-        BATCH_FIRST:String(batch.first),BATCH_LAST:String(batch.last)});
+      try {
+        execute("ai-clips-transcribe-chunk","transcribe",{...env,AUDIO_LANGUAGE:env.language||"en",
+          BATCH_FIRST:String(batch.first),BATCH_LAST:String(batch.last)});
+      } catch (error) {
+        // Like the hosted matrix, keep the results saved by always() and let
+        // merge decide if coverage is sufficient after *all* batches finish.
+        if (!(error instanceof StepFailure)) throw error;
+      }
     }
-  }finally{
+  } finally {
     const latest=await row("ai_clip_jobs?id=eq."+id+"&select=status");
-    if (latest?.status==="transcribing") run("ai-clips-merge","merge",env);
+    if (latest?.status==="transcribing") execute("ai-clips-merge","merge",env);
   }
 }
 
-module.exports={steps,readOutputs,command};
+module.exports={steps,readOutputs,command,runLarge,StepFailure};
 if(require.main===module) main(...process.argv.slice(2)).catch(()=>{console.error("Video processing stopped");process.exitCode=1;});

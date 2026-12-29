@@ -137,8 +137,8 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          curl -sS -X PATCH \
-            "${SUPABASE_URL}/rest/v1/ai_clip_burn_jobs?id=eq.${BURN_JOB_ID}" \
+          curl -fsS --retry 2 -o /dev/null -X PATCH \
+            "${SUPABASE_URL}/rest/v1/ai_clip_burn_jobs?id=eq.${BURN_JOB_ID}&status=in.(pending,burning)" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: application/json" \
@@ -178,12 +178,11 @@ jobs:
                   rows = json.loads(resp.read().decode())
               print(f"DB rows: {len(rows)}", flush=True)
           except urllib.error.HTTPError as e:
-              body = e.read().decode()[:200]
               write_status(f"db-http-{e.code}")
-              raise RuntimeError(f"DB fetch HTTP {e.code}: {body}")
+              raise RuntimeError(f"DB fetch HTTP {e.code}") from None
           except Exception as e:
               write_status(f"db-err-{type(e).__name__}")
-              raise RuntimeError(f"DB fetch error: {e}")
+              raise RuntimeError(f"DB fetch error: {type(e).__name__}") from None
 
           if not rows or not rows[0].get("source_clip_path"):
               write_status("path-missing")
@@ -212,12 +211,11 @@ jobs:
                               break
                           f.write(chunk)
           except urllib.error.HTTPError as e:
-              body = e.read().decode()[:300]
               write_status(str(e.code))
-              raise RuntimeError(f"Download HTTP {e.code}: {e.reason} — {body}")
+              raise RuntimeError(f"Download HTTP {e.code}") from None
           except Exception as e:
               write_status(f"dl-err-{type(e).__name__}")
-              raise RuntimeError(f"Download error: {e}")
+              raise RuntimeError(f"Download error: {type(e).__name__}") from None
 
           size = os.path.getsize("/tmp/clip.mp4")
           if size == 0:
@@ -403,12 +401,12 @@ jobs:
 
           def report(stage, pct=None):
               """Tell the app what the render is doing, for the user's progress label. Never fatal."""
-              body = {"progress_stage": stage}
+              body = {"progress_stage": stage, "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
               if pct is not None:
                   body["progress_pct"] = int(max(0, min(100, pct)))
               try:
                   r = urllib.request.Request(
-                      f"{supabase_url}/rest/v1/ai_clip_burn_jobs?id=eq.{burn_job_id}",
+                      f"{supabase_url}/rest/v1/ai_clip_burn_jobs?id=eq.{burn_job_id}&status=eq.burning",
                       data=json.dumps(body).encode(), method="PATCH",
                       headers={"Authorization": f"Bearer {service_key}", "apikey": service_key,
                                "Content-Type": "application/json"})
@@ -719,9 +717,18 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
+          # A retry reuses the upload and object path. A late worker must
+          # stop before writing that object if it no longer owns the slot.
+          if [ -n "$UPLOAD_ID" ]; then
+            CURRENT=$(curl -fsS --retry 2 --max-time 20 \
+              "${SUPABASE_URL}/rest/v1/uploads?id=eq.${UPLOAD_ID}&render_job_id=eq.${BURN_JOB_ID}&render_status=eq.rendering&select=id" \
+              -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+              -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}")
+            jq -e 'type == "array" and length == 1' <<<"$CURRENT" >/dev/null
+          fi
           FILE_SIZE=$(stat -c%s /tmp/burned.mp4)
           HTTP_STATUS=$(curl -sS -o /tmp/burn_upload_resp.txt -w "%{http_code}" \
-            --max-time 300 \
+            --retry 2 --retry-all-errors --max-time 300 \
             -X POST \
             "${SUPABASE_URL}/storage/v1/object/clips/${OUTPUT_PATH}" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
@@ -742,13 +749,14 @@ jobs:
           if [ -s /tmp/thumb.jpg ]; then
             # Strip newlines: THUMB_PATH is written to GITHUB_ENV below
             THUMB_PATH=$(printf '%s' "${TEAM_ID}/thumbnails/ai_burned_${BURN_JOB_ID}.jpg" | tr -d '\r\n')
-            curl -sS -o /dev/null -w "thumb upload %{http_code}\n" -X POST \
+            if curl -fsS --max-time 30 -o /dev/null -w "thumb upload %{http_code}\n" -X POST \
               "${SUPABASE_URL}/storage/v1/object/clips/${THUMB_PATH}" \
               -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
               -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
               -H "Content-Type: image/jpeg" -H "x-upsert: true" \
-              --data-binary @/tmp/thumb.jpg || true
-            echo "THUMB_PATH=${THUMB_PATH}" >> $GITHUB_ENV
+              --data-binary @/tmp/thumb.jpg; then
+              echo "THUMB_PATH=${THUMB_PATH}" >> $GITHUB_ENV
+            fi
           fi
 
       - name: Create uploads row and mark burn done
@@ -767,6 +775,7 @@ jobs:
           import json
           import os
           import uuid
+          import time
           import datetime
           import urllib.request
           import urllib.error
@@ -784,14 +793,20 @@ jobs:
           thumb_path = os.environ.get("THUMB_PATH", "").strip()
           H = {"Authorization": f"Bearer {service_key}", "apikey": service_key, "Content-Type": "application/json"}
 
-          def call(url, body, method):
-              r = urllib.request.Request(url, data=json.dumps(body).encode(), method=method, headers=H)
-              try:
-                  with urllib.request.urlopen(r) as resp:
-                      print(f"{method} {url.split('/rest/v1/')[1][:70]} -> HTTP {resp.status}", flush=True)
-              except urllib.error.HTTPError as e:
-                  print(f"{method} failed: {e.code} {e.read()[:200]}", flush=True)
-                  raise
+          def call(url, body, method, require_match=False):
+              headers = {**H, "Prefer": "return=representation"} if require_match else H
+              r = urllib.request.Request(url, data=json.dumps(body).encode(), method=method, headers=headers)
+              for attempt in range(3):
+                  try:
+                      with urllib.request.urlopen(r, timeout=20) as resp:
+                          if require_match and not json.load(resp):
+                              raise RuntimeError("Render is no longer current")
+                          print(f"{method} completed: HTTP {resp.status}", flush=True)
+                          return
+                  except OSError:
+                      if attempt == 2 or method != "PATCH":
+                          raise
+                      time.sleep(2 ** attempt)
 
           upload_id = reserved or str(uuid.uuid4())
 
@@ -803,12 +818,13 @@ jobs:
                   call(f"{supabase_url}/rest/v1/scheduled_posts?upload_id=eq.{upload_id}&thumbnail_path=is.null",
                        {"thumbnail_path": thumb_path}, "PATCH")
               except Exception as e:
-                  print(f"thumbnail backfill failed (non-fatal): {e}", flush=True)
+                  print(f"thumbnail backfill failed (non-fatal): {type(e).__name__}", flush=True)
 
           if reserved:
               # Post reserved this row so the user could schedule before the file existed; fill it in.
-              call(f"{supabase_url}/rest/v1/uploads?id=eq.{upload_id}",
-                   {"file_size": file_size, "render_status": None}, "PATCH")
+              call(f"{supabase_url}/rest/v1/uploads?id=eq.{upload_id}&render_job_id=eq.{burn_job_id}"
+                   "&or=(render_status.eq.rendering,render_status.is.null)&select=id",
+                   {"file_size": file_size, "render_status": None}, "PATCH", require_match=True)
           else:
               # Legacy dispatch without a reserved row
               call(f"{supabase_url}/rest/v1/uploads",
@@ -816,25 +832,9 @@ jobs:
                     "file_path": output_path, "file_size": file_size, "storage_deleted": False}, "POST")
 
           # Mark burn job done
-          done_payload = json.dumps({
-              "status": "done",
-              "progress_pct": 100,
-              "result_upload_id": upload_id,
-              "updated_at": now,
-          }).encode()
-
-          req2 = urllib.request.Request(
-              f"{supabase_url}/rest/v1/ai_clip_burn_jobs?id=eq.{burn_job_id}",
-              data=done_payload,
-              method="PATCH",
-              headers={
-                  "Authorization": f"Bearer {service_key}",
-                  "apikey": service_key,
-                  "Content-Type": "application/json",
-              }
-          )
-          with urllib.request.urlopen(req2) as resp:
-              print(f"Marked burn done: HTTP {resp.status}", flush=True)
+          call(f"{supabase_url}/rest/v1/ai_clip_burn_jobs?id=eq.{burn_job_id}&status=in.(burning,done)&select=id",
+               {"status": "done", "progress_pct": 100, "result_upload_id": upload_id, "updated_at": now},
+               "PATCH", require_match=True)
           PYEOF
 
       - name: Mark burn failed on error
@@ -851,17 +851,17 @@ jobs:
           else
             ERR_MSG="The captioned clip couldn't be saved. Please try again."
           fi
-          curl -sS -X PATCH \
-            "${SUPABASE_URL}/rest/v1/ai_clip_burn_jobs?id=eq.${BURN_JOB_ID}" \
+          curl -fsS --retry 2 -o /dev/null -X PATCH \
+            "${SUPABASE_URL}/rest/v1/ai_clip_burn_jobs?id=eq.${BURN_JOB_ID}&status=in.(pending,burning)" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: application/json" \
-            -d "$(jq -nc --arg e "${ERR_MSG}" '{status:"failed",error:$e,updated_at:(now|todate)}')"
+            -d "$(jq -nc --arg e "${ERR_MSG}" '{status:"failed",error:$e,updated_at:(now|todate)}')" || true
           # The reserved upload never got its file: mark it so scheduled posts fail clearly
           # (and the scheduling screen offers Retry) instead of waiting out the 20-minute timeout.
           if [ -n "$UPLOAD_ID" ]; then
-            curl -sS -X PATCH \
-              "${SUPABASE_URL}/rest/v1/uploads?id=eq.${UPLOAD_ID}" \
+            curl -fsS --retry 2 -o /dev/null -X PATCH \
+              "${SUPABASE_URL}/rest/v1/uploads?id=eq.${UPLOAD_ID}&render_job_id=eq.${BURN_JOB_ID}&render_status=eq.rendering" \
               -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
               -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
               -H "Content-Type: application/json" \

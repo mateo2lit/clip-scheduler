@@ -301,12 +301,15 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          curl -fsS -o /dev/null -X PATCH \
-            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}&status=not.in.(done,failed)" \
+          curl -fsS --retry 2 -o /tmp/stage.json -X PATCH \
+            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}&status=not.in.(done,failed)&select=id" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Prefer: return=representation" \
             -H "Content-Type: application/json" \
             -d "{\"status\":\"transcribing\",\"updated_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"
+          # PostgREST also returns success when cancellation matched zero rows.
+          jq -e 'type == "array" and length == 1' /tmp/stage.json >/dev/null
 
       - name: Extract audio and transcribe with word timestamps
         env:
@@ -389,12 +392,15 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          curl -fsS -o /dev/null -X PATCH \
-            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}&status=not.in.(done,failed)" \
+          curl -fsS --retry 2 -o /tmp/stage.json -X PATCH \
+            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}&status=not.in.(done,failed)&select=id" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Prefer: return=representation" \
             -H "Content-Type: application/json" \
             -d "{\"status\":\"detecting\",\"updated_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"
+          # PostgREST also returns success when cancellation matched zero rows.
+          jq -e 'type == "array" and length == 1' /tmp/stage.json >/dev/null
 
       - name: Detect best moments with Claude
         env:
@@ -407,7 +413,7 @@ jobs:
           import subprocess
           import sys
           sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "scripts"))
-          from ai_clips_moments import build_prompt, parse_moments, refine, signal_notes, longest_clip
+          from ai_clips_moments import build_prompt, parse_moments, signal_notes
 
           # From a file, not env: GitHub prints env values in each step's log header
           try:
@@ -462,7 +468,7 @@ jobs:
               )
               # The reply can start with thinking blocks: read text blocks by type, never content[0].
               text = "" if msg.stop_reason == "refusal" else "".join(b.text for b in msg.content if b.type == "text")
-              validated = refine(parse_moments(text, settings, total_duration), words, longest_clip(settings["clip_length"]))
+              validated = parse_moments(text, settings, total_duration, words)
               print(f"Claude response {attempt}: {len(text)} chars, stop_reason={msg.stop_reason}, "
                     f"tokens in={msg.usage.input_tokens} out={msg.usage.output_tokens}, "
                     f"moments={len(validated)}", flush=True)
@@ -488,12 +494,15 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          curl -fsS -o /dev/null -X PATCH \
-            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}&status=not.in.(done,failed)" \
+          curl -fsS --retry 2 -o /tmp/stage.json -X PATCH \
+            "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}&status=not.in.(done,failed)&select=id" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Prefer: return=representation" \
             -H "Content-Type: application/json" \
             -d "{\"status\":\"cutting\",\"updated_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"
+          # PostgREST also returns success when cancellation matched zero rows.
+          jq -e 'type == "array" and length == 1' /tmp/stage.json >/dev/null
 
       - name: Cut clips and upload to Supabase
         env:
@@ -537,6 +546,9 @@ jobs:
           import os
           import datetime
           import urllib.request
+          import sys
+          sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "scripts"))
+          from ai_clips_cut import retry
 
           supabase_url = os.environ["SUPABASE_URL"]
           service_key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
@@ -567,8 +579,10 @@ jobs:
                   "Content-Type": "application/json",
               }
           )
-          with urllib.request.urlopen(req) as resp:
-              print(f"Marked done: HTTP {resp.status}", flush=True)
+          def finish():
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  print(f"Marked done: HTTP {resp.status}", flush=True)
+          retry(finish)
           PYEOF
 
       - name: Send project link

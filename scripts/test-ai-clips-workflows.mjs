@@ -142,7 +142,7 @@ const CHUNKS = [0, 1].map((i) => ({
   word_segments_json: Array.from({ length: 50 }, (_, k) => ({ start: k * 2, end: k * 2 + 1.5, word: `w${i}x${k}` })),
 }));
 
-function runMerge({ job = JOB, chunks = CHUNKS, replies }) {
+function runMerge({ job = JOB, chunks = CHUNKS, replies, cancelBeforeDetection = false }) {
   const dir = tmp();
   let source = embedded("ai-clips-merge.yml", "merge", "Fetch chunk results + run merge", "TSEOF", dir);
   source = source
@@ -162,7 +162,14 @@ globalThis.fetch = async (url, init = {}) => {
     return Response.json({ id: "m", type: "message", role: "assistant", model: "x", stop_reason: "end_turn",
       content: [{ type: "text", text: replies.shift() }], usage: { input_tokens: 1, output_tokens: 1 } });
   }
-  if (init.method === "PATCH") { log.patches.push(JSON.parse(init.body)); return new Response(null, { status: 204 }); }
+  if (init.method === "PATCH") {
+    if (!url.includes("status=not.in.(done,failed)") || init.headers.Prefer !== "return=representation") {
+      throw new Error("Missing active-project check");
+    }
+    if (${cancelBeforeDetection}) return Response.json([]);
+    log.patches.push(JSON.parse(init.body));
+    return Response.json([{ id: job.id }]);
+  }
   if (url.includes("ai_clip_audio_chunks")) return Response.json(chunks);
   if (url.includes("ai_clip_jobs")) return Response.json([job]);
   throw new Error("Unmocked network call: " + url);
@@ -225,6 +232,34 @@ test("one missing chunk of many leaves a gap that no clip covers, and the job go
   const done = r.patches.at(-1);
   assert.equal(done.status, "done");
   assert.deepEqual(done.result_moments_json.map((m) => m.title), ["clear"]);
+});
+
+test("cancelling during merge stops before a paid detection request", needsPython, () => {
+  const r = runMerge({ cancelBeforeDetection: true, replies: [] });
+  assert.equal(r.out.status, 0, r.out.stderr);
+  assert.deepEqual(r.prompts, []);
+  assert.deepEqual(r.patches, []);
+});
+
+test("small-file workers check for cancellation before each expensive stage", () => {
+  const set = steps("ai-clips.yml", "generate");
+  for (const name of ["transcribing", "detecting", "cutting"]) {
+    const script = set.find(step => step.name === "Mark job as " + name).run;
+    assert.match(script, /status=not.in\.\(done,failed\)&select=id/);
+    assert.match(script, /Prefer: return=representation/);
+    assert.match(script, /jq -e .*length == 1.*stage\.json/);
+  }
+});
+
+test("a high score across an audio gap cannot crowd out the only usable pick", needsPython, () => {
+  const r = runMerge({
+    job: { ...JOB, clip_count: 1 },
+    chunks: manyChunks(40, [10]),
+    replies: ['[{"start":200,"end":300,"score":95},{"start":450,"end":490,"score":86}]'],
+  });
+  assert.equal(r.out.status, 0, r.out.stderr);
+  assert.equal(r.prompts.length, 1);
+  assert.deepEqual(r.patches.at(-1).result_moments_json.map(m => m.score), [86]);
 });
 
 test("under 90% of the audio, the job fails without using minutes", needsPython, () => {
@@ -531,4 +566,59 @@ test("process-clip.yml accepts an older deploy's inputs but uses only the job id
 test("Blur background keeps the whole frame: the picture is fitted inside the 1080x1920 canvas", () => {
   const convert = steps("process-clip.yml", "convert").find((s) => s.name === "Convert to vertical").run;
   assert.match(convert, /\[0:v\]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2\[fg\]/);
+});
+
+test("a late caption render cannot replace a retried clip or mark it failed", needsPython, () => {
+  const burn = steps("ai-clip-burn.yml", "burn");
+  const upload = burn.find(s => s.name?.startsWith("Upload burned clip")).run;
+  const failed = burn.find(s => s.name === "Mark burn failed on error").run;
+  const owner = "render_job_id=eq.${BURN_JOB_ID}&render_status=eq.rendering";
+  assert.ok(upload.includes(owner) && upload.indexOf(owner) < upload.indexOf("/storage/v1/object/"));
+  assert.ok(failed.includes(owner));
+  assert.match(failed, /status=in\.\(pending,burning\)/);
+
+  const finish = embedded("ai-clip-burn.yml", "burn", "Create uploads row and mark burn done", "PYEOF", tmp());
+  for (const scenario of ["current", "superseded", "dropped", "legacy"]) {
+    const env = {
+      SUPABASE_URL: "https://db.test", SERVICE_KEY: "k", BURN_JOB_ID: "burn-1",
+      TEAM_ID: "team", USER_ID: "user", BURNED_FILE_SIZE: "123", OUTPUT_PATH: "team/result.mp4",
+      UPLOAD_ID: scenario === "legacy" ? "" : "slot-1", THUMB_PATH: "", SCENARIO: scenario,
+    };
+    const ran = runPython(finish, env, `
+import io, os, time, urllib.request
+time.sleep = lambda n: None
+attempts = 0
+def request(req, timeout):
+    global attempts
+    scenario = os.environ["SCENARIO"]
+    if "/uploads" in req.full_url:
+        attempts += 1
+        if scenario == "legacy":
+            assert req.get_method() == "POST"
+        else:
+            assert req.get_method() == "PATCH"
+            assert "render_job_id=eq.burn-1" in req.full_url
+            assert req.get_header("Prefer") == "return=representation"
+            if scenario == "dropped" and attempts == 1:
+                raise OSError("network interrupted")
+    else:
+        assert scenario != "superseded"
+        assert attempts == (2 if scenario == "dropped" else 1)
+        assert "/ai_clip_burn_jobs" in req.full_url
+        print("job completed")
+    response = io.BytesIO(b'[]' if scenario == "superseded" else b'[{"id":"ok"}]')
+    response.status = 200
+    return response
+urllib.request.urlopen = request
+`);
+    if (scenario === "superseded") {
+      assert.notEqual(ran.status, 0);
+      assert.match(ran.stderr, /Render is no longer current/);
+      assert.doesNotMatch(ran.stdout, /job completed/);
+    } else {
+      assert.equal(ran.status, 0, ran.stderr);
+      assert.match(ran.stdout, /job completed/);
+    }
+    assert.doesNotMatch(ran.stdout, /slot-1|burn-1|result\.mp4/);
+  }
 });

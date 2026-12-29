@@ -85,6 +85,17 @@ jobs:
             return body ? JSON.parse(body) : null;
           }
 
+          // A cancelled job leaves zero matching rows, even though the PATCH succeeds.
+          async function updateActiveProject(fields: object) {
+            const rows = await rest(`ai_clip_jobs?id=eq.${JOB}&status=not.in.(done,failed)&select=id`, {
+              method: "PATCH",
+              headers: { Prefer: "return=representation" },
+              body: JSON.stringify({ ...fields, updated_at: new Date().toISOString() }),
+            });
+            if (!Array.isArray(rows)) throw new Error("No update result");
+            if (!rows.length) process.exit(0);
+          }
+
           // 1. Pull job + chunks
           const [job] = await rest(`ai_clip_jobs?id=eq.${JOB}&select=*`);
           if (!job) throw new Error("job not found");
@@ -104,23 +115,14 @@ jobs:
 
           // 2. Merge
           const merged = mergeChunkTranscripts(done);
-          await rest(`ai_clip_jobs?id=eq.${JOB}&status=not.in.(done,failed)`, {
-            method: "PATCH",
-            body: JSON.stringify({
-              transcript: merged.transcript,
-              status: "detecting",
-              updated_at: new Date().toISOString(),
-            }),
-          });
+          await updateActiveProject({ transcript: merged.transcript, status: "detecting" });
 
           // 3. Claude detection
           // Claude can only pick real timestamps if it sees them, so send timed lines
           // ("[12.3s-20.1s] text", same format as the small path) instead of plain text.
           const words = merged.word_segments_json;
-          const durationSec = Math.max(
-            ...chunks.map((c) => Number(c.end_sec) || 0),
-            words.length ? words[words.length - 1].end : 0,
-          ) || job.source_duration_minutes * 60;
+          const durationSec = Math.max(...chunks.map((c) => Number(c.end_sec) || 0))
+            || job.source_duration_minutes * 60 || words.at(-1)?.end || 0;
           const lines: string[] = [];
           let line: { start: number; end: number; words: string[] } | null = null;
           for (const w of words) {
@@ -169,9 +171,7 @@ jobs:
               ? ""
               : resp.content.map((b) => (b.type === "text" ? b.text : "")).join("");
             // Best first, inside the video, never padded
-            moments = momentFinder({ op: "moments", settings, duration: durationSec, reply, words: merged.word_segments_json }).moments
-              // A clip over a missing part would have no captions there
-              .filter((m: any) => !gaps.some((gap) => m.start < gap.end && m.end > gap.start));
+            moments = momentFinder({ op: "moments", settings, duration: durationSec, reply, words, gaps }).moments;
             console.log(`Claude ${attempt}: ${reply.length} chars, stop_reason=${resp.stop_reason}, tokens in=${resp.usage.input_tokens} out=${resp.usage.output_tokens}, moments=${moments.length}`);
           }
           if (!moments.length) {
@@ -193,14 +193,10 @@ jobs:
             ),
           }));
 
-          await rest(`ai_clip_jobs?id=eq.${JOB}&status=not.in.(done,failed)`, {
-            method: "PATCH",
-            body: JSON.stringify({
-              status: "done",
-              clips_generated: enriched.length,
-              result_moments_json: enriched,
-              updated_at: new Date().toISOString(),
-            }),
+          await updateActiveProject({
+            status: "done",
+            clips_generated: enriched.length,
+            result_moments_json: enriched,
           });
 
           if (job.notify_email !== false && process.env.RESEND_API_KEY) {
@@ -216,7 +212,7 @@ jobs:
             const { data: files } = await bucket.list(folder, { limit: 1000 });
             if (files?.length) await bucket.remove(files.map((f) => `${folder}/${f.name}`));
           } catch (e) {
-            console.warn("chunk cleanup failed:", e);
+            console.warn("Chunk cleanup failed");
           }
 
           console.log("Merge + detection complete.");
