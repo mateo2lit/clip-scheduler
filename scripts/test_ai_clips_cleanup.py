@@ -2,7 +2,7 @@ import io
 import json
 import unittest
 
-from ai_clips_cleanup import cleanup
+from scripts.ai_clips_cleanup import cleanup
 
 
 JOB = "11111111-1111-4111-a111-111111111111"
