@@ -97,6 +97,12 @@ export function Analytics({ imprint = false }: { imprint?: boolean }) {
   }
 
   if (!ready) return null;
+  // Keep the form, editor and sticky scheduling controls usable before a choice.
+  // Analytics stays off until acceptance, including when storage is unavailable.
+  const inStudio = pathname === "/ai-clips" || pathname?.startsWith("/ai-clips/");
+  const placement = inStudio
+    ? "mx-auto my-3 w-[calc(100%-1.5rem)]"
+    : "fixed inset-x-3 bottom-3 z-[150] max-h-[90dvh] overflow-auto sm:left-auto sm:right-5 sm:bottom-5";
   const action = "min-h-11 rounded-xl border border-white/30 bg-white/10 px-3 text-sm font-semibold hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-violet-300";
   return <>
     {choice && !editing ? (
@@ -105,7 +111,7 @@ export function Analytics({ imprint = false }: { imprint?: boolean }) {
         {imprint && <a className="self-center underline" href="/de/impressum">Impressum</a>}
       </div>
     ) : (
-      <section aria-labelledby="cookie-title" className="fixed inset-x-3 bottom-3 z-[150] max-h-[90dvh] max-w-md overflow-auto rounded-2xl border border-white/20 bg-[#171621] p-5 text-white shadow-2xl sm:left-auto sm:right-5 sm:bottom-5">
+      <section aria-labelledby="cookie-title" className={placement + " max-w-md rounded-2xl border border-white/20 bg-[#171621] p-5 text-white shadow-2xl"}>
         <h2 id="cookie-title" className="font-semibold">{title}</h2>
         <p className="mt-2 text-sm leading-relaxed text-white/80">{detail}{" "}
           <a href="/privacy" className="underline">{privacy}</a>
