@@ -1,7 +1,7 @@
 "use client";
 
 import {planDeliveries,postCopy,readReceipts,readAttempts,recoverReceipts,refreshReceipts,type Receipt,type Attempt,type BatchDraft} from "@/lib/aiClips/studio";
-import { X, CalendarCheck, ArrowUp, ArrowDown, CheckCircle } from "@phosphor-icons/react/dist/ssr";
+import { X, CalendarCheck, ArrowUp, ArrowDown, CaretDown, CheckCircle } from "@phosphor-icons/react/dist/ssr";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { ConvertMode, SubtitleStyle } from "@/app/ai-clips/types";
@@ -134,7 +134,7 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
   },[token,getToken,accountRetry]);
   const selected = accounts.filter(a=>chosen.includes(a.id) && !a.needs_reconnect && !["tiktok","pinterest"].includes(a.provider));
   const accountChanged=!loading && !accountError && selected.length!==chosen.length;
-  const slots = postSlots(start,gap,items.length);
+  const slots = postSlots(start,items.length>1?gap:60,items.length);
   const remaining=(item:Item)=>selected.filter(a=>!sent.has(item.id+"/"+a.id));
   const youtube = queue.some(item=>remaining(item).some(a=>a.provider==="youtube"));
   const {pending,previous}=planDeliveries(queue.map(i=>i.id),selected.map(a=>a.id),sent);
@@ -222,11 +222,12 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
       setMessage(total+(total===1?" post scheduled. ":" posts scheduled. ")+errors.join(" ")+(errors.length?" Check Scheduled before retrying.":""));
     } finally {submitting.current=false;setBusy(false);onBusy(false);}
   }
-  return <section className="space-y-5 p-4 sm:p-6">
-    <div className="flex justify-between gap-2 items-center">
+  return <section className="schedule-form">
+    <header className="flex justify-between gap-2 items-center border-b border-white/10 px-4 sm:px-6 py-2 sm:py-3">
       <h2 id="batch-title" className="font-semibold text-xl">Schedule {items.length} {items.length===1?"clip":"clips"}</h2>
       <button aria-label="Close scheduling" className="tool" disabled={busy} onClick={close}><X size={18}/></button>
-    </div>
+    </header>
+    <div className="schedule-scroll rail min-h-0 overflow-y-auto space-y-4 px-4 py-4 sm:px-6">
     {!!complete && <div ref={confirmation} role="status" className="rounded-xl p-4 border border-emerald-400/25 bg-emerald-400/5">
       <strong className="flex items-center gap-2 text-emerald-300"><CheckCircle weight="fill" size={22}/>
         {complete} {complete===1?"post":"posts"} scheduled
@@ -235,14 +236,14 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
       <Link className="inline-flex items-center text-sm mt-3 font-medium text-emerald-200 underline underline-offset-4" href="/scheduled">View scheduled posts →</Link>
     </div>}
     <fieldset disabled={busy || !!complete} className="grid gap-2 text-sm">
-      <legend className="mb-2 text-zinc-300">Accounts</legend>
+      <legend className="mb-2 font-medium">Accounts</legend>
       {loading && <p role="status">Loading accounts…</p>}
       {accounts.map(a=>{
         const individual = ["pinterest","tiktok"].includes(a.provider);
-        return <label key={a.id} className="flex items-center gap-3 break-words min-h-11 rounded-xl border border-white/10 bg-white/5 px-3 py-2 has-checked:border-violet-400 has-disabled:text-zinc-400 cursor-pointer">
+        return <label key={a.id} className="flex items-center gap-3 break-words min-h-11 rounded-xl border border-white/10 bg-white/5 px-3 py-2 has-checked:border-violet-400 has-checked:bg-violet-400/10 has-disabled:text-zinc-400 cursor-pointer">
           <input type="checkbox" className="size-4 accent-violet-500 shrink-0" disabled={individual||a.needs_reconnect||(a.provider==="x" && !chosen.includes(a.id) && selected.some(s=>s.provider==="x"))}
             checked={chosen.includes(a.id)} onChange={e=>setChosen(e.target.checked ? [...chosen,a.id] : chosen.filter(id=>id!==a.id))}/>
-          <span className="font-medium">{platformName(a.provider)}</span> <span className="min-w-0 break-all">{a.profile_name || a.label}</span> {a.needs_reconnect ? "(reconnect)" : individual ? "(use Post for platform options)" : ""}
+          <span className="font-medium">{platformName(a.provider)}</span> <span className="min-w-0 break-words [overflow-wrap:anywhere] text-zinc-300">{a.profile_name || a.label}</span> {a.needs_reconnect ? "(reconnect)" : individual ? "(use Post for platform options)" : ""}
         </label>
       })}
       {accountChanged && <p role="alert" className="text-amber-200">A previously selected account is unavailable.
@@ -256,26 +257,28 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
     {!complete && !checking && !!previous.length && <div className="text-sm p-3 rounded-xl bg-emerald-400/5 text-emerald-200" role="status">
       {historical.length ? "Earlier posts are shown below. They won’t be sent again." : previous.length+" already scheduled in this tab."} {allSent?"Use Post on a clip to schedule it again.":"Only remaining accounts will be scheduled."} <Link href="/scheduled" className="underline">View scheduled posts</Link>
     </div>}
-    {!complete && !allSent && <div className="flex gap-3 flex-wrap text-sm">
-      <label>First post · local time<input className="block mt-1 bg-zinc-800 h-11 p-2 rounded-lg max-w-full" type="datetime-local" disabled={busy || !!complete} value={start} onChange={e=>setStart(e.target.value)}/></label>
-      <label>Minutes apart<input type="number" min="1" value={gap||""} disabled={busy} className="block w-28 mt-1 bg-zinc-800 h-11 p-2 rounded-lg max-w-full" onChange={e=>setGap(Number(e.target.value))}/></label>
-      {youtube && <label>YouTube visibility<select className="block mt-1 p-2 bg-neutral-900 rounded-lg" value={privacy} disabled={busy || !!complete} onChange={e=>setPrivacy(e.target.value)}>
-        <option value="">Choose visibility</option>{["private","unlisted","public"].map(p=><option key={p}>{p}</option>)}
-      </select></label>}
+    {!complete && !allSent && <div className="space-y-2 text-sm">
+      <div className={"schedule-fields"+(items.length===1 && !youtube?" single":"")}>
+        <label>First post · local time<input type="datetime-local" disabled={busy} value={start} onChange={e=>setStart(e.target.value)}/></label>
+        {items.length>1 && <label>Minutes apart<input type="number" min="1" max="525600" value={gap||""} disabled={busy} onChange={e=>setGap(Number(e.target.value))}/></label>}
+        {youtube && <label>YouTube visibility<select aria-label="YouTube visibility" value={privacy} disabled={busy} onChange={e=>setPrivacy(e.target.value)}>
+          <option value="">Choose visibility</option>{["private","unlisted","public"].map(p=><option key={p} value={p}>{p[0].toUpperCase()+p.slice(1)}</option>)}
+        </select></label>}
+      </div>
+      <div className="flex flex-wrap gap-x-4 items-center text-[13px] text-zinc-400">
+        <span>{Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll("_"," ")}</span>
+        <button disabled={busy} className="min-h-9 font-medium text-violet-300 hover:underline" onClick={()=>{
+          const d=new Date(Date.now()+3600000);d.setMinutes(0,0,0);setStart(localStart(d));
+        }}>Next hour</button>
+      </div>
+      {start && !slots.length && <p className="text-amber-200" role="alert">{items.length>1?"Choose a valid local time and a whole number of minutes between 1 and 525,600.":"Choose a valid local time."}</p>}
     </div>}
-    {!complete && !allSent && <div className="flex flex-wrap gap-3 items-center text-[13px] text-zinc-400">
-      <span>{Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll("_"," ")}</span>
-      <button disabled={busy} className="py-1 text-violet-300 hover:underline" onClick={()=>{
-        const d=new Date(Date.now()+3600000);d.setMinutes(0,0,0);setStart(localStart(d));
-      }}>Next hour</button>
-      {start && !slots.length && <span className="text-amber-200" role="alert">Choose a valid local time and a whole number of minutes between 1 and 525,600.</span>}
-    </div>}
-    <ol className="text-sm space-y-2 text-white/80 border-y border-white/10 py-4">
-      {queue.map((item,i)=><li key={item.id}>
+    <ol className="text-sm divide-y divide-white/10 border-y border-white/10">
+      {queue.map((item,i)=><li key={item.id} className="pt-3 pb-2">
         <div className="flex gap-2 items-center">
           <div className="min-w-0 flex-1">
-            <strong className="block font-medium break-words">{i+1}. {titles[item.id]??item.title}</strong>
-            {!complete && selected.some(a=>!sent.has(item.id+"/"+a.id)) && slots[i] && <time className="tabular-nums text-violet-200">{new Date(slots[i]).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}</time>}
+            <strong className="block font-medium text-white [overflow-wrap:anywhere]">{i+1}. {titles[item.id] || item.title}</strong>
+            {!complete && selected.some(a=>!sent.has(item.id+"/"+a.id)) && slots[i] && <time className="block mt-1 font-medium tabular-nums text-violet-200">{new Date(slots[i]).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}</time>}
             {selected.filter(a=>sent.has(item.id+"/"+a.id)).map(a=>{
               const {time,status}=sent.get(item.id+"/"+a.id)!;
               const statusLabel=status==="missing"?"no longer listed":status==="ig_processing"?"processing":status?.replaceAll("_"," ");
@@ -290,20 +293,27 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
           </>}
         </div>
         {!complete && (!selected.length || remaining(item).length>0) && <details>
-          <summary className="text-violet-300 text-[13px] py-2">{descriptions[item.id]?"Edit description":"+ Add description"} <span className="text-zinc-400">· Edit title</span></summary>
-          <input disabled={busy} aria-label={"Title for clip "+(i+1)} placeholder="Post title" className="rounded-xl bg-black/25 border border-white/15 p-3 w-full mb-2"
+          <summary className="flex w-fit min-h-10 items-center gap-1.5 cursor-pointer text-violet-300 text-[13px] font-medium">
+            Edit details <CaretDown size={13}/>
+          </summary>
+          <label className="block mb-1.5 text-zinc-300">Title
+          <input disabled={busy} aria-label={"Title for clip "+(i+1)} placeholder="Post title" className="block mt-1 rounded-xl bg-black/25 border border-white/15 p-3 w-full"
             value={titles[item.id]??item.title} onChange={e=>setTitles({...titles,[item.id]:e.target.value})}/>
-          <textarea disabled={busy} placeholder="Description (optional)" aria-label={"Description for clip "+(i+1)} rows={2} className="rounded-xl bg-black/25 border border-white/15 p-3 w-full"
+          </label>
+          <label className="block text-zinc-300">Description <span className="text-zinc-400">(optional)</span>
+          <textarea disabled={busy} placeholder="Description (optional)" aria-label={"Description for clip "+(i+1)} rows={2} className="block mt-1 rounded-xl bg-black/25 border border-white/15 p-3 w-full"
             value={descriptions[item.id]??""} onChange={e=>setDescriptions({...descriptions,[item.id]:e.target.value})}/>
+          </label>
         </details>}
         {problems[i] && <p role="alert" className="text-sm text-amber-200">{problems[i]}</p>}
       </li>)}
     </ol>
-    {!complete && <>
-      <p className="text-[13px] text-zinc-400">Posts use the clip title and any description you add. They wait for rendering to finish. Unsent edits stay in this tab.</p>
+    {!complete && <p className="text-[13px] text-zinc-400">Posts wait for rendering to finish. Unsent edits stay in this tab.</p>}
+    </div>
+    {!complete && <footer className="border-t border-white/10 py-3 px-4 sm:px-6">
       <button disabled={blocked} onClick={schedule} className="action w-full" aria-label="Schedule selected clips"><CalendarCheck size={19}/>
         {busy?"Scheduling…":pending.length?"Schedule "+pending.length+(pending.length===1?" post":" posts"):selected.length?historical.length?"No new posts":"Already scheduled":"Choose an account"}</button>
-      {message && <p className="text-sm text-violet-200 break-words" role="status">{message} <Link className="underline" href="/scheduled">Scheduled</Link></p>}
-    </>}
+      {message && <p className="mt-2 max-h-[15dvh] overflow-y-auto text-sm text-violet-200 [overflow-wrap:anywhere]" role="status">{message} <Link className="underline" href="/scheduled">Scheduled</Link></p>}
+    </footer>}
   </section>
 }

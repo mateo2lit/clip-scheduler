@@ -6,7 +6,8 @@ import { Transcript } from "./Transcript";
 import { trim } from "@/lib/aiClips/studio";
 
 const input = "bg-black/30 border border-white/15 rounded-lg px-3 h-11 text-sm w-full";
-export function ClipEditor({edit,duration,onChange,seek,wordsPerGroup,number}:{
+export function ClipEditor({edit,duration,onChange,seek,wordsPerGroup,number,onTranscript}:{
+  onTranscript?:(open:boolean)=>void;
   wordsPerGroup:number;number:number;
   edit:ClipEdit;duration:number;onChange:(e:ClipEdit,key:string)=>void;seek:(t:number)=>void;
 }) {
@@ -43,7 +44,7 @@ export function ClipEditor({edit,duration,onChange,seek,wordsPerGroup,number}:{
       </label>)}
     </div>
     <p className="text-[13px] leading-5 text-zinc-400">Drag either edge or type a time. The preview loops over your selection.</p>
-    {!!edit.words.length && <Transcript edit={edit} change={onChange} adjust={adjust} seek={seek} wordsPerGroup={wordsPerGroup} number={number}/>}
+    {!!edit.words.length && <Transcript onTranscript={onTranscript} edit={edit} change={onChange} adjust={adjust} seek={seek} wordsPerGroup={wordsPerGroup} number={number}/>}
   </div>
 }
 

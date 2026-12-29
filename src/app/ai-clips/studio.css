@@ -100,3 +100,64 @@
 @media(prefers-reduced-motion: reduce) {
   .studio *, .studio *::before, .studio *::after {transition:none!important;animation:none!important}
 }
+
+
+/* Keep actions within reach even while editing the last post in a batch. */
+.studio .schedule-form {
+  display:grid;
+  grid-template-rows:auto minmax(0,1fr) auto;
+  max-height:calc(100dvh - 36px);
+}
+.studio .schedule-scroll {
+  container-type:inline-size;
+  scroll-padding-block:12px;
+}
+.studio .schedule-fields {
+  display:grid;
+  grid-template-columns:minmax(0, 1fr);
+  align-items:end;
+  gap:12px;
+}
+.studio .schedule-fields label { min-width:0; font-weight:500 }
+.studio .schedule-fields :is(input,select) {
+  display:block;
+  margin-top:6px;
+  font-weight:400;
+  height:44px;
+  padding-inline:10px;
+  background:#ffffff0c;
+  color:#f8f7fb;
+  border:1px solid var(--edge);
+  border-radius:10px;
+  width:100%;
+  min-width:0;
+  color-scheme:dark;
+}
+.studio .schedule-fields option {background:var(--sheet)}
+.studio .schedule-form details[open] summary svg {transform:rotate(180deg)}
+.studio .schedule-form summary::-webkit-details-marker {display:none}
+.studio .schedule-form li .tool, .studio .editor header .tool:not([aria-pressed=true]) {
+  background:transparent;
+  border-color:transparent;
+}
+.studio .editor header .tool[aria-label="Close"] {
+  background:#ffffff09;
+  border-color:var(--edge);
+}
+@container (min-width:328px) {
+  .studio .schedule-fields:not(.single) {
+    grid-template-columns:minmax(208px,1.8fr) minmax(106px,1fr);
+  }
+  .studio .schedule-fields label:nth-child(3) {grid-column:1 / -1}
+}
+@container (min-width:490px) {
+  .studio .schedule-fields:has(label:nth-child(3)) {
+    grid-template-columns:minmax(208px,1.6fr) minmax(108px,1fr) minmax(144px,1.1fr);
+  }
+  .studio .schedule-fields label:nth-child(3) {grid-column:auto}
+}
+@media(max-width:640px) {
+  .studio dialog:has(.schedule-sheet) {padding:12px}
+  .studio .schedule-form {max-height:calc(100dvh - 26px)}
+  .studio .schedule-form :is(input[type=text],textarea) {font-size:16px}
+}

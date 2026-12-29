@@ -12,9 +12,10 @@ type Props = {
   adjust:(edge:"start"|"end",seconds:number)=>void;
   wordsPerGroup:number;
   number:number;
+  onTranscript?:(open:boolean)=>void;
 };
 
-export function Transcript({edit,change,seek,adjust,wordsPerGroup,number}:Props) {
+export function Transcript({edit,change,seek,adjust,wordsPerGroup,number,onTranscript}:Props) {
   const {words,start,end}=edit;
   const [open,setOpen]=useState(false);
   const [query,setQuery]=useState("");
@@ -59,7 +60,7 @@ export function Transcript({edit,change,seek,adjust,wordsPerGroup,number}:Props)
   }
   return <div className="border-y border-white/10">
     <button type="button" className="min-h-12 flex w-full items-center gap-2 font-medium" aria-expanded={open}
-      onClick={()=>setOpen(!open)}>
+      onClick={()=>{setOpen(!open);onTranscript?.(!open);}}>
       <span>Fix caption words</span>
       <span className="ml-auto text-xs text-zinc-400">{words.length} words</span>
       <CaretDown className={open?"rotate-180":""}/>
