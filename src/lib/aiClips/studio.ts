@@ -46,7 +46,7 @@ export function postCopy(title:string,description:string) {
 }
 
 // A receipt lives only in this tab. Never cache a signed URL, token or video.
-export type Receipt = { target:string; group:string; time:string; status?:string };
+export type Receipt = { target:string; group:string; time:string; request?:string; upload?:string; status?:string };
 export type Attempt = {target:string; group:string; upload:string; request:string};
 
 export function readAttempts(value:string|null):Attempt[] {
@@ -66,12 +66,30 @@ export function recoverReceipts(pending:Attempt[], posts:Delivery[]) {
     if (!post) continue;
     if (post.group_id!==a.group || post.upload_id!==a.upload ||
         post.platform_account_id!==a.target.split("/")[1] || !Number.isFinite(Date.parse(post.scheduled_for))) {
-      throw new Error("This post changed. Check Scheduled before retrying.");
+      // The first response may have arrived during a retry using a fresh
+      // render. Keep the row protected, but do not block unrelated accounts.
+      restored.push({...a,time:Number.isFinite(Date.parse(post.scheduled_for))?post.scheduled_for:new Date().toISOString(),status:"changed"});
+      continue;
     }
-    restored.push({target:a.target,group:a.group,time:post.scheduled_for,status:post.status});
+    restored.push({...a,time:post.scheduled_for,status:post.status});
   }
   return restored;
 }
+// A previously confirmed row can move, fail or disappear in Scheduled. Never
+// recreate it merely because a subsequent lookup did not return the row.
+export function refreshReceipts(previous:Receipt[], posts:Delivery[]) {
+  return previous.map(receipt=>{
+    if(!receipt.request) return receipt;
+    const row=posts.find(p=>p.id===receipt.request);
+    if(!row) return {...receipt,status:"missing"};
+    if(row.platform_account_id!==receipt.target.split("/")[1] || row.group_id!==receipt.group ||
+        row.upload_id!==receipt.upload || !Number.isFinite(Date.parse(row.scheduled_for))) {
+      return {...receipt,status:"changed"};
+    }
+    return {...receipt,status:row.status,time:row.scheduled_for};
+  });
+}
+
 export function readReceipts(value:string|null):Receipt[] {
   try {
     const rows=JSON.parse(value||"[]");
@@ -90,4 +108,20 @@ export function planDeliveries(ids:string[],accounts:string[],receipts:Map<strin
     else pending.push(key);
   }
   return {pending,previous};
+}
+
+export type BatchDraft = {
+  start?:string; gap?:number; order?:string[]; chosen?:string[];
+  titles?:Record<string,string>; descriptions?:Record<string,string>;
+};
+
+export function readBatchDraft(value:string|null):BatchDraft {
+  try {
+    const data=JSON.parse(value||"{}");
+    const strings=(v:unknown)=>Array.isArray(v)?v.filter(x=>typeof x==="string"):[];
+    const copy=(v:unknown)=>Object.fromEntries(Object.entries(v??{}).filter(([,text])=>typeof text==="string")) as Record<string,string>;
+    return {order:strings(data.order),chosen:strings(data.chosen),
+      start:typeof data.start==="string"?data.start:"",gap:Number.isInteger(data.gap)?data.gap:60,
+      titles:copy(data.titles),descriptions:copy(data.descriptions)};
+  } catch {return {};}
 }

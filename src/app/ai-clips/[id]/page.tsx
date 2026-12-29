@@ -1,10 +1,10 @@
 "use client";
 
 import { wordsPerCaption } from "@/lib/captionStyle";
-import { orderClips, timecode, type Order, type Receipt, type Attempt } from "@/lib/aiClips/studio";
+import { orderClips, timecode, type Order, type Receipt, type Attempt, type BatchDraft, readBatchDraft } from "@/lib/aiClips/studio";
 import { useClipDrafts } from "@/components/ai-clips/useClipDrafts";
 import { ArrowCounterClockwise, ArrowClockwise, SlidersHorizontal, EyeSlash, CaretDown, SpeakerHigh, SquaresFour, Scissors, TextAa, ArrowsOutSimple, Info } from "@phosphor-icons/react/dist/ssr";
-import { BatchSchedule, type BatchDraft } from "@/components/ai-clips/BatchSchedule";
+import { BatchSchedule } from "@/components/ai-clips/BatchSchedule";
 import { ClipEditor, FacecamControls } from "@/components/ai-clips/ClipEditor";
 import { boundedSplit, visibleWords, DEFAULT_SPLIT, type ClipEdit, type Split } from "@/lib/aiClips/postSlots";
 import { CONVERT_MODE_OPTIONS } from "@/app/ai-clips/types";
@@ -125,7 +125,19 @@ export default function AiClipProjectPage() {
   const scheduled=useRef(new Map<string,Receipt>());
   const attempts=useRef(new Map<string,Attempt>());
   const batchDraft=useRef<BatchDraft>({});
-  const groups=useRef(new Map<string,string>());
+  const restoredSelection=useRef("");
+  const batchKey="clipdash.scheduled."+user+"."+jobId;
+  useEffect(()=>{
+    if(!user || !job?.result_upload_ids?.length || restoredSelection.current===batchKey) return;
+    restoredSelection.current=batchKey;
+    try {
+      const draft=readBatchDraft(sessionStorage.getItem(batchKey+".draft"));
+      const hidden=JSON.parse(localStorage.getItem("ai-hidden-"+jobId) || "[]");
+      batchDraft.current=draft;
+      const selected=(draft.order??[]).map(id=>job.result_upload_ids!.indexOf(id)).filter(i=>i>=0 && !hidden.includes(i));
+      if(selected.length)setSelection([...new Set(selected)]);
+    } catch {}
+  },[user,job?.result_upload_ids,batchKey,jobId]);
   const [batchBusy,setBatchBusy] = useState(false);
   const [split,setSplit] = useState<Split>(DEFAULT_SPLIT);
   const [splitOn,setSplitOn] = useState(false);
@@ -682,7 +694,7 @@ export default function AiClipProjectPage() {
             </div>}
             {batchOpen && <Modal labelledBy="batch-title" className="sheet tray max-w-[620px] max-h-[calc(100dvh-32px)] overflow-y-auto rail"
               onClose={()=>{if(!batchBusy)setBatchOpen(false);}}>
-              <BatchSchedule attempts={attempts.current} draft={batchDraft.current} getToken={freshToken} token={authToken} jobId={job.id} storageKey={`clipdash.scheduled.${user}.${job.id}`} onBusy={setBatchBusy} sent={scheduled.current} groups={groups.current} close={()=>setBatchOpen(false)}
+              <BatchSchedule attempts={attempts.current} draft={batchDraft.current} getToken={freshToken} token={authToken} jobId={job.id} storageKey={batchKey} onBusy={setBatchBusy} sent={scheduled.current} close={()=>setBatchOpen(false)}
                 items={selection.map(i=>({index:i,id:job.result_upload_ids![i],title:titleFor(i),mode:modeFor(i),style:clipStyle(i)}))}/>
             </Modal>}
           </>

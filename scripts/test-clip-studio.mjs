@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { orderClips, planDeliveries, readReceipts, readAttempts, recoverReceipts, postCopy, record, step, trim, timecode } from "../src/lib/aiClips/studio.ts";
+import { orderClips, planDeliveries, readReceipts, readAttempts, recoverReceipts, refreshReceipts, readBatchDraft, postCopy, record, step, trim, timecode } from "../src/lib/aiClips/studio.ts";
 
 test("sorting keeps each upload with its edit index, skips hidden clips and puts missing data last",()=>{
   const list=[{i:0},{i:1,start:33,score:65,length:17},{i:2,start:8,score:93,length:27},{i:3,start:0,score:99,length:8}];
@@ -60,8 +60,23 @@ test("only a matching delivery resolves a pending request after reopening",()=>{
   assert.deepEqual(pending,[attempt]);
   assert.deepEqual(readAttempts("broken"),[]);
   assert.deepEqual(recoverReceipts(pending,[]),[]);
-  assert.deepEqual(recoverReceipts(pending,[row]),[{target:attempt.target,group:"g",time:row.scheduled_for,status:"posted"}]);
+  assert.deepEqual(recoverReceipts(pending,[row]),[{...attempt,time:row.scheduled_for,status:"posted"}]);
   for(const key of ["platform_account_id","group_id","upload_id","scheduled_for"]){
-    assert.throws(()=>recoverReceipts(pending,[{...row,[key]:"changed"}]),/Check Scheduled/);
+    assert.equal(recoverReceipts(pending,[{...row,[key]:"changed"}])[0].status,"changed");
   }
+});
+
+test("moved and removed deliveries are shown with their actual state, never reposted implicitly",()=>{
+  const receipt={target:"clip/account",group:"g",time:"2029-04-01T01:00:00Z",request:"request",upload:"up"};
+  const moved={id:"request",platform_account_id:"account",group_id:"g",upload_id:"up",status:"failed",scheduled_for:"2029-04-03T10:00:00Z"};
+  assert.deepEqual(refreshReceipts([receipt],[moved]),[{...receipt,time:moved.scheduled_for,status:"failed"}]);
+  assert.equal(refreshReceipts([receipt],[])[0].status,"missing");
+  assert.equal(refreshReceipts([receipt],[{...moved,upload_id:"other"}])[0].status,"changed");
+});
+
+test("batch draft restores editable fields and omits unrelated data",()=>{
+  const draft={order:["a","b"],chosen:["acct"],start:"2029-01-01T01:20",gap:90,titles:{b:"Title"},descriptions:{a:"Before"}};
+  assert.deepEqual(readBatchDraft(JSON.stringify({...draft,privacy:"public",token:"example"})),draft);
+  assert.deepEqual(readBatchDraft("broken"),{});
+  assert.deepEqual(readBatchDraft('{"order":[null,"ok"],"gap":"foo"}').order,["ok"]);
 });

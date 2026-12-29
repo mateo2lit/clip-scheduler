@@ -1,6 +1,6 @@
 "use client";
 
-import {planDeliveries,postCopy,readReceipts,readAttempts,recoverReceipts,type Receipt,type Attempt} from "@/lib/aiClips/studio";
+import {planDeliveries,postCopy,readReceipts,readAttempts,recoverReceipts,refreshReceipts,type Receipt,type Attempt,type BatchDraft} from "@/lib/aiClips/studio";
 import { X, CalendarCheck, ArrowUp, ArrowDown, CheckCircle } from "@phosphor-icons/react/dist/ssr";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -12,17 +12,12 @@ import { localStart, postSlots } from "@/lib/aiClips/postSlots";
 type Account = {id:string; provider:string; profile_name?:string; label?:string; needs_reconnect:boolean};
 type Item = {index:number; title:string; style:SubtitleStyle; mode:ConvertMode; id:string};
 
-export type BatchDraft = {
-  start?:string; gap?:number; order?:string[];
-  titles?:Record<string,string>; descriptions?:Record<string,string>;
-};
-
-export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBusy, close, sent, groups, storageKey}: {
+export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBusy, close, sent, storageKey}: {
   getToken:(fallback:string)=>Promise<string>; attempts:Map<string,Attempt>; draft:BatchDraft;
-  close:()=>void; storageKey:string; sent:Map<string,Receipt>; groups:Map<string,string>; token:string; jobId:string; items:Item[]; onBusy:(busy:boolean)=>void;
+  close:()=>void; storageKey:string; sent:Map<string,Receipt>; token:string; jobId:string; items:Item[]; onBusy:(busy:boolean)=>void;
 }) {
   const [accounts,setAccounts] = useState<Account[]>([]);
-  const [chosen,setChosen] = useState<string[]>([]);
+  const [chosen,setChosen] = useState<string[]>(draft.chosen??[]);
   const [start,setStart] = useState(draft.start??"");
   const [gap,setGap] = useState(draft.gap??60);
   const [accountRetry,setAccountRetry]=useState(0);
@@ -38,6 +33,7 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
   const [restoreFailed,setRestoreFailed]=useState(false);
   // The queue contains a snapshot of each clip's edits while this panel is open.
   // A provider retry reuses its prepared upload even if a different account failed.
+  const groups=useRef(new Map<string,string>());
   const prepared=useRef(new Map<string,string>());
   function persist(){
     try {
@@ -46,18 +42,30 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
     } catch {setRestoreFailed(true);}
   }
   async function post(url:string,data:unknown) {
-    const res = await fetch(url,{method:"POST",headers:{Authorization:"Bearer "+await getToken(token),"Content-Type":"application/json"},body:JSON.stringify(data)});
-    const json = await res.json().catch(()=>null);
-    if(!res.ok || !json || json.ok===false) throw new Error(json?.error || "No reply. Please retry.");
-    return json;
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),45000);
+    try {
+      const res = await fetch(url,{method:"POST",signal:controller.signal,
+        headers:{Authorization:"Bearer "+await getToken(token),"Content-Type":"application/json"},body:JSON.stringify(data)});
+      const json = await res.json().catch(()=>null);
+      if(!res.ok || !json || json.ok===false) throw new Error(json?.error || "No reply. Please retry.");
+      return json;
+    } catch (e) {
+      if(controller.signal.aborted || e instanceof TypeError) throw new Error("We lost the reply. Retry to check what was saved.");
+      throw e;
+    } finally {clearTimeout(timeout);}
   }
   async function reconcile(stopped=()=>false){
-    const list=[...attempts.values()];
-    for(let i=0;i<list.length;i+=100) {
-      const batch=list.slice(i,i+100);
-      const result=await post("/api/ai-clips/deliveries",{ids:batch.map(a=>a.request)});
+    const pending=[...attempts.values()];
+    const confirmed=[...sent.values()].filter(r=>r.request);
+    const requests=[...new Set([...pending,...confirmed].map(a=>a.request!))];
+    for(let i=0;i<requests.length;i+=100) {
+      const ids=requests.slice(i,i+100);
+      const result=await post("/api/ai-clips/deliveries",{ids});
       if(stopped()) return;
-      for(const receipt of recoverReceipts(batch,result.posts)){
+      const previous=confirmed.filter(r=>ids.includes(r.request!));
+      for(const receipt of refreshReceipts(previous,result.posts)) sent.set(receipt.target,receipt);
+      for(const receipt of recoverReceipts(pending.filter(a=>ids.includes(a.request)),result.posts)){
         sent.set(receipt.target,receipt);
         attempts.delete(receipt.target);
       }
@@ -71,17 +79,15 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
     try {
       for(const receipt of readReceipts(sessionStorage.getItem(storageKey))){
         if(!sent.has(receipt.target)) sent.set(receipt.target,receipt);
-        groups.set(receipt.target.split("/")[0],receipt.group);
       }
       for(const attempt of readAttempts(sessionStorage.getItem(storageKey+".pending"))){
         if(!sent.has(attempt.target)) attempts.set(attempt.target,attempt);
-        groups.set(attempt.target.split("/")[0],attempt.group);
       }
     } catch {setRestoreFailed(true);}
     reconcile(()=>stopped).catch(()=>{if(!stopped)setCheckFailed(true);})
       .finally(()=>{if(!stopped)setChecking(false);});
     return ()=>{stopped=true;};
-  },[storageKey,sent,groups,attempts,checkRetry]);
+  },[storageKey,sent,attempts,checkRetry]);
   useEffect(()=>{if(complete) confirmation.current?.scrollIntoView({block:"nearest"});},[complete]);
   const [queue,setQueue]=useState(()=>{
     const order=draft.order??[];
@@ -91,8 +97,23 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
   const [titles,setTitles]=useState<Record<string,string>>(draft.titles??{});
   const [descriptions,setDescriptions]=useState<Record<string,string>>(draft.descriptions??{});
   useEffect(()=>{
-    Object.assign(draft,{start,gap,titles,descriptions,order:queue.map(item=>item.id)});
-  },[draft,start,gap,titles,descriptions,queue]);
+    Object.assign(draft,{start,gap,titles,descriptions,chosen,order:queue.map(item=>item.id)});
+    const save=()=>{
+      try {
+        if(complete)sessionStorage.removeItem(storageKey+".draft");
+        else sessionStorage.setItem(storageKey+".draft",JSON.stringify(draft));
+      } catch {setRestoreFailed(true);}
+    };
+    const timer=setTimeout(save,200);
+    window.addEventListener("pagehide",save);
+    return ()=>{clearTimeout(timer);window.removeEventListener("pagehide",save);};
+  },[draft,start,gap,titles,descriptions,queue,chosen,storageKey,complete]);
+  useEffect(()=>()=>{
+    try {
+      if(!complete && draft.order) sessionStorage.setItem(storageKey+".draft",JSON.stringify(draft));
+      if(complete)sessionStorage.removeItem(storageKey+".draft");
+    } catch {}
+  },[draft,storageKey,complete]);
   function move(index:number,by:number){
     const next=queue.slice();
     [next[index],next[index+by]]=[next[index+by],next[index]];
@@ -104,16 +125,20 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
     let stopped=false;
     setLoading(true);
     setAccountError(false);
-    getToken(token).then(t=>fetch("/api/platform-accounts",{headers:{Authorization:"Bearer "+t}})).then(r=>r.json())
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),20000);
+    getToken(token).then(t=>fetch("/api/platform-accounts",{signal:controller.signal,headers:{Authorization:"Bearer "+t}})).then(r=>r.json())
       .then(j=>{if(!j.ok || !Array.isArray(j.data))throw new Error(); if(!stopped)setAccounts(j.data);})
       .catch(()=>{if(!stopped)setAccountError(true);}).finally(()=>{if(!stopped)setLoading(false);});
-    return ()=>{stopped=true;};
+    return ()=>{stopped=true;clearTimeout(timer);controller.abort();};
   },[token,getToken,accountRetry]);
-  const selected = accounts.filter(a=>chosen.includes(a.id));
+  const selected = accounts.filter(a=>chosen.includes(a.id) && !a.needs_reconnect && !["tiktok","pinterest"].includes(a.provider));
+  const accountChanged=!loading && !accountError && selected.length!==chosen.length;
   const slots = postSlots(start,gap,items.length);
   const remaining=(item:Item)=>selected.filter(a=>!sent.has(item.id+"/"+a.id));
   const youtube = queue.some(item=>remaining(item).some(a=>a.provider==="youtube"));
   const {pending,previous}=planDeliveries(queue.map(i=>i.id),selected.map(a=>a.id),sent);
+  const historical=previous.filter(r=>r.status && r.status!=="scheduled");
   const firstPending=queue.findIndex(item=>remaining(item).length>0);
   const allSent=selected.length>0 && !pending.length;
   const copy=(item:Item)=>postCopy(titles[item.id]??item.title,descriptions[item.id]??"");
@@ -131,7 +156,7 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
     }
     return null;
   });
-  const blocked = busy || loading || checking || checkFailed || accountError || !pending.length || !slots.length || !selected.length || (youtube && !privacy) || problems.some(Boolean);
+  const blocked = busy || selected.filter(a=>a.provider==="x").length>1 || accountChanged || loading || checking || checkFailed || accountError || !pending.length || !slots.length || !selected.length || (youtube && !privacy) || problems.some(Boolean);
   async function schedule(){
     if (blocked || submitting.current) return;
     if (new Date(slots[firstPending]).getTime() <= Date.now()) {setMessage("Choose a future start time.");return;}
@@ -153,8 +178,11 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
         const targets=remaining(item);
         if (!targets.length) continue;
         setMessage("Preparing clip "+(i+1)+" of "+items.length+"…");
-        const group=groups.get(item.id) ?? crypto.randomUUID();
-        groups.set(item.id,group);
+        // Only identical retries of this panel's prepared video should share
+        // edits and cancellation in Scheduled. A later batch gets a new group.
+        const intent=JSON.stringify([item.id,slots[i],copy(item),privacy]);
+        const group=groups.current.get(intent) ?? crypto.randomUUID();
+        groups.current.set(intent,group);
         let upload_id=prepared.current.get(item.id);
         if(!upload_id) try {
           const render = await post("/api/ai-clips/"+jobId+"/burn-clip",{
@@ -177,14 +205,20 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
               privacy_status:a.provider==="youtube"?privacy:undefined,
             });
             if (!result.scheduledPost?.id) throw new Error("Check Scheduled before retrying.");
-            sent.set(target,{target,group,time:slots[i]});
+            sent.set(target,{target,group,time:slots[i],request:result.scheduledPost.id,upload:upload_id,status:"scheduled"});
             attempts.delete(target);
             persist();
             total++;
           } catch(e:any){errors.push(item.title+" ("+a.provider+") — "+e.message);}
         }
       }
-      if(!errors.length && total) setComplete(queue.length*selected.length);
+      if(!errors.length && total){
+        const count=queue.reduce((n,item)=>n+selected.filter(a=>{
+          const receipt=sent.get(item.id+"/"+a.id);
+          return receipt && (!receipt.status || receipt.status==="scheduled");
+        }).length,0);
+        setComplete(count);
+      }
       setMessage(total+(total===1?" post scheduled. ":" posts scheduled. ")+errors.join(" ")+(errors.length?" Check Scheduled before retrying.":""));
     } finally {submitting.current=false;setBusy(false);onBusy(false);}
   }
@@ -197,7 +231,7 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
       <strong className="flex items-center gap-2 text-emerald-300"><CheckCircle weight="fill" size={22}/>
         {complete} {complete===1?"post":"posts"} scheduled
       </strong>
-      <p className="text-sm text-zinc-300 mt-1">{queue.length} {queue.length===1?"clip":"clips"} across {selected.length} {selected.length===1?"account":"accounts"}</p>
+      {!historical.length && <p className="text-sm text-zinc-300 mt-1">{queue.length} {queue.length===1?"clip":"clips"} across {selected.length} {selected.length===1?"account":"accounts"}</p>}
       <Link className="inline-flex items-center text-sm mt-3 font-medium text-emerald-200 underline underline-offset-4" href="/scheduled">View scheduled posts →</Link>
     </div>}
     <fieldset disabled={busy || !!complete} className="grid gap-2 text-sm">
@@ -211,16 +245,18 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
           <span className="font-medium">{platformName(a.provider)}</span> <span className="min-w-0 break-all">{a.profile_name || a.label}</span> {a.needs_reconnect ? "(reconnect)" : individual ? "(use Post for platform options)" : ""}
         </label>
       })}
+      {accountChanged && <p role="alert" className="text-amber-200">A previously selected account is unavailable.
+        {" "}<button className="underline" onClick={()=>setChosen(selected.map(a=>a.id))}>Remove unavailable accounts</button></p>}
       {accountError && <p role="alert">Couldn’t load accounts. <button className="underline" onClick={()=>setAccountRetry(n=>n+1)}>Try again</button></p>}
       {!loading && !accountError && !accounts.length && <Link className="underline" href="/settings?tab=connected">Connect accounts</Link>}
     </fieldset>
     {checking && <p role="status" className="text-sm text-zinc-300">Checking Scheduled…</p>}
     {checkFailed && <p role="alert" className="text-amber-200 text-sm">We couldn’t confirm your previous posts. <button className="underline" onClick={()=>setCheckRetry(n=>n+1)}>Check again</button></p>}
     {restoreFailed && <p role="alert" className="text-amber-200 text-sm">This browser can’t save scheduling history. Check Scheduled after refreshing.</p>}
-    {!complete && !!previous.length && <div className="text-sm p-3 rounded-xl bg-emerald-400/5 text-emerald-200" role="status">
-      {previous.length} already scheduled in this tab. {allSent?"Use Post on a clip to schedule it again.":"Only remaining accounts will be scheduled."} <Link href="/scheduled" className="underline">View scheduled posts</Link>
+    {!complete && !checking && !!previous.length && <div className="text-sm p-3 rounded-xl bg-emerald-400/5 text-emerald-200" role="status">
+      {historical.length ? "Earlier posts are shown below. They won’t be sent again." : previous.length+" already scheduled in this tab."} {allSent?"Use Post on a clip to schedule it again.":"Only remaining accounts will be scheduled."} <Link href="/scheduled" className="underline">View scheduled posts</Link>
     </div>}
-    {!complete && <div className="flex gap-3 flex-wrap text-sm">
+    {!complete && !allSent && <div className="flex gap-3 flex-wrap text-sm">
       <label>First post · local time<input className="block mt-1 bg-zinc-800 h-11 p-2 rounded-lg max-w-full" type="datetime-local" disabled={busy || !!complete} value={start} onChange={e=>setStart(e.target.value)}/></label>
       <label>Minutes apart<input type="number" min="1" value={gap||""} disabled={busy} className="block w-28 mt-1 bg-zinc-800 h-11 p-2 rounded-lg max-w-full" onChange={e=>setGap(Number(e.target.value))}/></label>
       {youtube && <label>YouTube visibility<select className="block mt-1 p-2 bg-neutral-900 rounded-lg" value={privacy} disabled={busy || !!complete} onChange={e=>setPrivacy(e.target.value)}>
@@ -242,8 +278,9 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
             {!complete && selected.some(a=>!sent.has(item.id+"/"+a.id)) && slots[i] && <time className="tabular-nums text-violet-200">{new Date(slots[i]).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}</time>}
             {selected.filter(a=>sent.has(item.id+"/"+a.id)).map(a=>{
               const {time,status}=sent.get(item.id+"/"+a.id)!;
-              return <div className="text-[13px] text-emerald-300" key={a.id}>
-                {a.profile_name || a.label || a.provider} · {status && status!=="scheduled" ? status.replaceAll("_"," ")+" · ":""}<time dateTime={time}>{new Date(time).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}</time>
+              const statusLabel=status==="missing"?"no longer listed":status==="ig_processing"?"processing":status?.replaceAll("_"," ");
+              return <div className={"text-[13px] "+(status && !["scheduled","posted","posting","ig_processing"].includes(status)?"text-amber-200":"text-emerald-300")} key={a.id}>
+                {a.profile_name || a.label || a.provider} · {status && status!=="scheduled" ? statusLabel+" · ":""}<time dateTime={time}>{new Date(time).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}</time>
               </div>;
             })}
           </div>
@@ -263,9 +300,9 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
       </li>)}
     </ol>
     {!complete && <>
-      <p className="text-[13px] text-zinc-400">Posts use the clip title and any description you add. They wait for rendering to finish.</p>
+      <p className="text-[13px] text-zinc-400">Posts use the clip title and any description you add. They wait for rendering to finish. Unsent edits stay in this tab.</p>
       <button disabled={blocked} onClick={schedule} className="action w-full" aria-label="Schedule selected clips"><CalendarCheck size={19}/>
-        {busy?"Scheduling…":pending.length?"Schedule "+pending.length+(pending.length===1?" post":" posts"):selected.length?"Already scheduled":"Choose an account"}</button>
+        {busy?"Scheduling…":pending.length?"Schedule "+pending.length+(pending.length===1?" post":" posts"):selected.length?historical.length?"No new posts":"Already scheduled":"Choose an account"}</button>
       {message && <p className="text-sm text-violet-200 break-words" role="status">{message} <Link className="underline" href="/scheduled">Scheduled</Link></p>}
     </>}
   </section>
