@@ -71,6 +71,7 @@ function load(relative, mocks, { network = [], env = {} } = {}) {
     console: { error() {}, warn() {}, log() {} },
     require(specifier) {
       if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
+      if (specifier === "@/lib/retryAiClipBurn") return load("src/lib/retryAiClipBurn.ts", mocks, { env }).exports;
       if (specifier === "@/lib/groupSummary") return groupSummary;
       if (specifier === "@/lib/ownership") return ownership;
       if (Object.hasOwn(plainModules, specifier)) return plainModules[specifier];

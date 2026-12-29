@@ -16,6 +16,7 @@ import { buildEditPatches, buildEditSections, textEditTookEffect, type EditSecti
 import { PAST_TIME_MESSAGE, isPastTime, toLocalInput } from "@/lib/calendarRange";
 import { accountNamesWhenSeveral } from "@/lib/accountNames";
 import { queueRefreshMs } from "@/lib/queuePolling";
+import { RENDER_FAILED_MESSAGE, renderRetryTargets } from "@/lib/renderGate";
 
 /** The current sign-in token. Asked for on every action, because one read at page load expires. */
 async function getToken(): Promise<string | null> {
@@ -220,7 +221,7 @@ export default function ScheduledPage() {
           headers: { Authorization: `Bearer ${sess.session?.access_token}` },
         });
         const j = await r.json();
-        setRenderStatuses(j?.ok ? j.statuses : {});
+        if (gen === fetchGenRef.current) setRenderStatuses(j?.ok ? j.statuses : {});
       } catch {
         // Non-fatal: the label just doesn't show
       }
@@ -317,6 +318,23 @@ export default function ScheduledPage() {
   const groups = groupPosts(posts);
 
   const nameOf = (id: string) => providerLabel(posts.find((p) => p.id === id)?.provider ?? null);
+
+  async function retryRenders(groupId: string, targets: Map<string, string>) {
+    setRetrying(groupId);
+    fetchGenRef.current++;
+    try {
+      const errors = new Set<string>();
+      for (const [uploadId, postId] of targets) {
+        const result = await sendAction(getToken, `/api/scheduled-posts/${postId}/retry`, "PATCH", { retry_render: uploadId });
+        if (!result.ok) errors.add(result.message);
+      }
+      await fetchPosts();
+      if (errors.size) showToast([...errors].join(" "), "error");
+      else showToast("Render retry accepted. Posts will wait for the video.");
+    } finally {
+      setRetrying(null);
+    }
+  }
 
   async function handleRetry(groupId: string, postIds: string[]) {
     setRetrying(groupId);
@@ -525,7 +543,8 @@ export default function ScheduledPage() {
                     const statusInfo = getGroupStatusDisplay(group);
                     const failedPosts = group.posts.filter((p) => p.status === "failed");
                     const waitingPosts = group.posts.filter((p) => p.status === "scheduled");
-                    const failedPostIds = failedPosts.map((p) => p.id);
+                    const renders = renderRetryTargets(group.posts, renderStatuses);
+                    const failedPostIds = failedPosts.filter(p => !p.upload_id || p.last_error !== RENDER_FAILED_MESSAGE).map(p => p.id);
                     const hasFailed = failedPosts.length > 0;
                     const isEditing = editingGroupId === group.groupId;
                     const isFailed = group.groupStatus === "failed" || group.groupStatus === "partial_failure";
@@ -670,7 +689,8 @@ export default function ScheduledPage() {
                                 (p) => p.status === "failed" && p.last_error
                               );
                               const friendly = failedWithError
-                                .map((p) => `${providerLabel(p.provider)}: ${humanizePostError(p.provider, p.last_error)}`)
+                                .map((p) => `${providerLabel(p.provider)}: ${p.last_error === RENDER_FAILED_MESSAGE && p.upload_id
+                                  ? "Video render failed. Retry the render to keep this post." : humanizePostError(p.provider, p.last_error)}`)
                                 .join(" • ");
                               const rawDetails = failedWithError
                                 .map((p) => `${providerLabel(p.provider)}: ${p.last_error}`)
@@ -728,13 +748,22 @@ export default function ScheduledPage() {
                                     {editLoading === group.groupId ? "Opening..." : "Edit"}
                                   </button>
                                 )}
-                                {hasFailed && (
+                                {renders.size > 0 && (
+                                  <button
+                                    onClick={() => retryRenders(group.groupId, renders)}
+                                    disabled={retrying !== null || canceling === group.groupId}
+                                    className="inline-flex min-h-11 items-center gap-1 rounded-full border border-violet-300/30 bg-violet-400/10 px-3.5 text-xs font-medium text-violet-100 hover:bg-violet-400/20 disabled:opacity-50 sm:min-h-9 sm:px-3"
+                                  >
+                                    {retrying === group.groupId ? "Retrying…" : renders.size === 1 ? "Retry render" : `Retry ${renders.size} renders`}
+                                  </button>
+                                )}
+                                {failedPostIds.length > 0 && (
                                   <button
                                     onClick={() => handleRetry(group.groupId, failedPostIds)}
-                                    disabled={retrying === group.groupId}
+                                    disabled={retrying !== null}
                                     className="inline-flex min-h-11 items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3.5 text-xs font-medium text-white/60 hover:bg-white/10 hover:text-white transition-colors disabled:opacity-50 sm:min-h-9 sm:px-3"
                                   >
-                                    {retrying === group.groupId ? "Retrying..." : "Retry"}
+                                    {retrying === group.groupId ? "Retrying..." : renders.size ? "Retry other posts" : "Retry"}
                                   </button>
                                 )}
                                 {/* A platform that is already publishing cannot be cancelled, so it gets no button. */}

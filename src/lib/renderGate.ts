@@ -9,6 +9,23 @@ export const RENDER_TIMEOUT_MS = 20 * 60 * 1000;
 export const RENDER_FAILED_MESSAGE =
   "Captions couldn't be added to this video. Open the clip in AI Clips and use Retry, or post it again.";
 
+/** One request per shared video in this group. An unrelated platform failure
+ * has its own retry flow, including confirmation if the post may be live. */
+export function renderRetryTargets(
+  posts: Array<{id: string; status: string; upload_id?: string | null; last_error: string | null}>,
+  statuses: Record<string, string | null>,
+) {
+  const targets = new Map<string, string>();
+  for (const post of posts) {
+    if (!post.upload_id || targets.has(post.upload_id)) continue;
+    if ((post.status === "scheduled" && statuses[post.upload_id] === "failed") ||
+        (post.status === "failed" && post.last_error === RENDER_FAILED_MESSAGE)) {
+      targets.set(post.upload_id, post.id);
+    }
+  }
+  return targets;
+}
+
 export function renderGate(
   upload: { render_status?: string | null; render_started_at?: string | null } | null,
   nowMs: number = Date.now()

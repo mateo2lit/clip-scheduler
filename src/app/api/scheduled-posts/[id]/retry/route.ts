@@ -2,8 +2,11 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { ACCOUNT_REMOVED_MESSAGE, platformName, retryMode, retryNeedsConfirm } from "@/lib/postingRules";
+import { RENDER_FAILED_MESSAGE, renderGate } from "@/lib/renderGate";
+import { restoreRenderPosts, retryAiClipBurn } from "@/lib/retryAiClipBurn";
 
 export const runtime = "nodejs";
+export const maxDuration = 30;
 
 const conflict = (error: string, code: string) => NextResponse.json({ ok: false, error, code }, { status: 409 });
 
@@ -33,7 +36,14 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
 
     if (!post) return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
     if (post.team_id !== teamId) return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
-    if (post.status !== "failed") return conflict("Only failed posts can be retried", "not_failed");
+    const body = await req.json().catch(() => null);
+    const renderOnly = body?.retry_render !== undefined;
+    const renderFailure = post.status === "failed" && post.last_error === RENDER_FAILED_MESSAGE;
+    if (renderOnly && (!post.upload_id || body.retry_render !== post.upload_id ||
+        (!renderFailure && post.status !== "scheduled"))) {
+      return conflict("This post changed. Refresh Scheduled before retrying.", "post_changed");
+    }
+    if (!renderOnly && post.status !== "failed") return conflict("Only failed posts can be retried", "not_failed");
 
     // The account this post was for must still be there; another one never stands in for it.
     if (!post.platform_account_id) return conflict(ACCOUNT_REMOVED_MESSAGE, "account_removed");
@@ -46,7 +56,26 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     if (accountError) return NextResponse.json({ ok: false, error: "Something went wrong. Please try again." }, { status: 500 });
     if (!account) return conflict(ACCOUNT_REMOVED_MESSAGE, "account_removed");
 
-    const body = await req.json().catch(() => null);
+    // A failed render never reached the platform. Repair it once for this
+    // upload before requeuing only the destinations that failed for this reason.
+    if (renderOnly || renderFailure) {
+      if (!post.upload_id) return conflict("This video is no longer available.", "file_removed");
+      const { data: upload, error } = await supabaseAdmin.from("uploads").select("*")
+        .eq("id", post.upload_id).eq("team_id", teamId).maybeSingle();
+      if (error) return NextResponse.json({ ok: false, error: "Couldn’t check this video. Try again." }, { status: 503 });
+      if (!upload || upload.storage_deleted) {
+        return NextResponse.json({ ok: false, error: "This video is no longer available." }, { status: 410 });
+      }
+      const scope = { uploadId: post.upload_id, postId: id, groupId: renderOnly ? post.group_id : null };
+      if (renderGate(upload) === "fail") {
+        if (!upload.render_job_id) return conflict("Can’t find this render. Open the clip in AI Clips.", "render_missing");
+        return await retryAiClipBurn(upload.render_job_id, result.ctx, scope);
+      }
+      // A sibling or an earlier attempt may already have repaired the upload.
+      // Don't dispatch another render or change the original scheduled time.
+      const failure = await restoreRenderPosts(teamId, post.upload_id, scope);
+      return failure ?? NextResponse.json({ ok: true });
+    }
     if (retryNeedsConfirm(post) && body?.confirm !== true) {
       return conflict(
         `This post may already be on ${platformName(post.provider)}. Check there first: retrying could post it twice.`,

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
+import { renderGate } from "@/lib/renderGate";
 
 export const runtime = "nodejs";
 
@@ -22,11 +23,11 @@ export async function GET(req: Request) {
 
   const { data } = await supabaseAdmin
     .from("uploads")
-    .select("id, render_status")
+    .select("id, render_status, render_started_at")
     .in("id", ids)
     .eq("team_id", result.ctx.teamId);
 
   const statuses: Record<string, string | null> = {};
-  for (const r of data ?? []) statuses[r.id] = r.render_status ?? null;
+  for (const r of data ?? []) statuses[r.id] = renderGate(r) === "fail" ? "failed" : r.render_status ?? null;
   return NextResponse.json({ ok: true, statuses });
 }

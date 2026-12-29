@@ -58,7 +58,7 @@ export const SLOW_COPY = "Taking longer than usual. It's still working, and you 
 export const RENDER_WHY = "We're drawing your captions and title into the video so they show on every platform.";
 export const CAPTIONS_FAILED = {
   label: "Captions failed",
-  why: "Open the clip in AI Clips and use Retry before this post's time, or it won't go out.",
+  why: "Use Retry render to keep this post and its scheduled time.",
 };
 export const WAITING_FOR_CAPTIONS = {
   label: "Waiting for captions",
