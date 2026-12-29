@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { dispatchBurnWorkflow } from "@/lib/aiClipBurn";
+import { NOT_SKIPPED_APPROVAL_FILTER, POST_COLUMNS, approvalColumnsMissing, isMissingColumn, retryForApproval, skippedApproval, type PostRow } from "@/lib/services/posts";
 import { RENDER_FAILED_MESSAGE, RENDER_TIMEOUT_MS } from "@/lib/renderGate";
 
 type Context = { teamId: string; userId: string };
@@ -8,18 +9,43 @@ type Scope = { uploadId: string; postId: string; groupId?: string | null };
 
 // The composer offers to repair all posts for this upload. Scheduled only
 // retries the selected group. A single-post retry stays on that destination.
-export async function restoreRenderPosts(teamId: string, uploadId: string, scope?: Scope) {
-  let update = supabaseAdmin.from("scheduled_posts")
-    .update({ status: "scheduled", last_error: null })
-    .eq("upload_id", uploadId)
-    .eq("team_id", teamId)
-    .eq("status", "failed")
-    .eq("last_error", RENDER_FAILED_MESSAGE);
-  if (scope) update = scope.groupId ? update.eq("group_id", scope.groupId) : update.eq("id", scope.postId);
-  const { error } = await update;
-  return error ? NextResponse.json({
-    ok: false, error: "Couldn’t restore the posts. Check Scheduled and retry the failed posts there.",
-  }, { status: 503 }) : null;
+async function loadWaitingPosts(teamId:string, uploadId:string, scope?:Scope) {
+  let query = supabaseAdmin.from("scheduled_posts")
+    .select(POST_COLUMNS)
+    .eq("upload_id",uploadId).eq("team_id",teamId)
+    .eq("status","failed").eq("last_error",RENDER_FAILED_MESSAGE);
+  if(scope) query = scope.groupId ? query.eq("group_id",scope.groupId) : query.eq("id",scope.postId);
+  const waiting=await query;
+  const legacy=isMissingColumn(waiting.error) && await approvalColumnsMissing();
+  if(waiting.error && !legacy) return { error:NextResponse.json({
+    ok:false, error:"Couldn't load the posts for this video. Try again in a moment.",
+  }, {status:500}) };
+
+  // Keep the approval check on the write too, in case a post changed during dispatch.
+  const unapproved=legacy ? [] : ((waiting.data ?? []) as unknown as PostRow[]).filter(skippedApproval);
+  return { restore:async () => {
+    let query=supabaseAdmin.from("scheduled_posts")
+      .update({status:"scheduled",last_error:null})
+      .eq("upload_id",uploadId).eq("team_id",teamId)
+      .eq("status","failed").eq("last_error",RENDER_FAILED_MESSAGE);
+    if(scope) query = scope.groupId ? query.eq("group_id",scope.groupId) : query.eq("id",scope.postId);
+    const {error}=await (legacy ? query : query.or(NOT_SKIPPED_APPROVAL_FILTER));
+    try {
+      if(unapproved.length) await retryForApproval(teamId,unapproved,{notify:false});
+      if(!error) return null;
+    } catch {
+      // Leave unapproved posts available for retry. No approval email until rendering finishes.
+    }
+    return NextResponse.json({
+      ok:false,error:"Couldn’t restore the posts. Check Scheduled and retry the failed posts there.",
+    },{status:503});
+  }};
+}
+
+export async function restoreRenderPosts(teamId:string, uploadId:string, scope?:Scope) {
+  const waiting=await loadWaitingPosts(teamId,uploadId,scope);
+  if(waiting.error) return waiting.error;
+  return waiting.restore();
 }
 
 // The caller has authenticated the current workspace. Reuse the same upload,
@@ -64,6 +90,8 @@ export async function retryAiClipBurn(burnId: string, { teamId, userId }: Contex
     return NextResponse.json({ ok: false, error: "The source clip is no longer available." }, { status: 410 });
   }
 
+  const waiting=await loadWaitingPosts(teamId,upload.id,scope);
+  if(waiting.error) return waiting.error;
   const burnJobId = crypto.randomUUID();
   const { error: insertErr } = await supabaseAdmin.from("ai_clip_burn_jobs").insert({
     id: burnJobId,
@@ -119,7 +147,7 @@ export async function retryAiClipBurn(burnId: string, { teamId, userId }: Contex
     );
   }
 
-  const failure = await restoreRenderPosts(teamId, upload.id, scope);
+  const failure = await waiting.restore();
   if (failure) return failure;
   return NextResponse.json({ ok: true, burnJobId, uploadId: upload.id });
 }

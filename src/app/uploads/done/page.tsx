@@ -43,7 +43,7 @@ export default function PostDonePage() {
           if (!json.ok) return;
           const names = new Map<string, string>();
           for (const a of json.data ?? []) {
-            const name = a.profile_name || a.label;
+            const name = a.label || a.profile_name;
             if (name) names.set(a.id, name);
           }
           setAccountNames(names);

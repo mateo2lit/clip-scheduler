@@ -28,6 +28,7 @@ import { ONBOARDING_COOKIE, connectErrorMessage, onboardingReturnPath } from "@/
 import { signOut } from "@/lib/signOut";
 import { clearPostConnection, connectionFromPost, settingsTabFor, type SettingsTab } from "@/lib/settingsTabs";
 import { cleanBlueskyHandle } from "@/lib/blueskyHandle";
+import { ApiAccessTab } from "@/components/settings/ApiAccessTab";
 
 type ProviderKey = "youtube" | "tiktok" | "instagram" | "facebook" | "linkedin" | "bluesky" | "x" | "pinterest";
 const SPOTLIGHT_DISABLED_KEY = "clipdash:disable-hover-spotlight";
@@ -171,10 +172,13 @@ const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; subtitle: string }>
   { id: "notifications", label: "Notifications", subtitle: "Email alerts" },
   { id: "defaults", label: "Upload Defaults", subtitle: "Platform presets" },
   { id: "queue", label: "Queue", subtitle: "Posting schedule" },
+  { id: "api", label: "AI & API", subtitle: "Keys and activity" },
   { id: "danger", label: "Danger Zone", subtitle: "Sign out and delete" },
 ];
 
-function SettingsTabs({ activeTab, setActiveTab }: {
+function SettingsTabs({ showApi, activeTab, setActiveTab }: {
+  /** "AI & API" is listed only where the API is turned on for this workspace. */
+  showApi: boolean;
   activeTab: SettingsTab;
   setActiveTab: (tab: SettingsTab) => void;
 }) {
@@ -201,7 +205,7 @@ function SettingsTabs({ activeTab, setActiveTab }: {
     centerTab();
     window.addEventListener("resize", centerTab);
     return () => window.removeEventListener("resize", centerTab);
-  }, [activeTab]);
+  }, [activeTab, showApi]);
 
   return (
     <aside
@@ -213,7 +217,7 @@ function SettingsTabs({ activeTab, setActiveTab }: {
           : fadeRight ? "max-lg:[mask-image:linear-gradient(to_left,transparent,black_24px)]" : ""
       }`}
     >
-      {SETTINGS_TABS.map((tab) => (
+      {SETTINGS_TABS.filter((tab) => tab.id !== "api" || showApi).map((tab) => (
         <button
           key={tab.id}
           type="button"
@@ -306,6 +310,7 @@ export default function SettingsPage() {
 
   const [query, setQuery] = useState<URLSearchParams | null>(null);
   const [activeTab, setActiveTab] = useState<SettingsTab>("account");
+  const [apiTabEnabled, setApiTabEnabled] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deleteLoading, setDeleteLoading] = useState(false);
@@ -827,7 +832,9 @@ export default function SettingsPage() {
 
   async function disconnectAccount(provider: ProviderKey, accountId: string) {
     const name = PLATFORMS.find((p) => p.key === provider)?.name ?? provider;
-    if (!confirm(`Disconnect this ${name} account?`)) return;
+    // The disconnect route clears YouTube's video ids, as YouTube's policy asks.
+    const links = provider === "youtube" ? " The links to its videos are removed from your post history. The videos stay on YouTube." : "";
+    if (!confirm(`Disconnect this ${name} account?${links}`)) return;
     try {
       const { data: sess } = await supabase.auth.getSession();
       const token = sess.session?.access_token;
@@ -866,6 +873,7 @@ export default function SettingsPage() {
     notify_post_success: true,
     notify_post_failed: true,
     notify_reconnect: true,
+    notify_approval_needed: true,
   });
   const [notifLoading, setNotifLoading] = useState(true);
   const [hoverSpotlightEnabled, setHoverSpotlightEnabled] = useState(true);
@@ -894,6 +902,7 @@ export default function SettingsPage() {
           notify_post_success: json.preferences.notify_post_success,
           notify_post_failed: json.preferences.notify_post_failed,
           notify_reconnect: json.preferences.notify_reconnect,
+          notify_approval_needed: json.preferences.notify_approval_needed !== false,
         });
       }
     } catch {}
@@ -1013,6 +1022,22 @@ export default function SettingsPage() {
     init();
   }, [loadTeamInfo, loadPlanInfo, loadNotifPrefs, loadPlatformDefaults, query]);
 
+  // "AI & API" is listed only when the API is turned on for this workspace (GET /api/api-keys says so).
+  useEffect(() => {
+    (async () => {
+      try {
+        const { data: sess } = await supabase.auth.getSession();
+        const token = sess.session?.access_token;
+        if (!token) return;
+        const res = await fetch("/api/api-keys", { headers: { Authorization: `Bearer ${token}` } });
+        const json = await res.json().catch(() => null);
+        setApiTabEnabled(!!(json?.ok && json.data?.enabled));
+      } catch {
+        // the tab stays hidden
+      }
+    })();
+  }, []);
+
   const justConnected = connection && accounts[connection.provider].find((a) => a.id === connection.id && !a.needsReconnect);
   const connectedName = justConnected && (justConnected.profileName || justConnected.label);
   useEffect(() => {
@@ -1029,12 +1054,12 @@ export default function SettingsPage() {
     await fetch("/api/platform-accounts", {
       method: "PATCH",
       headers: { Authorization: `Bearer ${data.session.access_token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ id: acctId, profile_name: name }),
+      body: JSON.stringify({ id: acctId, label: name }),
     });
     setAccounts((prev) => {
       const next = { ...prev };
       for (const key of Object.keys(next) as ProviderKey[]) {
-        next[key] = next[key].map((a) => a.id === acctId ? { ...a, profileName: name, label: name } : a);
+        next[key] = next[key].map((a) => a.id === acctId ? { ...a, label: name.trim() || undefined } : a);
       }
       return next;
     });
@@ -1141,7 +1166,7 @@ export default function SettingsPage() {
         )}
 
         <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
-          {query && <SettingsTabs activeTab={activeTab} setActiveTab={setActiveTab} />}
+          {query && <SettingsTabs showApi={apiTabEnabled} activeTab={activeTab} setActiveTab={setActiveTab} />}
 
           <div>
 
@@ -1679,6 +1704,26 @@ export default function SettingsPage() {
                 </button>
               </div>
             </div>
+            {apiTabEnabled && (
+            <div className="p-5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="font-medium">Post needs your approval</div>
+                  <div className="text-sm text-white/60 mt-0.5">Get emailed when an API key or AI app prepares a post for you to approve</div>
+                </div>
+                <button
+                  role="switch"
+                  aria-checked={notifPrefs.notify_approval_needed}
+                  aria-label="Post needs your approval"
+                  onClick={() => updateNotifPref("notify_approval_needed", !notifPrefs.notify_approval_needed)}
+                  disabled={notifLoading}
+                  className={`relative w-11 h-6 rounded-full transition-colors ${notifPrefs.notify_approval_needed ? "bg-emerald-500" : "bg-white/10"}`}
+                >
+                  <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${notifPrefs.notify_approval_needed ? "translate-x-5" : "translate-x-0"}`} />
+                </button>
+              </div>
+            </div>
+            )}
           </div>
         </section>
         )}
@@ -1995,6 +2040,8 @@ export default function SettingsPage() {
             </div>
           </section>
         )}
+
+        {activeTab === "api" && <ApiAccessTab />}
 
         {activeTab === "danger" && (
         <section className="mt-0">

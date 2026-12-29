@@ -4,6 +4,7 @@ import { useState } from "react";
 import { PostGroup, PostStatus, STATUS_META, providerName, thumbnailUrl, formatTime } from "../types";
 import { ProviderIcon } from "./ProviderIcon";
 import { Panel } from "./Panel";
+import { canApproveGroup, cancelConfirmText } from "@/lib/postGroupStatus";
 import { X as XIcon } from "@phosphor-icons/react/dist/ssr";
 import { humanizePostError } from "@/lib/postErrorMessages";
 import { describeFailures, mayBeLiveQuestion, retryPosts, runPerPost, sendAction } from "@/lib/postActions";
@@ -16,6 +17,8 @@ type Props = {
   asSheet: boolean;
   /** Account name per platform_account_id, for platforms with more than one account. */
   accountNames: Map<string, string>;
+  /** Ids of the accounts the signed-in user connected: only the person who connected a post's account gets "Review and approve". */
+  ownAccountIds: string[] | null;
   getToken: () => Promise<string | null>;
   onClose: () => void;
   onRescheduled: (postIds: string[], newIso: string) => void;
@@ -27,7 +30,7 @@ type Props = {
 
 const BUTTON = "w-full min-h-[44px] md:min-h-0 rounded-lg px-3 py-2 text-sm md:text-xs transition-colors disabled:opacity-50";
 
-export function PostPopover({ group, anchorRect, supabaseUrl, asSheet, accountNames, getToken, onClose, onRescheduled, onCancelled, onRetried, onProblem }: Props) {
+export function PostPopover({ group, anchorRect, supabaseUrl, asSheet, accountNames, ownAccountIds, getToken, onClose, onRescheduled, onCancelled, onRetried, onProblem }: Props) {
   const [rescheduling, setRescheduling] = useState(false);
   const [newDateTime, setNewDateTime] = useState(() => toLocalInput(group.scheduled_for));
   const [busy, setBusy] = useState<"reschedule" | "cancel" | "retry" | null>(null);
@@ -36,6 +39,8 @@ export function PostPopover({ group, anchorRect, supabaseUrl, asSheet, accountNa
   const thumb = thumbnailUrl(group.thumbnail_path, supabaseUrl);
   const status = STATUS_META[group.status] ?? STATUS_META.scheduled;
   const scheduledIds = group.posts.filter(p => p.status === "scheduled").map(p => p.id);
+  // What "Cancel" removes: posts that haven't started going out, approved or not.
+  const waiting = group.posts.filter(p => p.status === "scheduled" || p.status === "pending_approval");
   const failedIds = group.posts.filter(p => p.status === "failed").map(p => p.id);
   const nameOf = (id: string) => providerName(group.posts.find(p => p.id === id)?.provider ?? null);
 
@@ -66,10 +71,10 @@ export function PostPopover({ group, anchorRect, supabaseUrl, asSheet, accountNa
   }
 
   async function handleCancel() {
-    if (!confirm("Cancel this scheduled post?")) return;
+    if (!confirm(cancelConfirmText(waiting.map(p => p.status)))) return;
     setBusy("cancel");
     setError(null);
-    const { done, failed } = await runPerPost(scheduledIds, id => sendAction(getToken, `/api/scheduled-posts/${id}`, "DELETE"));
+    const { done, failed } = await runPerPost(waiting.map(p => p.id), id => sendAction(getToken, `/api/scheduled-posts/${id}`, "DELETE"));
     setBusy(null);
     if (done.length > 0) onCancelled(done);
     if (failed.length > 0) {
@@ -156,8 +161,15 @@ export function PostPopover({ group, anchorRect, supabaseUrl, asSheet, accountNa
               ) : (
                 <button onClick={() => setRescheduling(true)} disabled={busy !== null} className={`${BUTTON} border border-white/10 bg-white/[0.04] text-white/80 hover:bg-white/[0.08] text-left`}>Reschedule</button>
               )}
+            </>
+          )}
+          {group.status === "pending_approval" && canApproveGroup(group.posts, ownAccountIds) && (
+            <a href={`/approve/${group.groupId}`} className={`${BUTTON} flex items-center justify-center bg-amber-500/90 font-medium text-black hover:bg-amber-400`}>Review and approve</a>
+          )}
+          {waiting.length > 0 && (
+            <>
               <button onClick={handleCancel} disabled={busy !== null} className={`${BUTTON} border border-red-500/20 bg-red-500/5 text-red-400 hover:bg-red-500/10 text-left`}>
-                {busy === "cancel" ? "Cancelling…" : scheduledIds.length < group.posts.length ? "Cancel platforms still waiting" : "Cancel post"}
+                {busy === "cancel" ? "Cancelling…" : waiting.length < group.posts.length ? "Cancel platforms still waiting" : "Cancel post"}
               </button>
             </>
           )}

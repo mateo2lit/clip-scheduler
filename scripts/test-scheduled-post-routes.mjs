@@ -17,7 +17,7 @@ function setup({ posts = [], accounts = [account()], plan = "active", role = "ow
   const d = fakeSupabase({ scheduled_posts: posts, platform_accounts: accounts, uploads, teams: [{ id: "t", plan_status: plan }] }, {unique:{scheduled_posts:[["id"]]}});
   const mocks = {
     "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: d.client }, "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "u", role }),
-    "@/lib/googleRevoke": { revokeYouTubeAccounts: async () => {} },
+    "@/lib/googleRevoke": { revokeYouTubeAccounts: async () => {} }, resend: { Resend: class {} },
   };
   const route = (file) => loadTs(`src/app/api/${file}/route.ts`, { mocks, now: NOW });
   return { d, route, post: (id = "p1") => d.tables.scheduled_posts.find((r) => r.id === id) };
@@ -224,6 +224,14 @@ test("disconnect: with posts waiting it asks first, then fails them before the a
   assert.deepEqual(s.d.tables.platform_accounts.map((a) => a.id), ["a2"]);
   assert.deepEqual([s.post().status, s.post().last_error], ["failed", ACCOUNT_REMOVED_MESSAGE]);
   assert.deepEqual(["p2", "p3", "p4"].map((id) => s.post(id).status), ["ig_processing", "posted", "scheduled"]);
+});
+
+test("disconnect: a post waiting for approval counts as waiting, and is stopped with the reason too", async () => {
+  const s = setup({ posts: [row({ status: "pending_approval", source: "api" })], accounts: [account({ provider: "tiktok" })] });
+  const disconnect = (q) => callRoute(s.route("platform-accounts").DELETE, { method: "DELETE", url: `https://clipdash.test/api/platform-accounts?${q}` });
+  assert.deepEqual([(await disconnect("id=a1")).body.scheduled_count, s.post().status], [1, "pending_approval"]);
+  assert.equal((await disconnect("id=a1&confirm=1")).status, 200);
+  assert.deepEqual([s.post().status, s.post().last_error], ["failed", ACCOUNT_REMOVED_MESSAGE]);
 });
 
 test("disconnect: an account with nothing waiting goes at once, by id or by platform", async () => {

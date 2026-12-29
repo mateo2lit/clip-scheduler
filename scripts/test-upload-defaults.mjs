@@ -291,6 +291,7 @@ test("the bottom bar guides the user without publishing or repeating the visibil
       verticalEnabled: false, conversionStatus: "idle", burnJobId: null, burnStatus: "idle", scheduleType: "now",
       ttProblem: null, ttValidationError: null, ytVisibilityProblem: "Choose a YouTube audience", captionProblem: null,
       pinBoardProblem: null, scheduleTimePassed: false, Clock: icon, CaretDown: icon, Eye: icon, Warning: icon, Lock: icon,
+      YouTubeUploadNotice: ({ buttonLabel }) => `notice for ${buttonLabel}`,
       settingsLink: (tab) => ({ href: postSettingsHref(tab), target: "_blank" }),
       focusPostField: (id) => clicks.push(id), handleSchedule: (draft) => clicks.push(draft), ...over,
     });

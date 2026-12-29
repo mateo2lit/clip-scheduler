@@ -56,3 +56,9 @@ badges and the top bar on a phone.
 
 `main` is the live site: a push there is live within minutes. Work on your own branch, share its Vercel
 preview link, and put it on `main` only after the owner says so. Don't open pull requests.
+
+## AI apps and the API are not open to customers yet
+
+They work only for the teams in `API_ACCESS_TEAM_IDS`. Before any customer gets them, the Privacy Policy and Terms
+must cover AI apps, and customers must get 30 days' notice. The text is ready. Follow
+`docs/open-ai-apps-to-customers.md`, and don't announce the feature on public pages before then.

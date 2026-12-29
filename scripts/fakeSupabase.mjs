@@ -50,6 +50,11 @@ function splitTerms(expr) {
 /** or("col.op.val,col.not.op.val,…") → [{ col, test(row) }]. */
 function orTerms(expr) {
   return splitTerms(expr).map((term) => {
+    // One level of and(a,b) inside an or().
+    if (/^and\(.*\)$/.test(term)) {
+      const all = orTerms(term.slice(4, -1));
+      return { col: all[0].col, test: (row) => all.every((t) => t.test(row)) };
+    }
     const parts = term.split(".");
     const col = parts[0];
     const negate = parts[1] === "not";
@@ -84,9 +89,10 @@ const RPC_PARAMS = {
  * @param options  now: start of the clock (each inserted row takes the next millisecond);
  *                 unique: { table: [[col, …], …] }; columns: { table: [col, …] } (tables listed
  *                 here refuse unknown columns, others accept anything); objects, users, sessions;
- *                 maxRows: the most rows one select returns (PostgREST's db-max-rows; Supabase uses 1000).
+ *                 maxRows: the most rows one select returns (PostgREST's db-max-rows; Supabase uses 1000);
+ *                 rpcs: { name: { required, optional, run(ctx, params) } }, more SQL functions (scripts/fakeSignIn.mjs).
  */
-export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns = {}, objects = {}, users = {}, sessions = {}, maxRows = null } = {}) {
+export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns = {}, objects = {}, users = {}, sessions = {}, maxRows = null, rpcs = {} } = {}) {
   const known = (table) => (columns[table] ? new Set(columns[table]) : null);
   for (const [t, list] of Object.entries(seed)) {
     const cols = known(t);
@@ -129,7 +135,8 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns
       const count = q.count ? total : null;
       if (q.head) return { data: null, error: null, count };
       // As PostgREST: only the columns asked for. Lists with joins, aliases or * return the whole row.
-      const pick = (r) => (q.picked ? Object.fromEntries(q.picked.filter((c) => c in r).map((c) => [c, r[c]])) : r);
+      // A column the table is known to have reads as null when nothing was written to it.
+      const pick = (r) => (q.picked ? Object.fromEntries(q.picked.filter((c) => c in r || cols?.has(c)).map((c) => [c, norm(r[c])])) : r);
       const data = list.map((r) => structuredClone(pick(r)));
       if (q.single === "single") return data.length === 1 ? { data: data[0], error: null, count } : fail(singleError(data.length));
       if (q.single === "maybe") {
@@ -250,7 +257,7 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns
   }
 
   function rpcSignatureError(name, params) {
-    const sig = RPC_PARAMS[name];
+    const sig = RPC_PARAMS[name] ?? rpcs[name];
     const names = Object.keys(params ?? {});
     if (sig && sig.required.every((p) => names.includes(p)) && names.every((p) => sig.required.includes(p) || sig.optional.includes(p))) return null;
     return {
@@ -265,6 +272,7 @@ export function fakeSupabase(seed = {}, { now = Date.now(), unique = {}, columns
     calls.push({ table: `rpc:${name}`, op: "rpc", args: [["rpc", params]] });
     const signatureError = rpcSignatureError(name, params);
     if (signatureError) return { data: null, error: signatureError };
+    if (rpcs[name]) return { data: structuredClone(rpcs[name].run({ rows, now: () => clock, iso, nextId }, structuredClone(params))), error: null };
     if (name === "api_rate_hit") {
       const { p_actor, p_bucket, p_window_seconds, p_max, p_cost = 1 } = params;
       const start = Math.floor(clock / 1000 / p_window_seconds) * p_window_seconds;

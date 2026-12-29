@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { User } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { hasClientIdClaim, OAUTH_TOKEN_REFUSED_MESSAGE } from "@/lib/jwtClaims";
+import { API_KEY_REFUSED_MESSAGE, hasClientIdClaim, isApiKeyToken, isConnectionToken, OAUTH_TOKEN_REFUSED_MESSAGE } from "@/lib/jwtClaims";
 import { saveSignupSource } from "@/lib/saveSignupSource";
 import { ensureOwnWorkspace, latestMembership, type TeamRole } from "@/lib/workspaces";
 
@@ -30,6 +30,10 @@ export async function getSessionUser(req: Request): Promise<SessionUserResult> {
   const token = authHeader.startsWith("Bearer ")
     ? authHeader.slice(7).trim()
     : "";
+
+  // API keys work only on /api/v1 and /api/mcp; refuse them before asking Supabase.
+  if (isApiKeyToken(token)) return refuse(API_KEY_REFUSED_MESSAGE, 401);
+  if (isConnectionToken(token)) return refuse(OAUTH_TOKEN_REFUSED_MESSAGE, 401);
 
   if (!token) return refuse("Missing Authorization token", 401);
 

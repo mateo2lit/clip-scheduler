@@ -4,9 +4,10 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
-// Named nodeCrypto so the sandbox keeps the global (web) `crypto`.
+// Named nodeCrypto so loadModule's sandbox keeps the global (web) `crypto`.
 import nodeCrypto from "node:crypto";
 import ts from "typescript";
+import * as zod from "zod";
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -18,6 +19,8 @@ export const plainModules = {
   "@/lib/blueskyCaption": await import("../src/lib/blueskyCaption.ts"),
 };
 for (const [name, mod] of Object.entries({ ...plainModules })) plainModules[name.replace("@/lib/", "./")] = mod;
+// The nightly job runs the API cleanup too; scripts/test-api-cleanup.mjs tests that on its own.
+plainModules["@/lib/services/apiCleanup"] = { runApiCleanup: async () => ({ errors: [] }) };
 
 /**
  * Transpiles `relative` (from the repo root) to CommonJS and runs it in a sandbox.
@@ -170,9 +173,11 @@ const ownershipModule = await import("../src/lib/ownership.ts");
  * Loads the posting worker (run-scheduled) against `db` with every platform library stubbed.
  * The stubs record what they were asked to do in `calls`; `overrides[specifier]` replaces a stub.
  * `Date` replaces the worker's clock.
+ * The claim-time approval check (src/lib/services/claimApproval.ts) is the real module on the same
+ * `db`, with `env` (publish modes) and the approval email recorded in `calls.approvalEmails`.
  */
 export async function loadWorker(db, overrides = {}, { Date: DateImpl = Date, env = {} } = {}) {
-  const calls = { youtube: [], youtubeApi: [], tiktokToken: [], instagram: [], comments: [], bluesky: [], summaries: [] };
+  const calls = { youtube: [], youtubeApi: [], tiktokToken: [], instagram: [], comments: [], bluesky: [], summaries: [], approvalEmails: [] };
   const noop = async () => {};
   const none = () => ({});
   const mocks = {
@@ -224,6 +229,15 @@ export async function loadWorker(db, overrides = {}, { Date: DateImpl = Date, en
     "@/lib/xUpload": {},
     "@/lib/pinterestUpload": {},
     "@/lib/snapchatUpload": {},
+    "@/lib/services/postRows": loadTs("src/lib/services/postRows.ts"),
+    "@/lib/services/claimApproval": loadTs("src/lib/services/claimApproval.ts", {
+      env,
+      mocks: {
+        "@/lib/supabaseAdmin": { supabaseAdmin: db },
+        "next/server": nextServer,
+        "@/lib/email": { sendApprovalNeededEmail: async (...a) => (calls.approvalEmails.push(a), true) },
+      },
+    }),
     ...overrides,
   };
   const { exports } = loadModule("src/app/api/worker/run-scheduled/route.ts", mocks, { env: { WORKER_SECRET: "s", ...env }, Date: DateImpl });
@@ -268,9 +282,9 @@ export const duePost = (over = {}) => ({
 export const teamAccount = (over = {}) => ({ id: "a1", refresh_token: "r", access_token: "a", team_id: "t", user_id: "u", ...over });
 
 // Compiles a project TS module and everything it imports from the project into one vm sandbox.
-// External packages must be mocked, except node:crypto, which is passed through.
+// External packages must be mocked, except zod and node:crypto, which are passed through.
 // Network calls throw unless `fetch` is given.
-const PASS_THROUGH = { "node:crypto": nodeCrypto, crypto: nodeCrypto };
+const PASS_THROUGH = { "node:crypto": nodeCrypto, crypto: nodeCrypto, zod };
 const tsCompiled = new Map();
 
 function compileTs(rel) {
@@ -342,3 +356,8 @@ export async function callRoute(handler, { method = "GET", url = "https://clipda
   try { json = text ? JSON.parse(text) : null; } catch { json = text; }
   return { status: res.status, headers: res.headers, body: json };
 }
+
+// The posting worker's approval check, for tests that load the worker without loadWorker (which uses
+// the real one): every post may go out. Its small row helper is the real module.
+plainModules["@/lib/services/postRows"] = loadTs("src/lib/services/postRows.ts");
+plainModules["@/lib/services/claimApproval"] = { approvalAtClaim: async () => "publish" };

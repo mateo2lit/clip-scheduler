@@ -12,6 +12,8 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import * as stuckPosts from "../src/lib/stuckPosts.ts";
 import * as renderGate from "../src/lib/renderGate.ts";
+import { loadTs, nextServer, callRoute } from "./harness.mjs";
+import { fakeSupabase } from "./fakeSupabase.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const NOW = Date.parse("2026-10-19T03:00:00Z");
@@ -158,4 +160,24 @@ test("an alert that could not be emailed gives the window back", async () => {
   assert.equal(body.alerted, false);
   const writes = db.calls.filter((c) => c.table === "system_alerts").map((c) => c.ops.find(([op]) => op === "update")[1].last_sent_at);
   assert.deepEqual(writes, [new Date(NOW).toISOString(), new Date(0).toISOString()]);
+});
+
+test("the throttle row keeps a claim only when the alert email was accepted", async () => {
+  const lastSent = minutesAgo(7 * 60);
+  const run = async (accepted) => {
+    const db = fakeSupabase({ scheduled_posts: [{ id: "p", status: "scheduled", scheduled_for: minutesAgo(30), upload_id: null }], uploads: [],
+      system_alerts: [{ key: "stuck_posts", last_sent_at: lastSent }] }, { now: NOW });
+    const sent = [];
+    const route = loadTs("src/app/api/health/stuck-posts/route.ts", { now: NOW, mocks: { "next/server": nextServer,
+      "@/lib/supabaseAdmin": { supabaseAdmin: db.client }, "@/lib/email": { sendStuckPostsAlertEmail: async (...a) => (sent.push(a), accepted) } } });
+    const res = await callRoute(route.GET);
+    return { body: res.body, sent, row: db.tables.system_alerts[0] };
+  };
+  const ok = await run(true);
+  assert.deepEqual([ok.body.alerted, ok.sent.length, ok.row.last_sent_at], [true, 1, new Date(NOW).toISOString()]);
+  // Refused (no mail key, the provider said no, or it threw): the window is released, so the next
+  // check (10 minutes later) tries again instead of staying quiet for 6 hours.
+  const refused = await run(false);
+  assert.deepEqual([refused.body.alerted, refused.sent.length], [false, 1]);
+  assert.ok(Date.parse(refused.row.last_sent_at) < NOW + 10 * 60_000 - 6 * 3_600_000, "the next check may send");
 });

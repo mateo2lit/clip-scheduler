@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { callRoute, loadTs, nextServer, teamAuthAs } from "./harness.mjs";
+import { emailMock } from "./apiFixtures.mjs";
 import { fakeSupabase } from "./fakeSupabase.mjs";
 import { RENDER_FAILED_MESSAGE, renderRetryTargets } from "../src/lib/renderGate.ts";
 
@@ -10,7 +11,7 @@ const uploadId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const scheduled = new Date(NOW + 60_000).toISOString();
 const old = new Date(NOW - 21 * 60_000).toISOString();
 const post = (id, overrides = {}) => ({
-  id, team_id: "t", platform_account_id: "a", upload_id: uploadId, group_id: "g",
+  id, source:"web", team_id: "t", platform_account_id: "a", upload_id: uploadId, group_id: "g",
   status: "failed", last_error: RENDER_FAILED_MESSAGE, provider: "youtube", scheduled_for: scheduled, ...overrides,
 });
 const retryRender = { retry_render: uploadId };
@@ -38,6 +39,7 @@ function setup({ upload = {}, job = {}, onDispatch = async () => {} } = {}) {
   });
   const dispatched = [];
   const mocks = {
+    "@/lib/email": emailMock().module,
     "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db.client },
     "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "u", role: "owner" }),
     "@/lib/aiClipBurn": { dispatchBurnWorkflow: async (inputs) => {
@@ -121,4 +123,15 @@ test("reject stale, removed and foreign targets; a single-post retry only restor
   const gone = setup({ upload: { storage_deleted: true } });
   assert.equal((await gone.retry("first", retryRender)).status, 410);
   assert.equal(gone.dispatched.length, 0);
+});
+
+
+test("an unapproved destination still requires review after a grouped render retry",async()=>{
+  const { row, retry, dispatched }=setup();
+  Object.assign(row("second"),{source:"api",user_id:"u",approved_at:null,needs_choices:[]});
+  assert.equal((await retry("first",retryRender)).status,200);
+  assert.equal(dispatched.length,1);
+  assert.equal(row("first").status,"scheduled");
+  assert.equal(row("second").status,"pending_approval");
+  assert.equal(row("different").status,"failed");
 });

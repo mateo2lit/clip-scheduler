@@ -8,7 +8,7 @@ import { supabase } from "./supabaseClient";
 import { InAppBrowserNotice } from "@/components/InAppBrowserNotice";
 import { LogoLink } from "@/components/LogoLink";
 import { track } from "@/lib/funnel";
-import { authCallbackUrl, INVITES_PATH, loginModeFromParams, loginRedirectFromParams } from "@/lib/signInFlow";
+import { authCallbackUrl, INVITES_PATH, isConsentPath, loginModeFromParams, loginRedirectFromParams } from "@/lib/signInFlow";
 import { readSignupSource } from "@/lib/signupSource";
 
 type Mode = "login" | "signup" | "forgot";
@@ -86,7 +86,9 @@ export default function LoginClient() {
       if (error) {
         setMsg(error.message);
       } else {
-        router.push(redirectTo ?? "/dashboard");
+        // A full page load to the permission page: nothing from this page (analytics) goes along.
+        if (isConsentPath(redirectTo)) window.location.assign(redirectTo!);
+        else router.push(redirectTo ?? "/dashboard");
         return;
       }
     } else if (mode === "signup") {
@@ -180,6 +182,7 @@ export default function LoginClient() {
                 </p>
                 <p className="mt-4 text-pretty text-[15px] text-white/75 sm:text-base">
                   Open the link to finish setting up your account.
+                  {isConsentPath(redirectTo) && " Then go back to your AI app and press Connect again."}
                 </p>
               </>
             )}
@@ -218,6 +221,14 @@ export default function LoginClient() {
               {redirectTo === INVITES_PATH && mode !== "forgot" && !msg && (
                 <div className="mt-6 rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white/70">
                   To answer your team invite, {mode === "signup" ? "create an account" : "sign in"} with the email address it was sent to.
+                </div>
+              )}
+
+              {isConsentPath(redirectTo) && mode !== "forgot" && !msg && (
+                <div className="mt-6 rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white/70">
+                  {mode === "signup"
+                    ? "You're connecting an AI app. After you confirm your email, go back to the app and press Connect again."
+                    : "Sign in to connect your AI app to ClipDash."}
                 </div>
               )}
 

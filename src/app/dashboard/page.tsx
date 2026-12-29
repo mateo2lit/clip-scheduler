@@ -57,6 +57,8 @@ export default function DashboardPage() {
   const [totals, setTotals] = useState<AnalyticsTotals | null>(null);
   const [totalsLoading, setTotalsLoading] = useState(true);
   const [failedCount, setFailedCount] = useState(0);
+  // Posts an AI assistant or the API prepared that wait for a person's approval
+  const [pendingCount, setPendingCount] = useState(0);
   const [failedGroupId, setFailedGroupId] = useState<string | null>(null);
   const [pastDue, setPastDue] = useState(false);
   const [isOwner, setIsOwner] = useState(false);
@@ -152,7 +154,7 @@ export default function DashboardPage() {
             .range(from, to)
         );
       const failedSince = new Date(Date.now() - FAILED_NOTICE_DAYS * 24 * 60 * 60 * 1000).toISOString();
-      const [waitingRows, postedRows, draftRows, failedRes, upcomingRes] = await Promise.all([
+      const [waitingRows, postedRows, draftRows, failedRes, upcomingRes, pendingRes] = await Promise.all([
         rowsWith(WAITING_STATUSES),
         rowsWith(["posted"]),
         rowsWith(["draft"]),
@@ -171,6 +173,12 @@ export default function DashboardPage() {
           .gte("scheduled_for", new Date().toISOString())
           .order("scheduled_for", { ascending: true })
           .limit(60), // rows, one per account: enough to fill the list
+        // Counted in groups, as the Scheduled page does: a group of several posts is one approval.
+        supabase
+          .from("scheduled_posts")
+          .select("id, group_id")
+          .eq("team_id", teamId)
+          .eq("status", "pending_approval"),
       ]);
 
       if (cancelled) return;
@@ -182,6 +190,7 @@ export default function DashboardPage() {
         drafts: draftRows && countPostGroups(draftRows),
       });
       setFailedCount(countPostGroups(failedRes.data));
+      setPendingCount(countPostGroups(pendingRes.data));
       setFailedGroupId(failedRes.data?.[0]?.group_id ?? null);
       setUpcoming(nextPosts(upcomingRes.data, UPCOMING_SHOWN));
       setLoading(false);
@@ -264,6 +273,19 @@ export default function DashboardPage() {
 
       <div className="relative z-10 mx-auto max-w-6xl px-4 pt-10 pb-16 sm:px-6">
         {pastDue && <PastDueBanner isOwner={isOwner} className="mb-4" />}
+
+        {pendingCount > 0 && (
+          <Link
+            href="/scheduled"
+            className="group mb-4 flex items-center justify-between gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-sm text-amber-200 transition-colors hover:bg-amber-500/15"
+          >
+            <span className="flex items-center gap-2">
+              <Clock className="h-4 w-4 shrink-0" weight="fill" />
+              {pendingCount === 1 ? "1 post is" : `${pendingCount} posts are`} waiting for approval.
+            </span>
+            <CaretRight className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5" weight="bold" />
+          </Link>
+        )}
 
         {failedCount > 0 && (
           <Link

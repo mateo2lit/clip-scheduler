@@ -26,7 +26,7 @@ export type ResultRow = {
 export const RESULT_COLUMNS =
   "id, group_id, title, provider, status, scheduled_for, platform_post_id, last_error, privacy_status, youtube_settings, platform_account_id, upload_id, thumbnail_path, posted_at, ig_container_created_at";
 
-export type ResultState = "live" | "unconfirmed" | "only_you" | "processing" | "scheduled" | "failed" | "unknown";
+export type ResultState = "live" | "unconfirmed" | "only_you" | "processing" | "scheduled" | "approval" | "failed" | "unknown";
 
 const MINUTE = 60_000;
 /** The worker looks for due posts every minute, so one this close is as good as started. */
@@ -49,6 +49,9 @@ export function resultState(row: ResultRow, now: number): ResultState {
       return "processing";
     case "scheduled":
       return Date.parse(row.scheduled_for) - now > DUE_SOON_MS ? "scheduled" : "processing";
+    // A post an AI app prepared, also after a retry: nothing goes out before a person approves it.
+    case "pending_approval":
+      return "approval";
     default:
       return "unknown";
   }
@@ -76,6 +79,7 @@ export function resultLine(row: ResultRow, now: number) {
     : failure ? failure.text
     : state === "scheduled" ? whenLabel(row.scheduled_for, new Date(now))
     : state === "processing" ? "Publishing"
+    : state === "approval" ? "Waiting for approval. Review it under Scheduled posts."
     : "Check Scheduled posts for an update.";
   return { id: row.id, provider, state, text, url, action: failure?.action ?? null, dailyLimit: !!failure?.dailyLimit, moved };
 }
@@ -103,6 +107,7 @@ export function resultHeading(states: ResultState[], celebrate: boolean, moved: 
     };
   }
   if (has("failed")) return { title: "Part of your post didn't go through", detail: "" };
+  if (every("approval")) return { title: "Your post is waiting for approval", detail: "" };
   if (every("scheduled")) return { title: "Your post is scheduled", detail: "" };
   if (has("unconfirmed")) return { title: "Waiting for confirmation", detail: "Check YouTube for the latest update." };
   if (has("live") || has("only_you")) return { title: "Part of your post is published", detail: "" };
@@ -127,5 +132,5 @@ export function nextCheckMs(rows: ResultRow[], askingSince: number, now: number)
 
 /** A background tab may have missed its last check, including the one at the time limit. */
 export function checkOnReturn(rows: ResultRow[], now: number) {
-  return rows.some((row) => row.status === "scheduled" || resultState(row, now) === "processing");
+  return rows.some((row) => ["scheduled", "approval", "processing"].includes(resultState(row, now)));
 }

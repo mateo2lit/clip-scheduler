@@ -57,12 +57,17 @@ test("every field has a name for screen readers", () => {
       if (!/^(input|select|textarea)$/.test(tag) || /hidden/.test(attrs.type ?? "")) return;
       if (/file/.test(attrs.type ?? "") && /hidden/.test(attrs.className ?? "")) return; // opened by a named button
       for (let p = node.parent; p; p = p.parent) if (ts.isJsxElement(p) && p.openingElement.tagName.getText() === "label") return;
+      // The chat box's own Field (src/mcp-box/parts.tsx) hands its label's id to the field inside it.
+      if (/mcp-box/.test(f)) for (let p = node.parent; p; p = p.parent) {
+        if (ts.isJsxElement(p) && p.openingElement.tagName.getText() === "Field") return void assert.match(p.openingElement.attributes.getText(), /\blabel=/, where);
+      }
       if (attrs["aria-label"] || attrs["aria-labelledby"]) return;
       if (attrs.id && text.includes(`htmlFor=${attrs.id}`)) return;
       unnamed.push(where);
     });
   }
   assert.deepEqual(unnamed, []);
+  assert.match(fs.readFileSync(path.join(root, "src/mcp-box/parts.tsx"), "utf8"), /<label class="label" for=\{id\}>\{label\}<\/label>[\s\S]*children\(\{ id,/);
 });
 
 test("full-screen overlays use the shared dialog", () => {

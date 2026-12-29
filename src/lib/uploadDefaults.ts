@@ -21,6 +21,8 @@ export async function readPastPosts(db: Db, userId: string): Promise<PastPost[] 
       .select("id, group_id, provider, platform_account_id, privacy_status")
       .eq("user_id", userId)
       .neq("status", "draft")
+      // Prepared by an AI app and not agreed to yet, so nobody chose what it says.
+      .neq("status", "pending_approval")
       .order("created_at", { ascending: false })
       .limit(50);
     return error || !Array.isArray(data) ? null : data;
@@ -38,7 +40,7 @@ export type Selection = { platforms: string[]; accountIds: Record<string, string
 
 type Account = { id: string; profileName: string | null; avatarUrl: string | null };
 export type UploadAccounts = Record<string, Account[]>;
-type AccountRow = { provider: string; id: string; profile_name?: string; avatar_url?: string; needs_reconnect?: boolean };
+type AccountRow = { provider: string; id: string; label?: string | null; profile_name?: string; avatar_url?: string; needs_reconnect?: boolean };
 
 /** An unreadable list isn't evidence that someone needs to connect. */
 export function uploadAccounts(rows: AccountRow[] | null): UploadAccounts | null {
@@ -46,7 +48,7 @@ export function uploadAccounts(rows: AccountRow[] | null): UploadAccounts | null
   const lists: UploadAccounts = {};
   for (const row of rows) {
     if (!row.provider || !row.id || row.needs_reconnect) continue;
-    (lists[row.provider] ??= []).push({ id: row.id, profileName: row.profile_name || null, avatarUrl: row.avatar_url || null });
+    (lists[row.provider] ??= []).push({ id: row.id, profileName: row.label || row.profile_name || null, avatarUrl: row.avatar_url || null });
   }
   return lists;
 }

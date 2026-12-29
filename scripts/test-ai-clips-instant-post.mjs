@@ -109,6 +109,9 @@ function loadWorker(db) {
     "@/lib/postOptions": { blueskyExtras: () => ({}), tiktokPostInfoExtras: () => ({}), youtubeExtras: () => ({}), instagramContainerExtras: () => ({}), pinterestExtras: () => ({}) },
     "@/lib/blueskyUpload": {},
     "@/lib/renderGate": renderGateModule,
+    // These rows have no `source` (website rows), which the real check publishes without a query;
+    // it is tested in test-worker-claim-approval.mjs.
+    "@/lib/services/claimApproval": { approvalAtClaim: async () => "publish" },
   }, { env: { WORKER_SECRET: "s" } });
 }
 
@@ -189,6 +192,8 @@ function routeMocks(db, dispatched) {
     },
     "@/lib/renderGate": renderGateModule,
     "@/lib/activeJobs": activeJobs,
+    "@/lib/services/posts": { NOT_SKIPPED_APPROVAL_FILTER: "source.eq.web,approved_at.not.is.null", POST_COLUMNS: "*", retryForApproval: async () => [],
+      skippedApproval: () => false, isMissingColumn: (e) => e?.code === "42703" || e?.code === "PGRST204" },
   };
 }
 
@@ -430,7 +435,15 @@ test("a second retry cannot replace a new render or revive posts twice", async (
   assert.equal(eqArg(claim,"render_job_id"),"b1");
   assert.equal(eqArg(claim,"team_id"),"t");
   assert.ok(claim.ops.includes("in"));
-  assert.ok(!db.queries.some(q=>q.table==="scheduled_posts"));
+  // Approval must be checked before claiming the upload. A lost claim
+  // permits precisely this read and no change to any scheduled post.
+  const posts=db.queries.filter(q=>q.table==="scheduled_posts");
+  assert.equal(posts.length,1);
+  assert.deepEqual(posts[0].ops,["select","eq","eq","eq","eq"]);
+  assert.equal(posts[0].payload,null);
+  assert.equal(eqArg(posts[0],"team_id"),"t");
+  assert.equal(eqArg(posts[0],"upload_id"),"up1");
+  assert.ok(db.queries.indexOf(posts[0])<db.queries.indexOf(claim));
   assert.equal(dispatched.length,0);
 });
 

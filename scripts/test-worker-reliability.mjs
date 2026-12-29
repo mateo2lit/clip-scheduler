@@ -316,6 +316,8 @@ test("a processing post whose account was disconnected fails without touching an
     const r = await run({ posts: [processing({ provider, platform_account_id: null })], accounts: [account({ id: "other", provider })] });
     assert.equal(r.row().status, "failed", provider);
     assert.match(r.row().last_error, provider === "bluesky" ? /disconnected before this could be posted/ : /disconnected before we could confirm/);
+    // YouTube's id is not kept without its account; the message above then makes Retry ask first.
+    assert.equal(r.row().ig_container_id === null, provider === "youtube", provider);
     assert.equal(r.calls.instagram.length + r.calls.tiktokToken.length + r.calls.youtubeApi.length + r.calls.bluesky.length, 0, provider);
   }
 });

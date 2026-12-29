@@ -180,6 +180,11 @@ test("it keeps asking while something is processing, less and less often, and th
   assert.equal(lib.checkOnReturn(busy, NOW + lib.STOP_ASKING_MS), true);
   assert.equal(lib.checkOnReturn([row({ status: "scheduled", scheduled_for: at(10) })], NOW + lib.STOP_ASKING_MS), true);
   assert.equal(lib.checkOnReturn([row()], NOW + lib.STOP_ASKING_MS), false);
+  // Prepared by an AI app: nothing to wait for until a person approved it, then the page looks again.
+  const pending = [row({ status: "pending_approval", posted_at: null, platform_post_id: null })];
+  assert.equal(lib.nextCheckMs(pending, NOW, NOW), null);
+  assert.equal(lib.checkOnReturn(pending, NOW), true);
+  assert.match(render(pending), /Your post is waiting for approval.*Review it under Scheduled posts/);
   assert.match(stopped, />Check again</);
 });
 

@@ -10,7 +10,16 @@ import { humanizePostError } from "@/lib/postErrorMessages";
 import { PostsHeader, PostSectionHeading, ProviderIcon, providerLabel, thumbnailSize } from "@/components/PostList";
 import { AppNav } from "@/components/AppNav";
 import { WAITING_STATUSES } from "@/lib/postCounts";
-import { computeGroupStatus, groupScheduledFor, type GroupStatus } from "@/lib/postGroupStatus";
+import {
+  WAITING_SECTION_LABEL,
+  canApproveGroup,
+  cancelConfirmText,
+  computeGroupStatus,
+  groupScheduledFor,
+  overdueWaiting,
+  ownAccountIdsFrom,
+  type GroupStatus,
+} from "@/lib/postGroupStatus";
 import { describeFailures, mayBeLiveQuestion, retryPosts, runPerPost, sendAction } from "@/lib/postActions";
 import { buildEditPatches, buildEditSections, textEditTookEffect, type EditSection } from "@/lib/scheduledEdit";
 import { PAST_TIME_MESSAGE, isPastTime, toLocalInput } from "@/lib/calendarRange";
@@ -93,6 +102,9 @@ function groupPosts(posts: ScheduledPost[]): PostGroup[] {
 }
 
 function getGroupStatusDisplay(group: PostGroup) {
+  if (group.groupStatus === "pending_approval") {
+    return { text: "Waiting for approval", color: "text-amber-400", pulse: false };
+  }
   if (group.groupStatus === "failed") {
     return { text: "Failed", color: "text-red-400", pulse: false };
   }
@@ -159,6 +171,8 @@ export default function ScheduledPage() {
   // upload_id → render_status, for AI Clips posts whose captions are still rendering
   const [renderStatuses, setRenderStatuses] = useState<Record<string, string | null>>({});
   const [loading, setLoading] = useState(true);
+  // Ids of the accounts the signed-in user connected in this team: only they approve those posts.
+  const [ownAccountIds, setOwnAccountIds] = useState<string[] | null>(null);
   const [retrying, setRetrying] = useState<string | null>(null);
   const [canceling, setCanceling] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; type: "success" | "error" } | null>(null);
@@ -202,7 +216,7 @@ export default function ScheduledPage() {
       .from("scheduled_posts")
       .select("id, title, description, provider, scheduled_for, status, created_at, last_error, group_id, thumbnail_path, upload_id, platform_account_id")
       .eq("team_id", teamIdRef.current)
-      .in("status", ["scheduled", "posting", "ig_processing", "failed"])
+      .in("status", ["scheduled", "pending_approval", "posting", "ig_processing", "failed"])
       .order("scheduled_for", { ascending: true });
 
     if (gen !== fetchGenRef.current) return; // stale: something newer happened meanwhile
@@ -289,10 +303,15 @@ export default function ScheduledPage() {
         return;
       }
 
-      // Account names are extra detail: the list works without them.
+      // Account names are extra detail: the list works without them. The server also marks the
+      // accounts this user connected; until then the approve button stays hidden.
       fetch("/api/platform-accounts", { headers })
         .then((res) => res.json())
-        .then((json) => { if (json?.ok && !cancelled) setAccountNames(accountNamesWhenSeveral(json.data ?? [])); })
+        .then((json) => {
+          if (cancelled) return;
+          if (json?.ok) setAccountNames(accountNamesWhenSeveral(json.data ?? []));
+          setOwnAccountIds(ownAccountIdsFrom(json));
+        })
         .catch(() => {});
 
       await fetchPosts();
@@ -438,8 +457,10 @@ export default function ScheduledPage() {
   const [filter, setFilter] = useState<"all" | "queued" | "review">("all");
   // A partial failure can still have destinations waiting to publish.
   const queued = groups.filter((group) => group.posts.some((post) => WAITING_STATUSES.includes(post.status)));
+  // Everything a person has to act on: failed posts, failed captions, and posts waiting for approval.
   const review = groups.filter((group) => group.posts.some((post) =>
-    post.status === "failed" || (post.status === "scheduled" && post.upload_id && renderStatuses[post.upload_id] === "failed")
+    post.status === "failed" || post.status === "pending_approval" ||
+    (post.status === "scheduled" && post.upload_id && renderStatuses[post.upload_id] === "failed")
   ));
   const filters = [
     { key: "all", label: "All", count: groups.length },
@@ -452,7 +473,8 @@ export default function ScheduledPage() {
   // Group by date label
   const byDate: { label: string; groups: PostGroup[] }[] = [];
   for (const group of visibleGroups) {
-    const label = getScheduledGroupLabel(group.scheduled_for);
+    // A group waiting for approval goes out only once approved, so a passed time is not "Earlier".
+    const label = overdueWaiting(group.groupStatus, group.scheduled_for, Date.now()) ? WAITING_SECTION_LABEL : getScheduledGroupLabel(group.scheduled_for);
     const existing = byDate.find((d) => d.label === label);
     if (existing) existing.groups.push(group);
     else byDate.push({ label, groups: [group] });
@@ -543,6 +565,8 @@ export default function ScheduledPage() {
                     const statusInfo = getGroupStatusDisplay(group);
                     const failedPosts = group.posts.filter((p) => p.status === "failed");
                     const waitingPosts = group.posts.filter((p) => p.status === "scheduled");
+                    // Neither has started going out, so both can still be cancelled.
+                    const cancellablePosts = group.posts.filter((p) => p.status === "scheduled" || p.status === "pending_approval");
                     const renders = renderRetryTargets(group.posts, renderStatuses);
                     const failedPostIds = failedPosts.filter(p => !p.upload_id || p.last_error !== RENDER_FAILED_MESSAGE).map(p => p.id);
                     const hasFailed = failedPosts.length > 0;
@@ -717,13 +741,16 @@ export default function ScheduledPage() {
                                         ? "border-red-500/30 bg-red-500/10 text-red-300"
                                         : post.status === "posting" || post.status === "ig_processing"
                                         ? "border-amber-500/30 bg-amber-500/10 text-amber-300 animate-pulse"
+                                        : post.status === "pending_approval"
+                                        ? "border-amber-500/30 bg-amber-500/10 text-amber-300"
                                         : "border-transparent bg-white/[0.06] text-white/80"
                                     }`}
-                                    title={`${providerLabel(post.provider)}${account ? ` (${account})` : ""}: ${post.status}${post.last_error ? ` — ${humanizePostError(post.provider, post.last_error)}` : ""}`}
+                                    title={`${providerLabel(post.provider)}${account ? ` (${account})` : ""}: ${post.status === "pending_approval" ? "needs approval" : post.status}${post.last_error ? ` — ${humanizePostError(post.provider, post.last_error)}` : ""}`}
                                   >
                                     <ProviderIcon provider={post.provider} />
                                     {providerLabel(post.provider)}
                                     {account && <span className="max-w-[120px] truncate font-normal text-white/60">{account}</span>}
+                                    {post.status === "pending_approval" && <span>· Needs approval</span>}
                                     {post.status === "scheduled" && post.upload_id && renderStatuses[post.upload_id] === "rendering" && (
                                       <span className="text-violet-300" title={WAITING_FOR_CAPTIONS.why}>· {WAITING_FOR_CAPTIONS.label}</span>
                                     )}
@@ -748,6 +775,15 @@ export default function ScheduledPage() {
                                     {editLoading === group.groupId ? "Opening..." : "Edit"}
                                   </button>
                                 )}
+                                {group.groupStatus === "pending_approval" && canApproveGroup(group.posts, ownAccountIds) && (
+                                  // Changed and approved on the approval page, by the person who connected the accounts; no Edit here.
+                                  <Link
+                                    href={`/approve/${group.groupId}`}
+                                    className="inline-flex min-h-11 items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-3.5 text-xs font-medium text-amber-300 transition-colors hover:bg-amber-500/20 sm:min-h-9 sm:px-3"
+                                  >
+                                    Review and approve
+                                  </Link>
+                                )}
                                 {renders.size > 0 && (
                                   <button
                                     onClick={() => retryRenders(group.groupId, renders)}
@@ -767,13 +803,13 @@ export default function ScheduledPage() {
                                   </button>
                                 )}
                                 {/* A platform that is already publishing cannot be cancelled, so it gets no button. */}
-                                {waitingPosts.length > 0 && (
+                                {cancellablePosts.length > 0 && (
                                   <button
-                                    onClick={() => removePosts(group.groupId, waitingPosts, `Cancel ${waitingPosts.length > 1 ? "these scheduled posts" : "this scheduled post"}?`)}
+                                    onClick={() => removePosts(group.groupId, cancellablePosts, cancelConfirmText(cancellablePosts.map((p) => p.status)))}
                                     disabled={canceling === group.groupId}
                                     className="inline-flex min-h-11 items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3.5 text-xs font-medium text-white/60 transition-colors hover:border-red-500/20 hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50 sm:min-h-9 sm:px-3"
                                   >
-                                    {canceling === group.groupId ? "Canceling..." : waitingPosts.length < group.posts.length ? "Cancel waiting" : "Cancel"}
+                                    {canceling === group.groupId ? "Canceling..." : cancellablePosts.length < group.posts.length ? "Cancel waiting" : "Cancel"}
                                   </button>
                                 )}
                                 {hasFailed && (

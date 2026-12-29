@@ -138,7 +138,7 @@ export default function PostedPage() {
         if (acctJson.ok) {
           const map = new Map<string, AccountInfo>();
           for (const a of acctJson.data ?? []) {
-            map.set(a.id, { profileName: a.profile_name || a.label || null });
+            map.set(a.id, { profileName: a.label || a.profile_name || null });
           }
           setAccountMap(map);
         }

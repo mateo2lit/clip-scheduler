@@ -28,7 +28,7 @@ test("the accounts list goes from the oldest connection to the newest, with only
       "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db }, "@/lib/googleRevoke": {},
       "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "u", role: "owner" }) } });
     const { data } = await (await route.GET(new Request("https://clipdash.test/api/platform-accounts"))).json();
-    const shown = ["id", "provider", "created_at", "updated_at", "expiry", "profile_name", "avatar_url", "label", "needs_reconnect"];
+    const shown = ["id", "provider", "created_at", "updated_at", "expiry", "profile_name", "avatar_url", "label", "needs_reconnect", "own"];
     for (const a of data) assert.deepEqual(Object.keys(a).filter((k) => !shown.includes(k)), []);
     return data.map((a) => a.id);
   };

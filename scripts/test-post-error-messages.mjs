@@ -6,15 +6,18 @@
 // It cost a real debugging session — the user reconnected repeatedly because the
 // message told them to.
 
+import test from "node:test";
+import assert from "node:assert/strict";
 import { humanizePostError } from "../src/lib/postErrorMessages.ts";
 import * as rules from "../src/lib/postingRules.ts";
 import { RENDER_FAILED_MESSAGE } from "../src/lib/renderGate.ts";
 
-let failures = 0;
+/** One node:test test per check: equal to `expected`, or `expected(actual)` is true. */
 function check(label, actual, expected) {
-  const ok = typeof expected === "function" ? expected(actual) : actual === expected;
-  if (!ok) failures++;
-  console.log(`${ok ? "PASS" : "FAIL"}  ${label}${ok ? "" : `\n        got ${JSON.stringify(actual)}`}`);
+  test(label, () => {
+    if (typeof expected === "function") assert.ok(expected(actual), `got ${JSON.stringify(actual)}`);
+    else assert.equal(actual, expected);
+  });
 }
 
 // --- The real production error --------------------------------------------
@@ -186,5 +189,9 @@ for (const own of [
   RENDER_FAILED_MESSAGE, "Couldn't load this post's video. Retry the post.",
 ]) check(`whole: ${own.slice(0, 40)}`, humanizePostError("x", own), own);
 
-console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
-process.exit(failures === 0 ? 0 : 1);
+// The worker's own error for a post whose upload row is gone carries an internal id; it must never be shown raw.
+const UPLOAD_GONE = "Upload row not found for upload_id=00000000-0000-4000-8000-000000000041";
+for (const provider of ["bluesky", "youtube", null]) {
+  check(`a missing upload is explained, not shown raw (${provider})`, humanizePostError(provider, UPLOAD_GONE),
+    (s) => !s.includes("upload_id") && !s.includes("00000000") && /video/i.test(s) && /upload it again/i.test(s));
+}

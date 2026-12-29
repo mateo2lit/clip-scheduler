@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Script from "next/script";
+import { Analytics } from "@/components/Analytics";
 import { HtmlRoot, OnEnglishPages } from "@/components/public/RouteLanguage";
 import { SoftwareSchema } from "@/components/public/SoftwareSchema";
 import { site } from "@/lib/i18n/messages/en/site";
@@ -54,19 +54,7 @@ export default function RootLayout({
         />
       </head>
       <body>
-        <Script src="https://www.googletagmanager.com/gtag/js?id=G-JMCPTQSXGB" strategy="afterInteractive" />
-        <Script id="gtag-init" strategy="afterInteractive">{`
-          window.dataLayer = window.dataLayer || [];
-          function gtag(){dataLayer.push(arguments);}
-          gtag('js', new Date());
-          gtag('config', 'G-JMCPTQSXGB', {
-            campaign_source: new URLSearchParams(window.location.search).get('utm_source') || undefined,
-            campaign_medium: new URLSearchParams(window.location.search).get('utm_medium') || undefined,
-            campaign_name: new URLSearchParams(window.location.search).get('utm_campaign') || undefined,
-            campaign_term: new URLSearchParams(window.location.search).get('utm_term') || undefined,
-            campaign_content: new URLSearchParams(window.location.search).get('utm_content') || undefined
-          });
-        `}</Script>
+        <Analytics />
         <OnEnglishPages><SoftwareSchema locale="en" site={site} /></OnEnglishPages>
         <SignupSourceCapture />
         {children}
