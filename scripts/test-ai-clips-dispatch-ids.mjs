@@ -9,6 +9,8 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import * as minutes from "../src/lib/aiClipMinutes.ts";
+import * as twitch from "../src/lib/aiClips/twitch.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const URL_IN = "https://www.twitch.tv/videos/123456789";
@@ -50,6 +52,8 @@ function load(relative, db, dispatchStatus = 204, reap = async () => {}) {
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "@/lib/supabaseAdmin": { supabaseAdmin: db },
     "@/lib/teamAuth": { getTeamContext: async () => ({ ok: true, ctx: { teamId: "team-1", userId: "user-1" } }) },
+    "@/lib/aiClipMinutes": minutes,
+    "@/lib/aiClips/twitch": twitch,
     "@/lib/aiClipJobs": { reapStaleAiClipJobs: reap },
   };
   const exports = {};
@@ -201,7 +205,11 @@ test("the minutes shown count every job this month, not just the ones listed", a
 test("an http Twitch link is stored as https, the only kind the runner downloads", async () => {
   for (const [given, stored] of [["http://www.twitch.tv/videos/1", "https://www.twitch.tv/videos/1"],
     [" https://WWW.Twitch.tv/videos/1 ", "https://www.twitch.tv/videos/1"], ["ftp://www.twitch.tv/videos/1", null],
-    ["https://twitch.tv.example/videos/1", null]]) {
+    ["https://twitch.tv.example/videos/1", null],
+    ["m.twitch.tv/videos/123456789/?t=2h&share=abc", URL_IN],
+    ["twitch.tv/videos/123456789", URL_IN],
+    ["https://www.twitch.tv/creator", null], ["https://www.twitch.tv/videos/fake", null],
+    ["https://username@www.twitch.tv/videos/123", null], ["https://youtube.com/watch?v=id", null]]) {
     const db = fakeDb({ teams: ACTIVE_TEAM, ai_clip_jobs: () => ({ data: [], error: null }) });
     const res = await postLink(load("src/app/api/ai-clips/prepare-url/route.ts", db), given);
     assert.equal(res.status, stored ? 200 : 400, given);
@@ -217,4 +225,25 @@ test("reading one job first closes the team's dead jobs, so an open page doesn't
   const res = await route.exports.GET(new Request("https://clipdash.test/api/ai-clips/job-1"), { params: { id: "job-1" } });
   assert.equal((await res.json()).job.status, "failed");
   assert.deepEqual(calls, [["team-1", 0]], "closed before the job is read");
+});
+
+test("job creation stops when the plan, active project or allowance cannot be verified", async () => {
+  for (const step of ["teams", "active", "usage", "empty", "racing"]) {
+    const unavailable = {error:{message:"temporary"}};
+    const db = fakeDb({
+      teams: step === "teams" ? () => unavailable : ACTIVE_TEAM,
+      ai_clip_jobs: q => {
+        if (step === "active" && q.ops.includes("in")) return unavailable;
+        if (step === "usage" && q.ops.includes("gte")) return unavailable;
+        if (step === "empty" && q.ops.includes("gte")) return {data:null,error:null};
+        if (step === "racing" && q.ops.includes("insert")) return {error:{code:"23505"}};
+        return {data:[], error:null};
+      },
+    });
+    const route = load("src/app/api/ai-clips/prepare-url/route.ts", db);
+    const res = await postLink(route);
+    assert.equal(res.status, step==="racing"?409:503, step);
+    assert.equal(route.dispatches.length,0);
+    assert.equal(db.queries.filter(q=>q.ops.includes("insert")).length,step==="racing"?1:0);
+  }
 });

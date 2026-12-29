@@ -3,6 +3,9 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 
 import { reapStaleAiClipJobs } from "@/lib/aiClipJobs";
+import { normaliseTwitchUrl } from "@/lib/aiClips/twitch";
+import { minutesUsedThisMonth } from "@/lib/aiClipMinutes";
+
 export const runtime = "nodejs";
 export const maxDuration = 30;
 
@@ -10,22 +13,6 @@ const MONTHLY_CREDIT_LIMIT = 300; // minutes of source video per month
 
 const GITHUB_PAT = process.env.GITHUB_PAT!;
 const GITHUB_REPO = process.env.GITHUB_REPO || "mateo2lit/clip-scheduler";
-
-// YouTube is not here on purpose: it blocks downloads from GitHub's servers ("sign in to
-// confirm you're not a bot"), so YouTube videos have to be uploaded as files.
-const ALLOWED_DOMAINS = ["twitch.tv", "www.twitch.tv", "m.twitch.tv"];
-
-/** The link to store and download, or null when it isn't a Twitch link. The runner takes https only. */
-function normaliseTwitchUrl(rawUrl: string): string | null {
-  try {
-    const url = new URL(rawUrl);
-    if (url.protocol === "http:") url.protocol = "https:";
-    if (url.protocol !== "https:") return null;
-    return ALLOWED_DOMAINS.some((d) => url.hostname === d || url.hostname.endsWith("." + d)) ? url.href : null;
-  } catch {
-    return null;
-  }
-}
 
 async function dispatchWorkflow(inputs: Record<string, string>) {
   if (process.env.AI_CLIPS_RUNNER) return (await import("@/lib/dispatchClipWorker")).dispatchClipWorker("generate",inputs.job_id);
@@ -43,8 +30,7 @@ async function dispatchWorkflow(inputs: Record<string, string>) {
     }
   );
   if (!res.ok) {
-    const err = await res.text();
-    throw new Error(`GitHub dispatch failed (${res.status}): ${err.slice(0, 200)}`);
+    throw new Error("Processing unavailable");
   }
 }
 
@@ -55,12 +41,13 @@ export async function POST(req: Request) {
     const { userId, teamId } = result.ctx;
 
     // Plan gate: Team plan only
-    const { data: team } = await supabaseAdmin
+    const { data: team, error: teamError } = await supabaseAdmin
       .from("teams")
       .select("plan, plan_status")
       .eq("id", teamId)
       .single();
 
+    if (teamError) return NextResponse.json({ ok: false, error: "Couldn't check your plan. Please try again." }, {status: 503});
     if (
       !team ||
       team.plan !== "team" ||
@@ -73,7 +60,7 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const clip_count = Math.min(10, Math.max(3, Number(body.clip_count) || 5));
+    const clip_count = Math.min(10, Math.max(3, Math.round(Number(body.clip_count) || 5)));
     const rawUrl: string = String(body.source_url || "").trim();
     const genre = body.genre || "auto";
     const clip_length = body.clip_length || "auto";
@@ -86,7 +73,7 @@ export async function POST(req: Request) {
     const source_url = normaliseTwitchUrl(rawUrl);
     if (!source_url) {
       return NextResponse.json(
-        { ok: false, error: "Only Twitch VOD links are supported. For YouTube videos, upload the file." },
+        { ok: false, error: "Paste a Twitch video link like twitch.tv/videos/123456 or upload a file." },
         { status: 400 }
       );
     }
@@ -96,14 +83,17 @@ export async function POST(req: Request) {
     await reapStaleAiClipJobs(teamId);
 
     // Block if a job is already actively running for this team
-    const { data: activeJobs } = await supabaseAdmin
+    const { data: activeJobs, error: activeError } = await supabaseAdmin
       .from("ai_clip_jobs")
       .select("id")
       .eq("team_id", teamId)
       .in("status", ["pending", "uploading", "transcribing", "detecting", "cutting"])
       .limit(1);
 
-    if (activeJobs && activeJobs.length > 0) {
+    if (activeError || !activeJobs) return NextResponse.json(
+      { ok: false, error: "Couldn't check for other projects. Please try again." }, {status: 503}
+    );
+    if (activeJobs.length > 0) {
       return NextResponse.json(
         { ok: false, error: "A job is already running. Please wait for it to finish." },
         { status: 409 }
@@ -112,20 +102,9 @@ export async function POST(req: Request) {
 
     // Monthly credit check. The video's length isn't known until it's downloaded, so this only
     // stops a team with nothing left; the runner records the real length on the job.
-    const startOfMonth = new Date();
-    startOfMonth.setDate(1);
-    startOfMonth.setHours(0, 0, 0, 0);
-
-    const { data: usageRows } = await supabaseAdmin
-      .from("ai_clip_jobs")
-      .select("source_duration_minutes")
-      .eq("team_id", teamId)
-      .neq("status", "failed")
-      .gte("created_at", startOfMonth.toISOString());
-
-    const creditsUsed = (usageRows ?? []).reduce(
-      (sum, row) => sum + (row.source_duration_minutes ?? 0),
-      0
+    const creditsUsed = await minutesUsedThisMonth(supabaseAdmin, teamId);
+    if (creditsUsed === null) return NextResponse.json(
+      { ok: false, error: "Couldn't check your remaining minutes. Please try again." }, {status: 503}
     );
 
     if (creditsUsed >= MONTHLY_CREDIT_LIMIT) {
@@ -159,6 +138,9 @@ export async function POST(req: Request) {
         moment_prompt,
       });
 
+    if (insertErr?.code === "23505") return NextResponse.json(
+      { ok: false, error: "Another project just started. Open it from AI Clips." }, {status: 409}
+    );
     if (insertErr) {
       return NextResponse.json({ ok: false, error: "Failed to create job." }, { status: 500 });
     }
@@ -169,14 +151,14 @@ export async function POST(req: Request) {
       // reads them, and the team and user, from the row inserted above.
       try {
         await dispatchWorkflow({ job_id: jobId });
-      } catch (dispatchErr: any) {
+      } catch {
         // Nothing will ever work on this job, so close it or it blocks the team's next one.
-        console.error("ai-clips dispatch failed:", dispatchErr?.message);
+        console.error("AI Clips could not start the video.");
         const message = "We couldn't start this job. Please try again in a few minutes.";
         await supabaseAdmin
           .from("ai_clip_jobs")
           .update({ status: "failed", error: message, updated_at: new Date().toISOString() })
-          .eq("id", jobId);
+          .eq("id", jobId).eq("status", "uploading");
         return NextResponse.json({ ok: false, error: message }, { status: 502 });
       }
     }
@@ -184,7 +166,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, jobId });
   } catch (e: any) {
     return NextResponse.json(
-      { ok: false, error: e?.message || "Unknown error" },
+      { ok: false, error: "Could not start this project. Please try again." },
       { status: 500 }
     );
   }

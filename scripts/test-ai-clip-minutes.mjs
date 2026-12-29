@@ -67,3 +67,16 @@ test("the allowance is the same number everywhere", () => {
   assert.match(script, new RegExp(`^MONTHLY_MINUTES = ${minutes.MONTHLY_MINUTES}\\r?$`, "m"));
   assert.match(script, new RegExp(`^TOLERANCE_MINUTES = ${minutes.TOLERANCE_MINUTES}\\r?$`, "m"));
 });
+
+test("the month starts in UTC and decimal minutes are added numerically", async () => {
+  const fake = fakeSupabase({
+    ai_clip_jobs: [
+      {id:"a", team_id:"t", status:"done", source_duration_minutes:"0.1", created_at:"2026-12-01T00:00:00Z"},
+      {id:"b", team_id:"t", status:"done", source_duration_minutes:"0.2", created_at:"2026-12-01T00:01:00Z"},
+      {id:"c", team_id:"t", status:"done", source_duration_minutes:"80", created_at:"2026-11-30T23:59:59Z"},
+    ],
+  });
+  const lib=loadTs("src/lib/aiClipMinutes.ts",{now:NOW});
+  assert.equal(await lib.minutesUsedThisMonth(fake.client,"t"),0.3);
+  assert.equal(await lib.minutesUsedThisMonth(fake.client,"t","b"),0.1);
+});

@@ -3,6 +3,8 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { reapStaleAiClipJobs } from "@/lib/aiClipJobs";
 
+import { minutesUsedThisMonth } from "@/lib/aiClipMinutes";
+
 export const runtime = "nodejs";
 
 export async function GET(req: Request) {
@@ -26,23 +28,14 @@ export async function GET(req: Request) {
       .limit(20);
 
     if (error) {
-      return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+      return NextResponse.json({ ok: false, error: "Could not load your projects. Please try again." }, { status: 500 });
     }
 
     // Compute credits used this month
-    const startOfMonth = new Date();
-    startOfMonth.setDate(1);
-    startOfMonth.setHours(0, 0, 0, 0);
-
-    // Its own query: the list above stops at the latest 20 jobs, and the monthly limit counts them all
-    const { data: usageRows } = await supabaseAdmin
-      .from("ai_clip_jobs")
-      .select("source_duration_minutes")
-      .eq("team_id", teamId)
-      .neq("status", "failed")
-      .gte("created_at", startOfMonth.toISOString());
-
-    const creditsUsed = (usageRows ?? []).reduce((sum, j) => sum + (j.source_duration_minutes ?? 0), 0);
+    const creditsUsed = await minutesUsedThisMonth(supabaseAdmin, teamId);
+    if (creditsUsed === null) return NextResponse.json(
+      { ok: false, error: "Couldn't check your remaining minutes. Please try again." }, {status: 503}
+    );
 
     return NextResponse.json({ ok: true, data: (data ?? []).map(row=>({
       ...row,
@@ -51,7 +44,7 @@ export async function GET(req: Request) {
     })), creditsUsed });
   } catch (e: any) {
     return NextResponse.json(
-      { ok: false, error: e?.message || "Unknown error" },
+      { ok: false, error: "Could not load your projects. Please try again." },
       { status: 500 }
     );
   }

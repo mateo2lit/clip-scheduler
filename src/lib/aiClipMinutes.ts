@@ -11,19 +11,26 @@ export const TOLERANCE_MINUTES = 1;
 type Db = { from(table: string): any };
 
 /** Minutes of the team's jobs this month, without failed ones and without `exceptJobId`. Null when unreadable. */
-export async function minutesUsedThisMonth(db: Db, teamId: string, exceptJobId: string): Promise<number | null> {
+export async function minutesUsedThisMonth(db: Db, teamId: string, exceptJobId?: string): Promise<number | null> {
   const startOfMonth = new Date();
-  startOfMonth.setDate(1);
-  startOfMonth.setHours(0, 0, 0, 0);
-  const { data, error } = await db
+  startOfMonth.setUTCDate(1);
+  startOfMonth.setUTCHours(0, 0, 0, 0);
+  let query = db
     .from("ai_clip_jobs")
     .select("source_duration_minutes")
     .eq("team_id", teamId)
     .neq("status", "failed")
-    .neq("id", exceptJobId)
     .gte("created_at", startOfMonth.toISOString());
-  if (error) return null;
-  return (data ?? []).reduce((sum: number, row: any) => sum + (row.source_duration_minutes ?? 0), 0);
+  if (exceptJobId) query = query.neq("id", exceptJobId);
+  const { data, error } = await query;
+  if (error || !Array.isArray(data)) return null;
+  let used = 0;
+  for (const row of data) {
+    const minutes = Number(row.source_duration_minutes ?? 0);
+    if (!Number.isFinite(minutes) || minutes < 0) return null;
+    used += minutes;
+  }
+  return +used.toFixed(8);
 }
 
 export function tooLongMessage(minutes: number, left: number): string {

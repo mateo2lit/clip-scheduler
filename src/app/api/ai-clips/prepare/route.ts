@@ -3,6 +3,8 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 
 import { reapStaleAiClipJobs } from "@/lib/aiClipJobs";
+import { minutesUsedThisMonth } from "@/lib/aiClipMinutes";
+
 export const runtime = "nodejs";
 export const maxDuration = 30;
 
@@ -15,12 +17,13 @@ export async function POST(req: Request) {
     const { userId, teamId } = result.ctx;
 
     // Plan gate: Team plan only
-    const { data: team } = await supabaseAdmin
+    const { data: team, error: teamError } = await supabaseAdmin
       .from("teams")
       .select("plan, plan_status")
       .eq("id", teamId)
       .single();
 
+    if (teamError) return NextResponse.json({ ok: false, error: "Couldn't check your plan. Please try again." }, {status: 503});
     if (
       !team ||
       team.plan !== "team" ||
@@ -33,7 +36,7 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const clip_count = Math.min(10, Math.max(3, Number(body.clip_count) || 5));
+    const clip_count = Math.min(10, Math.max(3, Math.round(Number(body.clip_count) || 5)));
     const source_duration_minutes = Number(body.source_duration_minutes) || 0;
     const genre = body.genre || "auto";
     const clip_length = body.clip_length || "auto";
@@ -58,14 +61,17 @@ export async function POST(req: Request) {
     await reapStaleAiClipJobs(teamId);
 
     // Block if a job is already actively running for this team
-    const { data: activeJobs } = await supabaseAdmin
+    const { data: activeJobs, error: activeError } = await supabaseAdmin
       .from("ai_clip_jobs")
       .select("id")
       .eq("team_id", teamId)
       .in("status", ["pending", "uploading", "transcribing", "detecting", "cutting"])
       .limit(1);
 
-    if (activeJobs && activeJobs.length > 0) {
+    if (activeError || !activeJobs) return NextResponse.json(
+      { ok: false, error: "Couldn't check for other projects. Please try again." }, {status: 503}
+    );
+    if (activeJobs.length > 0) {
       return NextResponse.json(
         { ok: false, error: "A job is already running. Please wait for it to finish before starting another." },
         { status: 409 }
@@ -73,20 +79,9 @@ export async function POST(req: Request) {
     }
 
     // Monthly credit check
-    const startOfMonth = new Date();
-    startOfMonth.setDate(1);
-    startOfMonth.setHours(0, 0, 0, 0);
-
-    const { data: usageRows } = await supabaseAdmin
-      .from("ai_clip_jobs")
-      .select("source_duration_minutes")
-      .eq("team_id", teamId)
-      .neq("status", "failed")
-      .gte("created_at", startOfMonth.toISOString());
-
-    const creditsUsed = (usageRows ?? []).reduce(
-      (sum, row) => sum + (row.source_duration_minutes ?? 0),
-      0
+    const creditsUsed = await minutesUsedThisMonth(supabaseAdmin, teamId);
+    if (creditsUsed === null) return NextResponse.json(
+      { ok: false, error: "Couldn't check your remaining minutes. Please try again." }, {status: 503}
     );
 
     if (creditsUsed + source_duration_minutes > MONTHLY_CREDIT_LIMIT) {
@@ -134,6 +129,9 @@ export async function POST(req: Request) {
         moment_prompt,
       });
 
+    if (insertErr?.code === "23505") return NextResponse.json(
+      { ok: false, error: "Another project just started. Open it from AI Clips." }, {status: 409}
+    );
     if (insertErr) {
       return NextResponse.json(
         { ok: false, error: "Failed to create job." },
@@ -149,7 +147,7 @@ export async function POST(req: Request) {
     });
   } catch (e: any) {
     return NextResponse.json(
-      { ok: false, error: e?.message || "Unknown error" },
+      { ok: false, error: "Could not start this project. Please try again." },
       { status: 500 }
     );
   }

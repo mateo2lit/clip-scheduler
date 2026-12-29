@@ -7,6 +7,7 @@ import { supabase } from "@/app/login/supabaseClient";
 import { UPLOAD_INSTEAD, YOUTUBE_LINK_UNSUPPORTED, isDownloadFailure } from "@/app/ai-clips/waitCopy";
 import { SubtitleStyle, DEFAULT_SUBTITLE_STYLE } from "@/app/ai-clips/types";
 import { SubtitleStylePicker } from "@/components/ai-clips/SubtitleStylePicker";
+import { normaliseTwitchUrl } from "@/lib/aiClips/twitch";
 import { TwitchLogo, CaretRight, CaretDown, FilmStrip, SlidersHorizontal, Sparkle, X, Clock } from "@phosphor-icons/react/dist/ssr";
 import { SourceMark } from "@/components/ai-clips/SourceMark";
 import { mkvDuration } from "@/lib/aiClips/mkvDuration";
@@ -453,8 +454,9 @@ export default function AiClipsPage() {
       setUrlError(YOUTUBE_LINK_UNSUPPORTED);
       return;
     }
-    if (!/^https?:\/\/(www\.|m\.)?twitch\.tv\//i.test(url)) {
-      setUrlError("Only Twitch VOD links are supported. For other videos, upload the file.");
+    const vod = normaliseTwitchUrl(url);
+    if (!vod) {
+      setUrlError("Paste a Twitch video link like twitch.tv/videos/123456 or upload a file.");
       return;
     }
 
@@ -463,7 +465,7 @@ export default function AiClipsPage() {
       const res = await fetch("/api/ai-clips/prepare-url", {
         method: "POST",
         headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ source_url: url, clip_count: clipCount, genre, clip_length: clipLength, auto_hook: autoHook, moment_prompt: momentPrompt }),
+        body: JSON.stringify({ source_url: vod, clip_count: clipCount, genre, clip_length: clipLength, auto_hook: autoHook, moment_prompt: momentPrompt }),
       });
       const json = await res.json();
       if (!json.ok) { setSubmitError(json.error || "Failed to start job."); setSubmitting(false); return; }
@@ -617,7 +619,7 @@ export default function AiClipsPage() {
               <div>
                 <div className="relative">
                   <TwitchLogo size={21} weight="fill" className="absolute left-4 top-1/2 -translate-y-1/2 text-violet-400 pointer-events-none"/>
-                  <input id="vod-url" aria-label="Twitch VOD link" type="url" disabled={submitting} placeholder="https://www.twitch.tv/videos/…"
+                  <input id="vod-url" aria-label="Twitch VOD link" type="text" inputMode="url" autoCapitalize="none" spellCheck={false} disabled={submitting} placeholder="https://www.twitch.tv/videos/…"
                     value={urlInput} onChange={e=>{handleUrlChange(e.target.value);setSubmitError(null);setLargePathRefusal(null);}}
                     onKeyDown={e=>{if(e.key==="Enter" && !blocked) void handleGenerateFromUrl();}}
                     className="w-full bg-black/25 border border-white/15 rounded-xl pl-12 pr-3 py-3.5 text-sm placeholder-zinc-500 focus:border-violet-400 transition-colors"/>
