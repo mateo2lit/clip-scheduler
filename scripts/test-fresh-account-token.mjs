@@ -97,7 +97,7 @@ test("a failed save is tried again", async () => {
     from(table) {
       const b = from(table);
       return { select: (...a) => b.select(...a), update: (v) => (failures-- > 0
-        ? { eq: () => ({ eq: async () => ({ error: { message: "timeout" } }) }) } : b.update(v)) };
+        ? { eq: () => ({ eq: () => ({ select: async () => ({ error: { message: "timeout" } }) }) }) } : b.update(v)) };
     },
   };
   await freshAccountToken(flaky, { id: "a1" }, provider().refresh);
@@ -133,7 +133,7 @@ function avatarWorld({ failFirstSave = false, saveDelay = 0 } = {}) {
     const b = db.from(table);
     return { select: (...a) => b.select(...a), update: (v) => {
       const q = b.update(v);
-      const chain = { eq: (...a) => (q.eq(...a), chain), then: (res, rej) => (async () => {
+      const chain = { eq: (...a) => (q.eq(...a), chain), select: (...a) => (q.select(...a), chain), then: (res, rej) => (async () => {
         await new Promise((r) => setTimeout(r, saveDelay));
         return failFirstSave && saves++ === 0 ? { error: { message: "timeout" } } : q;
       })().then(res, rej) };
