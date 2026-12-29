@@ -5,9 +5,12 @@ const CHECK_TIMEOUT_MS = 10_000;
  * Asks before a video is uploaded whether it may be: why not, or null to go ahead. A check that
  * can't be made, or that fails on the server, never stops an upload; the server checks again when the upload is registered.
  */
-export async function uploadRefusal(fileSize: number, accessToken: string, timeoutMs = CHECK_TIMEOUT_MS): Promise<string | null> {
+export async function uploadRefusal(fileSize: number, accessToken: string, timeoutMs = CHECK_TIMEOUT_MS, signal?: AbortSignal): Promise<string | null> {
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), timeoutMs);
+  if (signal?.aborted) return null;
+  const stop = () => abort.abort();
+  signal?.addEventListener("abort", stop, { once: true });
+  const timer = setTimeout(stop, timeoutMs);
   try {
     const res = await fetch("/api/uploads/check", {
       method: "POST",
@@ -23,5 +26,6 @@ export async function uploadRefusal(fileSize: number, accessToken: string, timeo
     return null;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
   }
 }

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
+import { RegistrationRefused, storageFileName, waitForUploadSession } from "../src/lib/browserUpload.ts";
 import { loadTs, root } from "./harness.mjs";
 
 const rules = loadTs("src/lib/uploadPageRules.ts");
@@ -258,4 +259,63 @@ test("Change clears video state without clearing the editor or replacing its tit
   assert.doesNotMatch(change, /set(Title|Description|Hashtags|PlatformTitleOverrides|PlatformDescOverrides|DraftEditGroupId|YtVisibility|PinBoardChoices|YtTags)\(/);
   assert.match(page, /if \(!changingVideo\.current\) \{\s*autoTitle\.current = uploadTitle\(file.name\)/);
   assert.match(page, /if \(!changingVideo\.current\) \{\s*setTitle\(importedTitle\)/);
+});
+
+const uploadCode = ts.transpileModule(
+  page.slice(page.indexOf("  async function doUpload("),page.indexOf("  async function handleSchedule(")),
+  { compilerOptions: { target:ts.ScriptTarget.ES2022 } },
+).outputText;
+
+function videoUpload(over={}) {
+  const attempts = [], sent = [], checks = [], alerts = [], saved = [];
+  const scope = {
+    completedUpload:null, uploadAbort:{current:null}, changingVideo:{current:false}, autoTitle:{current:null},
+    file:new File(["test"],"video.mp4"), teamId:"t", userId:"u", planBlocked:false, uploading:false,
+    process:{env:{}}, BUCKET:"clips", autoThumb:null, console:{error(){}},
+    crypto:{randomUUID:()=>"stable-id"}, RegistrationRefused, storageFileName, waitForUploadSession,
+    setTimeout: fn => fn(), alert: message => alerts.push(message),
+    clearVideoState(){}, setUploading(){}, setUploadProgress(){}, setReconnecting(){}, track(){},
+    setTitle(){}, setStep(){}, setUploadFileSize(){}, uploadTitle: name => name,
+    setLastUploadId: id => saved.push(id), setPendingUpload: row => {scope.completedUpload = row;},
+    supabase:{auth:{getSession: async()=>({data:{session:{user:{id:"u"},access_token:"test"}}})}},
+    uploadRefusal: async size => { checks.push(size); return null; },
+    uploadWithProgress: async request => { sent.push(request.path); },
+    registerCompletedUpload: async receipt => {
+      attempts.push([receipt.path,receipt.registrationId]);
+      if(attempts.length===1) throw new Error("Service unavailable");
+      return receipt.registrationId;
+    },
+    ...over,
+  };
+  const run = () => new Function(...Object.keys(scope), uploadCode+"\nreturn doUpload();")(...Object.values(scope));
+  return {scope,run,attempts,sent,checks,alerts,saved};
+}
+
+test("the composer finishes a saved transfer after an interruption without another upload or precheck",async()=>{
+  const v = videoUpload();
+  await v.run();
+  assert.deepEqual(v.alerts,["Service unavailable"]);
+  assert.equal(v.scope.completedUpload.id,"stable-id");
+  await v.run();
+  assert.equal(v.checks.length,1);
+  assert.equal(v.sent.length,1);
+  assert.deepEqual(v.attempts,[[v.sent[0],"stable-id"],[v.sent[0],"stable-id"]]);
+  assert.deepEqual(v.saved,["stable-id"]);
+  assert.equal(v.scope.completedUpload,null);
+});
+
+test("the composer cancels during its first session lookup",async()=>{
+  const v = videoUpload({ supabase:{auth:{getSession:()=>new Promise(()=>{})}} });
+  const pending = v.run();
+  v.scope.uploadAbort.current.abort();
+  await pending;
+  assert.equal(v.scope.uploadAbort.current,null);
+  assert.deepEqual([v.checks,v.sent,v.attempts,v.alerts],[[],[],[],[]]);
+});
+
+test("the composer drops a rejected registration when storage refuses the video",async()=>{
+  const v = videoUpload({registerCompletedUpload:async()=>{throw new RegistrationRefused("plan limit");}});
+  await v.run();
+  assert.equal(v.scope.completedUpload,null);
+  assert.deepEqual(v.alerts,["plan limit"]);
 });

@@ -42,10 +42,36 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: FOREIGN_PATH_MESSAGE }, { status: 403 });
     }
 
+    // Only the resumable composer supplies an ID. If the previous reply was
+    // lost, reuse that exact upload before counting its bytes a second time.
+    const registration = body?.registration_id;
+    if (registration !== undefined && (typeof registration !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(registration) ||
+        !/^[^/]+\/\d{13}-[^/]+$/.test(file_path))) {
+      return NextResponse.json({ ok: false, error: "Invalid upload registration." }, { status: 400 });
+    }
+    async function findRegistration() {
+      const { data, error } = await supabaseAdmin.from("uploads").select("id")
+        .eq("id", registration).eq("team_id", teamId).eq("user_id", userId)
+        .eq("bucket", bucket).eq("file_path", file_path).eq("storage_deleted", false).maybeSingle();
+      if (error) throw new Error("Couldn't check the saved video. Please try again.");
+      return data?.id;
+    }
+    if (registration) {
+      const saved = await findRegistration();
+      if (saved) return NextResponse.json({ ok: true, id: saved });
+    }
+
     // Use the size Storage reports for the object, never the size the client declares.
     const { data: info, error: infoError } = await supabaseAdmin.storage.from(bucket).info(file_path);
     const file_size = Number(info?.size);
-    if (infoError) console.error("[uploads/create] storage info failed:", infoError.message);
+    if (infoError) {
+      console.error("[uploads/create] storage info failed:", infoError.message);
+      const status = Number(infoError.statusCode || infoError.status);
+      if (registration && (!status || status === 408 || status === 429 || status >= 500)) {
+        return NextResponse.json({ ok: false, error: "Couldn't verify your upload. Please retry." }, { status: 503 });
+      }
+    }
     if (infoError || !info || !Number.isFinite(file_size) || file_size <= 0) {
       return NextResponse.json(
         { ok: false, error: "We couldn't find the uploaded file. Please upload it again." },
@@ -55,6 +81,11 @@ export async function POST(req: Request) {
 
     // The file is already stored by now. One that isn't accepted is removed again.
     const refuse = async (refusal: Refusal) => {
+      // A concurrent registration can itself have consumed the remaining space.
+      if (registration) {
+        const saved = await findRegistration();
+        if (saved) return NextResponse.json({ ok: true, id: saved });
+      }
       await removeRefusedUpload(supabaseAdmin, { bucket, path: file_path, teamId, createdAt: info.createdAt });
       return NextResponse.json({ ok: false, error: refusal.error }, { status: refusal.status });
     };
@@ -69,6 +100,7 @@ export async function POST(req: Request) {
     const { data, error } = await supabaseAdmin
       .from("uploads")
       .insert({
+        ...(registration ? { id: registration, storage_deleted: false } : {}),
         user_id: userId,
         team_id: teamId,
         bucket,
@@ -78,6 +110,12 @@ export async function POST(req: Request) {
       .select("id")
       .single();
 
+    if (registration && error?.code === "23505") {
+      // A delayed first request may have won the insert after the lookup.
+      const saved = await findRegistration();
+      if (saved) return NextResponse.json({ ok: true, id: saved });
+      return NextResponse.json({ ok: false, error: "This upload could not be registered." }, { status: 409 });
+    }
     if (error) {
       return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
     }
