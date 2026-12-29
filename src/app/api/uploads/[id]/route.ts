@@ -6,7 +6,8 @@ import { deleteUpload } from "@/lib/uploadDeletion";
 
 export const runtime = "nodejs";
 
-export async function GET(req: Request, { params }: { params: { id: string } }) {
+export async function GET(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;
@@ -42,7 +43,8 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
  * job uses it. A failed post needs `?confirm=1` (the answer then has `needs_confirm`), because it
  * can't be retried without its video.
  */
-export async function DELETE(req: Request, { params }: { params: { id: string } }) {
+export async function DELETE(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const result = await getTeamContext(req);
   if (!result.ok) return result.error;
   const { teamId, userId, role } = result.ctx;

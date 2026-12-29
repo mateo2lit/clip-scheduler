@@ -13,13 +13,14 @@ import { getMessages } from "@/lib/i18n/messages";
 import { notFoundMetadata } from "@/lib/i18n/metadata";
 import { useMDXComponents } from "@/mdx-components";
 
-type PostParams = { params: { slug: string } };
+type PostParams = { params: Promise<{ slug: string }> };
 
 export function blogPostRoute(locale: Locale) {
   const { blog, common } = getMessages(locale);
   return {
     generateStaticParams: () => getAllPosts(locale).map((post) => ({ slug: post.slug })),
-    generateMetadata({ params }: PostParams): Metadata {
+    async generateMetadata(props: PostParams): Promise<Metadata> {
+      const params = await props.params;
       const post = getPost(params.slug, locale);
       if (!post) return notFoundMetadata(common);
       const { title, description } = post;
@@ -41,7 +42,8 @@ export function blogPostRoute(locale: Locale) {
         twitter: { card: "summary_large_image", title, description },
       };
     },
-    async Page({ params }: PostParams) {
+    async Page(props: PostParams) {
+      const params = await props.params;
       const post = getPost(params.slug, locale);
       const content = post && getPostContent(post.slug, locale);
       if (!content) notFound();

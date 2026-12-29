@@ -15,7 +15,8 @@ const REMOVABLE = ["scheduled", "pending_approval", "failed"];
  * sent are changed ("" or null clears a text field). Answers { ok: true, post } with the saved row.
  * A post waiting for approval is edited on the approval page, not here.
  */
-export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+export async function PATCH(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;
@@ -65,7 +66,8 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
 }
 
 /** DELETE /api/scheduled-posts/[id]: cancels a post that is scheduled or waiting for approval, or removes a failed one. */
-export async function DELETE(req: Request, { params }: { params: { id: string } }) {
+export async function DELETE(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;

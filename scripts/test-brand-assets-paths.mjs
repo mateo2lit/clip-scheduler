@@ -55,7 +55,7 @@ test("GET signs and returns only the team's own files", async () => {
 
 test("DELETE never removes a file outside the team's folder", async () => {
   const { db, one } = setup([FOREIGN]);
-  const res = await one.DELETE(new Request("https://x", { method: "DELETE" }), { params: { id: "b2" } });
+  const res = await one.DELETE(new Request("https://x", { method: "DELETE" }), { params: Promise.resolve({ id: "b2" }) });
   assert.equal(res.status, 200);
   assert.ok(!db.storageCalls.some((c) => c.op === "remove"));
   assert.ok(db.queries.some((q) => q.table === "brand_assets" && q.ops.includes("delete")));
@@ -63,7 +63,7 @@ test("DELETE never removes a file outside the team's folder", async () => {
 
 test("DELETE still removes the team's own file", async () => {
   const { db, one } = setup([OWN]);
-  await one.DELETE(new Request("https://x", { method: "DELETE" }), { params: { id: "b1" } });
+  await one.DELETE(new Request("https://x", { method: "DELETE" }), { params: Promise.resolve({ id: "b1" }) });
   // Spread: the array was built inside the vm sandbox, so its prototype differs from this realm's.
   assert.deepEqual([...db.storageCalls.find((c) => c.op === "remove").args[0]], ["t/brand/a.png"]);
 });

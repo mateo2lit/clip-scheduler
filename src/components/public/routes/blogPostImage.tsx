@@ -10,7 +10,8 @@ export function blogPostImageRoute(locale: Locale) {
   return {
     alt: blog.post.shareImageAlt,
     generateStaticParams: () => getAllPosts(locale).map((post) => ({ slug: post.slug })),
-    Image({ params }: { params: { slug: string } }) {
+    async Image(props: { params: Promise<{ slug: string }> }) {
+      const params = await props.params;
       const post = getPost(params.slug, locale)
       return blogShareImage({
         blogTitle: blog.list.title,

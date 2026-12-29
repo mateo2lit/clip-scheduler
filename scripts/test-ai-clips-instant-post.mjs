@@ -211,7 +211,7 @@ test("burn-clip reserves the captioned upload and returns its id", async () => {
   const route = load("src/app/api/ai-clips/[id]/burn-clip/route.ts", routeMocks(db, dispatched),
     { network: [githubDispatch], env: { GITHUB_PAT: "pat" } });
   const res = await route.exports.POST(new Request("https://x/api/ai-clips/j/burn-clip", { method: "POST",
-    body: JSON.stringify({ clip_index: 0, subtitle_style: {}, mode: "portrait_auto" }) }), { params: { id: "j" } });
+    body: JSON.stringify({ clip_index: 0, subtitle_style: {}, mode: "portrait_auto" }) }), { params: Promise.resolve({ id: "j" }) });
   const body = await res.json();
   assert.equal(body.ok, true);
   assert.ok(body.uploadId && body.burnJobId, "returns both ids");
@@ -253,7 +253,7 @@ test("retry re-renders into the same upload and restarts its clock", async () =>
     ai_clip_jobs: () => ({ data: { result_titles: ["Hello"] }, error: null }),
   });
   const route = load("src/app/api/ai-clips/burn/[id]/retry/route.ts", routeMocks(db, dispatched), { env: { GITHUB_PAT: "pat" } });
-  const res = await route.exports.POST(new Request("https://x", { method: "POST" }), { params: { id: "b1" } });
+  const res = await route.exports.POST(new Request("https://x", { method: "POST" }), { params: Promise.resolve({ id: "b1" }) });
   const body = await res.json();
   assert.equal(body.ok, true);
   assert.equal(body.uploadId, "up1", "same reserved upload");
@@ -269,7 +269,7 @@ test("retry re-renders into the same upload and restarts its clock", async () =>
 test("retry refuses a burn job that didn't fail", async () => {
   const db = fakeDb({ ai_clip_burn_jobs: () => ({ data: { id: "b1", team_id: "t", status: "done" }, error: null }) });
   const route = load("src/app/api/ai-clips/burn/[id]/retry/route.ts", routeMocks(db, []), { env: { GITHUB_PAT: "pat" } });
-  const res = await route.exports.POST(new Request("https://x", { method: "POST" }), { params: { id: "b1" } });
+  const res = await route.exports.POST(new Request("https://x", { method: "POST" }), { params: Promise.resolve({ id: "b1" }) });
   assert.equal(res.status, 409);
 });
 
@@ -295,7 +295,7 @@ const retryReq = () => new Request("https://x", { method: "POST" });
 
 test("Review #2: retry brings back posts that failed only because the captions failed", async () => {
   const db = retryDb();
-  const res = await loadRetry(db).exports.POST(retryReq(), { params: { id: "b1" } });
+  const res = await loadRetry(db).exports.POST(retryReq(), { params: Promise.resolve({ id: "b1" }) });
   assert.equal(res.status, 200);
   const revive = db.queries.find((q) => q.table === "scheduled_posts" && q.ops.includes("update"));
   assert.ok(revive, "failed posts on this upload are revived");
@@ -307,7 +307,7 @@ test("Review #2: retry brings back posts that failed only because the captions f
 
 test("Phase 0: the retry revives posts of this team only", async () => {
   const db = retryDb();
-  await loadRetry(db).exports.POST(retryReq(), { params: { id: "b1" } });
+  await loadRetry(db).exports.POST(retryReq(), { params: Promise.resolve({ id: "b1" }) });
   const revive = db.queries.find((q) => q.table === "scheduled_posts" && q.ops.includes("update"));
   assert.equal(eqArg(revive, "team_id"), "t");
   assert.equal(eqArg(revive, "upload_id"), "up1");
@@ -315,9 +315,9 @@ test("Phase 0: the retry revives posts of this team only", async () => {
 
 test("Review #1: a render stuck past the timeout can be retried (cancelled/timed-out runs never mark failed)", async () => {
   const old = new Date(Date.now() - renderGateModule.RENDER_TIMEOUT_MS - 60_000).toISOString();
-  const res = await loadRetry(retryDb({ jobStatus: "burning", jobUpdatedAt: old })).exports.POST(retryReq(), { params: { id: "b1" } });
+  const res = await loadRetry(retryDb({ jobStatus: "burning", jobUpdatedAt: old })).exports.POST(retryReq(), { params: Promise.resolve({ id: "b1" }) });
   assert.equal(res.status, 200);
-  const fresh = await loadRetry(retryDb({ jobStatus: "burning" })).exports.POST(retryReq(), { params: { id: "b1" } });
+  const fresh = await loadRetry(retryDb({ jobStatus: "burning" })).exports.POST(retryReq(), { params: Promise.resolve({ id: "b1" }) });
   assert.equal(fresh.status, 409, "a render still within its window can't be retried");
 });
 
@@ -328,7 +328,7 @@ test("Review #3: the burn status reports the captioned thumbnail once done, so l
   });
   db.storage.from = () => ({ list: async (dir, opts) => ({ data: dir === "t/thumbnails" && opts?.search === "ai_burned_b1.jpg" ? [{ name: "ai_burned_b1.jpg" }] : [], error: null }) });
   const route = load("src/app/api/ai-clips/burn/[id]/route.ts", { "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db }, "@/lib/teamAuth": teamAuthOk });
-  const body = await (await route.exports.GET(new Request("https://x"), { params: { id: "b1" } })).json();
+  const body = await (await route.exports.GET(new Request("https://x"), { params: Promise.resolve({ id: "b1" }) })).json();
   assert.equal(body.job.thumbnail_path, "t/thumbnails/ai_burned_b1.jpg");
 });
 
@@ -351,7 +351,7 @@ test("Minor: if Retry can't start the render, the slot and job are marked failed
   const mocks = routeMocks(db, []);
   mocks["@/lib/aiClipBurn"].dispatchBurnWorkflow = async () => { throw new Error("GitHub dispatch failed (500)"); };
   const route = load("src/app/api/ai-clips/burn/[id]/retry/route.ts", mocks, { env: { GITHUB_PAT: "pat" } });
-  const res = await route.exports.POST(retryReq(), { params: { id: "b1" } });
+  const res = await route.exports.POST(retryReq(), { params: Promise.resolve({ id: "b1" }) });
   const body = await res.json();
   assert.equal(body.ok, false);
   assert.match(body.error, /couldn't start/i);
@@ -372,7 +372,7 @@ test("burn-clip: needs an active plan, and stops at 20 renders at once for a tea
     });
     const route = load("src/app/api/ai-clips/[id]/burn-clip/route.ts", routeMocks(db, []));
     const res = await route.exports.POST(new Request("https://x/api/ai-clips/j/burn-clip", { method: "POST",
-      body: JSON.stringify({ clip_index: 0, mode: "portrait_auto" }) }), { params: { id: "j" } });
+      body: JSON.stringify({ clip_index: 0, mode: "portrait_auto" }) }), { params: Promise.resolve({ id: "j" }) });
     return { status: res.status, db };
   };
   assert.equal((await attempt(() => ({ data: { plan_status: "past_due" }, error: null }), 0)).status, 403);
@@ -397,7 +397,7 @@ test("burn-clip: if the render can't start, the slot and job are marked failed a
   mocks["@/lib/aiClipBurn"].dispatchBurnWorkflow = async () => { throw new Error("GITHUB_PAT not set."); };
   const route = load("src/app/api/ai-clips/[id]/burn-clip/route.ts", mocks);
   const res = await route.exports.POST(new Request("https://x/api/ai-clips/j/burn-clip", { method: "POST",
-    body: JSON.stringify({ clip_index: 0, mode: "portrait_auto" }) }), { params: { id: "j" } });
+    body: JSON.stringify({ clip_index: 0, mode: "portrait_auto" }) }), { params: Promise.resolve({ id: "j" }) });
   assert.equal(res.status, 502);
   assert.match((await res.json()).error, /couldn't start/i);
   assert.equal(db.queries.filter((q) => q.table === "uploads" && q.ops.includes("update")).at(-1)?.payload.render_status, "failed");

@@ -1,5 +1,5 @@
 // Run: node --test scripts/test-route-imports.mjs
-// Every route (src/app/**/route.ts) and src/middleware.ts must load under real ES-module
+// Every route (src/app/**/route.ts) and src/proxy.ts must load under real ES-module
 // evaluation order. Next's webpack build keeps ES-module semantics, so an import cycle whose
 // top-level code reads a binding from the other side throws at load (`ReferenceError: Cannot
 // access 'X' before initialization`) and the whole route is dead: in Dec 2026 a cycle between
@@ -41,7 +41,7 @@ function routeFiles(dir) {
 function entryPoints(base) {
   const toRel = (f) => path.relative(base, f).split(path.sep).join("/");
   const entries = routeFiles(path.join(base, "src", "app")).map(toRel);
-  for (const f of ["src/middleware.ts", "src/instrumentation.ts"]) if (fs.existsSync(path.join(base, f))) entries.push(f);
+  for (const f of ["src/proxy.ts", "src/instrumentation.ts"]) if (fs.existsSync(path.join(base, f))) entries.push(f);
   return entries.sort();
 }
 
@@ -109,7 +109,7 @@ const run = loadAll(root, entries.filter((e) => !EXCLUDED.has(e)));
 
 test("found the route entry points, including the posting worker and the v1 API", () => {
   assert.ok(entries.length > 100, `only ${entries.length} entry points found`);
-  for (const e of ["src/app/api/worker/run-scheduled/route.ts", "src/app/api/v1/posts/route.ts", "src/middleware.ts"]) {
+  for (const e of ["src/app/api/worker/run-scheduled/route.ts", "src/app/api/v1/posts/route.ts", "src/proxy.ts"]) {
     assert.ok(entries.includes(e), `${e} missing`);
   }
   for (const e of EXCLUDED.keys()) assert.ok(entries.includes(e), `excluded entry ${e} no longer exists`);

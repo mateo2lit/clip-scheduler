@@ -6,7 +6,7 @@ import path from "node:path";
 import { loadTs, root } from "./harness.mjs";
 
 function middleware(session = null) {
-  return loadTs("src/middleware.ts", { env: { NEXT_PUBLIC_SUPABASE_URL: "https://supabase.test", NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon" }, mocks: {
+  return loadTs("src/proxy.ts", { env: { NEXT_PUBLIC_SUPABASE_URL: "https://supabase.test", NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon" }, mocks: {
     "@supabase/ssr": { createServerClient: () => ({ auth: { getSession: async () => ({ data: { session } }) } }) },
     "next/server": { NextResponse: { next: () => ({ kind: "next", cookies: { set() {} } }), redirect: (url) => ({ kind: "redirect", to: String(url) }) } },
   } });
@@ -14,13 +14,13 @@ function middleware(session = null) {
 const req = (url) => ({ nextUrl: new URL(url), url, cookies: { getAll: () => [] } });
 
 test("/approve needs a login and comes back to the same group", async () => {
-  const out = await middleware().middleware(req("https://clipdash.test/approve/g1"));
+  const out = await middleware().proxy(req("https://clipdash.test/approve/g1"));
   assert.equal(out.kind, "redirect");
   assert.equal(new URL(out.to).searchParams.get("redirect"), "/approve/g1");
 });
 
 test("/drop stays public", async () => {
-  assert.equal((await middleware().middleware(req("https://clipdash.test/drop"))).kind, "next");
+  assert.equal((await middleware().proxy(req("https://clipdash.test/drop"))).kind, "next");
 });
 
 test("buildApproveRequest: TikTok rules per row, YouTube and Pinterest choices, nothing sent while a problem remains", () => {

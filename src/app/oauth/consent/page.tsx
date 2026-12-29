@@ -6,7 +6,8 @@ import { ConsentClient } from "./ConsentClient";
 
 export const dynamic = "force-dynamic";
 
-export default function ConsentPage({ searchParams }: { searchParams: { r?: string | string[] } }) {
+export default async function ConsentPage(props: { searchParams: Promise<{ r?: string | string[] }> }) {
+  const searchParams = await props.searchParams;
   if (!signInEnabled()) notFound();
   return <ConsentClient requestId={typeof searchParams.r === "string" ? searchParams.r : ""} />;
 }

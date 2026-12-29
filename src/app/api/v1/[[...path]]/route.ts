@@ -9,8 +9,8 @@ const notFound = async ({ req }: { req: Request }): Promise<never> => {
   throw apiError("not_found", { method: req.method, path: new URL(req.url).pathname });
 };
 
-export const GET = publicRoute(notFound);
-export const POST = publicRoute(notFound);
-export const PATCH = publicRoute(notFound);
-export const PUT = publicRoute(notFound);
-export const DELETE = publicRoute(notFound);
+export const GET = publicRoute<{ path?: string[] }>(notFound);
+export const POST = publicRoute<{ path?: string[] }>(notFound);
+export const PATCH = publicRoute<{ path?: string[] }>(notFound);
+export const PUT = publicRoute<{ path?: string[] }>(notFound);
+export const DELETE = publicRoute<{ path?: string[] }>(notFound);

@@ -12,7 +12,8 @@ export const runtime = "nodejs";
  * browser only says which upload is which clip and where each clip really
  * starts (the keyframe it was cut on).
  */
-export async function POST(req: Request, { params }: { params: { id: string } }) {
+export async function POST(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;

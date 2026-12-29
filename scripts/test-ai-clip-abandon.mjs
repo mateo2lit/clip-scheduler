@@ -65,7 +65,7 @@ function loadRoute(db) {
 
 const call = (db, body) => loadRoute(db).POST(
   new Request("https://clipdash.test/api/ai-clips/j1/abandon", { method: "POST", body: JSON.stringify(body ?? {}) }),
-  { params: { id: "j1" } },
+  { params: Promise.resolve({ id: "j1" }) },
 );
 const update = (db) => db.queries.find((q) => q.payload);
 const job = (over) => ({ id: "j1", user_id: "u", team_id: "t", processing_path: "large", status: "pending", ...over });

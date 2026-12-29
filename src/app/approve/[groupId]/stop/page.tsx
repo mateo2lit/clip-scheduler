@@ -2,7 +2,7 @@
 
 // Where the "Approved from Claude" email leads: the posts that were approved in a chat, and one button
 // that stops those that have not gone out. Opening the page changes nothing.
-import { useCallback, useEffect, useState } from "react";
+import { use, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
 import { PLATFORM_LABELS, PlatformIcon } from "@/components/PlatformIcon";
@@ -18,7 +18,8 @@ const STATES: Record<ApprovedPost["state"], string> = {
 
 type State = { phase: "loading" } | { phase: "failed"; message: string } | { phase: "ready"; view: ApprovedView; stopped: number | null };
 
-export default function StopPage({ params }: { params: { groupId: string } }) {
+export default function StopPage({ params: pending }: { params: Promise<{ groupId: string }> }) {
+  const params = use(pending);
   const [state, setState] = useState<State>({ phase: "loading" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

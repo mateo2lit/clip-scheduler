@@ -9,7 +9,8 @@ export const runtime = "nodejs";
  * server-side, like /api/ai-clips/prepare does for the small path, so the
  * upload doesn't depend on the user's own Storage permissions.
  */
-export async function POST(req: Request, { params }: { params: { id: string } }) {
+export async function POST(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const result = await getTeamContext(req);
     if (!result.ok) return result.error;

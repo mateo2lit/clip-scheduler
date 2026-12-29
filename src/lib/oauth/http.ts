@@ -82,7 +82,7 @@ const MAX_PAGE_BODY = 32_768;
  * something must also come from our own site and be JSON: another site cannot do either.
  */
 export function pageRoute<P extends Record<string, string> = Record<string, never>>(handler: PageHandler<P>) {
-  return async (req: Request, ctx?: { params: P }): Promise<Response> => {
+  return async (req: Request, ctx: { params: Promise<P> }): Promise<Response> => {
     if (!signInEnabled()) return notFound();
     try {
       let body: Record<string, unknown> = {};
@@ -100,7 +100,7 @@ export function pageRoute<P extends Record<string, string> = Record<string, neve
       }
       const auth = await getTeamContext(req);
       if (!auth.ok) return auth.error;
-      const data = await handler({ req, web: webActorFrom(req, auth.ctx), params: ctx?.params ?? ({} as P), body });
+      const data = await handler({ req, web: webActorFrom(req, auth.ctx), params: await ctx?.params ?? ({} as P), body });
       return noStoreJson({ ok: true, data });
     } catch (err) {
       // By name: tests load modules in separate sandboxes, where instanceof does not hold.

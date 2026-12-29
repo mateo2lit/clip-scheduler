@@ -59,16 +59,16 @@ test("the choices are drawn with nothing ticked but the safe level, and with the
   assert.ok(draw({ ...F.newAccessForm(accounts), mode: "auto" }).includes(text.AUTO_CONSENT_TEXT));
 });
 
-test("the error page shows only our own texts", () => {
-  const page = (OAUTH_SIGN_IN, reason) => {
+test("the error page shows only our own texts", async () => {
+  const page = async (OAUTH_SIGN_IN, reason) => {
     const gone = new Error("404");
     const m = loadTs("src/app/oauth/error/page.tsx", { env: { OAUTH_SIGN_IN }, mocks: { ...mocks, "next/navigation": { notFound: () => { throw gone; } } } });
-    try { return renderToStaticMarkup(m.default({ searchParams: { reason } })); } catch (e) { if (e === gone) return null; throw e; }
+    try { return renderToStaticMarkup(await m.default({ searchParams: Promise.resolve({ reason }) })); } catch (e) { if (e === gone) return null; throw e; }
   };
   const { ERROR_TEXTS } = loadTs("src/lib/oauth/errorTexts.ts");
-  for (const [reason, t] of Object.entries(ERROR_TEXTS)) assert.ok(page("on", reason).includes(t.title.replaceAll("'", "&#x27;")), reason);
-  for (const odd of ["<script>alert(1)</script>", "constructor", "__proto__", ["busy", "x"], undefined]) assert.ok(page("on", odd).includes(ERROR_TEXTS.bad_request.title), String(odd));
-  assert.equal(page(undefined, "busy"), null, "switched off: 404");
+  for (const [reason, t] of Object.entries(ERROR_TEXTS)) assert.ok((await page("on", reason)).includes(t.title.replaceAll("'", "&#x27;")), reason);
+  for (const odd of ["<script>alert(1)</script>", "constructor", "__proto__", ["busy", "x"], undefined]) assert.ok((await page("on", odd)).includes(ERROR_TEXTS.bad_request.title), String(odd));
+  assert.equal(await page(undefined, "busy"), null, "switched off: 404");
 });
 
 test("the setup steps lead with the address, for all seven apps, and hold no key", () => {

@@ -8,7 +8,8 @@ import { errorTextFor } from "@/lib/oauth/errorTexts";
 
 export const dynamic = "force-dynamic";
 
-export default function ConnectErrorPage({ searchParams }: { searchParams: { reason?: string | string[] } }) {
+export default async function ConnectErrorPage(props: { searchParams: Promise<{ reason?: string | string[] }> }) {
+  const searchParams = await props.searchParams;
   if (!signInEnabled()) notFound();
   const { title, text } = errorTextFor(searchParams.reason);
   return (

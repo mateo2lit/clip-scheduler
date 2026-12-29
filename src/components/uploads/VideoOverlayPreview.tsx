@@ -137,7 +137,7 @@ export function VideoOverlayPreview({
 
 function startDrag(
   e: React.PointerEvent,
-  containerRef: React.RefObject<HTMLDivElement>,
+  containerRef: React.RefObject<HTMLDivElement | null>,
   onMove: (dx: number, dy: number) => void,
 ) {
   if (!containerRef.current) return;
@@ -167,7 +167,7 @@ function TitleLayerPreview({ layer, layerIndex, width, height, containerRef, onL
   layerIndex: number;
   width: number;
   height: number;
-  containerRef: React.RefObject<HTMLDivElement>;
+  containerRef: React.RefObject<HTMLDivElement | null>;
   onLayerUpdate?: (index: number, updates: Partial<OverlayLayer>) => void;
 }) {
   const draggable = !!onLayerUpdate;
@@ -207,7 +207,7 @@ function TitleLayerPreview({ layer, layerIndex, width, height, containerRef, onL
 
 function TextLayerPreview({ layer, layerIndex, scale, containerRef, onLayerUpdate }: {
   layer: TextLayer; layerIndex: number; scale: number;
-  containerRef: React.RefObject<HTMLDivElement>;
+  containerRef: React.RefObject<HTMLDivElement | null>;
   onLayerUpdate?: (index: number, updates: Partial<OverlayLayer>) => void;
 }) {
   if (!layer.text.trim()) return null;
@@ -258,7 +258,7 @@ function TextLayerPreview({ layer, layerIndex, scale, containerRef, onLayerUpdat
 function ImageLayerPreview({ layer, layerIndex, previewWidth, previewHeight, containerRef, onLayerUpdate }: {
   layer: ImageLayer; layerIndex: number;
   previewWidth: number; previewHeight: number;
-  containerRef: React.RefObject<HTMLDivElement>;
+  containerRef: React.RefObject<HTMLDivElement | null>;
   onLayerUpdate?: (index: number, updates: Partial<OverlayLayer>) => void;
 }) {
   if (!layer.publicUrl) return null;

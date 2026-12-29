@@ -13,7 +13,7 @@ async function getUpload(file_path) {
     "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "teammate", role: "member" }),
     "@/lib/ownership": loadModule("src/lib/ownership.ts", {}).exports, "@/lib/uploadDeletion": {},
   });
-  const res = await route.exports.GET(new Request("https://x"), { params: { id: "up" } });
+  const res = await route.exports.GET(new Request("https://x"), { params: Promise.resolve({ id: "up" }) });
   return { body: await res.json(), signed: db.storageCalls.length };
 }
 

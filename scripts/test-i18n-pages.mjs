@@ -62,13 +62,20 @@ const ROUTES = [
 ];
 const routeFile = (locale, file) => `src/app/${locale === L.DEFAULT_LOCALE ? "" : `${locale}/`}${file}`;
 const loaded = new Map();
-function route(locale, { file, params }) {
+const rendered = new Map();
+for (const locale of L.LOCALES) for (const r of ROUTES) {
+  rendered.set(locale + r.path, await prepareRoute(locale, r));
+}
+function route(locale, r) { return rendered.get(locale + r.path); }
+
+async function prepareRoute(locale, { file, params }) {
   const name = routeFile(locale, file);
   if (!loaded.has(name)) loaded.set(name, load(name));
   const page = loaded.get(name);
+  const element = file.includes("[platform]") ? await page.default({params:Promise.resolve(params)}) : e(page.default,{params});
   return {
-    metadata: plain(page.metadata ?? page.generateMetadata({ params })),
-    html: () => renderToStaticMarkup(e(page.default, { params })),
+    metadata: plain(page.metadata ?? await page.generateMetadata({ params:Promise.resolve(params) })),
+    html: () => renderToStaticMarkup(element),
   };
 }
 
@@ -308,7 +315,7 @@ test("<html lang> and the product data follow the first part of the address", ()
   const { HtmlRoot, OnEnglishPages } = load("src/components/public/RouteLanguage.tsx");
   const at = (value, ...element) => { segment = value; try { return renderToStaticMarkup(e(...element)); } finally { segment = null; } };
   for (const locale of others) {
-    assert.equal(at(locale, HtmlRoot), `<html lang="${L.LOCALE_INFO[locale].htmlLang}"></html>`);
+    assert.equal(at(locale, HtmlRoot), `<html lang="${L.LOCALE_INFO[locale].htmlLang}"><head></head></html>`);
     assert.equal(at(locale, OnEnglishPages, null, "English"), "");
     const layout = load(`src/app/${locale}/layout.tsx`).default;
     const html = renderToStaticMarkup(e(layout, null, "PAGE"));
@@ -318,7 +325,7 @@ test("<html lang> and the product data follow the first part of the address", ()
     assert.equal(data.offers.price, "9.99");
   }
   for (const other of [null, "platforms", "login", "estate", "ptah"]) {
-    assert.equal(at(other, HtmlRoot), '<html lang="en"></html>');
+    assert.equal(at(other, HtmlRoot), '<html lang="en"><head></head></html>');
     assert.equal(at(other, OnEnglishPages, null, "English"), "English");
   }
   const layout = read("src/app/layout.tsx");
@@ -355,10 +362,10 @@ test("the article list of each language shows its own articles, newest first", (
   }
 });
 
-test("an article names its own address and no other language", () => {
+test("an article names its own address and no other language", async () => {
   for (const { locale, post, page, params } of translatedArticles) {
     const url = `/${locale}/blog/${post.slug}`;
-    const m = plain(page.generateMetadata({ params }));
+    const m = plain(await page.generateMetadata({ params:Promise.resolve(params) }));
     assert.equal(postPath(post.slug, locale), url);
     assert.deepEqual(m.alternates, { canonical: url });
     assert.equal(m.openGraph.url, url);
@@ -393,7 +400,7 @@ test("articles are drawn in their language, with links that stay in it", async (
 test("English articles keep their metadata and show no notes about English", async () => {
   const { post, page, params } = articles.find(({ locale }) => locale === L.DEFAULT_LOCALE);
   const { title, description } = post;
-  assert.deepEqual(plain(page.generateMetadata({ params })), {
+  assert.deepEqual(plain(await page.generateMetadata({ params:Promise.resolve(params) })), {
     title, description,
     openGraph: { title, description, type: "article", publishedTime: post.date },
     twitter: { card: "summary_large_image", title, description },
@@ -412,12 +419,12 @@ test("dates are written the way each language writes them", () => {
   });
 });
 
-test("each article has its own picture for shared links, in its language", () => {
+test("each article has its own picture for shared links, in its language", async () => {
   for (const { locale, post, params } of articles) {
     const image = load(`src/app/${locale === L.DEFAULT_LOCALE ? "" : `${locale}/`}blog/[slug]/opengraph-image.tsx`);
     assert.ok(plain(image.generateStaticParams()).some(({ slug }) => slug === post.slug));
     assert.equal(image.alt, getMessages(locale).blog.post.shareImageAlt);
-    const drawn = renderToStaticMarkup(image.default({ params }).element);
+    const drawn = renderToStaticMarkup((await image.default({ params:Promise.resolve(params) })).element);
     for (const text of [post.title, getMessages(locale).site.shareImageTagline]) {
       assert.ok(drawn.includes(renderToStaticMarkup(text)), `${locale} ${post.slug}`);
     }
@@ -430,7 +437,7 @@ test("an article that doesn't exist, or is in another language, gets the not-fou
     const page = load(`src/app/${locale}/blog/[slug]/page.tsx`);
     for (const slug of ["nope", english, "../en", `${locale}/nope`]) {
       await assert.rejects(page.default({ params: { slug } }), /NOT_FOUND/, `${locale} ${slug}`);
-      assert.equal(page.generateMetadata({ params: { slug } }).title, getMessages(locale).common.notFound.title);
+      assert.equal((await page.generateMetadata({ params: Promise.resolve({ slug }) })).title, getMessages(locale).common.notFound.title);
     }
   }
   const englishPage = load("src/app/blog/[slug]/page.tsx");
@@ -476,7 +483,7 @@ test("the bar and the menu never send anyone anywhere on their own", () => {
   for (const file of ["LanguageBar", "LanguageMenu", "RouteLanguage"]) {
     assert.doesNotMatch(read(`src/components/public/${file}.tsx`), /useRouter|redirect|location\.(href|assign|replace)\s*[=(]|router\./, file);
   }
-  assert.doesNotMatch(read("src/middleware.ts"), /accept-language/i);
+  assert.doesNotMatch(read("src/proxy.ts"), /accept-language/i);
 });
 
 test("the bar is not in the server's HTML and sits on top of the page, so nothing moves", () => {

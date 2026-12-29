@@ -4,27 +4,27 @@ import assert from "node:assert/strict";
 import { loadModule, nextServer } from "./harness.mjs";
 import * as authLinks from "../src/lib/authLinks.ts";
 
-function middlewareFor(href, session = null) {
-  const { exports } = loadModule("src/middleware.ts", {
+function proxyFor(href, session = null) {
+  const { exports } = loadModule("src/proxy.ts", {
     "@supabase/ssr": { createServerClient: () => ({ auth: { getSession: async () => ({ data: { session } }) } }) },
     "next/server": nextServer,
     "@/lib/authLinks": authLinks,
     "@/lib/signInFlow": loadModule("src/lib/signInFlow.ts", { "./authLinks": authLinks }).exports,
   });
-  return exports.middleware({ nextUrl: new URL(href), url: href, cookies: { getAll: () => [] } });
+  return exports.proxy({ nextUrl: new URL(href), url: href, cookies: { getAll: () => [] } });
 }
 
 test("a signed-out visit keeps the path and the query in redirect", async () => {
-  const res = await middlewareFor("https://clipdash.test/uploads?draft=g1&tab=2");
+  const res = await proxyFor("https://clipdash.test/uploads?draft=g1&tab=2");
   const to = new URL(res.redirectedTo);
   assert.equal(to.pathname, "/login");
   assert.equal(to.searchParams.get("redirect"), "/uploads?draft=g1&tab=2");
-  const plain = new URL((await middlewareFor("https://clipdash.test/settings")).redirectedTo);
+  const plain = new URL((await proxyFor("https://clipdash.test/settings")).redirectedTo);
   assert.equal(plain.searchParams.get("redirect"), "/settings");
 });
 
 test("the invites page needs a sign-in, and comes back to it", async () => {
-  const to = new URL((await middlewareFor("https://clipdash.test/invites")).redirectedTo);
+  const to = new URL((await proxyFor("https://clipdash.test/invites")).redirectedTo);
   assert.equal(to.pathname, "/login");
   assert.equal(to.searchParams.get("redirect"), "/invites");
 });
@@ -43,14 +43,14 @@ test("someone already signed in goes from /login to the page the link asked for"
     "?redirect=/%09/other.example": "/dashboard",
   };
   for (const [query, path] of Object.entries(cases)) {
-    const res = await middlewareFor(`https://clipdash.test/login${query}`, { user: {} });
+    const res = await proxyFor(`https://clipdash.test/login${query}`, { user: {} });
     assert.equal(res.redirectedTo, `https://clipdash.test${path}`, query);
   }
-  assert.equal((await middlewareFor("https://clipdash.test/login?redirect=/uploads")).passedThrough, true, "signed out: the form is shown");
+  assert.equal((await proxyFor("https://clipdash.test/login?redirect=/uploads")).passedThrough, true, "signed out: the form is shown");
 });
 
 test("/drop stays public", async () => {
-  const res = await middlewareFor("https://clipdash.test/drop");
+  const res = await proxyFor("https://clipdash.test/drop");
   assert.equal(res.redirectedTo, undefined);
   assert.equal(res.passedThrough, true);
 });

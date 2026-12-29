@@ -9,7 +9,7 @@
 //
 // Server strings are rendered as text only. The signed preview URL is used as the video's src and
 // is never logged or stored.
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { use, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import Link from "next/link";
 import { CheckCircle, Clock, WarningCircle } from "@phosphor-icons/react/dist/ssr";
 import { supabase } from "@/app/login/supabaseClient";
@@ -105,7 +105,8 @@ const smallButton =
 const textField = "w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40";
 const sectionLabel = "text-xs font-semibold uppercase tracking-wider text-white/50";
 
-export default function ApprovePage({ params }: { params: { groupId: string } }) {
+export default function ApprovePage({ params: pending }: { params: Promise<{ groupId: string }> }) {
+  const params = use(pending);
   const groupId = params.groupId;
   const [state, dispatch] = useReducer(approvalReducer, { phase: "loading" });
   // Choices live only in this page's memory and are never stored. Only what the API may suggest is pre-filled (row.suggested).

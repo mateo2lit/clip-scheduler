@@ -3,18 +3,18 @@
  * Post-build patch: add ffmpeg-static's binary and metadata to the worker
  * route's NFT (Next File Trace) so Vercel ships them inside the lambda.
  *
- * Why we need this: Next 14.2's outputFileTracingIncludes config in
- * next.config.mjs does not reliably take effect for App Router route
- * handlers in this codebase. ffmpeg-static's package.json also doesn't
- * list its binary in `files`, so even when the package itself is
- * traced, the post-install-downloaded binary is skipped.
+ * next.config.js already lists these files in outputFileTracingIncludes, so this normally finds
+ * nothing to add. It stays as a second check: without the binary the worker cannot remux
+ * QuickTime videos for Bluesky, and the build would not say so. (ffmpeg-static's package.json
+ * doesn't list its binary in `files`, so tracing alone skips it.)
  *
- * Editing the .nft.json directly is what Vercel's deploy step actually
- * reads, so this guarantees the binary lands in the function bundle.
+ * Hosts that use a Next.js build adapter read the trace inside `next build`, before this runs;
+ * there only the setting in next.config.js counts.
  */
 
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 
 const ROUTES = [
   "src/app/api/worker/run-scheduled/route", // adjust here if more routes need ffmpeg
@@ -70,4 +70,18 @@ async function patchTrace(routeKey) {
 
 (async () => {
   for (const r of ROUTES) await patchTrace(r);
+  if (process.env.VERCEL_ENV === "preview") {
+    // Exercise the installed video binary with a generated MOV. The test intercepts
+    // every provider and database call and never uses an account or a real upload.
+    const tracePath = ".next/server/app/api/worker/run-scheduled/route.js.nft.json";
+    const trace = JSON.parse(await fs.readFile(tracePath, "utf8"));
+    const binary = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
+    if (!trace.files.some(file => file.endsWith("/ffmpeg-static/" + binary))) {
+      throw new Error("Missing video tool in the posting worker");
+    }
+    execFileSync(process.execPath, ["--test", "--test-name-pattern=QuickTime", "scripts/test-bluesky-video.mjs"], {
+      stdio: "inherit",
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP },
+    });
+  }
 })();

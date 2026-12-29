@@ -18,7 +18,7 @@ export function DragHandle({ label, y, gripBelow, frameRef, hint = false, onMove
   y: number;
   /** Side the grip hangs on */
   gripBelow: boolean;
-  frameRef: React.RefObject<HTMLElement>;
+  frameRef: React.RefObject<HTMLElement | null>;
   /** Show it all the time, with words */
   hint?: boolean;
   onMove: (y: number) => void;

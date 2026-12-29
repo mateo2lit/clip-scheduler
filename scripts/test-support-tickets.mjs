@@ -53,7 +53,7 @@ async function openLink(method, { secret = "s3cret", status = "open" } = {}) {
   const route = loadModule("src/app/api/support/tickets/[id]/resolve/route.ts", {
     "@/lib/supabaseAdmin": { supabaseAdmin: db }, "@/lib/email": mail.mocks,
   }, { env: { SUPPORT_ADMIN_SECRET: "s3cret" } });
-  const res = await route.exports[method](new Request(`https://x/api/support/tickets/tk/resolve?secret=${secret}`, { method }), { params: { id: "tk" } });
+  const res = await route.exports[method](new Request(`https://x/api/support/tickets/tk/resolve?secret=${secret}`, { method }), { params: Promise.resolve({ id: "tk" }) });
   return { status: res.status, headers: res.headers, html: await res.text(), changed: db.queries.some((q) => q.ops.includes("update")), sent: mail.sent };
 }
 

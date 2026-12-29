@@ -12,7 +12,7 @@ import { ok, fail } from "./envelope";
 
 export type HandlerResult = { data: unknown; status?: number; headers?: Record<string, string> };
 
-type RouteFn<P> = (req: Request, ctx: { params: P }) => Promise<Response>;
+type RouteFn<P> = (req: Request, ctx: { params: Promise<P> }) => Promise<Response>;
 
 const RETRY_AFTER_UNAVAILABLE_SECONDS = 5;
 const unixSeconds = (isoTime: string) => String(Math.floor(Date.parse(isoTime) / 1000));
@@ -70,7 +70,7 @@ export function apiRoute<P extends Record<string, string> = Record<string, never
         results.push(write);
         enforce(write, "write");
       }
-      const out = await handler({ req, actor, params: ctx?.params ?? ({} as P), requestId });
+      const out = await handler({ req, actor, params: await ctx?.params ?? ({} as P), requestId });
       return ok(out.data, { status: out.status, requestId, headers: { ...rateHeaders(results), ...out.headers } });
     } catch (err) {
       return errorResponse(err, requestId, rateHeaders(results));
@@ -109,7 +109,7 @@ export function sessionRoute<P extends Record<string, string> = Record<string, n
       const auth = await getTeamContext(req);
       if (!auth.ok) return auth.error;
       const web: WebActor = { ...webActorFrom(req, auth.ctx), requestId };
-      const out = await handler({ req, web, params: ctx?.params ?? ({} as P), requestId });
+      const out = await handler({ req, web, params: await ctx?.params ?? ({} as P), requestId });
       return ok(out.data, { status: out.status, requestId, headers: out.headers });
     } catch (err) {
       return errorResponse(err, requestId, {});
@@ -121,7 +121,7 @@ export function sessionRoute<P extends Record<string, string> = Record<string, n
  * A route without an API key (drop page endpoints). No actor and no rate limits: callers limit
  * themselves. Refuses everything with api_access_disabled while no team has API access.
  */
-export function publicRoute<P extends Record<string, string> = Record<string, never>>(
+export function publicRoute<P extends Record<string, string | string[] | undefined> = Record<string, never>>(
   handler: (ctx: { req: Request; params: P; requestId: string; meta: RequestMeta }) => Promise<HandlerResult>,
 ): RouteFn<P> {
   return async (req, ctx) => {
@@ -129,7 +129,7 @@ export function publicRoute<P extends Record<string, string> = Record<string, ne
     try {
       if (!isApiEnabledForAnyone()) throw apiError("api_access_disabled");
       const meta = requestMeta(req, requestId, "rest");
-      const out = await handler({ req, params: ctx?.params ?? ({} as P), requestId, meta });
+      const out = await handler({ req, params: await ctx?.params ?? ({} as P), requestId, meta });
       return ok(out.data, { status: out.status, requestId, headers: out.headers });
     } catch (err) {
       return errorResponse(err, requestId, {});

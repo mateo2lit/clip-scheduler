@@ -29,10 +29,10 @@ function setup(pages, links = [], plan = "active") {
     tables: fake.tables,
     calls: fake.calls,
     visit: async (slug) => {
-      const res = await open.GET(new Request("https://clipdash.test"), { params: { slug } });
+      const res = await open.GET(new Request("https://clipdash.test"), { params: Promise.resolve({ slug }) });
       return { status: res.status, ...(await res.json()) };
     },
-    click: (slug, linkId) => open.POST(new Request("https://clipdash.test", { method: "POST", body: JSON.stringify({ linkId }) }), { params: { slug } }),
+    click: (slug, linkId) => open.POST(new Request("https://clipdash.test", { method: "POST", body: JSON.stringify({ linkId }) }), { params: Promise.resolve({ slug }) }),
     get: async () => (await exports.GET(new Request("https://clipdash.test/api/bio"))).json(),
     save: async (body) => {
       const res = await exports.POST(new Request("https://clipdash.test/api/bio", { method: "POST", body: JSON.stringify({ display_name: "Me", ...body }) }));
@@ -195,7 +195,7 @@ test("the public page only shows posts published as public", async () => {
     "@/lib/bioHelpers": bioHelpers,
     "@/lib/bioPages": bioPages,
   });
-  const body = await (await exports.GET(new Request("https://clipdash.test"), { params: { slug: "me" } })).json();
+  const body = await (await exports.GET(new Request("https://clipdash.test"), { params: Promise.resolve({ slug: "me" }) })).json();
   assert.deepEqual(body.recentPosts.map((p) => p.id).sort(), ["ig", "li", "li-public", "tt-public", "yt-public"]);
   assert.ok(!JSON.stringify(body).includes("secret"));
 });

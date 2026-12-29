@@ -9,13 +9,14 @@ import { notFoundMetadata, pageMetadata } from "@/lib/i18n/metadata";
 import { fill } from "@/lib/i18n/text";
 import { isPlatformKey, PLATFORM_KEYS } from "@/lib/platformPages";
 
-type PlatformParams = { params: { platform: string } };
+type PlatformParams = { params: Promise<{ platform: string }> };
 
 export function platformRoute(locale: Locale) {
   const { common, platforms, site } = getMessages(locale);
   return {
     generateStaticParams: () => PLATFORM_KEYS.map((platform) => ({ platform })),
-    generateMetadata({ params }: PlatformParams): Metadata {
+    async generateMetadata(props: PlatformParams): Promise<Metadata> {
+      const params = await props.params;
       if (!isPlatformKey(params.platform)) return notFoundMetadata(common);
       const values = { platform: platforms.items[params.platform].name };
       return pageMetadata(locale, `/platforms/${params.platform}`, site, {
@@ -23,7 +24,8 @@ export function platformRoute(locale: Locale) {
         description: fill(platforms.detail.meta.description, values),
       });
     },
-    Page({ params }: PlatformParams) {
+    async Page(props: PlatformParams) {
+      const params = await props.params;
       if (!isPlatformKey(params.platform)) notFound();
       return <PlatformDetailPage locale={locale} common={common} t={platforms} platform={params.platform} />;
     },

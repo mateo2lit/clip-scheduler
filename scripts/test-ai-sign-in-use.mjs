@@ -487,9 +487,9 @@ test("before the script is run everything that exists keeps working, and nothing
 test("the login keeps the way back to the permission page, and only while the page exists", async () => {
   const links = await import("../src/lib/authLinks.ts");
   const flow = loadModule("src/lib/signInFlow.ts", { "./authLinks": links }).exports;
-  const visit = (href, session, env) => loadModule("src/middleware.ts", {
+  const visit = (href, session, env) => loadModule("src/proxy.ts", {
     "@supabase/ssr": { createServerClient: () => ({ auth: { getSession: async () => ({ data: { session } }) } }) }, "next/server": nextServer, "@/lib/authLinks": links, "@/lib/signInFlow": flow,
-  }, { env }).exports.middleware({ nextUrl: new URL(href), url: href, cookies: { getAll: () => [] } });
+  }, { env }).exports.proxy({ nextUrl: new URL(href), url: href, cookies: { getAll: () => [] } });
   const page = `/oauth/consent?r=${"r".repeat(43)}`;
   const on = { OAUTH_SIGN_IN: "on" };
   const login = new URL((await visit(SITE + page, null, on)).redirectedTo);

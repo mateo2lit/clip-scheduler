@@ -145,7 +145,7 @@ async function handler(req: Request): Promise<NextResponse> {
     if (upsertErr) return redirectError(req, "save_failed");
 
     const siteUrl = getSiteUrl(req);
-    const cookieStore = cookies();
+    const cookieStore = await cookies();
     const inOnboarding = cookieStore.get("clip-onboarding")?.value === "1";
     const redirectPath = inOnboarding ? "/onboarding" : "/settings";
     // Row ids only (no Page names in the URL); Settings looks the names up itself.

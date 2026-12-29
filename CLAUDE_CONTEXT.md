@@ -24,8 +24,8 @@ The site is live at clipdash.org.
 ## Tech Stack
 
 ### Frontend
-- **Next.js 14** (App Router, `app/` directory)
-- **React 18**
+- **Next.js 16** (App Router, `app/` directory)
+- **React 19**
 - **TypeScript**
 - **Tailwind CSS v4**
 

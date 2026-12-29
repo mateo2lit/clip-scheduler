@@ -88,7 +88,7 @@ function facebookCallback(pages, saved = [], role = "owner") {
   });
   const route = loadRoute("src/app/api/auth/facebook/callback/route.ts", {
     "next/server": redirects,
-    "next/headers": { cookies: () => ({ get: () => undefined }) },
+    "next/headers": { cookies: async () => ({ get: () => undefined }) },
     "@/lib/supabaseAdmin": { supabaseAdmin: db },
     "@/lib/memberAccess": memberAccess,
     "@/lib/teamAuth": { requireOwnerOrAdmin: () => null },

@@ -27,7 +27,7 @@ test("the headers cover every path, the home page and API routes included", asyn
   const loadCustomRoutes = require("next/dist/lib/load-custom-routes.js").default;
   const { buildCustomRoute } = require("next/dist/lib/build-custom-route.js");
   const { headers } = await loadCustomRoutes({ ...config, basePath: "", i18n: undefined, trailingSlash: false });
-  assert.deepEqual(headers.map((h) => h.source), ["/(.*)", "/oauth/:path*"]);
+  assert.deepEqual(headers.map((h) => h.source), ["/(.*)", "/oauth/:path*", "/api/support/tickets/:id/resolve"]);
   // The pattern `next build` writes for the server and for Vercel.
   const pattern = new RegExp(buildCustomRoute("header", headers[0]).regex);
   for (const p of ["/", "/login", "/blog/a-post", "/api/uploads/create", "/_next/static/chunks/x.js"]) assert.ok(pattern.test(p), p);
@@ -38,6 +38,11 @@ test("the headers cover every path, the home page and API routes included", asyn
   assert.equal(sent["referrer-policy"], "strict-origin-when-cross-origin");
   assert.match(sent["permissions-policy"], /camera=\(\), microphone=\(\), geolocation=\(\)/);
   assert.doesNotMatch(sent["strict-transport-security"], /preload|includeSubDomains/i);
+
+  // Later entries win, and they replace what a route sets itself. Only the support ticket page has one.
+  assert.deepEqual(headers.slice(2).map((h) => [h.source, h.headers]), [
+    ["/api/support/tickets/:id/resolve", [{ key: "Referrer-Policy", value: "no-referrer" }]],
+  ]);
 });
 
 test("the pages where someone connects an AI app: never in a frame, never kept, no address passed on", async () => {

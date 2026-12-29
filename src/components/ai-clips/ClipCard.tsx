@@ -30,7 +30,7 @@ const BLUR_ZOOM = 1.2;
  * now, blurred by CSS: a second video element for each clip would be too heavy.
  */
 function BlurredBars({ videoRef, playing, frameWidth }: {
-  videoRef: React.RefObject<HTMLVideoElement>;
+  videoRef: React.RefObject<HTMLVideoElement | null>;
   playing: boolean;
   frameWidth: number;
 }) {

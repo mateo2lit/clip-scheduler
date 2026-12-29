@@ -158,7 +158,7 @@ test("requests sent at the same moment can't pass the limit together", async () 
       "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "u", role: "member" }), ...workers,
     }, { env, network: Array.from({ length: 50 }, () => ({ status: 204, inspect: (_u, o) => started.push(JSON.parse(o.body).inputs.job_id) })) });
     const replies = await Promise.all(Array.from({ length: 50 }, () =>
-      route.exports.POST(new Request("https://x", { method: "POST", body: JSON.stringify(body) }), { params: { id: "src" } })));
+      route.exports.POST(new Request("https://x", { method: "POST", body: JSON.stringify(body) }), { params: Promise.resolve({ id: "src" }) })));
     const accepted = replies.filter((r) => r.status === 200).length;
     assert.equal(accepted, max, `${file} accepted`);
     assert.equal(started.length, max, `${file} started`);
@@ -244,7 +244,7 @@ test("a video deleted while its job is being created: the job is closed and noth
       const quiet = console.error; console.error = () => {};
       let res;
       try {
-        res = await route.exports.POST(new Request("https://x", { method: "POST", body: JSON.stringify(body) }), { params: { id: "src" } });
+        res = await route.exports.POST(new Request("https://x", { method: "POST", body: JSON.stringify(body) }), { params: Promise.resolve({ id: "src" }) });
       } finally { console.error = quiet; }
       const name = `${file}, ${second}`;
       const closed = db.queries.filter((q) => q.table === table && q.ops.includes("update") && q.args.some(([op, c]) => op === "eq" && c === "id"));
