@@ -25,7 +25,7 @@ export function useClipDrafts(project:string, user:string) {
     setHistories(initial); setReady(key);
   },[key,user]);
 
-  const flush=useRef<()=>void>();
+  const flush=useRef<(() => void) | undefined>(undefined);
   useEffect(()=>()=>flush.current?.(),[key]);
   useEffect(()=>{
     if(key!==ready) return;

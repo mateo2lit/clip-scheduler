@@ -673,7 +673,7 @@ function Project({authToken,initialToken,freshToken,user}:ClipAccess) {
               </div>
             </div>}
             {/* Keep the native dialog in the document until it returns focus to Schedule. */}
-            <Modal open={batchOpen} labelledBy={batchOpen?"batch-title":undefined} className="sheet tray schedule-sheet max-w-[620px] overflow-hidden"
+            <Modal open={batchOpen} labelledBy="batch-title" className="sheet tray schedule-sheet max-w-[620px] overflow-hidden"
               onClose={()=>{if(!batchBusy)setBatchOpen(false);}}>
               {batchOpen && <BatchSchedule attempts={attempts.current} draft={batchDraft.current} getToken={freshToken} token={authToken} jobId={job.id} storageKey={batchKey} onBusy={setBatchBusy} sent={scheduled.current} close={()=>setBatchOpen(false)}
                 items={selection.map(i=>({index:i,id:job.result_upload_ids![i],title:titleFor(i),mode:modeFor(i),style:clipStyle(i)}))}/>}

@@ -8,7 +8,8 @@ import { isStaleActiveJob } from "@/lib/aiClipJobStaleness";
 export const runtime = "nodejs";
 
 /** Reconnect a browser to its own unfinished audio upload without creating a second project. */
-export async function POST(req: Request, { params }: { params: { id: string } }) {
+export async function POST(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const unavailable = () => NextResponse.json({ ok: false, error: "Couldn't check your upload. Try again." }, { status: 503 });
   const closed = () => NextResponse.json({ ok: false, error: "This upload is no longer active. Refresh the project." }, { status: 409 });
   try {
