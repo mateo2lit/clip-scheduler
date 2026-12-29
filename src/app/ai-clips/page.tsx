@@ -8,7 +8,7 @@ import { UPLOAD_INSTEAD, YOUTUBE_LINK_UNSUPPORTED, isDownloadFailure } from "@/a
 import { SubtitleStyle, DEFAULT_SUBTITLE_STYLE } from "@/app/ai-clips/types";
 import { SubtitleStylePicker } from "@/components/ai-clips/SubtitleStylePicker";
 import { normaliseTwitchUrl } from "@/lib/aiClips/twitch";
-import { TwitchLogo, CaretRight, CaretDown, FilmStrip, SlidersHorizontal, Sparkle, X, Clock } from "@phosphor-icons/react/dist/ssr";
+import { MagnifyingGlass, TwitchLogo, CaretRight, CaretDown, FilmStrip, SlidersHorizontal, Sparkle, X, Clock } from "@phosphor-icons/react/dist/ssr";
 import { SourceMark } from "@/components/ai-clips/SourceMark";
 import { mkvDuration } from "@/lib/aiClips/mkvDuration";
 import { stageFile } from "@/lib/aiClips/sourceTransfer";
@@ -120,6 +120,7 @@ function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
   const gradientIdx = job.id.charCodeAt(0) % gradients.length;
   const gradient = gradients[gradientIdx];
   const thumb = useRef<HTMLDivElement>(null);
+  const [nearby,setNearby]=useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   // Jobs generated before virality scoring shipped have no moments — the badge
@@ -146,8 +147,10 @@ function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
       } catch {}
     }
 
+    let requested=false;
     const observer = new IntersectionObserver(([entry])=>{
-      if(entry.isIntersecting){ observer.disconnect(); void loadPreview(); }
+      setNearby(entry.isIntersecting);
+      if(entry.isIntersecting && !requested){ requested=true; void loadPreview(); }
     },{rootMargin:"150px"});
     if(thumb.current) observer.observe(thumb.current);
     return () => {
@@ -157,10 +160,10 @@ function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
   }, [job.result_upload_ids, job.status, token]);
 
   return (
-    <Link href={`/ai-clips/${job.id}`} className="group block">
+    <Link href={`/ai-clips/${job.id}`} prefetch={false} className="group block min-w-0 rounded-2xl focus-visible:outline-violet-400">
       <div className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden hover:border-white/20 transition-all">
         <div ref={thumb} className={`relative aspect-video bg-gradient-to-br ${gradient} flex items-center justify-center`}>
-          {previewUrl && job.status === "done" && (
+          {nearby && previewUrl && job.status === "done" && (
             <video
               src={previewUrl}
               className="absolute inset-0 h-full w-full object-cover"
@@ -200,7 +203,7 @@ function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
             <>
               <div className="relative z-10 text-center">
                 <X size={24} className="mx-auto text-rose-200 mb-1"/>
-                <div className="text-xs text-white/60">Failed</div>
+                <div className="text-xs text-white/60">{job.error?.startsWith("Cancelled")?"Cancelled":"Failed"}</div>
               </div>
             </>
           )}
@@ -212,7 +215,7 @@ function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
               : job.clips_generated
               ? job.result_titles?.[0] || `${job.clips_generated} clips generated`
               : job.status === "failed"
-              ? "Generation failed"
+              ? job.error?.startsWith("Cancelled") ? "Cancelled" : "Generation failed"
               : "Completed"}
           </p>
           <p className="text-xs text-white/60 mt-0.5">
@@ -256,6 +259,39 @@ export default function AiClipsPage() {
   const [largePathRefusal, setLargePathRefusal] = useState<string | null>(null);
   const [activeJob, setActiveJob] = useState<AiClipJob | null>(null);
   const [pastJobs, setPastJobs] = useState<AiClipJob[]>([]);
+  const [pageCursor,setPageCursor] = useState<string|null>(null);
+  const [moreBusy,setMoreBusy] = useState(false);
+  const [moreError,setMoreError] = useState(false);
+  const [search,setSearch] = useState("");
+  const [filter,setFilter] = useState("all");
+
+  async function loadOlder(){
+    if(moreBusy || !pageCursor || !authToken) return;
+    setMoreBusy(true);
+    setMoreError(false);
+    try {
+      const res=await fetch("/api/ai-clips?before="+encodeURIComponent(pageCursor),{
+        headers:{Authorization:"Bearer "+await freshToken(authToken)},
+      });
+      const json=await res.json();
+      if(!res.ok || !json.ok || !Array.isArray(json.data)) throw new Error();
+      setPastJobs(list=>{
+        const ids=new Set(list.map(j=>j.id));
+        return [...list,...json.data.filter((j:AiClipJob)=>!ids.has(j.id) && (j.status==="done" || j.status==="failed"))];
+      });
+      setPageCursor(json.next??null);
+    } catch {setMoreError(true);}
+    finally {setMoreBusy(false);}
+  }
+
+  const query=search.trim().toLowerCase();
+  const projects=pastJobs.filter(j=>{
+    if(filter==="finish" && !needsLargeFinish(j)) return false;
+    if(filter==="ready" && (j.status!=="done" || needsLargeFinish(j))) return false;
+    if(filter==="failed" && j.status!=="failed") return false;
+    return !query || j.result_titles?.some(title=>title?.toLowerCase().includes(query)) ||
+      new Date(j.created_at).toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric"}).toLowerCase().includes(query);
+  });
   // Set when a pasted link couldn't be downloaded and the user chose to upload the file instead.
   const [uploadInsteadFor, setUploadInsteadFor] = useState<string | null>(null);
 
@@ -293,6 +329,7 @@ export default function AiClipsPage() {
           const past = jobs.filter((j) => j.status === "done" || j.status === "failed");
           if (active) { setActiveJob(active); startPolling(active.id, token); }
           setPastJobs(past);
+          setPageCursor(jobsJson.next??null);
         }
       } catch { setLoadError(true); }
 
@@ -333,8 +370,11 @@ export default function AiClipsPage() {
           setActiveJob(null);
           // The initial balance already includes active jobs. Refresh the total after
           // completion, since the final duration can differ from the estimate.
-          void fetch("/api/ai-clips", { headers: { Authorization: "Bearer "+token } })
-            .then(r=>r.json()).then(j=>{if(j.ok) setCreditsUsed(j.creditsUsed);}).catch(()=>setLoadError(true));
+          void freshToken(token).then(t=>fetch("/api/ai-clips", { headers: { Authorization: "Bearer "+t } }))
+            .then(r=>r.json()).then(j=>{
+              if(!j.ok) throw new Error();
+              setCreditsUsed(j.creditsUsed);
+            }).catch(()=>setLoadError(true));
         } else setActiveJob(job);
       },
     );
@@ -757,12 +797,38 @@ export default function AiClipsPage() {
         {/* Projects */}
         {pastJobs.length > 0 && (
           <div>
-            <h2 className="text-base font-semibold text-white mb-4">Projects</h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-              {pastJobs.map((job) => (
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <h2 className="text-base font-semibold text-white">Projects</h2>
+              {(pastJobs.length>3 || pageCursor) && <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+                <label className="relative flex-1 min-w-36">
+                  <MagnifyingGlass className="absolute left-3 top-3 text-zinc-400" size={17}/>
+                  <input type="search" aria-label="Search loaded projects" placeholder="Title or date" value={search}
+                    onChange={e=>setSearch(e.target.value)} className="text-sm w-full bg-white/5 border border-white/10 rounded-xl h-11 pl-9 pr-2"/>
+                </label>
+                <select className="bg-zinc-900 text-sm px-3 rounded-xl border border-white/10 h-11" aria-label="Filter projects"
+                  value={filter} onChange={e=>setFilter(e.target.value)}>
+                  <option value="all">All projects</option>
+                  <option value="ready">Ready</option>
+                  <option value="finish">To finish</option>
+                  <option value="failed">Stopped</option>
+                </select>
+              </div>}
+            </div>
+            {(query || filter!=="all") && <p role="status" className="mb-4 text-sm text-zinc-400">
+              {projects.length ? projects.length+" of "+pastJobs.length+" loaded projects" : "No matching projects"+(pageCursor?" on this page.":".")}
+              <button className="text-violet-300 ml-2 hover:underline" onClick={()=>{setSearch("");setFilter("all");}}>Clear filters</button>
+            </p>}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+              {projects.map((job) => (
                 <ProjectCard key={job.id} job={job} token={authToken} />
               ))}
             </div>
+            {pageCursor && <div className="mt-6 text-center">
+              {moreError && <p role="alert" className="text-sm mb-2 text-amber-200">Couldn’t load older projects. Please try again.</p>}
+              <button type="button" disabled={moreBusy} onClick={loadOlder} className="text-sm rounded-xl border border-white/15 px-4 min-h-11 hover:bg-white/5 disabled:opacity-50">
+                {moreBusy?"Loading…":"Load older projects"}
+              </button>
+            </div>}
           </div>
         )}
 

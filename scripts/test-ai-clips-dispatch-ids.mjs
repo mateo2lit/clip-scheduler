@@ -23,7 +23,7 @@ function fakeDb(responses) {
     queries,
     storage: { from: () => ({ list: async () => ({ data: [{ name: "x" }], error: null }) }) },
     from(table) {
-      const q = { table, ops: [], payload: null };
+      const q = { table, ops: [], filters: [], payload: null };
       queries.push(q);
       const chain = new Proxy({}, {
         get(_, prop) {
@@ -32,6 +32,7 @@ function fakeDb(responses) {
           }
           return (...args) => {
             q.ops.push(prop);
+            q.filters.push([prop,...args]);
             if (prop === "insert" || prop === "update") q.payload = args[0];
             return chain;
           };
@@ -246,4 +247,37 @@ test("job creation stops when the plan, active project or allowance cannot be ve
     assert.equal(route.dispatches.length,0);
     assert.equal(db.queries.filter(q=>q.ops.includes("insert")).length,step==="racing"?1:0);
   }
+});
+
+test("older projects use a precise time and stable id cursor, and do not recheck minutes",async()=>{
+  const time="2026-12-26T10:12:33.123456+00:00";
+  const rows=Array.from({length:24},(_,i)=>({
+    id:"eeeee111-1111-4111-ac11-"+String(100-i).padStart(12,"0"),
+    created_at:time,status:"done",result_moments_json:[null,{score:82,subtitles_json:[{word:"unused"}]}]
+  }));
+  let reads=0, reaps=0;
+  const db=fakeDb({ai_clip_jobs:q=>{
+    if(q.ops.includes("gte")) {reads++;return {data:[{source_duration_minutes:12}]};}
+    const filter=q.filters.find(([key])=>key==="or");
+    return {data:filter?rows.slice(20):rows.slice(0,21)};
+  }});
+  const route=load("src/app/api/ai-clips/route.ts",db,204,async()=>{reaps++});
+  const page=value=>route.exports.GET(new Request("https://clipdash.test/api/ai-clips?before="+encodeURIComponent(value)));
+  const first=await (await page("")).json();
+  assert.equal(first.data.length,20);
+  assert.equal(first.next,time+"~"+rows[19].id);
+  assert.equal(first.creditsUsed,12);
+  assert.deepEqual(first.data[0].result_moments_json,[{index:0},{index:1,score:82}]);
+  const next=await (await page(first.next)).json();
+  assert.equal(next.data.length,4);
+  assert.equal(next.next,null);
+  assert.equal(new Set([...first.data,...next.data].map(r=>r.id)).size,24);
+  assert.equal(reads,1);
+  assert.equal(reaps,1);
+  const q=db.queries.at(-1);
+  assert.deepEqual(q.filters.find(([key])=>key==="or"),["or","created_at.lt."+time+",and(created_at.eq."+time+",id.lt."+rows[19].id+")"]);
+  assert.deepEqual(q.filters.find(([key])=>key==="eq"),["eq","team_id","team-1"]);
+  assert.deepEqual(q.filters.filter(([key])=>key==="order").map(f=>f[1]),["created_at","id"]);
+  assert.equal((await page(first.next+",other")).status,400);
+  assert.equal((await page("bad")).status,400);
 });

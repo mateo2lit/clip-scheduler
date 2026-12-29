@@ -80,3 +80,11 @@ test("the month starts in UTC and decimal minutes are added numerically", async 
   assert.equal(await lib.minutesUsedThisMonth(fake.client,"t"),0.3);
   assert.equal(await lib.minutesUsedThisMonth(fake.client,"t","b"),0.1);
 });
+
+test("the allowance includes very short projects beyond the database page size",async()=>{
+  const rows=Array.from({length:1100},(_,i)=>({id:String(i),team_id:"t",status:"done",source_duration_minutes:0.1,created_at:"2026-12-26T10:00:00Z"}));
+  const db=fakeSupabase({ai_clip_jobs:rows},{maxRows:1000});
+  const lib=loadTs("src/lib/aiClipMinutes.ts",{now:NOW});
+  assert.equal(await lib.minutesUsedThisMonth(db.client,"t"),110);
+  assert.equal(await lib.minutesUsedThisMonth(db.client,"t","42"),109.9);
+});

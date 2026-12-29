@@ -15,20 +15,23 @@ export async function minutesUsedThisMonth(db: Db, teamId: string, exceptJobId?:
   const startOfMonth = new Date();
   startOfMonth.setUTCDate(1);
   startOfMonth.setUTCHours(0, 0, 0, 0);
-  let query = db
-    .from("ai_clip_jobs")
-    .select("source_duration_minutes")
-    .eq("team_id", teamId)
-    .neq("status", "failed")
-    .gte("created_at", startOfMonth.toISOString());
-  if (exceptJobId) query = query.neq("id", exceptJobId);
-  const { data, error } = await query;
-  if (error || !Array.isArray(data)) return null;
+  const pageSize = 500;
   let used = 0;
-  for (const row of data) {
-    const minutes = Number(row.source_duration_minutes ?? 0);
-    if (!Number.isFinite(minutes) || minutes < 0) return null;
-    used += minutes;
+  for (let offset = 0; ; offset += pageSize) {
+    let query = db.from("ai_clip_jobs")
+      .select("source_duration_minutes")
+      .eq("team_id", teamId)
+      .neq("status", "failed")
+      .gte("created_at", startOfMonth.toISOString());
+    if (exceptJobId) query = query.neq("id", exceptJobId);
+    const { data, error } = await query.order("id").range(offset, offset + pageSize - 1);
+    if (error || !Array.isArray(data)) return null;
+    for (const row of data) {
+      const minutes = Number(row.source_duration_minutes ?? 0);
+      if (!Number.isFinite(minutes) || minutes < 0) return null;
+      used += minutes;
+    }
+    if (data.length < pageSize) break;
   }
   return +used.toFixed(8);
 }
