@@ -46,7 +46,32 @@ export function postCopy(title:string,description:string) {
 }
 
 // A receipt lives only in this tab. Never cache a signed URL, token or video.
-export type Receipt = { target:string; group:string; time:string };
+export type Receipt = { target:string; group:string; time:string; status?:string };
+export type Attempt = {target:string; group:string; upload:string; request:string};
+
+export function readAttempts(value:string|null):Attempt[] {
+  try {
+    const rows=JSON.parse(value||"[]");
+    return Array.isArray(rows)?rows.filter(a=>typeof a?.target==="string" &&
+      typeof a.group==="string" && typeof a.upload==="string" && typeof a.request==="string"):[];
+  } catch {return [];}
+}
+
+type Delivery = {id:string; platform_account_id:string; upload_id:string; group_id:string; scheduled_for:string; status:string};
+
+export function recoverReceipts(pending:Attempt[], posts:Delivery[]) {
+  const restored:Receipt[]=[];
+  for (const a of pending) {
+    const post=posts.find(p=>p.id===a.request);
+    if (!post) continue;
+    if (post.group_id!==a.group || post.upload_id!==a.upload ||
+        post.platform_account_id!==a.target.split("/")[1] || !Number.isFinite(Date.parse(post.scheduled_for))) {
+      throw new Error("This post changed. Check Scheduled before retrying.");
+    }
+    restored.push({target:a.target,group:a.group,time:post.scheduled_for,status:post.status});
+  }
+  return restored;
+}
 export function readReceipts(value:string|null):Receipt[] {
   try {
     const rows=JSON.parse(value||"[]");

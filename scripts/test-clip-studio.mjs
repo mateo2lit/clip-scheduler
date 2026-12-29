@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { orderClips, planDeliveries, readReceipts, postCopy, record, step, trim, timecode } from "../src/lib/aiClips/studio.ts";
+import { orderClips, planDeliveries, readReceipts, readAttempts, recoverReceipts, postCopy, record, step, trim, timecode } from "../src/lib/aiClips/studio.ts";
 
 test("sorting keeps each upload with its edit index, skips hidden clips and puts missing data last",()=>{
   const list=[{i:0},{i:1,start:33,score:65,length:17},{i:2,start:8,score:93,length:27},{i:3,start:0,score:99,length:8}];
@@ -51,4 +51,17 @@ test("a partial schedule skips only confirmed destinations after reopening or re
   assert.deepEqual(plan.pending,["clip1/two","clip2/one","clip2/two"]);
   assert.deepEqual(planDeliveries(["clip1"],["one"],receipts).pending,[]);
   assert.deepEqual(readReceipts("bad"),[]);
+});
+
+test("only a matching delivery resolves a pending request after reopening",()=>{
+  const attempt={target:"clip/one",request:"r",upload:"rendered",group:"g"};
+  const row={id:"r",group_id:"g",platform_account_id:"one",upload_id:"rendered",scheduled_for:"2029-01-01T10:00:00Z",status:"posted"};
+  const pending=readAttempts(JSON.stringify([null,{},attempt]));
+  assert.deepEqual(pending,[attempt]);
+  assert.deepEqual(readAttempts("broken"),[]);
+  assert.deepEqual(recoverReceipts(pending,[]),[]);
+  assert.deepEqual(recoverReceipts(pending,[row]),[{target:attempt.target,group:"g",time:row.scheduled_for,status:"posted"}]);
+  for(const key of ["platform_account_id","group_id","upload_id","scheduled_for"]){
+    assert.throws(()=>recoverReceipts(pending,[{...row,[key]:"changed"}]),/Check Scheduled/);
+  }
 });

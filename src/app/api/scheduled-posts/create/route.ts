@@ -73,6 +73,18 @@ export async function POST(req: Request) {
     const isTextPost = post_type === "text";
     const TEXT_POST_PLATFORMS = new Set(["linkedin", "facebook", "bluesky", "x"]);
 
+    // A clip batch can lose its response after the insert. Reusing the delivery's
+    // primary key makes a second submission atomic, including simultaneous retries.
+    const deliveryId = body.clip_request_id;
+    if (deliveryId !== undefined) {
+      const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+      if (typeof deliveryId !== "string" || !uuid.test(deliveryId) ||
+          typeof group_id !== "string" || !uuid.test(group_id) || !platform_account_id ||
+          isTextPost || isDraft || publishNow || thumbnail_path || resolvePlatformSettings(normalizedProvider, body)) {
+        return NextResponse.json({error:"Invalid clip delivery."}, {status:400});
+      }
+    }
+
     if (isTextPost) {
       if (!TEXT_POST_PLATFORMS.has(normalizedProvider)) {
         return NextResponse.json(
@@ -211,6 +223,22 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: FOREIGN_PATH_MESSAGE }, { status: 403 });
     }
 
+    const replay = async () => {
+      const {data: existing, error} = await supabaseAdmin.from("scheduled_posts")
+        .select("id, scheduled_for, title, description, privacy_status, status")
+        .eq("id", deliveryId).eq("team_id", teamId).eq("user_id", userId)
+        .eq("provider", normalizedProvider).eq("group_id", group_id)
+        .eq("upload_id", upload_id).eq("platform_account_id", accountId).maybeSingle();
+      if (error) return lookupFailed("clip delivery", error.message);
+      if (!existing || existing.status !== "scheduled" ||
+          existing.title !== title || existing.description !== (description ?? "") ||
+          existing.privacy_status !== (privacy_status ?? "private") ||
+          Date.parse(existing.scheduled_for) !== Date.parse(scheduled_for)) {
+        return NextResponse.json({error:"This delivery changed. Check Scheduled before trying again."}, {status:409});
+      }
+      return NextResponse.json({scheduledPost:{id:existing.id}, replayed:true});
+    };
+
     // The uploads page creates one row per account, all sharing a group_id. On X a
     // second row in the same group would be the same post on another account, which
     // X's policy forbids (see accountLimits.ts), so the second one is refused.
@@ -228,12 +256,14 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: siblingError.message }, { status: 500 });
       }
       if (siblings && siblings.length > 0) {
+        if (deliveryId && siblings[0].id === deliveryId) return await replay();
         return NextResponse.json({ error: ONE_ACCOUNT_PER_POST[normalizedProvider] }, { status: 409 });
       }
     }
 
     // Insert scheduled post via admin client (bypass RLS)
     const insertRow: any = {
+      ...(deliveryId ? {id:deliveryId} : {}),
       user_id: userId,
       team_id: teamId,
       upload_id: upload_id || null,
@@ -276,6 +306,8 @@ export async function POST(req: Request) {
       .single();
 
     if (error) {
+      if (deliveryId && error.code === "23505") return await replay();
+      if (deliveryId) return NextResponse.json({error:"Could not save this post. Try again."}, {status:503});
       console.error("scheduled_posts insert error:", error);
       return NextResponse.json({ error: error.message }, { status: 500 });
     }

@@ -14,7 +14,7 @@ const row = (over = {}) => ({ id: "p1", team_id: "t", user_id: "u", provider: "t
   upload_id: "up1", title: "Old title", description: "Old text", scheduled_for: at(60), last_error: null, ig_container_id: null, ig_container_created_at: null, ...over });
 
 function setup({ posts = [], accounts = [account()], plan = "active", role = "owner", uploads = [{ id: "up1", team_id: "t", user_id: "u", storage_deleted: false }] } = {}) {
-  const d = fakeSupabase({ scheduled_posts: posts, platform_accounts: accounts, uploads, teams: [{ id: "t", plan_status: plan }] });
+  const d = fakeSupabase({ scheduled_posts: posts, platform_accounts: accounts, uploads, teams: [{ id: "t", plan_status: plan }] }, {unique:{scheduled_posts:[["id"]]}});
   const mocks = {
     "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: d.client }, "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "u", role }),
     "@/lib/googleRevoke": { revokeYouTubeAccounts: async () => {} },
@@ -233,4 +233,38 @@ test("disconnect: an account with nothing waiting goes at once, by id or by plat
     assert.equal(res.status, 200, q);
     assert.equal(s.d.tables.platform_accounts.length, 0);
   }
+});
+
+test("an AI Clips retry uses one post, even if the first response was lost", async () => {
+  for (const provider of ["youtube","x"]) {
+    const s=setup({accounts:[account({provider})]});
+    const body={provider, upload_id:"up1", platform_account_id:"a1", group_id:crypto.randomUUID(),
+      clip_request_id:crypto.randomUUID(), title:"Test", description:"Clip", scheduled_for:at(60)};
+    const POST=s.route("scheduled-posts/create").POST;
+    const send=(over={})=>callRoute(POST,{method:"POST",body:{...body,...over}});
+    const responses=await Promise.all([send(),send()]);
+    for(const res of responses) {
+      assert.equal(res.status,200,JSON.stringify(res.body));
+      assert.equal(res.body.scheduledPost.id,body.clip_request_id);
+    }
+    assert.equal((await send()).body.replayed,true);
+    for(const change of [{title:"other"},{scheduled_for:at(61)},{group_id:crypto.randomUUID()},{privacy_status:"public"}]) {
+      assert.equal((await send(change)).status,409);
+    }
+    assert.equal((await send({clip_request_id:"bad"})).status,400);
+    assert.equal((await send({publish_now:true})).status,400);
+    assert.equal((await send({status:"draft"})).status,400);
+    assert.equal(s.d.tables.scheduled_posts.length,1);
+    assert.equal(s.post(body.clip_request_id).title,"Test");
+  }
+});
+
+test("delivery recovery returns only the sender's own receipt fields", async () => {
+  const ids=Array.from({length:3},()=>crypto.randomUUID());
+  const s=setup({posts:[row({id:ids[0]}),row({id:ids[1],team_id:"other"}),row({id:ids[2],user_id:"someone"})]});
+  const check=ids=>callRoute(s.route("ai-clips/deliveries").POST,{method:"POST",body:{ids}});
+  const res=await check(ids);
+  assert.equal(res.status,200);
+  assert.deepEqual(res.body.posts,[{id:ids[0],group_id:"g",upload_id:"up1",platform_account_id:"a1",scheduled_for:at(60),status:"scheduled"}]);
+  for(const value of [null,[],[{}],["bad"],Array(101).fill(ids[0])]) assert.equal((await check(value)).status,400);
 });
