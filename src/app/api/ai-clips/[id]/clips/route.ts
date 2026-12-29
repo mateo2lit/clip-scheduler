@@ -52,7 +52,14 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       if (!owned?.file_path?.startsWith(teamId+"/ai_"+job.id+"_"+index+"_")) {
         return NextResponse.json({ok:false,error:"Unknown clip."},{status:400});
       }
-      moments[index] = {...saved, upload_id, media_start:start_sec, media_end:saved.end_sec+4};
+      // A clip at the end of a recording may have less than four seconds to extend.
+      const mediaEnd=Number.isFinite(body.clip.end_sec)
+        ? Math.min(body.clip.end_sec,saved.end_sec+4) : saved.end_sec+4;
+      if(mediaEnd<=Math.max(start_sec,saved.start_sec)) {
+        return NextResponse.json({ok:false,error:"Check the source video."},{status:400});
+      }
+      moments[index] = {...saved, upload_id, media_start:start_sec, media_end:mediaEnd,
+        end_sec:Math.min(saved.end_sec,mediaEnd)};
       const ready = [...ids,upload_id].map(id => moments.find((m:any) => m.upload_id === id));
       const result = clipResultsFromMoments(ready, ready.map(m=>m.media_start));
       const {data: savedRow} = await supabaseAdmin.from("ai_clip_jobs").update({

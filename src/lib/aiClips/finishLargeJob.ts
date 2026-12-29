@@ -43,14 +43,14 @@ export async function finishLargeJob(
   let missing = 0;
   for (let i = 0; i < moments.length; i++) {
     if (moments[i].upload_id) continue;
-    let checkpoint: {index:number; upload_id:string; start_sec:number} | undefined;
+    let checkpoint: {index:number; upload_id:string; start_sec:number; end_sec:number} | undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
       signal.throwIfAborted();
       try {
         if (!checkpoint) {
           const m = moments[i];
           onProgress({ phase: "cutting", clip: i + 1, total: moments.length });
-          const { blob, startSec } = await encodeClip(file, { startSec: Math.max(0,m.start_sec-4), endSec: m.end_sec+4 });
+          const { blob, startSec, endSec } = await encodeClip(file, { startSec: Math.max(0,m.start_sec-4), endSec: m.end_sec+4 });
 
           onProgress({ phase: "uploading", clip: i + 1, total: moments.length, fraction: 0 });
           // Clips keep the source quality (~100 MB for 45 s of 1080p60), so on a slow
@@ -74,7 +74,7 @@ export async function finishLargeJob(
           });
           const out = await res.json().catch(() => null);
           if (!res.ok || !out?.ok) throw new Error(out?.error || `Saving clip ${i + 1} failed.`);
-          checkpoint = { index:i, upload_id:out.id, start_sec:startSec };
+          checkpoint = { index:i, upload_id:out.id, start_sec:startSec, end_sec:endSec };
         }
         const saved = await fetch("/api/ai-clips/"+job.id+"/clips", {
           method:"POST", signal, headers:{Authorization:"Bearer "+await getToken(),"Content-Type":"application/json"},

@@ -129,11 +129,12 @@ test("a browser checkpoint keeps the real cut start and accepts an identical ret
  const project=largeJob({result_moments_json:[{...moment,index:0}],updated_at:"2026-01-01T00:00:00Z"});
  const db=fakeDb(project,["up1"]);
  const checkpoint=(id)=>loadRoute(db).POST(new Request("https://clipdash.test/api/ai-clips/j1/clips",{
-   method:"POST",body:JSON.stringify({clip:{index:0,upload_id:id,start_sec:96}})}),{params:{id:"j1"}});
+   method:"POST",body:JSON.stringify({clip:{index:0,upload_id:id,start_sec:96,end_sec:131}})}),{params:{id:"j1"}});
  assert.equal((await checkpoint("other")).status,400);
  assert.equal((await checkpoint("up1")).status,200);
  assert.equal((await checkpoint("up1")).status,200);
  const writes=db.queries.filter(q=>q.payload);
  assert.equal(writes.length,1);
  assert.equal(writes[0].payload.result_subtitles[0][0].start,4.5);
+ assert.equal(writes[0].payload.result_moments_json[0].media_end,131);
 });

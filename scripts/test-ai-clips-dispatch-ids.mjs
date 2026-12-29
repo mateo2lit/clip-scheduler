@@ -186,7 +186,7 @@ test("a team with no minutes left can't start a link job, and one with some left
 test("the minutes shown count every job this month, not just the ones listed", async () => {
   const db = fakeDb({
     ai_clip_jobs: (q) => ({
-      data: q.ops.includes("limit") ? [{ id: "j", status: "done", source_duration_minutes: 5, created_at: new Date().toISOString() }]
+      data: q.ops.includes("limit") ? [{ id: "j", status: "done", result_moments_json:[{index:0,score:95,subtitles_json:[{word:"unused"}]}], source_duration_minutes: 5, created_at: new Date().toISOString() }]
         : Array.from({ length: 30 }, () => ({ source_duration_minutes: 5 })),
       error: null,
     }),
@@ -194,6 +194,7 @@ test("the minutes shown count every job this month, not just the ones listed", a
   const res = await load("src/app/api/ai-clips/route.ts", db).exports.GET(new Request("https://clipdash.test/api/ai-clips"));
   const out = await res.json();
   assert.equal(out.creditsUsed, 150);
+  assert.deepEqual(out.data[0].result_moments_json,[{index:0,score:95}]);
   assert.equal(out.data.length, 1);
 });
 
