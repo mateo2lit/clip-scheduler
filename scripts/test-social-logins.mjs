@@ -9,18 +9,33 @@ const key = randomBytes(32).toString("base64");
 const config = {SOCIAL_LOGIN_MODE:"encrypt", SOCIAL_LOGIN_KEY:key};
 const original = {id:"one",access_token:"grant",refresh_token:"renew",page_access_token:"page"};
 
-function fixture(options=config) {
+function fixture(options=config, beforeSave = () => {}, failRead = 0) {
   let rows = [], last;
+  const saves = [];
+  let reads = 0;
   const raw = createClient("https://example.invalid","dummy",{auth:{persistSession:false},global:{
     fetch:async (url,init)=>{
       last = new URL(url);
+      if (init.method === "GET" && ++reads === failRead) {
+        return Response.json({message:"try again"},{status:400});
+      }
       const body = init.body && JSON.parse(init.body);
       if (init.method === "POST") rows = Array.isArray(body) ? body : [body];
-      if (init.method === "PATCH") Object.assign(rows[0], body);
+      if (init.method === "PATCH") {
+        saves.push(last);
+        beforeSave(rows, saves.length);
+        const matched = rows.filter(row => ["id","refresh_token","access_token"].every(name => {
+          const condition = last.searchParams.get(name);
+          return condition == null || condition === "eq."+row[name];
+        }));
+        for(const row of matched) Object.assign(row,body);
+        if(last.searchParams.get("select")==="id") return Response.json(matched.map(({id})=>({id})));
+        return new Response(null,{status:204});
+      }
       return Response.json(rows);
     },
   }});
-  return {db:protectLogins(raw,options),rows:()=>rows,last:()=>last};
+  return {db:protectLogins(raw,options),rows:()=>rows,last:()=>last,saves};
 }
 
 test("server account reads support legacy and encrypted tokens, preserving the refresh condition", async()=>{
@@ -90,4 +105,91 @@ test("maintenance can stop, skip changed accounts, resume, and restore",async()=
   await assert.rejects(convertLoginBatch(raw,{...restore,SOCIAL_LOGIN_KEY:randomBytes(32).toString("base64")}),/Saved login unavailable/);
   assert.equal((await convertLoginBatch(raw,restore)).changed,2);
   assert.deepEqual(rows[0],original);
+});
+
+async function protectedCopy() {
+  const helper = fixture();
+  await helper.db.from("platform_accounts").insert(original);
+  return {...helper.rows()[0]};
+}
+
+for (const mode of ["encrypt", "restore"]) {
+  test("maintenance can " + mode + " a login during renewal without losing the next pair", async () => {
+    const encrypted = await protectedCopy();
+    const [before,after] = mode === "encrypt" ? [original, encrypted] : [encrypted, original];
+    const f = fixture({...config,SOCIAL_LOGIN_MODE:mode}, (rows, attempt)=>{
+      if (attempt === 1) Object.assign(rows[0],after);
+    });
+    f.rows().push({...before});
+    const expiresAt = new Date("2030-01-01T12:00:00Z");
+    const calls = [];
+    const refresh = async ({refreshToken}) => {
+      calls.push(refreshToken);
+      assert.equal(refreshToken, "renew");
+      return {accessToken:"new",refreshToken:"next",expiresAt};
+    };
+    assert.equal(await freshAccountToken(f.db,{id:"one"},refresh),"new");
+    assert.deepEqual(calls,["renew"]);
+    assert.deepEqual(f.saves.map(url=>url.searchParams.get("refresh_token")),
+                     ["eq."+before.refresh_token,"eq."+after.refresh_token]);
+    assert.ok(f.saves.every(url=>url.searchParams.get("access_token") !== "eq.grant"));
+    assert.equal(f.rows()[0].refresh_token.startsWith("cdlogin:v1:"), mode === "encrypt");
+    const {data} = await f.db.from("platform_accounts").select("*").maybeSingle();
+    assert.equal(data.access_token,"new");
+    assert.equal(data.refresh_token,"next");
+    assert.equal(data.expiry,expiresAt.toISOString());
+    assert.equal(data.page_access_token,"page");
+  });
+}
+
+test("a changed login with the same decoded refresh token is not a conversion", async () => {
+  const converted = await protectedCopy();
+  const f = fixture(config, (rows, attempt)=>{
+    if (attempt===1) Object.assign(rows[0],converted,{access_token:"different"});
+  });
+  f.rows().push({...original});
+  await freshAccountToken(f.db,{id:"one"},async()=>({accessToken:"late",refreshToken:"late-r"}));
+  assert.equal(f.saves.length,1);
+  assert.equal(f.rows()[0].access_token,"different");
+});
+
+test("a concurrent renewal after the conversion reread wins, even when only access changes", async () => {
+  const converted = await protectedCopy();
+  const f = fixture(config, (rows, attempt)=>{
+    if (attempt===1) Object.assign(rows[0],converted);
+    if (attempt===2) rows[0].access_token = "latest";
+  });
+  f.rows().push({...original});
+  await freshAccountToken(f.db,{id:"one"},async()=>({accessToken:"late",refreshToken:"late-r"}));
+  assert.equal(f.saves.length,2);
+  assert.equal(f.rows()[0].access_token,"latest");
+  assert.equal(f.rows()[0].refresh_token,converted.refresh_token);
+});
+
+test("a retry after restoring a login cannot replace a subsequent rotated pair", async () => {
+  const f = fixture({...config,SOCIAL_LOGIN_MODE:"restore"}, (rows, attempt)=>{
+    if (attempt === 1) Object.assign(rows[0],original);
+    if (attempt === 2) Object.assign(rows[0],{access_token:"latest",refresh_token:"latest-r"});
+  });
+  f.rows().push(await protectedCopy());
+  await freshAccountToken(f.db,{id:"one"},async()=>({accessToken:"late",refreshToken:"late-r"}));
+  assert.equal(f.saves.length,2);
+  assert.equal(f.rows()[0].access_token,"latest");
+  assert.equal(f.rows()[0].refresh_token,"latest-r");
+});
+
+test("a failed conflict reread retries the lookup without spending the login twice", async () => {
+  const converted = await protectedCopy();
+  const f = fixture(config, (rows, attempt)=>{
+    if (attempt === 1) Object.assign(rows[0],converted);
+  }, 2);
+  f.rows().push({...original});
+  let calls = 0;
+  await freshAccountToken(f.db,{id:"one"},async()=>{
+    calls++;
+    return {accessToken:"new",refreshToken:"next"};
+  });
+  assert.equal(calls,1);
+  assert.equal(f.saves.length,2);
+  assert.equal((await f.db.from("platform_accounts").select("*").maybeSingle()).data.refresh_token,"next");
 });

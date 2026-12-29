@@ -3,6 +3,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 const FIELDS = ["access_token", "refresh_token", "page_access_token"] as const;
 const PREFIX = "cdlogin:v1:";
 const REFRESH_MATCH = Symbol.for("clipdash.refreshMatch");
+const ACCESS_MATCH = Symbol.for("clipdash.accessMatch");
 type Row = Record<string, any>;
 type Config = { SOCIAL_LOGIN_MODE?: string; SOCIAL_LOGIN_KEY?: string };
 type Field = typeof FIELDS[number];
@@ -50,6 +51,10 @@ function transform(row: Row, config: Config, writing: boolean) {
     if (!writing) {
       result[field] = plain;
       if (field === "refresh_token") Object.defineProperty(result, REFRESH_MATCH, {value});
+      // Match protected access values too. Never put a plain access token in a URL.
+      if (field === "access_token" && value.startsWith(PREFIX)) {
+        Object.defineProperty(result, ACCESS_MATCH, {value});
+      }
     } else if (config.SOCIAL_LOGIN_MODE === "encrypt") {
       result[field] = value.startsWith(PREFIX) ? value : seal(field, plain, config);
     } else if (config.SOCIAL_LOGIN_MODE === "restore") {

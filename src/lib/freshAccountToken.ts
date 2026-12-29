@@ -10,7 +10,12 @@
 //
 // Import-free, so any route can use it with its own database client.
 
+const REFRESH_MATCH = Symbol.for("clipdash.refreshMatch");
+const ACCESS_MATCH = Symbol.for("clipdash.accessMatch");
+
 export type TokenRow = {
+  [REFRESH_MATCH]?: string;
+  [ACCESS_MATCH]?: string;
   id: string;
   access_token?: string | null;
   refresh_token?: string | null;
@@ -38,13 +43,17 @@ export function freshAccountToken(db: any, account: TokenRow, refresh: TokenRefr
   return promise;
 }
 
-async function readRow(db: any, id: string): Promise<TokenRow | null> {
-  const { data, error } = await db
-    .from("platform_accounts")
-    .select("id, access_token, refresh_token, expiry")
-    .eq("id", id)
-    .maybeSingle();
-  return error ? null : data ?? null;
+async function readRow(db: any, id: string, retries = 0): Promise<TokenRow | null> {
+  for (let attempt = 0; ; attempt++) {
+    const { data, error } = await db
+      .from("platform_accounts")
+      .select("id, access_token, refresh_token, expiry")
+      .eq("id", id)
+      .maybeSingle();
+    if (!error) return data ?? null;
+    if (attempt >= retries) return null;
+    await wait(300 * (attempt + 1));
+  }
 }
 
 const renewFrom = (row: TokenRow, refresh: TokenRefresher) =>
@@ -79,19 +88,27 @@ async function savePair(db: any, row: TokenRow, pair: TokenPair): Promise<void> 
   const patch: Record<string, string> = { access_token: pair.accessToken, refresh_token: pair.refreshToken };
   if (pair.expiresAt) patch.expiry = pair.expiresAt.toISOString();
 
-  for (let attempt = 0; ; attempt++) {
-    const { error } = await db
+  let expected = row;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let save = db
       .from("platform_accounts")
       .update(patch)
       .eq("id", row.id)
-      // Match the actual stored representation, even when the provider sees plain text.
-      .eq("refresh_token", (row as any)[Symbol.for("clipdash.refreshMatch")] ?? row.refresh_token);
-    if (!error) return;
-    if (attempt >= 2) {
-      // The token in hand still works for this request, so carry on, but leave a trace.
-      console.error(`[freshAccountToken] Could not save the renewed login for account ${row.id}: ${error.message}`);
-      return;
+      .eq("refresh_token", expected[REFRESH_MATCH] ?? expected.refresh_token);
+    if (expected[ACCESS_MATCH]) save = save.eq("access_token", expected[ACCESS_MATCH]);
+    const { data, error } = await save.select("id");
+    if (!error && data?.length === 1 && data[0].id === row.id) return;
+
+    if (!error) {
+      // Maintenance can change how the original pair is stored while the
+      // provider is rotating it. Retry the save, never the provider request.
+      const latest = await readRow(db, row.id, 2);
+      if (!latest || latest.refresh_token !== row.refresh_token || latest.access_token !== row.access_token) return;
+      expected = latest;
+    } else if (attempt < 2) {
+      await wait(300 * (attempt + 1));
     }
-    await wait(300 * (attempt + 1));
   }
+  // The in-hand token is still usable. Database errors can include credentials.
+  console.error("[freshAccountToken] Could not save the renewed login");
 }
