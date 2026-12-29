@@ -278,3 +278,31 @@ test("cancelling an in-flight PUT makes no follow-up requests",async()=>{
     {name:"AbortError"});
   assert.equal(calls,1);
 });
+
+test("a bad moment does not stop later clips, and retry skips everything already saved",async()=>{
+  const signed=[], saved=[];
+  const {load}=browser({
+    XMLHttpRequest:xhrMock(xhr=>xhr.onload()),
+    fetch:async(url,opts)=>{
+      const body=JSON.parse(opts.body);
+      if(url.endsWith("/clip-upload-url")){
+        signed.push(body.index);
+        return ok({path:"path",uploadUrl:"signed"});
+      }
+      if(url.endsWith("/uploads/create")) return ok({id:"upload"+signed.at(-1)});
+      saved.push(body.clip.index);
+      return ok();
+    }
+  });
+  const job={id:"partial",source_duration_minutes:.1,result_moments_json:[
+    {start_sec:0,end_sec:1,upload_id:"existing"},{start_sec:20,end_sec:21},{start_sec:2,end_sec:3}
+  ]};
+  const attempt=()=>load("finishLargeJob").finishLargeJob(recording(),job,async()=>"auth",()=>{},async()=>{},new AbortController().signal);
+  await assert.rejects(attempt(),/moment 2.*Saved clips will be skipped/);
+  assert.deepEqual(saved,[2]);
+  job.result_moments_json[2].upload_id="upload2";
+  job.result_moments_json[1]={start_sec:1,end_sec:2};
+  await attempt();
+  assert.deepEqual(signed,[2,1]);
+  assert.deepEqual(saved,[2,1]);
+});

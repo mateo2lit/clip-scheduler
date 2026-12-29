@@ -1,4 +1,4 @@
-import { openClipSource } from "@/lib/aiClips/clipEncoder";
+import { MomentCutError, openClipSource } from "@/lib/aiClips/clipEncoder";
 import { checkSource } from "@/lib/aiClips/sourceIdentity";
 import { postTransfer, putFile, retryTransfer, TransferError } from "@/lib/aiClips/transferHttp";
 
@@ -47,6 +47,7 @@ export async function finishLargeJob(
   const base = "/api/ai-clips/" + job.id;
   const sign = base + "/clip-upload-url";
 
+  const missed:number[]=[];
   for (const [index, moment] of moments.entries()) {
     signal.throwIfAborted();
     const key = "ai-cut:" + job.id + ":" + index;
@@ -58,12 +59,21 @@ export async function finishLargeJob(
     let checkExisting = !!receipt;
     if (!receipt) {
       report("cutting");
-      const { blob, startSec, endSec } = await source.encode({
-        startSec: Math.max(0, moment.start_sec - 4), endSec: moment.end_sec + 4,
-      });
-      if (endSec <= moment.start_sec || startSec >= moment.end_sec) {
-        throw new Error("This moment isn't in the recording. Pick the original video.");
+      let cut;
+      try {
+        cut = await source.encode({
+          startSec: Math.max(0, moment.start_sec - 4), endSec: moment.end_sec + 4,
+        });
+        if (cut.endSec <= moment.start_sec || cut.startSec >= moment.end_sec) {
+          throw new MomentCutError("This moment isn't in the recording.");
+        }
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!(error instanceof MomentCutError)) throw error;
+        missed.push(index+1);
+        continue;
       }
+      const { blob, startSec, endSec } = cut;
       // Retry the transfer, not the local cut.
       const path = await retryTransfer(async () => {
         report("uploading", 0);
@@ -104,5 +114,9 @@ export async function finishLargeJob(
     saveReceipt(key, null);
     // A lost display refresh must never re-upload or mark a saved clip as failed.
     await refresh().catch(() => {});
+  }
+  if (missed.length) {
+    const label = missed.length === 1 ? "moment " : "moments ";
+    throw new Error("Couldn’t cut "+label+missed.join(", ")+". Pick the original recording to retry. Saved clips will be skipped.");
   }
 }

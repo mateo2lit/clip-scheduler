@@ -277,8 +277,9 @@ export default function AiClipProjectPage() {
   }
 
   const cutController = useRef<AbortController | null>(null);
+  useEffect(()=>()=>cutController.current?.abort(),[jobId]);
   async function finishWithFile(file: File) {
-    if (!job || !authToken || finishing) return;
+    if (!job || !authToken || finishing || cutController.current) return;
     setFinishError(null);
     setFinishing({ phase: "cutting", clip: 1, total: job.result_moments_json?.length || 1 });
     try {
@@ -301,6 +302,7 @@ export default function AiClipProjectPage() {
           : e?.message || "Cutting your clips failed. Please try again.",
       );
     } finally {
+      cutController.current=null;
       setFinishing(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
@@ -385,7 +387,7 @@ export default function AiClipProjectPage() {
   function momentFor(i: number): MomentResult | undefined {
     const moments = job?.result_moments_json;
     if (!Array.isArray(moments)) return undefined;
-    return moments.find(m=>m.upload_id && m.upload_id === job?.result_upload_ids?.[i]) ?? moments.find((m) => m?.index === i);
+    return moments.find(m=>m?.upload_id && m.upload_id === job?.result_upload_ids?.[i]) ?? moments.find((m) => m?.index === i);
   }
 
   const ordered=orderClips((job?.result_upload_ids??[]).map((uploadId,i)=>{
@@ -542,6 +544,8 @@ export default function AiClipProjectPage() {
         {/* Large path, clips not cut yet: pick the video again and they're cut here */}
         {awaitingCut && job.result_moments_json && (() => {
           const moments = job.result_moments_json;
+          const savedCount=job.result_upload_ids?.length??0;
+          const remaining=Math.max(0,moments.length-savedCount);
           const pct = finishing
             ? Math.round(100 * (finishing.phase === "saving"
                 ? finishing.clip / finishing.total
@@ -581,17 +585,17 @@ export default function AiClipProjectPage() {
               ) : (
                 <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <p className="text-sm font-semibold text-white">Finish your {moments.length} clips</p>
+                    <p className="text-sm font-semibold text-white">{savedCount?savedCount+" saved · ":""}Finish {remaining} {remaining===1?"clip":"clips"}</p>
                     <p className="text-xs text-white/60 mt-1">
-                      The moments are ready. Clips are cut from your video right here in your browser, so pick the same video file
-                      and we&apos;ll cut them all. The video itself isn&apos;t uploaded, only the clips.
+                      Choose the original recording. We’ll cut the remaining moments in your browser and upload only the clips.
+                      {savedCount>0 && " Saved clips are ready to use below."}
                     </p>
                   </div>
                   <button
                     onClick={() => fileInputRef.current?.click()}
                     className="flex-shrink-0 rounded-xl bg-gradient-to-r from-violet-500 to-purple-500 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 transition-opacity"
                   >
-                    Pick video file
+                    {savedCount?"Resume cutting":"Pick video file"}
                   </button>
                 </div>
               )}
@@ -600,6 +604,7 @@ export default function AiClipProjectPage() {
                 {moments.map((m) => (
                   <li key={m.index} className="flex items-center gap-3 text-xs text-white/60">
                     <span className="w-5 text-white/60 tabular-nums">{m.index + 1}.</span>
+                    {m.upload_id && <span className="text-emerald-300">Saved</span>}
                     <span className="flex-1 truncate">{m.title ?? `Clip ${m.index + 1}`}</span>
                     <span className="text-white/60 tabular-nums">
                       {new Date(m.start_sec * 1000).toISOString().slice(11, 19).replace(/^00:/, "")} · {Math.round(m.end_sec - m.start_sec)}s

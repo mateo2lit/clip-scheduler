@@ -70,12 +70,15 @@ type ClipIndex = {
 };
 
 /** startSec is the first keyframe, for subtitle timing. */
+/** A single unusable segment should not prevent other moments from being saved. */
+export class MomentCutError extends Error {}
+
 async function cutClip(file: Blob, { videoTrack, vEntry, vSamples, audioTrack, asc, aSamples, videoOffset }: ClipIndex,
   opts: EncodeClipOptions, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const cut = selectClipSamples(vSamples, aSamples, opts.startSec, opts.endSec, videoOffset);
-  if (!cut.video.length) throw new Error("This moment is outside the video.");
-  if (!cut.audio.length) throw new Error("No audio at this moment. Pick the original recording.");
+  if (!cut.video.length) throw new MomentCutError("This moment is outside the video.");
+  if (!cut.audio.length) throw new MomentCutError("No audio at this moment. Pick the original recording.");
 
   const { Muxer, ArrayBufferTarget } = await import("mp4-muxer");
   const muxer = new Muxer({
@@ -152,7 +155,7 @@ function markSignedOffsets(buffer: ArrayBuffer) {
       }
       start += size;
     }
-    if (!found || start >= end) throw new Error("Couldn't align the video frames.");
+    if (!found || start >= end) throw new MomentCutError("Couldn't align the video frames.");
   }
   view.setUint8(start, 1);
 }
