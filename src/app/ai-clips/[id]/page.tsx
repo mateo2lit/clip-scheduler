@@ -1,5 +1,6 @@
 "use client";
 
+import { wordsPerCaption } from "@/lib/captionStyle";
 import { orderClips, timecode, type Order, type Receipt, type Attempt } from "@/lib/aiClips/studio";
 import { useClipDrafts } from "@/components/ai-clips/useClipDrafts";
 import { ArrowCounterClockwise, ArrowClockwise, SlidersHorizontal, EyeSlash, CaretDown, SpeakerHigh, SquaresFour, Scissors, TextAa, ArrowsOutSimple, Info } from "@phosphor-icons/react/dist/ssr";
@@ -11,7 +12,7 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/app/login/supabaseClient";
-import { releaseFile, sendFile, transferFor } from "@/lib/aiClips/sourceTransfer";
+import { canResumeFile, releaseFile, resumeFile, sendFile, transferFor } from "@/lib/aiClips/sourceTransfer";
 import { formatAbout, generationEstimateSec, RENDER_WHY, UPLOAD_INSTEAD, isDownloadFailure } from "@/app/ai-clips/waitCopy";
 import { SubtitleStyle, DEFAULT_SUBTITLE_STYLE, DEFAULT_CONVERT_MODE, type ConvertMode } from "@/app/ai-clips/types";
 
@@ -305,12 +306,28 @@ export default function AiClipProjectPage() {
     }
   }
 
+  const [resuming,setResuming]=useState(false);
+  const [resumeError,setResumeError]=useState("");
+  const resumeInput=useRef<HTMLInputElement>(null);
+  async function resumeAudio(file:File){
+    if(!authToken || resuming) return;
+    setResuming(true);
+    setResumeError("");
+    try {
+      await resumeFile(jobId,file,await freshToken(authToken));
+    } catch(e) {
+      setResumeError(e instanceof Error ? e.message : "Couldn't reopen this video. Please try again.");
+    } finally {
+      setResuming(false);
+      setNow(Date.now());
+    }
+  }
   const [now, setNow] = useState(0);
   const [cancelError, setCancelError] = useState("");
   const [cancelling, setCancelling] = useState(false);
   const transfer = transferFor(jobId);
   const autoCut = useRef("");
-  const localWork = !!finishing || (!!transfer && !transfer.error && job?.status !== "failed" && job?.status !== "done");
+  const localWork = resuming || !!finishing || (!!transfer && !transfer.error && job?.status !== "failed" && job?.status !== "done");
   const confirmLeave=()=>batchBusy ? confirm("Some posts are still being scheduled. Leave anyway?") :
     !localWork || confirm("This video still needs your file. Leave the project?");
   useEffect(() => {
@@ -412,10 +429,11 @@ export default function AiClipProjectPage() {
 
   const large = job.processing_path === "large";
   const sending = job.status === "pending" || (large && job.status === "uploading");
+  const resumable = sending && large && job.canCancel && canResumeFile(jobId);
   const stage = sending ? "pending" : job.status;
   const steps = large ? ["pending","transcribing","detecting","cutting"] : ["pending","uploading","transcribing","detecting","cutting"];
   const pct = transfer?.progress ?? 0;
-  const estimate = sending
+  const estimate = resumable ? "" : sending
     ? transfer?.started && pct >= 3 && pct < 100 && now > transfer.started
       ? formatAbout((now-transfer.started)/1000 * (100-pct)/pct) + " left to send" : ""
     : stage === "uploading" ? "Usually 1–2 min to start. Long Twitch videos can take longer."
@@ -463,11 +481,11 @@ export default function AiClipProjectPage() {
         {isProcessing && (
           <div className="sheet p-4 sm:p-6">
             <div className="flex items-center justify-between gap-3">
-              <p role="status" className="font-semibold">{sending && large ? "Reading audio" : statusCfg?.label}
+              <p role="status" className="font-semibold">{resumable ? "Upload paused" : sending && large ? "Reading audio" : statusCfg?.label}
                 {job.status === "cutting" && " · "+(job.result_upload_ids?.length ?? 0)+" saved"}
                 {sending && transfer && " · "+pct+"%"}
               </p>
-              {job.canCancel && <button disabled={cancelling} onClick={cancel} className="border border-white/20 rounded-xl px-4 py-2 text-sm hover:bg-white/10">{cancelling ? "Cancelling…" : "Cancel"}</button>}
+              {job.canCancel && <button disabled={cancelling || resuming} onClick={cancel} className="border border-white/20 rounded-xl px-4 py-2 text-sm hover:bg-white/10">{cancelling ? "Cancelling…" : "Cancel"}</button>}
             </div>
             {sending && transfer && <progress aria-label="File progress" value={pct} max={100} className="w-full accent-violet-400"/>}
             <ol className={"grid gap-2 mt-5 "+(large?"grid-cols-4":"grid-cols-5")}>
@@ -481,11 +499,25 @@ export default function AiClipProjectPage() {
             </ol>
             {offline ? <p className="text-amber-200 text-sm mt-4" role="status">Can’t reach the project. Reconnecting…</p> :
               <p className="text-sm text-white/70 mt-4">{estimate}</p>}
-            <p className="text-sm text-violet-200 mt-2">{sending
+            <p className="text-sm text-violet-200 mt-2">{resumable
+              ? "If the original tab closed, choose the same recording. We’ll skip audio already sent. Inactive uploads expire after 10 minutes."
+              : sending
               ? transfer ? "Keep this tab open while we send "+(large ? "the audio." : "your video.") : "Keep the original upload tab open. If it closed, cancel and restart the upload."
               : large ? "Keep this project open to cut clips automatically. If you leave, reopen it and pick the same file to finish."
               : "You can close this page. We’ll email you when the clips are ready."}</p>
-            {(cancelError || transfer?.error) && <p className="mt-2 text-red-300" role="alert">{cancelError || transfer?.error}</p>}
+            {resumable && <div className="mt-4">
+              <input ref={resumeInput} type="file" aria-label="Original recording" accept="video/*,.mp4,.mov,.m4v" hidden
+                onChange={e=>{
+                  const file=e.target.files?.[0];
+                  e.target.value="";
+                  if(file) void resumeAudio(file);
+                }}/>
+              <button type="button" className="action" disabled={resuming || cancelling} onClick={()=>resumeInput.current?.click()}>
+                {resuming ? "Checking recording…" : "Resume upload"}
+              </button>
+            </div>}
+            {(cancelError || (resumable && resumeError) || (sending && transfer?.error)) &&
+              <p className="mt-2 text-red-300" role="alert">{cancelError || (resumable && resumeError) || transfer?.error}</p>}
           </div>
         )}
 
@@ -532,7 +564,7 @@ export default function AiClipProjectPage() {
                   <div className="flex items-center justify-between">
                     <p className="text-sm font-semibold text-white">
                       {finishing.phase === "saving"
-                        ? "Saving your clips…"
+                        ? "Saving clip "+finishing.clip+" of "+finishing.total+"…"
                         : finishing.phase === "cutting"
                           ? `Cutting clip ${finishing.clip} of ${finishing.total}…`
                           : `Uploading clip ${finishing.clip} of ${finishing.total}${finishing.fraction ? ` (${Math.round(finishing.fraction * 100)}%)` : ""}…`}
@@ -708,7 +740,7 @@ export default function AiClipProjectPage() {
                 <p className="text-sm font-medium md:hidden break-words">{titleFor(mi)}</p>
                 {compare && <button onClick={()=>setCompare(false)} className="text-sm text-violet-300">Showing original frame · Return to edit</button>}
                 {panel==="trim" && <>
-                  {edit && duration(mi)>=.5 ? <ClipEditor edit={edit} duration={duration(mi)} seek={time=>setSeek({time})}
+                  {edit && duration(mi)>=.5 ? <ClipEditor number={mi+1} wordsPerGroup={wordsPerCaption(clipStyle(mi))} edit={edit} duration={duration(mi)} seek={time=>setSeek({time})}
                     onChange={(edit,key)=>change(uid,{edit},key)}/> : <p className="text-sm text-zinc-300">No trim information for this older clip.</p>}
                   {moment?.reason && <div className="border-t border-white/10 pt-4">
                     <strong className="text-sm">Why this clip</strong>

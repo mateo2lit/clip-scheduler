@@ -2,10 +2,12 @@
 import {boundedSplit, type Split, type ClipEdit} from "@/lib/aiClips/postSlots";
 
 import { useEffect, useRef, useState } from "react";
+import { Transcript } from "./Transcript";
 import { trim } from "@/lib/aiClips/studio";
 
 const input = "bg-black/30 border border-white/15 rounded-lg px-3 h-11 text-sm w-full";
-export function ClipEditor({edit,duration,onChange,seek}:{
+export function ClipEditor({edit,duration,onChange,seek,wordsPerGroup,number}:{
+  wordsPerGroup:number;number:number;
   edit:ClipEdit;duration:number;onChange:(e:ClipEdit,key:string)=>void;seek:(t:number)=>void;
 }) {
   const [front,setFront]=useState("end");
@@ -41,23 +43,14 @@ export function ClipEditor({edit,duration,onChange,seek}:{
       </label>)}
     </div>
     <p className="text-[13px] leading-5 text-zinc-400">Drag either edge or type a time. The preview loops over your selection.</p>
-    {!!edit.words.length && <details>
-      <summary className="quiet w-full">Fix caption words</summary>
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        {edit.words.map((word,i)=>word.start<edit.end && word.end>edit.start && <label key={i} className="min-w-0">
-          <button className="text-xs text-violet-300 py-2" onClick={()=>seek(Math.max(word.start,edit.start))}>{Math.max(0,word.start-edit.start).toFixed(1)} s</button>
-          <input aria-label={"Word "+(i+1)} className={input} maxLength={100} value={word.word}
-            onChange={e=>onChange({...edit,words:edit.words.map((w,k)=>k===i?{...w,word:e.target.value}:w)},"word"+i)}/>
-        </label>)}
-      </div>
-    </details>}
+    {!!edit.words.length && <Transcript edit={edit} change={onChange} adjust={adjust} seek={seek} wordsPerGroup={wordsPerGroup} number={number}/>}
   </div>
 }
 
 export function FacecamControls({split,change,source}:{split:Split;change:(value:Split)=>void;source?:HTMLVideoElement|null}){
   const [part,setPart]=useState<"camera"|"gameplay">("camera");
   const frame=useRef<HTMLCanvasElement>(null);
-  const origin=useRef<{x:number;y:number}>();
+  const origin=useRef<{x:number;y:number}|undefined>(undefined);
   const box=split[part];
   useEffect(()=>{
     const canvas=frame.current;

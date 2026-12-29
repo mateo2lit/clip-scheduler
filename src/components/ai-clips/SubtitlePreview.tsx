@@ -134,7 +134,9 @@ export function SubtitlePreview({ style, words, width, height, centered, childre
 }
 
 /** The caption being said at `currentTime`, as it will be burned. */
-export function LiveCaption({ style, words, currentTime, width, height }: {
+export function LiveCaption({ style, words, currentTime, width, height, paused, children }: {
+  paused?: boolean;
+  children?: ReactNode;
   style: SubtitleStyle;
   words: unknown[];
   currentTime: number;
@@ -153,8 +155,8 @@ export function LiveCaption({ style, words, currentTime, width, height }: {
       active={highlight ? now.active : -1}
       width={width}
       height={height}
-      popKey={highlight ? now.group.start : undefined}
-    />
+      popKey={highlight && !paused ? now.group.start : undefined}
+    >{children}</CaptionText>
   );
 }
 

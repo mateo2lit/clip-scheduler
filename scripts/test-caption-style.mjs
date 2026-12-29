@@ -298,3 +298,26 @@ test("captionAt gives nothing between captions", () => {
   assert.equal(captionAt(groups, 5), null);
   assert.equal(captionAt(groups, 1.9).active, 0);
 });
+
+test("paused editing keeps the complete timed caption and the active word",()=>{
+  const props={style:PRESETS.karaoke,words:say("hold this moment",.3),currentTime:.4,width:180,height:320};
+  const still=html(LiveCaption,{...props,paused:true});
+  assert.equal(still,html(LiveCaption,props));
+  assert.match(still,/this/i);
+  assert.match(html(LiveCaption,{...props,paused:true,children:"Drag"}),/Drag/);
+  assert.equal(html(LiveCaption,{...props,paused:true,currentTime:10,children:"Drag"}),"");
+});
+
+test("the SRT follows the selected trim, word groups and cleaned caption text",()=>{
+  const {captionFile,transcriptText}=loadTs("src/lib/aiClips/transcript.ts");
+  const edit={start:1.5,end:3,words:[
+    {start:0,end:1,word:"outside"},{start:1.3,end:1.7,word:"New"},
+    {start:1.7,end:2,word:"line!"},{start:2,end:2.1,word:""},
+    {start:2.1,end:3.1,word:"<end>"},{start:3,end:4,word:"after"},
+  ]};
+  assert.equal(transcriptText(edit),"New line! <end>");
+  const srt=captionFile(edit,3);
+  assert.match(srt,/^1\r\n00:00:00,000 --> .+\r\nNew line\r\n\r\n2\r\n00:00:00,600 --> 00:00:01,500\r\n&lt;end&gt;\r\n$/);
+  assert.equal(captionFile(edit,1).split(" --> ").length,4);
+  assert.equal(captionFile({...edit,words:[]},1),"");
+});

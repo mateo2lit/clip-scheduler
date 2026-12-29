@@ -250,8 +250,20 @@ export function ClipCard({
     draw();
     v.addEventListener("loadeddata",draw);
     v.addEventListener("seeked",draw);
-    const timer=playing?setInterval(draw,33):undefined;
-    return ()=>{clearInterval(timer);v.removeEventListener("loadeddata",draw);v.removeEventListener("seeked",draw);};
+    let frame=0;
+    const next=()=>{
+      draw();
+      frame=v.requestVideoFrameCallback(next);
+    };
+    const supportsFrames=typeof v.requestVideoFrameCallback==="function";
+    if(playing && supportsFrames) frame=v.requestVideoFrameCallback(next);
+    const timer=playing && !supportsFrames?setInterval(draw,33):undefined;
+    return ()=>{
+      if(frame)v.cancelVideoFrameCallback(frame);
+      clearInterval(timer);
+      v.removeEventListener("loadeddata",draw);
+      v.removeEventListener("seeked",draw);
+    };
   },[split,playing,videoUrl]);
   const [currentTime, setCurrentTime] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -345,11 +357,6 @@ export function ClipCard({
   }
 
   const hasRealWords = useMemo(()=>prepareWords(subtitleWords).length > 0,[subtitleWords]);
-  const pausedWords=useMemo(()=>{
-    if(playing || !editor || (!seek && !scrubbed) || currentTime<=0) return subtitleWords;
-    const at=subtitleWords.findIndex(w=>w.end>currentTime);
-    return at>0?subtitleWords.slice(at):subtitleWords;
-  },[playing,editor,seek,scrubbed,currentTime,subtitleWords]);
   const hasSubtitles = subtitleStyle.animation !== "none" && hasRealWords;
   const needsBurn = clipNeedsBurn(subtitleStyle, hasRealWords, convertMode);
 
@@ -481,6 +488,18 @@ export function ClipCard({
     }
   }
 
+  const captionHandle = !playing && canDrag && (
+    <DragHandle
+      label="Caption position"
+      y={captionY(subtitleStyle)}
+      gripBelow={gripBelow(captionY(subtitleStyle))}
+      frameRef={frameRef}
+      hint={dragHint}
+      onMove={(y) => onStyleChange({ customCaptionY: y })}
+      onMoved={onDragged}
+      onClick={togglePlay}
+    />
+  );
   return (
     <div ref={root} className="w-full min-w-0">
       {/* 9:16 card, the size of the tallest shape */}
@@ -504,7 +523,8 @@ export function ClipCard({
               onLoadedMetadata={(e) => {
                 setMediaDuration(e.currentTarget.duration);
                 setClipSize({ width: e.currentTarget.videoWidth, height: e.currentTarget.videoHeight });
-                if(from) e.currentTarget.currentTime=from;
+                const at=seek && seek.time>=from && seek.time<until ? seek.time : from;
+                if(at) e.currentTarget.currentTime=at;
               }}
               onPlay={(e) => {
                 if (playingVideo !== e.currentTarget) playingVideo?.pause();
@@ -562,23 +582,13 @@ export function ClipCard({
               )}
             </TitlePreview>
           )}
-          {/* Captions follow the video while it plays, and stand still for dragging when it doesn't */}
-          {!compare && hasSubtitles && (playing ? (
-            <LiveCaption words={subtitleWords} currentTime={currentTime} style={subtitleStyle} width={frame.width} height={frame.height} />
+          {!compare && hasSubtitles && (playing || (editor && (seek || scrubbed)) ? (
+            <LiveCaption words={subtitleWords} currentTime={currentTime} paused={!playing} style={subtitleStyle} width={frame.width} height={frame.height}>
+              {captionHandle}
+            </LiveCaption>
           ) : (
-            <SubtitlePreview style={subtitleStyle} words={pausedWords} width={frame.width} height={frame.height}>
-              {canDrag && (
-                <DragHandle
-                  label="Caption position"
-                  y={captionY(subtitleStyle)}
-                  gripBelow={gripBelow(captionY(subtitleStyle))}
-                  frameRef={frameRef}
-                  hint={dragHint}
-                  onMove={(y) => onStyleChange({ customCaptionY: y })}
-                  onMoved={onDragged}
-                  onClick={togglePlay}
-                />
-              )}
+            <SubtitlePreview style={subtitleStyle} words={subtitleWords} width={frame.width} height={frame.height}>
+              {captionHandle}
             </SubtitlePreview>
           ))}
         </div>
