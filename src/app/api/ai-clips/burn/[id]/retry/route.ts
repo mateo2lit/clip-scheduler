@@ -70,10 +70,24 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     });
     if (insertErr) return NextResponse.json({ ok: false, error: "Failed to create caption job." }, { status: 500 });
 
-    await supabaseAdmin
+    const {data: claimed, error: claimError} = await supabaseAdmin
       .from("uploads")
       .update({ render_status: "rendering", render_job_id: burnJobId, render_started_at: new Date().toISOString() })
-      .eq("id", upload.id);
+      .eq("id", upload.id)
+      .eq("team_id", teamId)
+      .eq("render_job_id", old.id)
+      .in("render_status", ["failed", "rendering"])
+      .select("id").maybeSingle();
+
+    if (claimError || !claimed) {
+      await supabaseAdmin.from("ai_clip_burn_jobs").update({
+        status: "failed", error: "Could not reserve the video for retry."
+      }).eq("id", burnJobId).eq("status", "pending");
+      return NextResponse.json({
+        ok: false,
+        error: claimError ? "Couldn't start the retry. Refresh and try again." : "This video already changed. Refresh to see its progress.",
+      }, {status: claimError ? 503 : 409});
+    }
 
     // Posts that failed only because these captions failed get another chance: they go back to
     // "scheduled" and the worker publishes them once the new render is ready.
@@ -97,8 +111,9 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     } catch (e: any) {
       // Nothing will ever render into the slot: don't leave it (or the new job) looking in progress.
       await supabaseAdmin.from("ai_clip_burn_jobs")
-        .update({ status: "failed", error: e?.message || "Dispatch failed" }).eq("id", burnJobId);
-      await supabaseAdmin.from("uploads").update({ render_status: "failed" }).eq("id", upload.id);
+        .update({ status: "failed", error: "Caption processing could not start." }).eq("id", burnJobId);
+      await supabaseAdmin.from("uploads").update({ render_status: "failed" })
+        .eq("id", upload.id).eq("render_job_id", burnJobId).eq("render_status", "rendering");
       return NextResponse.json(
         { ok: false, error: "Couldn't start the caption render. Please try again in a minute." },
         { status: 502 }

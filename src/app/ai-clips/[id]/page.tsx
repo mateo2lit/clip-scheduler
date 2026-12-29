@@ -287,7 +287,7 @@ export default function AiClipProjectPage() {
         const json = await res.json();
         if (json.ok) setJob(json.job);
       },controller.signal);
-      const res = await fetch(`/api/ai-clips/${jobId}`, { headers: { Authorization: `Bearer ${authToken}` } });
+      const res = await fetch("/api/ai-clips/"+jobId, { headers: { Authorization: "Bearer "+await freshToken(authToken) } });
       const json = await res.json();
       if (json.ok && json.job) setJob(json.job);
     } catch (e: any) {
@@ -510,7 +510,7 @@ export default function AiClipProjectPage() {
           const moments = job.result_moments_json;
           const pct = finishing
             ? Math.round(100 * (finishing.phase === "saving"
-                ? 1
+                ? finishing.clip / finishing.total
                 : (finishing.clip - 1 + (finishing.phase === "uploading" ? finishing.fraction ?? 0 : 0)) / finishing.total))
             : 0;
           return (

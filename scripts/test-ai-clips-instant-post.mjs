@@ -240,7 +240,7 @@ test("retry re-renders into the same upload and restarts its clock", async () =>
       : { data: { id: "b1", team_id: "t", source_job_id: "j", clip_index: 0, source_clip_path: "t/src.mp4",
           subtitle_data: [], subtitle_style: {}, mode: "portrait_auto", status: "failed" }, error: null },
     uploads: (q) => {
-      if (q.ops.includes("update")) return { data: null, error: null };
+      if (q.ops.includes("update")) return { data: {id:"up1"}, error: null };
       if (eqArg(q, "render_job_id") === "b1") return { data: { id: "up1", file_path: "t/ai_burned_b1.mp4" }, error: null };
       return { data: { bucket: "clips" }, error: null };
     },
@@ -269,14 +269,14 @@ test("retry refuses a burn job that didn't fail", async () => {
 
 // ── Final-review fixes ───────────────────────────────────────────────────────
 
-function retryDb({ jobStatus = "failed", jobUpdatedAt = new Date().toISOString() } = {}) {
+function retryDb({ claimed = true, jobStatus = "failed", jobUpdatedAt = new Date().toISOString() } = {}) {
   return fakeDb({
     ai_clip_burn_jobs: (q) => q.ops.includes("insert") ? { data: null, error: null }
       : { data: { id: "b1", team_id: "t", source_job_id: "j", clip_index: 0, source_clip_path: "t/src.mp4",
           subtitle_data: [], subtitle_style: {}, mode: "portrait_auto", status: jobStatus,
           created_at: jobUpdatedAt, updated_at: jobUpdatedAt }, error: null },
     uploads: (q) => {
-      if (q.ops.includes("update")) return { data: null, error: null };
+      if (q.ops.includes("update")) return { data: claimed ? {id:"up1"} : null, error: null };
       if (eqArg(q, "render_job_id") === "b1") return { data: { id: "up1", file_path: "t/ai_burned_b1.mp4" }, error: null };
       return { data: { bucket: "clips" }, error: null };
     },
@@ -417,4 +417,18 @@ test("Minor: if the render state can't be read, the worker waits instead of publ
 
 test("Minor: the caption-failure message points at Retry", () => {
   assert.match(renderGateModule.RENDER_FAILED_MESSAGE, /Retry/);
+});
+
+test("a second retry cannot replace a new render or revive posts twice", async () => {
+  const db=retryDb({claimed:false});
+  const dispatched=[];
+  const route=load("src/app/api/ai-clips/burn/[id]/retry/route.ts",routeMocks(db,dispatched),{env:{GITHUB_PAT:"pat"}});
+  const res=await route.exports.POST(retryReq(),{params:{id:"b1"}});
+  assert.equal(res.status,409);
+  const claim=db.queries.find(q=>q.table==="uploads" && q.ops.includes("update"));
+  assert.equal(eqArg(claim,"render_job_id"),"b1");
+  assert.equal(eqArg(claim,"team_id"),"t");
+  assert.ok(claim.ops.includes("in"));
+  assert.ok(!db.queries.some(q=>q.table==="scheduled_posts"));
+  assert.equal(dispatched.length,0);
 });
