@@ -138,6 +138,7 @@ export function ClipCard({
   jobId,
   token,
   convertMode,
+  composerRequest,
   onScheduled,
   onStyleChange,
   dragHint = false,
@@ -161,6 +162,7 @@ export function ClipCard({
   jobId: string;
   token: string;
   convertMode: ConvertMode;
+  composerRequest: { current: AbortController | null };
   onScheduled: (uploadId: string, title: string, render?: { burnJobId: string; sourceUploadId: string }) => void;
   onStyleChange?: (updates: Partial<SubtitleStyle>) => void;
   /** Say on the captions that they can be dragged */
@@ -202,6 +204,13 @@ export function ClipCard({
   const cardHeight = (cardWidth * 16) / 9;
 
   const [burning, setBurning] = useState(false);
+  const opening=useRef<AbortController|null>(null);
+  // The editor stays mounted while closed. Abandon the handoff if it closes,
+  // another clip takes its place, or the user starts a batch.
+  useEffect(()=>{
+    if(!visible) return;
+    return ()=>{ opening.current?.abort(); };
+  },[visible,jobId,uploadId]);
   const activeToken=useRef(token);
   useEffect(()=>{ activeToken.current=token; },[token]);
   // A retry after a lost file response can reuse the completed render.
@@ -447,6 +456,8 @@ export function ClipCard({
   }
 
   async function handleSchedule(withCaptions: boolean) {
+    if(!visible) return;
+    composerRequest.current?.abort();
     setBurnError(null);
     const style: SubtitleStyle = withCaptions ? subtitleStyle : { ...subtitleStyle, animation: "none" };
 
@@ -455,27 +466,37 @@ export function ClipCard({
       return;
     }
 
+    const request = new AbortController();
+    composerRequest.current = opening.current = request;
+    const timeout = setTimeout(() => request.abort("timeout"), 45_000);
     setBurning(true);
     try {
       const res = await fetch(`/api/ai-clips/${jobId}/burn-clip`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ clip_index: index, source_upload_id:uploadId, subtitle_style: style, mode: convertMode }),
-        signal:AbortSignal.timeout(45000),
+        signal:request.signal,
       });
       const json = await res.json();
-      if (!json.ok) {
-        setBurnError(json.error || "Failed to start subtitle burn.");
-        setBurning(false);
+      if (request.signal.aborted) return;
+      if (!res.ok || !json.ok || !json.burnJobId || !json.uploadId) {
+        setBurnError(json.error || "Couldn’t prepare the clip. Please try again.");
         return;
       }
 
-      // The captioned video renders in the background; the scheduling screen shows its progress.
-      setBurning(false);
+      // The scheduling screen takes over while captions render.
       onScheduled(json.uploadId, title, { burnJobId: json.burnJobId, sourceUploadId: uploadId });
-    } catch (e: any) {
-      setBurning(false);
-      setBurnError(e?.message || "Unknown error");
+    } catch {
+      if (!request.signal.aborted || request.signal.reason==="timeout") {
+        setBurnError("Couldn’t open the scheduler. Check your connection and try again.");
+      }
+    } finally {
+      clearTimeout(timeout);
+      if (composerRequest.current===request) composerRequest.current=null;
+      if (opening.current===request) {
+        opening.current=null;
+        setBurning(false);
+      }
     }
   }
 
@@ -621,7 +642,7 @@ export function ClipCard({
         {editor && hasSubtitles ?
           <div className="relative" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setPostMenu(false);}}>
             <button className="quiet !px-2" aria-expanded={postMenu} onClick={()=>setPostMenu(!postMenu)} disabled={burning}>
-              Post <CaretDown size={14}/>
+              {burning?"Opening…":"Post"} <CaretDown size={14}/>
             </button>
             {postMenu && <div className="post-menu">
               <button onClick={()=>{setPostMenu(false);void handleSchedule(true);}}>Post with captions</button>

@@ -1,6 +1,7 @@
 // Run: node --test scripts/test-clip-style-box.mjs
 // The Clip style box and the clip preview on an AI Clips project: the shape that is picked and
 // remembered, which posts are rendered, how the preview's frame and captions sit, and dragging.
+import ts from "typescript";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -164,4 +165,37 @@ test("the full settings leave out the built-in looks only under the box", () => 
   assert.doesNotMatch(under, /Gold|Podcast/);
   assert.match(under, /Caption font/, "opens on the fonts");
   assert.doesNotMatch(picker() + under, /preset/i);
+});
+
+test("a late Post reply cannot move the creator away from another clip or a closed editor", async () => {
+  const card = fs.readFileSync(path.join(root, "src/components/ai-clips/ClipCard.tsx"), "utf8");
+  const handler = card.slice(card.indexOf("async function handleSchedule("), card.indexOf("const captionHandle ="));
+  const js = ts.transpileModule(handler, {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const composerRequest = {current:null}, navigations=[], errors=[];
+  const open = (uploadId) => {
+    const pending=Promise.withResolvers();
+    const opening={current:null};
+    const scope={
+      composerRequest, opening, uploadId, visible:true, index:1, token:"fixture", title:"Sample",
+      jobId:"job", convertMode:"portrait_blur", hasRealWords:true, subtitleStyle:STYLE,
+      clipNeedsBurn:()=>true, setBurnError:value=>{if(value) errors.push(value);}, setBurning(){},
+      fetch:()=>pending.promise, onScheduled:id=>navigations.push(id),
+    };
+    const start = new Function(...Object.keys(scope), js+"\nreturn handleSchedule;")(...Object.values(scope));
+    const done = start(true);
+    return {close:()=>opening.current.abort(), finish:async()=>{
+      pending.resolve({ok:true,json:async()=>({ok:true,burnJobId:"job",uploadId})});
+      await done;
+    }};
+  };
+  const first=open("first"), second=open("second");
+  await first.finish();
+  assert.deepEqual(navigations,[]);
+  second.close();
+  await second.finish();
+  assert.deepEqual(navigations,[]);
+  await open("last").finish();
+  assert.deepEqual(navigations,["last"]);
+  assert.deepEqual(errors,[]);
+  assert.equal(composerRequest.current,null);
 });

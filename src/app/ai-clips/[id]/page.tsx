@@ -201,6 +201,7 @@ export default function AiClipProjectPage() {
   // Tracks last non-null previewClipIndex so modal ClipCard stays mounted during close (preserves download state)
   const [modalIndex, setModalIndex] = useState(0);
   const [downloadInfo, setDownloadInfo] = useState<DownloadInfo>(null);
+  const composerRequest=useRef<AbortController|null>(null);
   const [gridDownloads,setGridDownloads]=useState<string[]>([]);
   const downloading=!!downloadInfo || gridDownloads.length>0;
   function trackDownload(id:string,active:boolean){
@@ -664,7 +665,7 @@ export default function AiClipProjectPage() {
                       disabled={batchBusy || gridDownloads.includes(uploadId) || (!!downloadInfo && modalIndex===i)}
                       aria-label={"Hide clip "+(i+1)} onClick={()=>hide([...hidden,i])}><EyeSlash size={17}/>Hide</button>
                   </div>
-                  <ClipCard visible={previewClipIndex===null && !batchOpen} index={i} uploadId={uploadId} title={titleFor(i)} duration={length?timecode(length):undefined}
+                  <ClipCard composerRequest={composerRequest} visible={previewClipIndex===null && !batchOpen} index={i} uploadId={uploadId} title={titleFor(i)} duration={length?timecode(length):undefined}
                     score={momentFor(i)?.score} reason={momentFor(i)?.reason}
                     subtitleWords={wordsFor(i)} subtitleStyle={clipStyle(i)} jobId={job.id} token={authToken}
                     convertMode={modeFor(i)} onScheduled={handleScheduled}
@@ -724,7 +725,7 @@ export default function AiClipProjectPage() {
           <div className="edit-body">
             <div className="stage">
               <div className="stage-card">
-                <ClipCard key={uid} editor index={mi} uploadId={uid} title={titleFor(mi)} subtitleWords={wordsFor(mi)}
+                <ClipCard key={uid} composerRequest={composerRequest} editor index={mi} uploadId={uid} title={titleFor(mi)} subtitleWords={wordsFor(mi)}
                   subtitleStyle={clipStyle(mi)} jobId={job.id} token={authToken} convertMode={modeFor(mi)}
                   onScheduled={(uid,t,render)=>{handleScheduled(uid, t, render);setPreviewClipIndex(null);}}
                   onStyleChange={updates=>changeClipStyle(mi,{...clipStyle(mi),...updates})}
