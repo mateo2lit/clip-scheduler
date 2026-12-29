@@ -7,7 +7,8 @@ import { supabase } from "@/app/login/supabaseClient";
 import { UPLOAD_INSTEAD, YOUTUBE_LINK_UNSUPPORTED, isDownloadFailure } from "@/app/ai-clips/waitCopy";
 import { SubtitleStyle, DEFAULT_SUBTITLE_STYLE } from "@/app/ai-clips/types";
 import { SubtitleStylePicker } from "@/components/ai-clips/SubtitleStylePicker";
-import { LinkSimple, CaretRight, Check, CloudArrowUp } from "@phosphor-icons/react/dist/ssr";
+import { TwitchLogo, CaretRight, CaretDown, FilmStrip, SlidersHorizontal, Sparkle, X, Clock } from "@phosphor-icons/react/dist/ssr";
+import { SourceMark } from "@/components/ai-clips/SourceMark";
 import { mkvDuration } from "@/lib/aiClips/mkvDuration";
 import { stageFile } from "@/lib/aiClips/sourceTransfer";
 import { pollJob } from "@/lib/aiClips/pollJob";
@@ -99,6 +100,7 @@ async function freshToken(fallback: string): Promise<string> {
   return data.session?.access_token ?? fallback;
 }
 function formatMinutes(minutes: number): string {
+  if (minutes > 0 && minutes < 1) return "Under 1 min";
   const m = Math.round(minutes);
   if (m < 60) return `${m} min`;
   const h = Math.floor(m / 60);
@@ -116,6 +118,7 @@ function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
   // Pick deterministic gradient based on job id
   const gradientIdx = job.id.charCodeAt(0) % gradients.length;
   const gradient = gradients[gradientIdx];
+  const thumb = useRef<HTMLDivElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   // Jobs generated before virality scoring shipped have no moments — the badge
@@ -142,8 +145,12 @@ function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
       } catch {}
     }
 
-    loadPreview();
+    const observer = new IntersectionObserver(([entry])=>{
+      if(entry.isIntersecting){ observer.disconnect(); void loadPreview(); }
+    },{rootMargin:"150px"});
+    if(thumb.current) observer.observe(thumb.current);
     return () => {
+      observer.disconnect();
       cancelled = true;
     };
   }, [job.result_upload_ids, job.status, token]);
@@ -151,7 +158,7 @@ function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
   return (
     <Link href={`/ai-clips/${job.id}`} className="group block">
       <div className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden hover:border-white/20 transition-all">
-        <div className={`relative aspect-video bg-gradient-to-br ${gradient} flex items-center justify-center`}>
+        <div ref={thumb} className={`relative aspect-video bg-gradient-to-br ${gradient} flex items-center justify-center`}>
           {previewUrl && job.status === "done" && (
             <video
               src={previewUrl}
@@ -166,7 +173,7 @@ function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
             <>
               <div className="relative z-10 text-center">
                 <div className="text-3xl font-bold text-white/80 mb-1">
-                  {job.clips_generated ?? job.clip_count}
+                  {needsLargeFinish(job) ? job.result_moments_json?.length : job.clips_generated ?? job.clip_count}
                 </div>
                 <div className="text-xs text-white/60">{needsLargeFinish(job) ? "moments" : "clips"}</div>
               </div>
@@ -182,7 +189,7 @@ function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
               {topScore !== null && (
                 <div
                   className="absolute top-2 left-2 z-10 rounded-full bg-black/55 backdrop-blur-sm border border-white/15 px-2 py-0.5 text-[10px] font-semibold text-white/85 tabular-nums"
-                  title="Highest virality score in this project"
+                  title="Top pick by story, sound and action"
                 >
                   ★ {topScore}
                 </div>
@@ -191,18 +198,18 @@ function ProjectCard({ job, token }: { job: AiClipJob; token: string | null }) {
           ) : (
             <>
               <div className="relative z-10 text-center">
-                <div className="text-2xl mb-1">❌</div>
+                <X size={24} className="mx-auto text-rose-200 mb-1"/>
                 <div className="text-xs text-white/60">Failed</div>
               </div>
             </>
           )}
         </div>
         <div className="p-3">
-          <p className="text-sm font-medium text-white/80 group-hover:text-white transition-colors">
+          <p className="truncate text-sm font-medium text-white/80 group-hover:text-white transition-colors">
             {needsLargeFinish(job)
-              ? `${job.clips_generated} moment${job.clips_generated !== 1 ? "s" : ""} found · pick file to finish`
+              ? "Pick file to finish"
               : job.clips_generated
-              ? `${job.clips_generated} clip${job.clips_generated !== 1 ? "s" : ""} generated`
+              ? job.result_titles?.[0] || `${job.clips_generated} clips generated`
               : job.status === "failed"
               ? "Generation failed"
               : "Completed"}
@@ -226,7 +233,8 @@ export default function AiClipsPage() {
   const [creditsUsed, setCreditsUsed] = useState(0);
 
   // Input state
-  const [inputMode, setInputMode] = useState<"url" | "file">("url");
+  const [dragging,setDragging] = useState(false);
+  const [loadError,setLoadError] = useState(false);
   const [urlInput, setUrlInput] = useState("");
   const [urlError, setUrlError] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -264,16 +272,20 @@ export default function AiClipsPage() {
       const token = auth.session.access_token;
       setAuthToken(token);
 
+      const jobsRequest = fetch("/api/ai-clips", { headers: { Authorization: `Bearer ${token}` } }).catch(()=>null);
       try {
         const planRes = await fetch("/api/team/plan", { headers: { Authorization: `Bearer ${token}` } });
         const planJson = await planRes.json();
+        if (!planRes.ok || !planJson.plan) throw new Error();
         setPlanOk(planJson.plan === "team" && (planJson.plan_status === "active" || planJson.plan_status === "trialing"));
-      } catch { setPlanOk(false); }
+      } catch { setLoadError(true); }
 
       try {
-        const jobsRes = await fetch("/api/ai-clips", { headers: { Authorization: `Bearer ${token}` } });
+        const jobsRes = await jobsRequest;
+        if(!jobsRes?.ok) throw new Error();
         const jobsJson = await jobsRes.json();
-        if (jobsJson.ok && !cancelled) {
+        if (!jobsJson.ok) throw new Error();
+        if (!cancelled) {
           const jobs: AiClipJob[] = jobsJson.data ?? [];
           setCreditsUsed(jobsJson.creditsUsed ?? 0);
           const active = jobs.find((j) => j.status !== "done" && j.status !== "failed");
@@ -281,7 +293,7 @@ export default function AiClipsPage() {
           if (active) { setActiveJob(active); startPolling(active.id, token); }
           setPastJobs(past);
         }
-      } catch {}
+      } catch { setLoadError(true); }
 
       const fromJobId = new URLSearchParams(window.location.search).get("from");
       if (fromJobId && !cancelled) {
@@ -318,7 +330,10 @@ export default function AiClipsPage() {
         if (job.status === "done" || job.status === "failed") {
           setPastJobs(prev => [job,...prev.filter(j => j.id !== job.id)]);
           setActiveJob(null);
-          if (job.status === "done") setCreditsUsed(prev => prev + job.source_duration_minutes);
+          // The initial balance already includes active jobs. Refresh the total after
+          // completion, since the final duration can differ from the estimate.
+          void fetch("/api/ai-clips", { headers: { Authorization: "Bearer "+token } })
+            .then(r=>r.json()).then(j=>{if(j.ok) setCreditsUsed(j.creditsUsed);}).catch(()=>setLoadError(true));
         } else setActiveJob(job);
       },
     );
@@ -348,6 +363,7 @@ export default function AiClipsPage() {
   const selection = useRef(0);
   async function handleFileSelected(selectedFile: File) {
     const serial = ++selection.current;
+    setUrlInput(""); setUrlError(null);
     setFile(selectedFile);
     setFileDurationMinutes(0);
     setSubmitError(null);
@@ -396,8 +412,11 @@ export default function AiClipsPage() {
 
   function handleDrop(e: React.DragEvent) {
     e.preventDefault();
+    setDragging(false);
+    if (submitting || hasActiveJob || planOk !== true) return;
     const f = e.dataTransfer.files[0];
-    if (f && (f.type.startsWith("video/") || /\.(mp4|mkv|mov)$/i.test(f.name))) { handleFileSelected(f); setInputMode("file");  }
+    if (f && (f.type.startsWith("video/") || /\.(mp4|mkv|mov)$/i.test(f.name))) { void handleFileSelected(f); }
+    else if(f) setSubmitError("Choose an MP4, MOV or MKV video.");
   }
 
   // ── Upload instead of a link that couldn't be downloaded ────────────────
@@ -416,7 +435,7 @@ export default function AiClipsPage() {
       setUploadInsteadFor(job.source_url || "your link");
       setActiveJob((prev) => (prev?.id === jobId ? null : prev));
       setSubmitError(null);
-      setInputMode("file");
+      setUrlInput("");
 
     } catch {}
   }
@@ -424,7 +443,7 @@ export default function AiClipsPage() {
   // ── Generate from URL ────────────────────────────────────────────────────
 
   async function handleGenerateFromUrl() {
-    if (!authToken || submitting) return;
+    if (!authToken || submitting || file || planOk !== true || hasActiveJob || loadError || !creditsRemaining) return;
     setUrlError(null);
     setSubmitError(null);
 
@@ -485,59 +504,32 @@ export default function AiClipsPage() {
 
   // ─────────────────────────────────────────────────────────────────────────
 
+  const blocked = submitting || planOk !== true || loadError || !creditsRemaining ||
+    (file ? !fileDurationMinutes || wouldExceedLimit || !!largePathRefusal : !urlInput.trim());
   return (
     <main
-      className="min-h-screen bg-[#050505] text-white relative overflow-hidden"
+      className="studio min-h-screen text-white relative overflow-hidden"
+      onDragEnter={e=>{if(e.dataTransfer.types.includes("Files"))setDragging(true);}}
+      onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragging(false);}}
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleDrop}
     >
       <AppNav />
 
-      <div className="relative z-10 mx-auto max-w-5xl px-6 pt-8 pb-16 space-y-6">
-
-        {/* Header row */}
-        <div className="flex items-start justify-between gap-4 flex-wrap">
+      <div className="relative z-10 mx-auto max-w-[900px] px-4 sm:px-7 pt-5 sm:pt-10 pb-16 space-y-5">
+        <header className="flex items-center justify-between gap-3 flex-wrap">
           <div>
-            <div className="flex items-center gap-2 mb-2">
-              <span className="rounded-full border border-violet-400/30 bg-violet-400/10 px-3 py-1 text-xs font-medium text-violet-300">✨ AI Clips</span>
-              <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-medium text-white/60">Team Plan</span>
-            </div>
-            <h1 className="text-3xl font-semibold tracking-tight text-white">AI Clips</h1>
-            <p className="mt-1.5 text-sm text-white/60 max-w-lg">
-              Paste a Twitch VOD link or upload a video. AI finds the best moments, cuts clips and adds subtitles.
-            </p>
+            <h1 className="text-[32px] leading-tight font-semibold tracking-tight">AI Clips</h1>
+            <p className="mt-1.5 text-[15px] text-zinc-400">Turn a long video into short clips you can edit and schedule.</p>
           </div>
-
-          {/* Credits badge */}
-          {planOk === true && (
-            <div className="flex flex-col items-start gap-2 flex-shrink-0 sm:items-end">
-              <div className="flex items-center gap-2">
-                <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
-                  <span className="text-amber-400 text-sm">⚡</span>
-                  <span className="text-sm font-semibold text-white tabular-nums">{Math.round(creditsRemaining)}</span>
-                  <span className="text-xs text-white/60">min left</span>
-                </div>
-                <Link
-                  href="/settings?tab=subscription"
-                  className="rounded-full border border-violet-400/30 bg-violet-400/10 px-3 py-1.5 text-xs font-medium text-violet-300 hover:bg-violet-400/20 transition-colors whitespace-nowrap"
-                >
-                  Manage plan
-                </Link>
-              </div>
-              <div className="w-48 h-1.5 rounded-full bg-white/10 overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all ${
-                    creditsUsed / MONTHLY_CREDIT_LIMIT > 0.85
-                      ? "bg-gradient-to-r from-amber-400 to-orange-400"
-                      : "bg-gradient-to-r from-violet-500 to-purple-500"
-                  }`}
-                  style={{ width: `${Math.min((creditsUsed / MONTHLY_CREDIT_LIMIT) * 100, 100)}%` }}
-                />
-              </div>
-              <p className="text-[10px] text-white/60 tabular-nums">{formatMinutes(creditsUsed)} / {MONTHLY_CREDIT_LIMIT} min used</p>
-            </div>
-          )}
-        </div>
+          {planOk && <Link href="/settings?tab=subscription" className="flex items-center gap-2 min-h-10 text-sm text-zinc-400 hover:text-white">
+            <Clock size={18} className="text-violet-300"/>
+            <span><strong className="text-zinc-100 font-medium tabular-nums">{Math.floor(creditsRemaining)} of {MONTHLY_CREDIT_LIMIT} min</strong> left · Team</span>
+            <CaretRight size={14}/>
+          </Link>}
+        </header>
+        {loadError && <p role="alert">Couldn’t load your plan or projects. <button className="underline" onClick={()=>location.reload()}>Try again</button></p>}
+        {!creditsRemaining && <p role="status">You’ve used this month’s minutes. You can still edit your existing clips.</p>}
 
         {/* Plan gate */}
         {planOk === false && (
@@ -571,7 +563,7 @@ export default function AiClipsPage() {
 
         {/* Input section */}
         {(!hasActiveJob) && (
-          <div className="rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl p-6 space-y-5">
+          <div className="sheet shadow-2xl p-4 sm:p-6 space-y-5">
 
             {uploadInsteadFor && (
               <div className="rounded-2xl border border-violet-400/30 bg-violet-400/10 px-4 py-3 flex items-start justify-between gap-3">
@@ -595,147 +587,54 @@ export default function AiClipsPage() {
               </div>
             )}
 
-            {/* URL input — primary */}
-            <div>
-              <label htmlFor="vod-url" className="block text-xs text-white/60 uppercase tracking-wider mb-2">Paste a Twitch VOD link</label>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <div className="relative flex-1">
-                  <div className="absolute left-3 top-1/2 -translate-y-1/2 text-white/60 pointer-events-none">
-                    <LinkSimple className="w-4 h-4" weight="bold" />
-                  </div>
-                  <input
-                    id="vod-url"
-                    type="url" disabled={!!file}
-                    placeholder="https://www.twitch.tv/videos/..."
-                    value={urlInput}
-                    onChange={(e) => handleUrlChange(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") handleGenerateFromUrl(); }}
-                    className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-3 py-3 text-sm text-white placeholder-white/50 focus:outline-none focus:border-violet-400/50 transition-colors"
-                  />
-                </div>
-                <button
-                  onClick={handleGenerateFromUrl}
-                  disabled={!!file || submitting || !urlInput.trim() || hasActiveJob || planOk !== true}
-                  className="rounded-xl bg-gradient-to-r from-violet-500 to-purple-500 px-4 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
-                >
-                  {submitting && inputMode === "url" ? (
-                    <span className="flex items-center gap-2">
-                      <span className="inline-block h-4 w-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-                      Starting…
-                    </span>
-                  ) : (
-                    "Generate clips →"
-                  )}
-                </button>
+            <input ref={fileInputRef} type="file" id="clip-source" accept="video/*,.mkv,.mov" disabled={submitting}
+              className="hidden" onChange={e=>{
+                const f=e.target.files?.[0];
+                if(f) void handleFileSelected(f);
+                e.target.value="";
+              }}/>
+            {file ? <div className="flex gap-3 items-center p-4 rounded-xl bg-violet-400/5 border border-violet-400/25">
+              <FilmStrip size={30} className="text-violet-300 shrink-0"/>
+              <div className="min-w-0 grow">
+                <p className="truncate font-medium">{file.name}</p>
+                <p className="text-zinc-400 text-sm mt-1" role="status">
+                  {fileDurationMinutes ? formatMinutes(fileDurationMinutes) : "Reading video…"} · {Math.max(0.1,file.size/1048576).toFixed(1)} MB
+                </p>
               </div>
-              {urlError && <p role="alert" className="mt-1.5 text-xs text-red-400">{urlError}</p>}
-              <p className="mt-1.5 text-xs text-white/60">For YouTube videos, upload the file below.</p>
-            </div>
-
-            {/* Divider */}
-            <div className="flex items-center gap-3">
-              <div className="flex-1 h-px bg-white/10" />
-              <span className="text-xs text-white/60">or</span>
-              <div className="flex-1 h-px bg-white/10" />
-            </div>
-
-            <div>
-                <div className="mt-3 space-y-4">
-                  <label
-                    onClick={() => setInputMode("file")}
-                    className="group cursor-pointer focus-within:border-violet-400/60 rounded-2xl border-2 border-dashed border-white/10 hover:border-white/20 transition-colors p-6 flex flex-col items-center justify-center gap-3 text-center"
-                  >
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="video/*,.mkv,.mov"
-                      className="sr-only"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) { handleFileSelected(f); setInputMode("file"); }
-                        e.target.value = "";
-                      }}
-                    />
-                    {file ? (
-                      <>
-                        <div className="h-10 w-10 rounded-full bg-violet-500/20 flex items-center justify-center">
-                          <Check className="w-5 h-5 text-violet-400" weight="bold" />
-                        </div>
-                        <div>
-                          <p className="text-sm break-all font-medium text-white">{file.name}</p>
-                          <p className="text-xs text-white/60 mt-0.5">
-                            {fileDurationMinutes > 0 ? formatMinutes(fileDurationMinutes) : "Reading duration…"}
-                            {" · "}
-                            {(file.size / 1024 / 1024).toFixed(0)} MB
-                          </p>
-                        </div>
-                        <button
-                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); setFile(null); setFileDurationMinutes(0); setSubmitError(null); setLargePathRefusal(null); }}
-                          className="text-xs text-white/60 hover:text-white/90 transition-colors"
-                        >
-                          Change file
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <div className="h-10 w-10 rounded-full bg-white/5 flex items-center justify-center group-hover:bg-white/10 transition-colors">
-                          <CloudArrowUp className="w-5 h-5 text-white/30" weight="duotone" />
-                        </div>
-                        <div>
-                          <p className="text-sm font-medium text-white/70">Drop a video file here</p>
-                          <p className="text-xs text-white/60 mt-0.5">or click to browse · MP4, MOV, MKV</p>
-                          <p className="text-xs text-white/60 mt-0.5">Over 30 minutes or 1 GB, use H.264/AAC MP4 or MOV</p>
-                        </div>
-                      </>
-                    )}
-                  </label>
-
-                  {file && fileDurationMinutes > 0 && (
-                    <div className={`rounded-xl px-4 py-2.5 text-xs flex items-center gap-2 ${
-                      wouldExceedLimit
-                        ? "border border-amber-400/30 bg-amber-400/10 text-amber-300"
-                        : "border border-white/10 bg-white/5 text-white/60"
-                    }`}>
-                      {wouldExceedLimit ? "⚠️" : "ℹ️"}
-                      {wouldExceedLimit
-                        ? `This video (${formatMinutes(fileDurationMinutes)}) would exceed your monthly limit. ${formatMinutes(creditsRemaining)} remaining.`
-                        : `This will use ${formatMinutes(fileDurationMinutes)} of credits · ${formatMinutes(creditsRemaining)} remaining`}
-                    </div>
-                  )}
-
-                  {largePathRefusal && (
-                    <div role="alert" className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-2.5 text-xs text-amber-300">
-                      ⚠️ {largePathRefusal}
-                    </div>
-                  )}
-
-                  {file && (
-                    <button
-                      onClick={() => {
-                        setInputMode("file");
-                        handleGenerateFromFile();
-                      }}
-                      disabled={
-                        submitting || !file || fileDurationMinutes <= 0 || wouldExceedLimit ||
-                        hasActiveJob || planOk !== true || !!largePathRefusal
-                      }
-                      className="w-full rounded-2xl bg-gradient-to-r from-violet-500 to-purple-500 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
-                    >
-                      {submitting && inputMode === "file" ? (
-                        <span className="flex items-center justify-center gap-2">
-                          <span className="inline-block h-4 w-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-                          Starting…
-                        </span>
-                      ) : (
-                        "✨ Generate AI Clips"
-                      )}
-                    </button>
-                  )}
+              <button className="tool" aria-label="Remove file" disabled={submitting} onClick={()=>{
+                ++selection.current; setFile(null); setFileDurationMinutes(0); setSubmitError(null);
+                setLargePathRefusal(null);setLargePathCaps(null);
+              }}><X size={18}/></button>
+            </div> : <>
+              <button type="button" className="drop rounded-2xl flex w-full flex-col items-center justify-center text-center px-3 py-4 sm:py-6"
+                disabled={submitting} data-active={dragging} onClick={()=>fileInputRef.current?.click()}>
+                <SourceMark/>
+                <span className="mt-3 text-lg font-semibold tracking-tight">{dragging?"Drop to add your video":"Drop a video here"}</span>
+                <span className="mt-1 text-[13px] text-zinc-400">MP4, MOV or MKV</span>
+                <span className="quiet mt-4">Browse files</span>
+              </button>
+              <div className="flex items-center gap-4 text-[13px] text-zinc-400"><div className="flex-1 h-px bg-white/10"/>or paste a Twitch link<div className="flex-1 h-px bg-white/10"/></div>
+              <div>
+                <div className="relative">
+                  <TwitchLogo size={21} weight="fill" className="absolute left-4 top-1/2 -translate-y-1/2 text-violet-400 pointer-events-none"/>
+                  <input id="vod-url" aria-label="Twitch VOD link" type="url" disabled={submitting} placeholder="https://www.twitch.tv/videos/…"
+                    value={urlInput} onChange={e=>{handleUrlChange(e.target.value);setSubmitError(null);setLargePathRefusal(null);}}
+                    onKeyDown={e=>{if(e.key==="Enter" && !blocked) void handleGenerateFromUrl();}}
+                    className="w-full bg-black/25 border border-white/15 rounded-xl pl-12 pr-3 py-3.5 text-sm placeholder-zinc-500 focus:border-violet-400 transition-colors"/>
                 </div>
-            </div>
-            <details className="border-t border-white/10 pt-4">
-              <summary className="cursor-pointer text-sm text-violet-200 mb-4">Clip options · {clipCount} clips · {clipLength === "auto" ? "Auto length" : clipLength}</summary>
-                <div className="space-y-4">
+                {urlError && <p role="alert" className="mt-2 text-sm text-red-300">{urlError}</p>}
+              </div>
+            </>}
+            {wouldExceedLimit && <p role="alert" className="text-amber-200 text-sm">This video exceeds the {formatMinutes(creditsRemaining)} you have left this month.</p>}
+            {largePathRefusal && <p role="alert" className="text-amber-200 text-sm">{largePathRefusal}</p>}
+            {file && largePathCaps && <p className="text-sm text-violet-200">Keep this tab open. We’ll send the audio and cut the clips on this device.</p>}
+            <details className="group border-t border-white/10 pt-3">
+              <summary className="flex gap-2 items-center min-h-11 text-sm hover:text-white text-zinc-200">
+                <SlidersHorizontal size={20} className="text-violet-300"/> Clip options
+                <span className="ml-auto text-zinc-400 text-[13px] sm:text-sm">{clipCount} clips · {clipLength === "auto" ? "Auto length" : clipLength}</span>
+                <CaretDown size={15} className="group-open:rotate-180"/>
+              </summary>
+                <div className="space-y-4 py-4">
                   {/* Settings row */}
                   <div className="flex items-center gap-x-5 gap-y-3 flex-wrap text-sm">
                     <div className="flex items-center gap-2">
@@ -744,7 +643,7 @@ export default function AiClipsPage() {
                         aria-label="Genre"
                         value={genre}
                         onChange={(e) => setGenre(e.target.value)}
-                        className="bg-[#1a1a1a] border border-white/10 rounded-lg px-2 py-1 text-xs text-white"
+                        className="bg-[#1a1a1a] border border-white/10 rounded-lg px-2 py-2.5 text-sm text-white"
                       >
                         <option value="auto" style={{ backgroundColor: "#1a1a1a", color: "white" }}>Auto</option>
                         <option value="podcast" style={{ backgroundColor: "#1a1a1a", color: "white" }}>Podcast</option>
@@ -762,7 +661,7 @@ export default function AiClipsPage() {
                         aria-label="Clip length"
                         value={clipLength}
                         onChange={(e) => setClipLength(e.target.value)}
-                        className="bg-[#1a1a1a] border border-white/10 rounded-lg px-2 py-1 text-xs text-white"
+                        className="bg-[#1a1a1a] border border-white/10 rounded-lg px-2 py-2.5 text-sm text-white"
                       >
                         <option value="auto" style={{ backgroundColor: "#1a1a1a", color: "white" }}>Auto (30s–2m)</option>
                         <option value="short" style={{ backgroundColor: "#1a1a1a", color: "white" }}>Short (15–45s)</option>
@@ -777,7 +676,7 @@ export default function AiClipsPage() {
                         aria-label="Number of clips"
                         value={String(clipCount)}
                         onChange={(e) => setClipCount(Number(e.target.value))}
-                        className="bg-[#1a1a1a] border border-white/10 rounded-lg px-2 py-1 text-xs text-white"
+                        className="bg-[#1a1a1a] border border-white/10 rounded-lg px-2 py-2.5 text-sm text-white"
                       >
                         {[3,4,5,6,7,8,9,10].map(n => (
                           <option key={n} value={n} style={{ backgroundColor: "#1a1a1a", color: "white" }}>{n}</option>
@@ -838,6 +737,9 @@ export default function AiClipsPage() {
                 </div>
             </details>
 
+            <button className="action w-full !min-h-12" disabled={blocked} onClick={file?handleGenerateFromFile:handleGenerateFromUrl}>
+              {submitting ? "Starting…" : <><Sparkle weight="fill" size={19}/>Generate clips</>}
+            </button>
             {submitError && <p role="alert" className="text-sm text-red-400">{submitError}</p>}
           </div>
         )}
@@ -847,6 +749,9 @@ export default function AiClipsPage() {
             Video in progress · Open project →
           </Link>
         )}
+        {!file && !hasActiveJob && <p className="text-center text-[13px] text-zinc-400">
+          {LARGE_ENABLED ? "For videos over 30 minutes or 1 GB, use MP4 or MOV with H.264 video and AAC audio." : "Upload a video up to 30 minutes and 1 GB."}
+        </p>}
         {/* Projects */}
         {pastJobs.length > 0 && (
           <div>
@@ -859,12 +764,6 @@ export default function AiClipsPage() {
           </div>
         )}
 
-        {/* Empty state */}
-        {pastJobs.length === 0 && !hasActiveJob && planOk === true && (
-          <div className="text-center py-12 text-white/60 text-sm">
-            Your projects will appear here once you generate your first clips.
-          </div>
-        )}
       </div>
     </main>
   );

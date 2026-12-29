@@ -1,5 +1,8 @@
 "use client";
 
+import { orderClips, timecode, type Order } from "@/lib/aiClips/studio";
+import { useClipDrafts } from "@/components/ai-clips/useClipDrafts";
+import { ArrowCounterClockwise, ArrowClockwise, SlidersHorizontal, EyeSlash, CaretDown, SpeakerHigh, SquaresFour, Scissors, TextAa, ArrowsOutSimple, Info } from "@phosphor-icons/react/dist/ssr";
 import { BatchSchedule } from "@/components/ai-clips/BatchSchedule";
 import { ClipEditor, FacecamControls } from "@/components/ai-clips/ClipEditor";
 import { boundedSplit, visibleWords, DEFAULT_SPLIT, type ClipEdit, type Split } from "@/lib/aiClips/postSlots";
@@ -16,7 +19,7 @@ import { SubtitleStylePicker } from "@/components/ai-clips/SubtitleStylePicker";
 import { ClipStyleBox } from "@/components/ai-clips/ClipStyleBox";
 import { AppNav } from "@/components/AppNav";
 import { Modal } from "@/components/Modal";
-import { ClipCard, viralityTier, type DownloadInfo } from "@/components/ai-clips/ClipCard";
+import { ClipCard, type DownloadInfo } from "@/components/ai-clips/ClipCard";
 import { CaretLeft, CaretRight, X as XIcon } from "@phosphor-icons/react/dist/ssr";
 import type { FinishProgress } from "@/lib/aiClips/finishLargeJob";
 import { pollJob } from "@/lib/aiClips/pollJob";
@@ -102,13 +105,24 @@ export default function AiClipProjectPage() {
       return style;
     });
   }, []);
-  // Titles picked for one clip. The shared style's title text is for the clips that have none of their own.
-
-  const [localStyles,setLocalStyles] = useState<Record<number,SubtitleStyle>>({});
-  const [modes,setModes] = useState<Record<number,ConvertMode>>({});
-  const [edits,setEdits] = useState<Record<number,ClipEdit>>({});
+  const [user,setUser]=useState("");
+  const {histories,change,undo,saved}=useClipDrafts(jobId,user);
+  const [order,setOrder]=useState<Order>("score");
+  const [panel,setPanel]=useState<"trim"|"style"|"layout">("trim");
+  const [safeZone,setSafeZone]=useState(false);
+  const [compare,setCompare]=useState(false);
+  const [seek,setSeek]=useState<{time:number}>();
+  const [source,setSource]=useState<HTMLVideoElement|null>(null);
+  const [options,setOptions]=useState(false);
+  const [batchOpen,setBatchOpen]=useState(false);
+  const [compact,setCompact]=useState(false);
+  const [seenEditor,setSeenEditor]=useState(false);
+  const [offline,setOffline]=useState(false);
+  const draft=(i:number)=>histories[job?.result_upload_ids?.[i] ?? ""]?.current;
   const [hidden,setHidden] = useState<number[]>([]);
   const [selection,setSelection] = useState<number[]>([]);
+  const scheduled=useRef(new Set<string>());
+  const groups=useRef(new Map<string,string>());
   const [batchBusy,setBatchBusy] = useState(false);
   const [split,setSplit] = useState<Split>(DEFAULT_SPLIT);
   const [splitOn,setSplitOn] = useState(false);
@@ -128,7 +142,8 @@ export default function AiClipProjectPage() {
     try {
       const saved = JSON.parse(localStorage.getItem(prefKey) || "{}");
       setSplit(boundedSplit(saved.boxes)); setSplitOn(!!saved.on);
-      setHidden(JSON.parse(localStorage.getItem("ai-hidden-"+jobId) || "[]"));
+      const stored=JSON.parse(localStorage.getItem("ai-hidden-"+jobId) || "[]");
+      if(Array.isArray(stored))setHidden(stored.filter(Number.isInteger));
     } catch {}
     return ()=>{current=false;};
   },[prefKey,jobId,job?.team_id,authToken]);
@@ -158,20 +173,20 @@ export default function AiClipProjectPage() {
     return m ? (m.media_end ?? m.end_sec)-(m.media_start ?? m.start_sec) : 0;
   }
   function editFor(i:number) {
-    return edits[i] ?? (momentFor(i)?.media_start != null ? original(i) : undefined);
+    return draft(i)?.edit ?? (momentFor(i)?.media_start != null ? original(i) : undefined);
   }
   function wordsFor(i:number) {
     const edit=editFor(i);
     return edit ? visibleWords(edit) : job?.result_subtitles?.[i] ?? [];
   }
-  const modeFor=(i:number)=>modes[i] ?? convertMode;
+  const modeFor=(i:number)=>draft(i)?.mode ?? convertMode;
   const clipStyle=(i:number):SubtitleStyle=>({
-    ...(localStyles[i] ?? subtitleStyle),
+    ...(draft(i)?.style ?? subtitleStyle),
     edit:editFor(i),split:splitOn && modeFor(i)==="portrait_blur"?split:undefined,
   });
   const changeClipStyle=(i:number,next:SubtitleStyle)=>{
     const {edit,split,...clean}=next;
-    setLocalStyles(prev=>({...prev,[i]:clean}));
+    change(job!.result_upload_ids![i],{style:clean},"style");
   };
   const [volume, setVolumeState] = useState<PreviewVolume>(DEFAULT_PREVIEW_VOLUME);
   useEffect(() => { setVolumeState(loadPreviewVolume()); }, []);
@@ -205,6 +220,7 @@ export default function AiClipProjectPage() {
       if (cancelled) return;
 
       const token = auth.session.access_token;
+      setUser(auth.session.user.id);
       setAuthToken(token);
 
       try {
@@ -238,14 +254,18 @@ export default function AiClipProjectPage() {
   }, []);
 
   useEffect(() => {
-    if (previewClipIndex !== null) setModalIndex(previewClipIndex);
+    if(previewClipIndex!==null){setModalIndex(previewClipIndex);setSeenEditor(true);}
+    setSeek(undefined);setCompare(false);
   }, [previewClipIndex]);
 
   function startPolling(token: string) {
     stopPollingRef.current?.();
     stopPollingRef.current = pollJob<AiClipJob>(
       async () => {
-        const res = await fetch(`/api/ai-clips/${jobId}`, { headers: { Authorization: `Bearer ${await freshToken(token)}` } });
+        const res = await fetch(`/api/ai-clips/${jobId}`, { headers: { Authorization: `Bearer ${await freshToken(token)}` } })
+          .catch(()=>null);
+        if(!res?.ok){setOffline(true);return null;}
+        setOffline(false);
         const json = await res.json();
         return json.ok && json.job ? json.job : null;
       },
@@ -288,7 +308,9 @@ export default function AiClipProjectPage() {
   const [cancelling, setCancelling] = useState(false);
   const transfer = transferFor(jobId);
   const autoCut = useRef("");
-  const localWork = !!finishing || (!!transfer && job?.status !== "failed" && job?.status !== "done");
+  const localWork = !!finishing || (!!transfer && !transfer.error && job?.status !== "failed" && job?.status !== "done");
+  const confirmLeave=()=>batchBusy ? confirm("Some posts are still being scheduled. Leave anyway?") :
+    !localWork || confirm("This video still needs your file. Leave the project?");
   useEffect(() => {
     if (!job || !authToken) return;
     if (job.status === "failed") releaseFile(jobId);
@@ -322,13 +344,14 @@ export default function AiClipProjectPage() {
   }
 
   useEffect(() => {
-    if (!localWork) return;
+    if (!localWork && !batchBusy) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [localWork]);
+  }, [localWork,batchBusy]);
 
   function handleScheduled(uploadId: string, title: string, render?: { burnJobId: string; sourceUploadId: string }) {
+    if(!confirmLeave()) return;
     const q = new URLSearchParams({ uploadId, title });
     // Captions still rendering: the scheduling screen previews the source clip and shows progress
     if (render) { q.set("renderJob", render.burnJobId); q.set("sourceUploadId", render.sourceUploadId); }
@@ -345,6 +368,28 @@ export default function AiClipProjectPage() {
     if (!Array.isArray(moments)) return undefined;
     return moments.find(m=>m.upload_id && m.upload_id === job?.result_upload_ids?.[i]) ?? moments.find((m) => m?.index === i);
   }
+
+  const ordered=orderClips((job?.result_upload_ids??[]).map((uploadId,i)=>{
+    const m=momentFor(i),edit=editFor(i);
+    return {uploadId,i,score:m?.score,start:m?.start_sec,length:edit?edit.end-edit.start:m?m.end_sec-m.start_sec:undefined};
+  }),order,hidden);
+  const titleFor=(i:number)=>clipStyle(i).titleText?.trim() || job?.result_titles?.[i] || "Clip "+(i+1);
+  function move(delta:number){
+    const pos=ordered.findIndex(c=>c.i===previewClipIndex);
+    if(ordered.length && !downloadInfo)setPreviewClipIndex(ordered[(pos+ordered.length+delta)%ordered.length].i);
+  }
+  useEffect(()=>{
+    if(previewClipIndex===null)return;
+    const id=job?.result_upload_ids?.[previewClipIndex];
+    function keyboard(e:KeyboardEvent){
+      if(!id || (e.target as HTMLElement)?.closest("input,select,textarea,[contenteditable=true]"))return;
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){
+        e.preventDefault();undo(id,e.shiftKey);
+      }
+    }
+    window.addEventListener("keydown",keyboard);
+    return ()=>window.removeEventListener("keydown",keyboard);
+  },[job,previewClipIndex,undo]);
 
   if (loading) {
     return (
@@ -380,51 +425,41 @@ export default function AiClipProjectPage() {
   const awaitingCut = job.processing_path === "large" && job.status === "done" && (job.result_upload_ids?.length ?? 0) < (job.result_moments_json?.length ?? 0);
 
   return (
-    <main className="min-h-screen bg-[#050505] text-white relative">
-      <AppNav confirmLeave={() => !localWork || confirm("This video still needs your file. Leave the project?")} />
-
-      <div className="relative z-10 mx-auto max-w-6xl px-6 pt-8 pb-16 space-y-6">
-        <Link href="/ai-clips" className="inline-flex min-h-[40px] items-center gap-1.5 text-sm text-white/60 hover:text-white/90 transition-colors">
-          <CaretLeft className="w-4 h-4" weight="bold" />
-          All projects
-        </Link>
-
-        {/* Header */}
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-1.5">
-              <span className="rounded-full border border-violet-400/30 bg-violet-400/10 px-3 py-1 text-xs font-medium text-violet-300">
-                ✨ AI Clips
-              </span>
-              <span className={`rounded-full px-3 py-1 text-xs font-medium border ${
-                job.status === "done"
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                  : job.status === "failed"
-                  ? "border-red-500/30 bg-red-500/10 text-red-400"
-                  : "border-violet-400/30 bg-violet-400/10 text-violet-300 animate-pulse"
-              }`}>
-                {awaitingCut ? "Ready to cut" : statusCfg?.label || job.status}
-              </span>
-            </div>
-            <h1 className="text-2xl font-semibold text-white">
-              {awaitingCut
-                ? (job.result_upload_ids?.length ?? 0)+" of "+job.result_moments_json?.length+" clips ready"
-                : job.clips_generated
-                ? `${job.clips_generated} clip${job.clips_generated !== 1 ? "s" : ""} ready`
-                : isProcessing ? "Generating clips…" : "Project"}
-            </h1>
-            {job.source_duration_minutes > 0 && (
-              <p className="text-sm text-white/60 mt-1">
-                {formatMinutes(job.source_duration_minutes)} source ·{" "}
-                {new Date(job.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+    <main className="studio min-h-screen text-white relative">
+      <AppNav confirmLeave={confirmLeave} />
+      <div className="relative z-10 mx-auto max-w-[1200px] px-4 sm:px-7 pt-2 pb-32 space-y-3"
+        style={{maxWidth:ordered.length===3?960:undefined}}>
+        <header>
+          <Link href="/ai-clips" onClick={e=>{if(!confirmLeave())e.preventDefault();}}
+            className="inline-flex min-h-10 items-center gap-1.5 text-sm text-zinc-400 hover:text-white">
+            <CaretLeft size={15} weight="bold"/> All projects
+          </Link>
+          <div className="flex items-center justify-between gap-2 flex-wrap mt-1">
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-[23px] sm:text-3xl leading-tight font-semibold tracking-tight">
+                  {awaitingCut ? (job.result_upload_ids?.length ?? 0)+" of "+job.result_moments_json?.length+" clips ready"
+                    : job.status==="failed" ? (job.error?.startsWith("Cancelled")?"Project cancelled":"Couldn’t finish this project")
+                    : isProcessing && !job.result_upload_ids?.length ? "Generating clips"
+                    : (job.result_upload_ids?.length??0)+" clip"+(job.result_upload_ids?.length===1?"":"s")+" ready"}
+                </h1>
+              </div>
+              <p className="text-sm text-zinc-400 mt-1">
+                {job.source_duration_minutes>0 && formatMinutes(job.source_duration_minutes)+" source · "}
+                {new Date(job.created_at).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})}
               </p>
-            )}
+            </div>
+            {!!job.result_upload_ids?.length && <button className="quiet !px-3" aria-expanded={options} onClick={()=>setOptions(!options)}>
+              <SlidersHorizontal size={18} className="text-violet-300"/>Clip style
+              <span className="hidden sm:inline text-zinc-400">{convertMode==="portrait_blur" ? splitOn?"Facecam":"9:16 Blur" : CONVERT_MODE_OPTIONS.find(o=>o.value===convertMode)?.label}
+                {" · "}{subtitleStyle.animation==="none"?"No captions":"Captions on"}</span>
+              <CaretDown size={13} className={options?"rotate-180":""}/>
+            </button>}
           </div>
-        </div>
-
+        </header>
         {/* Processing progress */}
         {isProcessing && (
-          <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
+          <div className="sheet p-4 sm:p-6">
             <div className="flex items-center justify-between gap-3">
               <p role="status" className="font-semibold">{sending && large ? "Reading audio" : statusCfg?.label}
                 {job.status === "cutting" && " · "+(job.result_upload_ids?.length ?? 0)+" saved"}
@@ -433,28 +468,29 @@ export default function AiClipProjectPage() {
               {job.canCancel && <button disabled={cancelling} onClick={cancel} className="border border-white/20 rounded-xl px-4 py-2 text-sm hover:bg-white/10">{cancelling ? "Cancelling…" : "Cancel"}</button>}
             </div>
             {sending && transfer && <progress aria-label="File progress" value={pct} max={100} className="w-full accent-violet-400"/>}
-            <ol className="grid gap-2 mt-4 sm:grid-cols-5">
+            <ol className={"grid gap-2 mt-5 "+(large?"grid-cols-4":"grid-cols-5")}>
               {steps.map((key,i) => {
                 const done = i < steps.indexOf(stage);
                 return <li key={key} aria-current={key === stage ? "step" : undefined}
                   className={"border-t-2 pt-2 text-xs "+(done ? "border-emerald-500 text-emerald-300" : key === stage ? "border-violet-400 text-white" : "border-white/10 text-white/60")}>
-                  {done && "✓ "}{key === "pending" && large ? "Send audio" : STATUS_CONFIG[key].label.replace("…","")}
+                  {({pending:large?"Audio":"Upload", uploading:"Prepare", transcribing:"Speech",detecting:"Pick",cutting:"Cut"} as Record<string,string>)[key]}
                 </li>;
               })}
             </ol>
-            <p className="text-sm text-white/70 mt-4">{estimate}</p>
+            {offline ? <p className="text-amber-200 text-sm mt-4" role="status">Can’t reach the project. Reconnecting…</p> :
+              <p className="text-sm text-white/70 mt-4">{estimate}</p>}
             <p className="text-sm text-violet-200 mt-2">{sending
               ? transfer ? "Keep this tab open while we send "+(large ? "the audio." : "your video.") : "Keep the original upload tab open. If it closed, cancel and restart the upload."
               : large ? "Keep this project open to cut clips automatically. If you leave, reopen it and pick the same file to finish."
-              : "You can close this page. Open AI Clips to see your results."}</p>
+              : "You can close this page. We’ll email you when the clips are ready."}</p>
             {(cancelError || transfer?.error) && <p className="mt-2 text-red-300" role="alert">{cancelError || transfer?.error}</p>}
           </div>
         )}
 
         {/* Failed */}
         {job.status === "failed" && (
-          <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-5 py-4">
-            <p className="text-sm text-red-400">{job.error || "This job failed. Please try again from the AI Clips page."}</p>
+          <div className="sheet px-5 py-4">
+            <p className="text-sm text-zinc-300">{job.error || "This job failed. Please try again from the AI Clips page."}</p>
             {isDownloadFailure(job.error) && (
               <Link
                 href={`/ai-clips?from=${job.id}`}
@@ -463,7 +499,7 @@ export default function AiClipProjectPage() {
                 {UPLOAD_INSTEAD.button}
               </Link>
             )}
-            <Link href="/ai-clips" className="text-xs text-red-300 hover:text-red-200 transition-colors mt-2 block">
+            <Link href="/ai-clips" className="quiet mt-3">
               ← Back to AI Clips
             </Link>
           </div>
@@ -526,7 +562,7 @@ export default function AiClipProjectPage() {
                 </div>
               )}
               {finishError && <p role="alert" className="text-xs text-red-400">{finishError}</p>}
-              <ol className="space-y-1.5">
+              <details><summary className="text-sm text-violet-200 py-2">View all {moments.length} moments</summary><ol className="space-y-1.5">
                 {moments.map((m) => (
                   <li key={m.index} className="flex items-center gap-3 text-xs text-white/60">
                     <span className="w-5 text-white/60 tabular-nums">{m.index + 1}.</span>
@@ -536,7 +572,7 @@ export default function AiClipProjectPage() {
                     </span>
                   </li>
                 ))}
-              </ol>
+              </ol></details>
             </div>
           );
         })()}
@@ -544,201 +580,168 @@ export default function AiClipProjectPage() {
         {/* Small-path clips */}
         {(job.status === "done" || job.status === "cutting") && !!job.result_upload_ids?.length && authToken && (
           <>
-            <details className="group">
-              <summary className="cursor-pointer py-3 px-4 border border-white/10 rounded-xl text-sm text-violet-200 mb-3 hover:bg-white/5">
-                Clip style · {convertMode === "portrait_blur" ? "9:16 Blur" : "Custom layout"} · {subtitleStyle.animation === "none" ? "No captions" : "Captions on"}
-              </summary>
-              <ClipStyleBox style={subtitleStyle} onChange={setSubtitleStyle} shape={convertMode} onShape={setConvertMode} />
-            </details>
-
-            {convertMode==="portrait_blur" && <div className="space-y-3">
-              <label className="flex gap-2 text-sm"><input type="checkbox" checked={splitOn} onChange={e=>saveSplit(split,e.target.checked)}/>Facecam above gameplay</label>
-              {splitOn && <FacecamControls split={split} change={next=>saveSplit(next,true)}/>}
-            </div>}
-            <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-              <button disabled={batchBusy} onClick={()=>setSelection(selection.length ? [] :
-                job.result_upload_ids!.map((_,i)=>i).filter(i=>!hidden.includes(i)).sort((a,b)=>(momentFor(b)?.score??0)-(momentFor(a)?.score??0)))}>
-                {selection.length?"Clear selection":"Select all"}</button>
-              {!!hidden.length && <button onClick={()=>hide([])}>Show {hidden.length} hidden</button>}
-              <p className="text-xs text-white/60">Ranked by the moment, story and sound. Scores don’t predict views.</p>
-            </div>
-            {!!selection.length && <BatchSchedule token={authToken} jobId={job.id} onBusy={setBatchBusy} items={selection.map(i=>({
-              index:i,id:job.result_upload_ids![i],title:clipStyle(i).titleText || job.result_titles?.[i] || "Clip "+(i+1),
-              mode:modeFor(i),style:clipStyle(i)
-            }))}/>}
-            <div className="flex justify-end">
+            {options && <section className="border-y border-white/10 pt-3">
+              <div className="space-y-3 pb-4">
+                <p className="text-sm text-zinc-400">Project defaults apply to clips without their own style or shape.</p>
+                <ClipStyleBox style={subtitleStyle} onChange={setSubtitleStyle} shape={convertMode} onShape={setConvertMode} />
+                {convertMode==="portrait_blur" && <>
+                  <label className="flex gap-2 text-sm items-center min-h-11"><input type="checkbox" className="size-4 accent-violet-500" checked={splitOn} onChange={e=>saveSplit(split,e.target.checked)}/>Facecam above gameplay</label>
+                  {splitOn && <FacecamControls split={split} change={next=>saveSplit(next,true)}/>}
+                </>}
+              </div>
+            </section>}
+            <div className="studio-bar flex flex-wrap items-center justify-between gap-1 text-sm border-t border-white/10 pt-1 !mb-2">
+              <div className="flex flex-wrap gap-x-3 items-center">
+                <button className="min-h-11 text-violet-300 hover:text-violet-100 font-medium" disabled={!ordered.length || batchBusy}
+                  onClick={()=>setSelection(selection.length ? [] : ordered.map(c=>c.i))}>
+                  {selection.length?"Clear selection":"Select all"}</button>
+                <select aria-label="Sort clips" className="bg-[#15151a] border border-white/10 rounded-lg px-2 h-10" value={order}
+                  onChange={e=>setOrder(e.target.value as Order)}>
+                  <option value="score">Best first</option><option value="source">Source order</option><option value="duration">Shortest first</option>
+                </select>
+                <details className="relative">
+                  <summary className="text-zinc-400 hover:text-white flex items-center min-h-11 px-1" aria-label="About scores"><Info size={19}/></summary>
+                  <p className="absolute z-30 top-full right-0 w-56 bg-zinc-800 p-3 rounded-xl shadow-xl text-sm text-zinc-200">Scores rank the story, action and sound. They don’t predict views.</p>
+                </details>
+                {!!hidden.length && <button className="text-violet-300 min-h-11" onClick={()=>hide([])}>Show {hidden.length} hidden</button>}
+              </div>
               <VolumeControl volume={volume} onChange={setVolume} />
             </div>
-
-            {/* Clips grid */}
-            <div className="grid justify-items-center gap-5 sm:justify-items-start" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(185px, 1fr))" }}>
-              {job.result_upload_ids.map((uploadId,i)=>({uploadId,i})).sort((a,b)=>(momentFor(b.i)?.score ?? 0)-(momentFor(a.i)?.score ?? 0)).filter(({i})=>!hidden.includes(i)).map(({uploadId,i}) => (
-                <article key={uploadId} className="space-y-2 w-[185px]">
-                  <div className="flex justify-between text-xs">
-                    <label className="flex gap-2 items-center"><input type="checkbox" disabled={batchBusy} checked={selection.includes(i)}
-                      onChange={e=>setSelection(e.target.checked?[...selection,i]:selection.filter(k=>k!==i))}/>Select</label>
-                    <button className="text-white/70" disabled={batchBusy} onClick={()=>hide([...hidden,i])}>Hide</button>
+            <div style={{maxWidth:ordered.length<=3 ? ordered.length*306 : undefined,marginInline:"auto"}} className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,238px),1fr))]">
+              {ordered.map(({uploadId,i,length}) => (
+                <article key={uploadId} className={"w-full max-w-[310px] lg:max-w-[280px] justify-self-center flex flex-col min-w-0 p-3 rounded-[22px] border transition-colors "+
+                  (selection.includes(i)?"border-violet-400 bg-[#201934]":"border-white/10 bg-[#121216] hover:border-white/20")}>
+                  <div className="flex items-center justify-between -mt-2 mb-1 text-sm">
+                    <label className="flex gap-2 items-center cursor-pointer min-h-11 px-1 text-zinc-300">
+                      <input type="checkbox" className="accent-violet-500 size-4 cursor-pointer" disabled={batchBusy} checked={selection.includes(i)}
+                        onChange={e=>setSelection(e.target.checked?[...selection,i]:selection.filter(k=>k!==i))}/>
+                      {selection.includes(i)?"Selected":"Select"}
+                    </label>
+                    <button className="flex items-center gap-1.5 min-h-11 text-zinc-400 hover:text-white px-1" disabled={batchBusy}
+                      aria-label={"Hide clip "+(i+1)} onClick={()=>hide([...hidden,i])}><EyeSlash size={17}/>Hide</button>
                   </div>
-                <ClipCard
-                  index={i}
-                  uploadId={uploadId}
-                  title={job.result_titles?.[i] ?? `Clip ${i + 1}`}
-                  score={momentFor(i)?.score}
-                  reason={momentFor(i)?.reason}
-                  subtitleWords={wordsFor(i)}
-                  subtitleStyle={clipStyle(i)}
-                  jobId={job.id}
-                  token={authToken}
-                  convertMode={modeFor(i)}
-                  onScheduled={handleScheduled}
-                  onStyleChange={(updates) => changeClipStyle(i, {...clipStyle(i),...updates})}
-                  dragHint={i === 0 && !hasDragged}
-                  onDragged={rememberDragged}
-                  onExpand={() => setPreviewClipIndex(i)}
-                  volume={playerVolume(volume)}
-                />
-                  <p className="text-xs text-white/70 break-words">{momentFor(i)?.reason}</p>
-                  <button className="rounded-lg w-full py-2 text-sm bg-violet-500/15 text-violet-200" onClick={()=>setPreviewClipIndex(i)}>Edit clip</button>
+                  <ClipCard visible={previewClipIndex===null && !batchOpen} index={i} uploadId={uploadId} title={titleFor(i)} duration={length?timecode(length):undefined}
+                    score={momentFor(i)?.score} reason={momentFor(i)?.reason}
+                    subtitleWords={wordsFor(i)} subtitleStyle={clipStyle(i)} jobId={job.id} token={authToken}
+                    convertMode={modeFor(i)} onScheduled={handleScheduled}
+                    onStyleChange={updates=>changeClipStyle(i,{...clipStyle(i),...updates})}
+                    dragHint={false} onDragged={rememberDragged}
+                    onExpand={()=>setPreviewClipIndex(downloadInfo?modalIndex:i)} volume={playerVolume(volume)}
+                  />
+                  <div className="px-1 pt-3 pb-1">
+                    <h2 className="font-semibold text-base leading-5 break-words">{titleFor(i)}</h2>
+                    <p className="text-[13px] leading-5 mt-1 text-zinc-400 break-words">{momentFor(i)?.reason}</p>
+                  </div>
                 </article>
               ))}
             </div>
-
-            <p className="text-xs text-white/60 text-center">
-              Click a clip to play · "Post" schedules to your connected accounts
-            </p>
+            {!!selection.length && <div className="sticky bottom-4 mx-auto z-40 w-fit">
+              <div className="tray flex items-center gap-3 sm:gap-6 border border-white/15 rounded-2xl bg-[#211f29] pl-4 pr-2 py-2">
+                <strong className="text-sm font-medium tabular-nums">{selection.length} selected</strong>
+                <button className="action" onClick={()=>setBatchOpen(true)}>Schedule<CaretRight size={15}/></button>
+              </div>
+            </div>}
+            {batchOpen && <Modal labelledBy="batch-title" className="sheet tray max-w-[620px] max-h-[calc(100dvh-32px)] overflow-y-auto rail"
+              onClose={()=>{if(!batchBusy)setBatchOpen(false);}}>
+              <BatchSchedule token={authToken} jobId={job.id} onBusy={setBatchBusy} sent={scheduled.current} groups={groups.current} close={()=>setBatchOpen(false)}
+                items={selection.map(i=>({index:i,id:job.result_upload_ids![i],title:titleFor(i),mode:modeFor(i),style:clipStyle(i)}))}/>
+            </Modal>}
           </>
         )}
       </div>
 
-      {/* Large preview modal — always mounted once job is done so ClipCard download state survives close */}
-      {(job.status === "done" || job.status === "cutting") && !!job.result_upload_ids?.length && authToken && (() => {
-        // Use previewClipIndex when open, fall back to modalIndex when closed so ClipCard stays mounted
-        const mi = previewClipIndex ?? modalIndex;
-        return (
-          <Modal
-            labelledBy="clip-preview-title"
-            open={previewClipIndex !== null}
-            onClose={() => setPreviewClipIndex(null)}
-            className="max-w-[280px] md:max-w-[710px]"
-          >
-            <div className="mb-2 flex items-center justify-between">
-              <h2 id="clip-preview-title" className="text-sm font-medium text-white/80">Clip {mi + 1}</h2>
-              <button
-                onClick={() => setPreviewClipIndex(null)}
-                className="-mr-2 flex min-h-[40px] items-center gap-1 px-2 text-sm text-white/70 hover:text-white transition-colors"
-              >
-                <XIcon className="w-4 h-4" weight="bold" />
-                Close
-              </button>
+      {(seenEditor || previewClipIndex!==null) && !!job.result_upload_ids?.length && authToken && (() => {
+        const mi=previewClipIndex??modalIndex;
+        const uid=job.result_upload_ids[mi];
+        if(!uid) return null;
+        const history=histories[uid];
+        const moment=momentFor(mi);
+        const position=ordered.findIndex(c=>c.i===mi)+1;
+        const current=draft(mi);
+        const edit=current?.edit ?? original(mi);
+        return <Modal labelledBy="clip-preview-title" open={previewClipIndex!==null}
+          onClose={()=>setPreviewClipIndex(null)} className={"sheet tray editor max-w-[980px]"+(compact?" compact":"")}>
+          <header className="flex items-center justify-between gap-2 px-2 sm:px-5 py-2 border-b border-white/10">
+            <div className="clip-pager flex items-center gap-1">
+              <button className="tool" onClick={()=>move(-1)} disabled={ordered.length<2 || !!downloadInfo} aria-label="Previous clip"><CaretLeft/></button>
+              <span className="text-sm tabular-nums px-1">{position} / {ordered.length}</span>
+              <button className="tool" onClick={()=>move(1)} disabled={ordered.length<2 || !!downloadInfo} aria-label="Next clip"><CaretRight/></button>
             </div>
-            <div className="flex flex-col gap-5 md:flex-row md:items-start">
-
-              {/* Left: clip card + nav */}
-              <div className="flex flex-col items-center gap-3 flex-shrink-0">
-                <ClipCard
-                  key={`modal-${mi}`}
-                  index={mi}
-                  uploadId={job.result_upload_ids[mi]}
-                  title={job.result_titles?.[mi] ?? `Clip ${mi + 1}`}
-                  score={momentFor(mi)?.score}
-                  reason={momentFor(mi)?.reason}
-                  subtitleWords={wordsFor(mi)}
-                  subtitleStyle={clipStyle(mi)}
-                  jobId={job.id}
-                  token={authToken}
-                  convertMode={modeFor(mi)}
-                  onScheduled={(uid, t, render) => { handleScheduled(uid, t, render); setPreviewClipIndex(null); }}
-                  onStyleChange={(updates) => changeClipStyle(mi, {...clipStyle(mi),...updates})}
-                  onDragged={rememberDragged}
-                  onDownloadChange={setDownloadInfo}
-                  cardWidth={280}
-                  visible={previewClipIndex !== null}
-                  volume={playerVolume(volume)}
-                />
-                <VolumeControl volume={volume} onChange={setVolume} />
-
-                {/* Why this clip scored what it did, plus the AI's suggested hook */}
-                {(() => {
-                  const moment = momentFor(mi);
-                  if (!moment?.reason && !moment?.hook_title) return null;
-                  const tier = typeof moment.score === "number" ? viralityTier(moment.score) : null;
-                  return (
-                    <div className="w-[280px] rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-2.5">
-                      {moment.reason && (
-                        <div>
-                          <div className="flex items-center gap-1.5 mb-1">
-                            <span className="text-[9px] uppercase tracking-wider text-white/60">Why this clip</span>
-                            {tier && (
-                              <span className="text-[9px] font-semibold text-white/60">
-                                {tier.label} · {moment.score}/100
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[11px] leading-relaxed text-white/55">{moment.reason}</p>
-                        </div>
-                      )}
-                      {moment.hook_title && (
-                        <div className="flex items-start gap-2 border-t border-white/[0.06] pt-2.5">
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[9px] uppercase tracking-wider text-white/60 mb-0.5">Suggested hook</div>
-                            <p className="text-[11px] font-medium text-white/75 break-words">{moment.hook_title}</p>
-                          </div>
-                          <button
-                            onClick={() => changeClipStyle(mi, { ...clipStyle(mi), titleEnabled: true, titleText: moment.hook_title! })}
-                            className="flex-shrink-0 rounded-md border border-violet-400/30 bg-violet-500/15 px-2 py-1 text-[10px] font-medium text-violet-200 hover:bg-violet-500/25 transition-colors"
-                          >
-                            Use as title
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-
-                {/* Prev / next */}
-                {job.result_upload_ids.length > 1 && (
-                  <div className="flex items-center gap-3">
-                    <button
-                      onClick={() => setPreviewClipIndex((i: number | null) => i === null || i === 0 ? (job.result_upload_ids!.length - 1) : i - 1)}
-                      aria-label="Previous clip"
-                      className="w-10 h-10 md:w-8 md:h-8 rounded-full bg-white/10 border border-white/20 flex items-center justify-center text-white/60 hover:text-white hover:bg-white/20 transition-colors"
-                    >
-                      <CaretLeft className="w-4 h-4" weight="bold" />
-                    </button>
-                    <span className="text-xs text-white/60 tabular-nums">
-                      {mi + 1} / {job.result_upload_ids.length}
-                    </span>
-                    <button
-                      onClick={() => setPreviewClipIndex((i: number | null) => i === null ? 0 : (i + 1) % job.result_upload_ids!.length)}
-                      aria-label="Next clip"
-                      className="w-10 h-10 md:w-8 md:h-8 rounded-full bg-white/10 border border-white/20 flex items-center justify-center text-white/60 hover:text-white hover:bg-white/20 transition-colors"
-                    >
-                      <CaretRight className="w-4 h-4" weight="bold" />
-                    </button>
-                  </div>
-                )}
+            <h2 id="clip-preview-title" className="truncate font-medium text-sm max-md:sr-only">{titleFor(mi)}</h2>
+            <div className="flex gap-1 items-center">
+              <button className="tool md:!hidden" aria-label="Compact preview" aria-pressed={compact} onClick={()=>setCompact(!compact)}>
+                <CaretDown className={compact?"":"rotate-180"}/></button>
+              <button className="tool" aria-label="Undo" disabled={!history?.past.length} onClick={()=>{setSeek(undefined);undo(uid);}}><ArrowCounterClockwise size={18}/></button>
+              <button className="tool" aria-label="Redo" disabled={!history?.future.length} onClick={()=>{setSeek(undefined);undo(uid,true);}}><ArrowClockwise size={18}/></button>
+              <button className="tool" aria-label="Close" onClick={()=>setPreviewClipIndex(null)}><XIcon size={19}/></button>
+            </div>
+          </header>
+          <div className="edit-body">
+            <div className="stage">
+              <div className="stage-card">
+                <ClipCard key={uid} editor index={mi} uploadId={uid} title={titleFor(mi)} subtitleWords={wordsFor(mi)}
+                  subtitleStyle={clipStyle(mi)} jobId={job.id} token={authToken} convertMode={modeFor(mi)}
+                  onScheduled={(uid,t,render)=>{handleScheduled(uid, t, render);setPreviewClipIndex(null);}}
+                  onStyleChange={updates=>changeClipStyle(mi,{...clipStyle(mi),...updates})}
+                  dragHint={!hasDragged} onDragged={rememberDragged} onDownloadChange={setDownloadInfo} visible={previewClipIndex!==null}
+                  tools={<>
+                    <details className="relative">
+                      <summary className="tool" aria-label="Volume" title="Preview volume"><SpeakerHigh size={19}/></summary>
+                      <div className="absolute z-30 left-1/2 -translate-x-1/2 bottom-12 bg-zinc-900 border border-white/15 shadow-xl rounded-xl p-2">
+                        <VolumeControl volume={volume} onChange={setVolume}/>
+                      </div>
+                    </details>
+                    <button className="tool" aria-pressed={safeZone} aria-label="Show safe area" title="Approximate safe area for vertical feeds" onClick={()=>setSafeZone(!safeZone)}><ArrowsOutSimple size={18}/></button>
+                    <button className="tool" aria-pressed={compare} aria-label="Preview original frame" title="Preview original frame without effects" onClick={()=>setCompare(!compare)}><SquaresFour size={18}/></button>
+                  </>}
+                  volume={playerVolume(volume)} seek={seek} safeZone={safeZone} compare={compare} onSource={setSource}/>
               </div>
-
-              {/* Right: settings panel */}
-              <div className="w-full md:w-80 md:max-h-[calc(100dvh-6rem)] flex-shrink-0 md:overflow-y-auto">
-                <div className="space-y-4 mb-4">
+            </div>
+            <div className="flex flex-col min-h-0 border-t md:border-t-0 md:border-l border-white/10">
+              <div className="grid grid-cols-3 p-2 gap-1 border-b border-white/10">
+                {([["trim","Trim",Scissors],["style","Style",TextAa],["layout","Layout",SquaresFour]] as const).map(([key,label,Icon])=>
+                  <button key={key} className="quiet !px-1" aria-pressed={panel===key} onClick={()=>setPanel(key)}><Icon size={17}/>{label}</button>)}
+              </div>
+              <div key={panel+uid} className="rail min-h-0 overflow-y-auto p-4 sm:p-5 space-y-4">
+                <p className="text-sm font-medium md:hidden break-words">{titleFor(mi)}</p>
+                {compare && <button onClick={()=>setCompare(false)} className="text-sm text-violet-300">Showing original frame · Return to edit</button>}
+                {panel==="trim" && <>
+                  {edit && duration(mi)>=.5 ? <ClipEditor edit={edit} duration={duration(mi)} seek={time=>setSeek({time})}
+                    onChange={(edit,key)=>change(uid,{edit},key)}/> : <p className="text-sm text-zinc-300">No trim information for this older clip.</p>}
+                  {moment?.reason && <div className="border-t border-white/10 pt-4">
+                    <strong className="text-sm">Why this clip</strong>
+                    <p className="text-sm mt-1 leading-6 text-zinc-400">{moment.reason}</p>
+                  </div>}
+                  {moment?.hook_title && <div className="text-sm p-3 rounded-xl bg-white/5">
+                    <p className="text-zinc-400 mb-2">Suggested hook</p><p>{moment.hook_title}</p>
+                    <button className="quiet mt-3" onClick={()=>changeClipStyle(mi,{...clipStyle(mi),titleEnabled:true,titleText:moment.hook_title})}>Use as title</button>
+                  </div>}
+                </>}
+                {panel==="style" && <SubtitleStylePicker style={current?.style ?? subtitleStyle} onChange={next=>changeClipStyle(mi,next)} />}
+                {panel==="layout" && <>
                   <label className="block text-sm">Video shape
-                    <select className="block p-2 bg-neutral-900 rounded-xl mt-1" value={modeFor(mi)} onChange={e=>setModes({...modes,[mi]:e.target.value as ConvertMode})}>
+                    <select className="block w-full h-11 px-3 bg-zinc-800 rounded-xl mt-2" value={modeFor(mi)} onChange={e=>change(uid,{mode:e.target.value as ConvertMode})}>
                       {CONVERT_MODE_OPTIONS.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}
                     </select>
                   </label>
-                  {original(mi) && <ClipEditor edit={edits[mi] ?? original(mi)!} duration={duration(mi)}
-                    onChange={edit=>setEdits({...edits,[mi]:edit})}/>}
-                  <button className="text-xs text-violet-200" onClick={()=>{
-                    const a={...edits},b={...modes},c={...localStyles}; delete a[mi];delete b[mi];delete c[mi];
-                    setEdits(a); setModes(b); setLocalStyles(c);
+                  {modeFor(mi)==="portrait_blur" && <>
+                    <label className="flex items-center gap-2 min-h-11 text-sm"><input type="checkbox" className="accent-violet-500 size-4" checked={splitOn}
+                      onChange={e=>saveSplit(split,e.target.checked)}/>Facecam above gameplay</label>
+                    <p className="text-[13px] text-zinc-400">Facecam placement is shared by your team’s 9:16 Blur clips.</p>
+                    {splitOn && <FacecamControls source={source} split={split} change={next=>saveSplit(next,true)}/>}
+                  </>}
+                  <p className="text-[13px] text-zinc-400">The dashed guide estimates where app controls may cover a vertical video. Guides never appear in exports.</p>
+                </>}
+                <div className="text-[13px] border-t border-white/10 pt-3 text-zinc-400">
+                  {saved?"Edits stay in this tab, even after a refresh.":"Storage unavailable. Finish before refreshing."}
+                  <button className="block text-violet-300 min-h-11" onClick={()=>{
+                    setSeek(undefined);change(uid,{edit:undefined,mode:undefined,style:undefined});
                   }}>Reset this clip to project settings</button>
                 </div>
-                <SubtitleStylePicker style={clipStyle(mi)} onChange={(next) => changeClipStyle(mi, next)} />
               </div>
             </div>
-          </Modal>
-        );
+          </div>
+        </Modal>;
       })()}
 
       {/* Floating download indicator — visible when modal is closed but download is still running */}

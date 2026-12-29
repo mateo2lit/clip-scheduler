@@ -27,7 +27,7 @@ export function VolumeControl({ volume, onChange }: { volume: PreviewVolume; onC
         value={volume.muted ? 0 : volume.level}
         onChange={(e) => onChange({ level: Number(e.target.value), muted: false })}
         aria-label="Clip volume"
-        className="w-32 accent-violet-400"
+        className="w-20 sm:w-28 accent-violet-400"
       />
       <span className="w-9 text-right text-xs tabular-nums text-white/60">{volume.muted ? 0 : volume.level}%</span>
     </div>

@@ -1,14 +1,14 @@
 // src/components/ai-clips/ClipCard.tsx
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { SubtitleStyle, type ConvertMode } from "@/app/ai-clips/types";
 import { LiveCaption, SubtitlePreview, TitlePreview } from "@/components/ai-clips/SubtitlePreview";
 import { DragHandle } from "@/components/ai-clips/DragHandle";
 import { captionY, clipTitle, prepareWords, titleLayout } from "@/lib/captionStyle";
 import { BLUR_SHARE, coverCrop, needsBurn as clipNeedsBurn, previewFrame } from "@/lib/clipFrame";
 import { renderLabel, renderBarPct, RENDER_WHY } from "@/app/ai-clips/waitCopy";
-import { Play, Pause, Calendar, DownloadSimple, Prohibit, ArrowsOut } from "@phosphor-icons/react/dist/ssr";
+import { Play, Pause, Calendar, DownloadSimple, Prohibit, PencilSimple, ArrowClockwise } from "@phosphor-icons/react/dist/ssr";
 
 // The clip playing now, so starting one stops the other instead of both sounding at once.
 let playingVideo: HTMLVideoElement | null = null;
@@ -88,11 +88,11 @@ function ViralityBadge({ score, reason }: { score: number; reason?: string }) {
   const tier = viralityTier(score);
   return (
     <div
-      className={`absolute bottom-2 right-2 z-20 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums shadow-lg ${tier.classes}`}
+      className={`absolute bottom-2 right-2 z-20 flex items-center gap-1 rounded-md px-2 py-1 text-xs font-bold tabular-nums shadow-lg ${tier.classes}`}
       title={reason ? `${tier.label} · ${score}/100 — ${reason}` : `${tier.label} · ${score}/100`}
     >
       {score}
-      <span className="text-[8px] font-semibold opacity-60">/100</span>
+      <span className="text-[10px] font-semibold opacity-75">/100</span>
     </div>
   );
 }
@@ -142,7 +142,8 @@ export function ClipCard({
   onStyleChange,
   dragHint = false,
   onDragged,
-  cardWidth = 185,
+  cardWidth: initialWidth = 240,
+  tools, editor = false, safeZone = false, compare = false, seek, duration, onSource,
   onExpand,
   onDownloadChange,
   volume,
@@ -167,6 +168,13 @@ export function ClipCard({
   /** The captions were moved by hand */
   onDragged?: () => void;
   cardWidth?: number;
+  tools?: React.ReactNode;
+  editor?: boolean;
+  safeZone?: boolean;
+  compare?: boolean;
+  seek?: {time:number};
+  duration?:string;
+  onSource?:(v:HTMLVideoElement|null)=>void;
   onExpand?: () => void;
   onDownloadChange?: (info: DownloadInfo) => void;
   /** 0-1, for listening only */
@@ -174,6 +182,23 @@ export function ClipCard({
   /** false while its dialog is closed: the card stays mounted, but must not keep playing */
   visible?: boolean;
 }) {
+  const [cardWidth,setCardWidth]=useState(initialWidth);
+  const root=useRef<HTMLDivElement>(null);
+  const [near,setNear]=useState(editor);
+  const [attempt,retry]=useState(0);
+  const [failed,setFailed]=useState(false);
+  useEffect(()=>{
+    if(!root.current) return;
+    const size=new ResizeObserver(([entry])=>{
+      if(entry.contentRect.width) setCardWidth(entry.contentRect.width);
+    });
+    size.observe(root.current);
+    const observer=new IntersectionObserver(([entry])=>{
+      if(entry.isIntersecting){setNear(true);observer.disconnect();}
+    },{rootMargin:"160px"});
+    observer.observe(root.current);
+    return ()=>{size.disconnect();observer.disconnect();};
+  },[]);
   const cardHeight = (cardWidth * 16) / 9;
 
   const [burning, setBurning] = useState(false);
@@ -188,12 +213,21 @@ export function ClipCard({
   const from = subtitleStyle.edit?.start ?? 0;
   const until = subtitleStyle.edit?.end ?? Infinity;
   const canvas = useRef<HTMLCanvasElement>(null);
-  const split = subtitleStyle.split;
+  const split = compare ? undefined : subtitleStyle.split;
   useEffect(()=>{
     const video = videoRef.current;
     if (!video) return;
-    if (video.readyState >= 1) video.currentTime = from;
-  },[from,until,videoUrl]);
+    if (video.readyState >= 1) {
+      video.pause();
+      const t = seek && seek.time>=from && seek.time<until ? seek.time : from;
+      video.currentTime=t;
+      setCurrentTime(t-from);
+    }
+  },[from,until,videoUrl,seek]);
+  useEffect(()=>{
+    onSource?.(videoRef.current);
+    return ()=>onSource?.(null);
+  },[videoUrl,onSource]);
   useEffect(()=>{
     const v=videoRef.current, c=canvas.current, ctx=c?.getContext("2d");
     if(!split || !v || !ctx || !c) return;
@@ -209,28 +243,34 @@ export function ClipCard({
       }
     }
     draw();
-    const timer=setInterval(draw,playing?33:450);
-    return ()=>clearInterval(timer);
+    v.addEventListener("loadeddata",draw);
+    v.addEventListener("seeked",draw);
+    const timer=playing?setInterval(draw,33):undefined;
+    return ()=>{clearInterval(timer);v.removeEventListener("loadeddata",draw);v.removeEventListener("seeked",draw);};
   },[split,playing,videoUrl]);
   const [currentTime, setCurrentTime] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [clipSize, setClipSize] = useState<{ width: number; height: number } | null>(null);
   const frameRef = useRef<HTMLDivElement>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const alive = useRef(true);
   const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    fetch(`/api/uploads/${uploadId}`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => r.json())
-      .then((j) => { if (!cancelled && j.signedUrl) setVideoUrl(j.signedUrl); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [uploadId, token]);
+    if(!near || !visible || videoUrl || failed) return;
+    const ctrl=new AbortController();
+    fetch(`/api/uploads/${uploadId}`, {signal:ctrl.signal,headers:{Authorization:"Bearer "+token}})
+      .then(r=>r.json()).then(j=>{
+        if(ctrl.signal.aborted) return;
+        if(j.signedUrl) setVideoUrl(j.signedUrl); else setFailed(true);
+      }).catch(()=>{if(!ctrl.signal.aborted)setFailed(true);});
+    return ()=>ctrl.abort();
+  },[near,visible,uploadId,token,attempt,videoUrl,failed]);
 
-  useEffect(() => {
-    return () => { if (pollRef.current) clearInterval(pollRef.current); };
-  }, []);
+  useEffect(()=>{
+    alive.current=true;
+    const video=videoRef.current;
+    return ()=>{alive.current=false;if(playingVideo===video)playingVideo=null;};
+  },[videoUrl]);
 
   // Real render progress (from the burn job) drives the in-card overlay and the parent indicator
   useEffect(() => {
@@ -266,11 +306,12 @@ export function ClipCard({
       if (rafRef.current !== null) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
       return;
     }
-    const tick = () => {
+    let last=0;
+    const tick = (now:number) => {
       const video=videoRef.current;
       if (video) {
-        if (video.currentTime>=until) {video.pause();video.currentTime=from;}
-        setCurrentTime(Math.max(0,video.currentTime-from));
+        if (video.currentTime>=until) {if(!editor)video.pause();video.currentTime=from;}
+        if(now-last>32){last=now;setCurrentTime(Math.max(0,video.currentTime-from));}
       }
       rafRef.current = requestAnimationFrame(tick);
     };
@@ -294,19 +335,24 @@ export function ClipCard({
     else videoRef.current.play().catch(() => {});
   }
 
-  const hasRealWords = prepareWords(subtitleWords).length > 0;
+  const hasRealWords = useMemo(()=>prepareWords(subtitleWords).length > 0,[subtitleWords]);
+  const pausedWords=useMemo(()=>{
+    if(!editor || !seek || currentTime<=0) return subtitleWords;
+    const at=subtitleWords.findIndex(w=>w.end>currentTime);
+    return at>0?subtitleWords.slice(at):subtitleWords;
+  },[editor,seek,currentTime,subtitleWords]);
   const hasSubtitles = subtitleStyle.animation !== "none" && hasRealWords;
   const needsBurn = clipNeedsBurn(subtitleStyle, hasRealWords, convertMode);
 
   // The finished frame, in the middle of the card. Title and captions are laid out in it, as in the burn.
-  const frame = previewFrame(convertMode, clipSize, { width: cardWidth, height: cardHeight });
+  const frame = previewFrame(compare?"landscape":convertMode, clipSize, { width: cardWidth, height: cardHeight });
   const framePlace = {
     width: `${(frame.width / cardWidth) * 100}%`, height: `${(frame.height / cardHeight) * 100}%`,
     left: `${(1 - frame.width / cardWidth) * 50}%`, top: `${(1 - frame.height / cardHeight) * 50}%`,
   };
   const overlayTitle = clipTitle(subtitleStyle, title);
   const titleY = overlayTitle ? (titleLayout(overlayTitle, frame.width, frame.height)?.y ?? 0) / frame.height : 0;
-  const canDrag = !!onStyleChange && !playing;
+  const canDrag = !!onStyleChange && !playing && !compare;
   // Away from the play button in the middle, unless it would fall off the card there
   const gripBelow = (y: number) => {
     const onCard = (cardHeight - frame.height) / 2 + y * frame.height;
@@ -323,6 +369,7 @@ export function ClipCard({
       if (!videoUrl) { setDownloading(false); return; }
       try {
         const response = await fetch(videoUrl);
+        if(!response.ok) throw new Error();
         const blob = await response.blob();
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
@@ -333,7 +380,7 @@ export function ClipCard({
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
       } catch {
-        if (videoUrl) window.open(videoUrl, "_blank");
+        setBurnError("Couldn’t download this file. Refresh and try again.");
       }
       setDownloading(false);
       return;
@@ -355,44 +402,30 @@ export function ClipCard({
       const burnJobId = json.burnJobId;
       const startTime = Date.now();
 
-      await new Promise<void>((resolve, reject) => {
-        const poll = setInterval(async () => {
-          // A render takes 2 to 3 minutes once it starts, but it can wait in line first
-          if (Date.now() - startTime > 20 * 60 * 1000) {
-            clearInterval(poll);
-            reject(new Error("Making the video took too long. Please try again."));
-            return;
-          }
-          try {
-            const pollRes = await fetch(`/api/ai-clips/burn/${burnJobId}`, { headers: { Authorization: `Bearer ${token}` } });
-            const pollJson = await pollRes.json();
-            if (pollJson.ok && pollJson.job) {
-              dlRealRef.current = { stage: pollJson.job.progress_stage ?? null, pct: pollJson.job.progress_pct ?? null };
-              if (pollJson.job.status === "done" && pollJson.job.result_upload_id) {
-                clearInterval(poll);
-                const uploadRes = await fetch(`/api/uploads/${pollJson.job.result_upload_id}`, { headers: { Authorization: `Bearer ${token}` } });
-                const uploadJson = await uploadRes.json();
-                if (uploadJson.signedUrl) {
-                  const response = await fetch(uploadJson.signedUrl);
-                  const blob = await response.blob();
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement("a");
-                  a.href = url;
-                  a.download = `${title.replace(/[^a-zA-Z0-9 \-]/g, "").trim() || `clip-${index + 1}`}.mp4`;
-                  document.body.appendChild(a);
-                  a.click();
-                  document.body.removeChild(a);
-                  URL.revokeObjectURL(url);
-                }
-                resolve();
-              } else if (pollJson.job.status === "failed") {
-                clearInterval(poll);
-                reject(new Error(pollJson.job.error || "Burn failed."));
-              }
-            }
-          } catch {}
-        }, 2000);
-      });
+      while (alive.current) {
+        await new Promise(resolve=>setTimeout(resolve,2000));
+        if(!alive.current) return;
+        if(Date.now()-startTime > 20*60000) throw new Error("Making the video took too long. Please try again.");
+        const poll=await fetch(`/api/ai-clips/burn/${burnJobId}`,{headers:{Authorization:"Bearer "+token}}).catch(()=>null);
+        if(!poll || poll.status>=500) continue;
+        const result=await poll.json();
+        if(!result.ok || !result.job) throw new Error("Couldn’t check the render. Refresh and try again.");
+        const job=result.job;
+        dlRealRef.current={stage:job.progress_stage??null,pct:job.progress_pct??null};
+        if(job.status==="failed") throw new Error(job.error || "Rendering failed.");
+        if(job.status!=="done") continue;
+        const file=await fetch("/api/uploads/"+job.result_upload_id,{headers:{Authorization:"Bearer "+token}});
+        const {signedUrl}=await file.json();
+        if(!signedUrl) throw new Error("The download link is unavailable.");
+        const response=await fetch(signedUrl);
+        if(!response.ok) throw new Error("Couldn’t download the finished file. Please retry.");
+        const link=document.createElement("a");
+        link.href=URL.createObjectURL(await response.blob());
+        link.download=(title.replace(/[^a-zA-Z0-9 -]/g,"").trim() || "clip-"+(index+1))+".mp4";
+        link.click();
+        setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+        break;
+      }
     } catch (e: any) {
       setBurnError(e?.message || "Download failed.");
     }
@@ -440,21 +473,25 @@ export function ClipCard({
   }
 
   return (
-    <div className="flex-shrink-0" style={{ width: `${cardWidth}px` }}>
+    <div ref={root} className="w-full min-w-0">
       {/* 9:16 card, the size of the tallest shape */}
       <div
         className="group/clip relative rounded-2xl overflow-hidden bg-[#15151c] border border-white/10"
         style={{ aspectRatio: "9 / 16" }}
       >
         {/* Video, in the frame of the chosen shape */}
-        {videoUrl ? (
+        {failed ? <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-zinc-900">
+          <span className="text-sm text-zinc-300">Preview unavailable</span>
+          <button className="quiet" onClick={()=>{setFailed(false);setVideoUrl(null);retry(x=>x+1);}}><ArrowClockwise/>Retry</button>
+        </div> : videoUrl ? (
           <div className="absolute overflow-hidden bg-black" style={framePlace}>
-            {frame.blurredBars && <BlurredBars videoRef={videoRef} playing={playing} frameWidth={frame.width} />}
+            {frame.blurredBars && !split && <BlurredBars videoRef={videoRef} playing={playing} frameWidth={frame.width} />}
             <video
               ref={videoRef}
               src={videoUrl}
               className={`absolute inset-0 w-full h-full cursor-pointer ${frame.fit === "contain" ? "object-contain" : "object-cover"}`}
-              playsInline
+              playsInline preload="metadata" loop={editor && !Number.isFinite(until)}
+              onError={()=>setFailed(true)}
               onLoadedMetadata={(e) => {
                 setClipSize({ width: e.currentTarget.videoWidth, height: e.currentTarget.videoHeight });
                 if(from) e.currentTarget.currentTime=from;
@@ -465,7 +502,11 @@ export function ClipCard({
                 setPlaying(true);
               }}
               onPause={() => setPlaying(false)}
-              onEnded={() => setPlaying(false)}
+              onEnded={e=>{
+                setPlaying(false);
+                if(editor && visible){e.currentTarget.currentTime=from;void e.currentTarget.play().catch(()=>{});}
+              }}
+              onSeeked={e=>setCurrentTime(Math.max(0,e.currentTarget.currentTime-from))}
               onClick={togglePlay}
             />
             {split && <canvas className="absolute inset-0 w-full h-full pointer-events-none" ref={canvas} width={540} height={960}/>}
@@ -477,7 +518,7 @@ export function ClipCard({
         )}
 
         {/* Virality score */}
-        {typeof score === "number" && <ViralityBadge score={score} reason={reason} />}
+        {!editor && typeof score === "number" && <ViralityBadge score={score} reason={reason} />}
 
         {/* Play button. While playing it stays reachable by keyboard and shows on focus; clicks go to the video. */}
         {videoUrl && (
@@ -497,7 +538,7 @@ export function ClipCard({
 
         {/* Title and captions. Not clipped to the frame, so a handle near its edge stays whole. */}
         <div ref={frameRef} className="pointer-events-none absolute" style={framePlace}>
-          {overlayTitle && (
+          {!compare && overlayTitle && (
             <TitlePreview title={overlayTitle} width={frame.width} height={frame.height} className="z-20">
               {canDrag && (
                 <DragHandle
@@ -512,10 +553,10 @@ export function ClipCard({
             </TitlePreview>
           )}
           {/* Captions follow the video while it plays, and stand still for dragging when it doesn't */}
-          {hasSubtitles && (playing ? (
+          {!compare && hasSubtitles && (playing ? (
             <LiveCaption words={subtitleWords} currentTime={currentTime} style={subtitleStyle} width={frame.width} height={frame.height} />
           ) : (
-            <SubtitlePreview style={subtitleStyle} words={subtitleWords} width={frame.width} height={frame.height}>
+            <SubtitlePreview style={subtitleStyle} words={pausedWords} width={frame.width} height={frame.height}>
               {canDrag && (
                 <DragHandle
                   label="Caption position"
@@ -531,74 +572,41 @@ export function ClipCard({
             </SubtitlePreview>
           ))}
         </div>
-        {subtitleStyle.animation !== "none" && !hasRealWords && (
+        {editor && safeZone && !compare && <div className="pointer-events-none absolute z-20 overflow-hidden" style={framePlace}>
+          <div className="absolute left-[6%] right-[16%] top-[10%] bottom-[22%] border border-dashed border-white/85 rounded-sm shadow-[0_0_0_500px_#14121c70]"/>
+        </div>}
+        {!compare && subtitleStyle.animation !== "none" && !hasRealWords && (
           <div className="absolute bottom-8 left-0 right-0 flex justify-center pointer-events-none">
             <span className="text-[9px] text-white/60 bg-black/50 rounded px-1.5 py-0.5">No speech detected</span>
           </div>
         )}
 
-        {/* Clip number badge */}
-        <div className="absolute bottom-2 left-2 z-20 rounded-full bg-black/60 px-1.5 py-0.5 text-[9px] text-white/60 font-medium pointer-events-none">
-          Clip {index + 1}
-        </div>
+        {!editor && <div className="absolute bottom-2 left-2 rounded-md bg-black/65 px-2 py-1 text-xs text-white font-medium tabular-nums pointer-events-none">
+          {duration || "Clip "+(index+1)}
+        </div>}
+        {playing && Number.isFinite(until) && <div className="absolute bottom-0 left-0 h-1 bg-violet-400" style={{width:Math.min(100,currentTime/(until-from)*100)+"%"}}/>}
 
         {/* Download loading overlay */}
         <DownloadOverlay active={downloading} progress={dlProgress} stageIdx={dlStageIdx} label={dlLabel} />
       </div>
 
-      {/* Action row */}
-      <div className="flex items-center justify-center gap-2 mt-2.5">
-        <button
-          onClick={() => handleSchedule(true)}
-          disabled={burning}
-          title={burning ? "Opening the scheduler…" : "Schedule to publish"}
-          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-violet-500/20 border border-violet-500/30 text-xs text-violet-300 hover:bg-violet-500/30 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-        >
-          {burning ? (
-            <span className="inline-block h-3 w-3 rounded-full border-2 border-violet-300/30 border-t-violet-300 animate-spin" />
-          ) : (
-            <Calendar className="w-3 h-3" weight="duotone" />
-          )}
-          <span>Post</span>
+      <div className="player-actions flex items-center justify-center gap-1.5 mt-3">
+        {onExpand && <button className="action edit-action flex-1 !px-2" onClick={onExpand} aria-label={"Edit clip "+(index+1)}>
+          <PencilSimple size={16}/>Edit
+        </button>}
+        <button className="quiet flex-1 !px-2" onClick={()=>handleSchedule(true)} disabled={burning} title="Open scheduler">
+          <Calendar size={16}/>{burning?"Opening…":"Post"}
         </button>
-
-        <button
-          onClick={handleDownload}
-          disabled={(!videoUrl && !needsBurn) || downloading}
-          title={needsBurn ? "Download with effects" : "Download clip"}
-          className="p-1.5 rounded-lg bg-white/[0.06] border border-white/10 text-white/60 hover:text-white/90 transition-colors disabled:opacity-30"
-        >
-          {downloading ? (
-            <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-          ) : (
-            <DownloadSimple className="w-3.5 h-3.5" weight="bold" />
-          )}
+        <button className="tool" onClick={handleDownload} disabled={(!videoUrl && !needsBurn)||downloading}
+          aria-label={"Download clip "+(index+1)} title={needsBurn?"Download with effects":"Download clip"}>
+          <DownloadSimple size={19}/>
         </button>
-
-        {hasSubtitles && (
-          <button
-            onClick={() => handleSchedule(false)}
-            disabled={burning}
-            title="Post without captions"
-            className="p-1.5 rounded-lg bg-white/[0.06] border border-white/10 text-white/60 hover:text-white/90 transition-colors disabled:opacity-30"
-          >
-            <Prohibit className="w-3.5 h-3.5" weight="bold" />
-          </button>
-        )}
-
-        {onExpand && (
-          <button
-            onClick={onExpand}
-            title="Larger preview"
-            className="p-1.5 rounded-lg bg-white/[0.06] border border-white/10 text-white/60 hover:text-white/90 transition-colors"
-          >
-            <ArrowsOut className="w-3.5 h-3.5" weight="bold" />
-          </button>
-        )}
+        {tools}
+        {editor && hasSubtitles && <button className="tool" onClick={()=>handleSchedule(false)} disabled={burning} title="Post without captions" aria-label="Post without captions">
+          <Prohibit size={18}/>
+        </button>}
       </div>
-
-      {burnError && <p role="alert" className="text-[10px] text-red-400 text-center mt-1 px-1">{burnError}</p>}
-      <p className="text-[11px] text-white/60 text-center mt-1 px-1 line-clamp-2 leading-tight">{title}</p>
+      {burnError && <p role="alert" className="text-xs text-red-300 text-center mt-1 px-1">{burnError}</p>}
     </div>
   );
 }
