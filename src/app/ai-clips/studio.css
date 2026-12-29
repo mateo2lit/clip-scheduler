@@ -1,4 +1,6 @@
 /* Shared controls for the clip studio. */
+/* The consent footer is outside the studio main element. */
+body:has(main.studio) { background-color:#09090b; }
 .studio {
   color-scheme: dark;
   --edge: #ffffff1f;
