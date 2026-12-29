@@ -263,6 +263,7 @@ jobs:
   trigger-merge:
     needs: transcribe
     runs-on: ubuntu-latest
+    timeout-minutes: 4
     if: always()
     permissions:
       actions: write
@@ -272,9 +273,53 @@ jobs:
       - name: Dispatch merge workflow
         env:
           GH_TOKEN: ${{ secrets.WORKFLOW_DISPATCH_PAT || secrets.GITHUB_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          curl -fsS -X POST \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/ai-clips-merge.yml/dispatches" \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -d "$(jq -nc --arg id "$JOB_ID" '{ref:"main",inputs:{job_id:$id}}')"
+          node --input-type=module <<'JSEOF'
+          const { JOB_ID, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY: key, GITHUB_REPOSITORY, GH_TOKEN } = process.env;
+          if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(JOB_ID)) throw Error("Invalid project");
+          const project = SUPABASE_URL + "/rest/v1/ai_clip_jobs?id=eq." + JOB_ID
+            + "&processing_path=eq.large&status=eq.transcribing&select=id";
+          const headers = { apikey: key, Authorization: "Bearer " + key, "Content-Type": "application/json" };
+          const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+          const request = (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(12000) });
+          async function dispatch() {
+            for (const delay of [0, 3000, 10000]) {
+              if (delay) await wait(delay);
+              try {
+                const current = await request(project, { headers });
+                if (!current.ok) continue;
+                const rows = await current.json();
+                if (!Array.isArray(rows)) continue;
+                if (!rows.length) return; // cancelled, finished or already detecting
+                const response = await request("https://api.github.com/repos/" + GITHUB_REPOSITORY
+                  + "/actions/workflows/ai-clips-merge.yml/dispatches", {
+                  method: "POST",
+                  headers: { Authorization: "Bearer " + GH_TOKEN, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+                  body: JSON.stringify({ ref: "main", inputs: { job_id: JOB_ID } }),
+                });
+                if (response.ok) return;
+              } catch { /* A response can be lost after acceptance. Recheck before retrying. */ }
+            }
+            // Give an accepted run a chance to advance. The same filter is
+            // applied atomically to the write, so a started merge always wins.
+            await wait(30000);
+            for (const delay of [0, 3000, 10000]) {
+              if (delay) await wait(delay);
+              try {
+                const response = await request(project, {
+                  method: "PATCH", headers: { ...headers, Prefer: "return=representation" },
+                  body: JSON.stringify({ status: "failed", updated_at: new Date().toISOString(),
+                    error: "Couldn't start finding clips. No minutes were used. Please try again." }),
+                });
+                if (!response.ok) continue;
+                const rows = await response.json();
+                if (Array.isArray(rows) && !rows.length) return;
+                break;
+              } catch { /* Retry only the guarded status write. */ }
+            }
+            throw Error("Could not dispatch merge");
+          }
+          await dispatch();
+          JSEOF

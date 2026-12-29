@@ -77,6 +77,7 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ai_clips_cut.py
+            scripts/ai_clips_cleanup.py
             scripts/ai_clips_speech.py
             scripts/ai_clips_notify.py
             scripts/ai_clips_words.py
@@ -522,20 +523,6 @@ jobs:
               sys.exit("Clip processing stopped")
           PYEOF
 
-      - name: Delete source video from Storage
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: |
-          # Clean up the temporary source file — it's no longer needed
-          [ -z "$SOURCE_FILE_PATH" ] || curl -sS -o /dev/null -X DELETE \
-            "${SUPABASE_URL}/storage/v1/object/clips" \
-            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
-            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
-            -H "Content-Type: application/json" \
-            -d "$(jq -nc --arg p "$SOURCE_FILE_PATH" '{prefixes:[$p]}')" \
-            || echo "Source cleanup failed (non-fatal)"
-
       - name: Mark job as done
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -633,18 +620,18 @@ jobs:
           # The link guard writes a message meant for the user
           if [ -s /tmp/user_error.txt ]; then ERR_MSG=$(head -c 300 /tmp/user_error.txt); fi
 
-          # Also try to delete the source file on failure
-          [ -z "$SOURCE_FILE_PATH" ] || curl -sS -o /dev/null -X DELETE \
-            "${SUPABASE_URL}/storage/v1/object/clips" \
-            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
-            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
-            -H "Content-Type: application/json" \
-            -d "$(jq -nc --arg p "$SOURCE_FILE_PATH" '{prefixes:[$p]}')" \
-            || true
-
           curl -fsS -o /dev/null -X PATCH \
             "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}&status=not.in.(done,failed)" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "Content-Type: application/json" \
             -d "$(jq -nc --arg e "${ERR_MSG}" '{status:"failed",error:$e,updated_at:(now|todate)}')"
+
+      - name: Delete source video from Storage
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python3 -I scripts/ai_clips_cleanup.py

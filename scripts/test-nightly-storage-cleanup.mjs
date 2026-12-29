@@ -13,10 +13,11 @@ const uuid = (n) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}
 const upload = (id, over = {}) => ({ id, team_id: "t", bucket: "clips", file_path: `t/${id}.mp4`, file_size: 10, storage_deleted: false, ...over });
 const post = (id, uploadId, status, days, over = {}) => ({ id, upload_id: uploadId, team_id: "t", status, scheduled_for: ago(days), ...over });
 
-async function nightly({ uploads, posts, maxRows = 1000, Date: DateImpl, cleanup = "on", onMark, removeError }) {
+async function nightly({ uploads, posts, projects = [], maxRows = 1000, Date: DateImpl, cleanup = "on", onMark, removeError }) {
   const d = fakeSupabase({
     uploads,
     scheduled_posts: posts,
+    ai_clip_jobs: projects,
     // One account not due for refresh, so the run reaches the cleanup after the refresh loop.
     platform_accounts: [{ id: "fb", provider: "facebook", team_id: "t", user_id: "u", access_token: "a", expiry: "2099-01-01T00:00:00Z" }],
     ai_clip_audio_chunks: [],
@@ -37,6 +38,35 @@ async function nightly({ uploads, posts, maxRows = 1000, Date: DateImpl, cleanup
 }
 
 const deletedFlag = (d, id) => d.tables.uploads.find((u) => u.id === id).storage_deleted;
+
+const sourceJob = (n, changes={}) => ({
+  id:uuid(n), team_id:uuid(77), source_file_path:uuid(77)+"/ai_source_"+uuid(n)+".mp4",
+  status:"done", processing_path:"small", source_bucket:"clips", updated_at:ago(2),
+  result_upload_ids:[uuid(100+n)], ...changes,
+});
+
+test("temporary sources: only closed projects with exact owned paths and no upload references qualify",async()=>{
+  const projects = [
+    sourceJob(1), sourceJob(2,{status:"failed", result_upload_ids:[]}),
+    sourceJob(3,{status:"cutting"}), sourceJob(4,{source_bucket:"other"}),
+    sourceJob(5,{processing_path:"large"}), sourceJob(6,{updated_at:ago(.5)}),
+    sourceJob(7,{source_url:"https://example.test"}), sourceJob(8,{team_id:uuid(88)}),
+    sourceJob(9,{result_upload_ids:[]}), sourceJob(10,{source_file_path:sourceJob(1).source_file_path}),
+    sourceJob(11,{source_file_path:sourceJob(11).source_file_path+".bak"}), sourceJob(12),
+  ];
+  const uploads=[upload(uuid(112), {file_path:sourceJob(12).source_file_path})];
+  const {d,body}=await nightly({uploads,posts:[],projects});
+  assert.deepEqual(d.storage.removed.sort(),projects.slice(0,2).map(j=>"clips/"+j.source_file_path));
+  assert.equal(body.storage_cleanup.errors,0);
+  assert.deepEqual(d.tables.ai_clip_jobs.map(j=>j.source_file_path),projects.map((j,i)=>i<2?"":j.source_file_path));
+});
+
+test("temporary sources: a storage failure leaves references intact for a later cleanup",async()=>{
+  const projects=[sourceJob(1),sourceJob(2,{status:"failed"})];
+  const {d,body}=await nightly({uploads:[],posts:[],projects,removeError:{message:"try later"}});
+  assert.equal(body.storage_cleanup.errors,1);
+  assert.deepEqual(d.tables.ai_clip_jobs,projects);
+});
 
 test("uncleaned uploads are found behind 1,500 old ones already cleaned", async () => {
   const uploads = [];

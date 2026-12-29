@@ -13,6 +13,11 @@ permissions:
 
 jobs:
   merge:
+    # A lost dispatch reply can queue a second run. Serialize by project so
+    # the later run sees the completed status before requesting detection.
+    concurrency:
+      group: ai-clips-merge-${{ inputs.job_id }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
