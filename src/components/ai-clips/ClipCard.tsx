@@ -8,7 +8,7 @@ import { DragHandle } from "@/components/ai-clips/DragHandle";
 import { captionY, clipTitle, prepareWords, titleLayout } from "@/lib/captionStyle";
 import { BLUR_SHARE, coverCrop, needsBurn as clipNeedsBurn, previewFrame } from "@/lib/clipFrame";
 import { renderLabel, renderBarPct, RENDER_WHY } from "@/app/ai-clips/waitCopy";
-import { Play, Pause, Calendar, DownloadSimple, Prohibit, PencilSimple, ArrowClockwise } from "@phosphor-icons/react/dist/ssr";
+import { Play, Pause, Calendar, DownloadSimple, CaretDown, PencilSimple, ArrowClockwise } from "@phosphor-icons/react/dist/ssr";
 
 // The clip playing now, so starting one stops the other instead of both sounding at once.
 let playingVideo: HTMLVideoElement | null = null;
@@ -195,7 +195,7 @@ export function ClipCard({
     size.observe(root.current);
     const observer=new IntersectionObserver(([entry])=>{
       if(entry.isIntersecting){setNear(true);observer.disconnect();}
-    },{rootMargin:"160px"});
+    },{rootMargin:"0px"});
     observer.observe(root.current);
     return ()=>{size.disconnect();observer.disconnect();};
   },[]);
@@ -210,13 +210,18 @@ export function ClipCard({
   const [burnError, setBurnError] = useState<string | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [mediaDuration,setMediaDuration]=useState(0);
+  const [postMenu,setPostMenu]=useState(false);
+  const [scrubbed,setScrubbed]=useState(false);
   const from = subtitleStyle.edit?.start ?? 0;
   const until = subtitleStyle.edit?.end ?? Infinity;
+  const playableLength=Math.max(0,Math.min(until,mediaDuration||until)-from);
   const canvas = useRef<HTMLCanvasElement>(null);
   const split = compare ? undefined : subtitleStyle.split;
   useEffect(()=>{
     const video = videoRef.current;
     if (!video) return;
+    setScrubbed(false);
     if (video.readyState >= 1) {
       video.pause();
       const t = seek && seek.time>=from && seek.time<until ? seek.time : from;
@@ -326,21 +331,25 @@ export function ClipCard({
     videoRef.current.muted = volume === 0;
   }, [volume, videoUrl]);
 
-  useEffect(() => { if (!visible) videoRef.current?.pause(); }, [visible]);
+  useEffect(() => {
+    if (!visible) {videoRef.current?.pause();setPostMenu(false);}
+  }, [visible]);
 
   function togglePlay() {
     if (!videoRef.current) return;
     if(videoRef.current.currentTime<from || videoRef.current.currentTime>=until) videoRef.current.currentTime=from;
     if (playing) videoRef.current.pause();
-    else videoRef.current.play().catch(() => {});
+    else videoRef.current.play().catch((e:Error) => {
+      if(e.name!=="AbortError")setFailed(true);
+    });
   }
 
   const hasRealWords = useMemo(()=>prepareWords(subtitleWords).length > 0,[subtitleWords]);
   const pausedWords=useMemo(()=>{
-    if(!editor || !seek || currentTime<=0) return subtitleWords;
+    if(playing || !editor || (!seek && !scrubbed) || currentTime<=0) return subtitleWords;
     const at=subtitleWords.findIndex(w=>w.end>currentTime);
     return at>0?subtitleWords.slice(at):subtitleWords;
-  },[editor,seek,currentTime,subtitleWords]);
+  },[playing,editor,seek,scrubbed,currentTime,subtitleWords]);
   const hasSubtitles = subtitleStyle.animation !== "none" && hasRealWords;
   const needsBurn = clipNeedsBurn(subtitleStyle, hasRealWords, convertMode);
 
@@ -490,9 +499,10 @@ export function ClipCard({
               ref={videoRef}
               src={videoUrl}
               className={`absolute inset-0 w-full h-full cursor-pointer ${frame.fit === "contain" ? "object-contain" : "object-cover"}`}
-              playsInline preload="metadata" loop={editor && !Number.isFinite(until)}
+              playsInline preload={editor?"auto":"metadata"} loop={editor && !Number.isFinite(until)}
               onError={()=>setFailed(true)}
               onLoadedMetadata={(e) => {
+                setMediaDuration(e.currentTarget.duration);
                 setClipSize({ width: e.currentTarget.videoWidth, height: e.currentTarget.videoHeight });
                 if(from) e.currentTarget.currentTime=from;
               }}
@@ -501,7 +511,7 @@ export function ClipCard({
                 playingVideo = e.currentTarget;
                 setPlaying(true);
               }}
-              onPause={() => setPlaying(false)}
+              onPause={() => {setPlaying(false);setScrubbed(true);}}
               onEnded={e=>{
                 setPlaying(false);
                 if(editor && visible){e.currentTarget.currentTime=from;void e.currentTarget.play().catch(()=>{});}
@@ -590,21 +600,41 @@ export function ClipCard({
         <DownloadOverlay active={downloading} progress={dlProgress} stageIdx={dlStageIdx} label={dlLabel} />
       </div>
 
+      {editor && Number.isFinite(playableLength) && playableLength>0 && <div className="scrub">
+        <span>{currentTime.toFixed(1)}s</span>
+        <input aria-label="Preview position" type="range" min={0} max={playableLength} step={0.05}
+          value={Math.min(currentTime,playableLength)} disabled={!videoUrl}
+          onChange={e=>{
+            const v=videoRef.current;
+            if(!v)return;
+            v.pause();
+            const t=Math.min(Math.max(0,playableLength-.02),e.currentTarget.valueAsNumber);
+            v.currentTime=from+t; setCurrentTime(t); setScrubbed(true);
+          }}/>
+        <span>{playableLength.toFixed(1)}s</span>
+      </div>}
       <div className="player-actions flex items-center justify-center gap-1.5 mt-3">
         {onExpand && <button className="action edit-action flex-1 !px-2" onClick={onExpand} aria-label={"Edit clip "+(index+1)}>
           <PencilSimple size={16}/>Edit
         </button>}
-        <button className="quiet flex-1 !px-2" onClick={()=>handleSchedule(true)} disabled={burning} title="Open scheduler">
-          <Calendar size={16}/>{burning?"Opening…":"Post"}
-        </button>
+        {editor && hasSubtitles ?
+          <div className="relative" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setPostMenu(false);}}>
+            <button className="quiet !px-2" aria-expanded={postMenu} onClick={()=>setPostMenu(!postMenu)} disabled={burning}>
+              Post <CaretDown size={14}/>
+            </button>
+            {postMenu && <div className="post-menu">
+              <button onClick={()=>{setPostMenu(false);void handleSchedule(true);}}>Post with captions</button>
+              <button onClick={()=>{setPostMenu(false);void handleSchedule(false);}}>Post without captions</button>
+            </div>}
+          </div> :
+          <button className="quiet flex-1 !px-2" onClick={()=>handleSchedule(true)} disabled={burning} title="Open scheduler">
+            <Calendar size={16}/>{burning?"Opening…":"Post"}
+          </button>}
         <button className="tool" onClick={handleDownload} disabled={(!videoUrl && !needsBurn)||downloading}
           aria-label={"Download clip "+(index+1)} title={needsBurn?"Download with effects":"Download clip"}>
           <DownloadSimple size={19}/>
         </button>
         {tools}
-        {editor && hasSubtitles && <button className="tool" onClick={()=>handleSchedule(false)} disabled={burning} title="Post without captions" aria-label="Post without captions">
-          <Prohibit size={18}/>
-        </button>}
       </div>
       {burnError && <p role="alert" className="text-xs text-red-300 text-center mt-1 px-1">{burnError}</p>}
     </div>

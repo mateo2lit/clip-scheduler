@@ -42,7 +42,7 @@
 .studio .trim-handles {position:absolute;inset:0; appearance:none; width:100%; background:none; pointer-events:none;}
 .studio .trim-handles::-webkit-slider-thumb {appearance:none; background:#d7c6ff; border:2px solid #7041d9; border-radius:5px; width:16px;height:38px;cursor:ew-resize;pointer-events:auto}
 .studio .trim-handles::-moz-range-thumb { background:#d7c6ff; border:2px solid #7041d9; border-radius:5px; width:16px;height:38px;cursor:ew-resize;pointer-events:auto }
-.studio .editor {height:min(850px,calc(100dvh - 32px)); display:grid; grid-template-rows:auto minmax(0,1fr); overflow:hidden}
+.studio .editor {height:min(850px,calc(100dvh - 32px)); display:grid; grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr); overflow:hidden}
 .studio .edit-body {display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,46%); min-height:0}
 .studio .stage {display:flex; flex-direction:column;align-items:center;justify-content:center;min-height:0;gap:6px;background:#0b0b0e;}
 .studio .stage-card {width:min(340px,calc((100dvh - 266px)*.5625),94%)}
@@ -68,9 +68,23 @@
   .studio .editor .player-actions {gap:2px}
 }
 @media(max-width:350px){
-  .studio .editor .player-actions {max-width:270px;flex-wrap:wrap}
-  .studio .editor .player-actions > button:last-child {flex-basis:44px}
+  .studio .editor header {padding-inline:4px;gap:4px}
+  .studio .editor header>div {gap:2px}
+  .studio .editor .player-actions .quiet {padding-inline:4px!important}
+  .studio .editor .player-actions .quiet svg, .studio .project-style svg:first-child {display:none}
+  .studio .studio-bar > div:first-child {column-gap:5px}
+  .studio .studio-bar > div:last-child input {width:46px}
+  .studio .studio-bar select {width:96px}
+  .studio .studio-bar {font-size:13px}
+  .studio .editor .rail {padding:12px}
 }
+.studio .stage-card .scrub {display:flex; gap:10px; align-items:center; color:#cccbd5; font-size:12px;
+  width:clamp(252px,100%,340px); margin:4px auto -4px; left:50%;position:relative; transform:translateX(-50%);font-variant-numeric:tabular-nums}
+.studio .scrub input {min-width:0;width:100%;height:30px;accent-color:#aa88ff;cursor:pointer}
+.studio .player-actions .post-menu {position:absolute;bottom:calc(100% + 8px);left:0;z-index:50;
+  display:grid;gap:4px;padding:6px;border-radius:14px; background:#18181e;border:1px solid var(--edge);box-shadow:0 6px 30px #0009}
+.studio .player-actions .post-menu button {font-size:14px;padding-inline:12px;min-height:44px;border-radius:8px;white-space:nowrap;text-align:left}
+.studio .player-actions .post-menu button:hover {background:#ffffff12}
 .studio .edit-action {background:linear-gradient(115deg,#7651df,#683acf);box-shadow:inset 0 1px 0 #ffffff30}
 .studio .studio-bar {padding-top:3px}
 .studio .stage-card .player-actions .tool {background:#1e1e25}

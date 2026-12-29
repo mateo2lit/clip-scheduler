@@ -1,6 +1,6 @@
 "use client";
 
-import {useCallback, useEffect, useState} from "react";
+import {useCallback, useEffect, useState, useRef} from "react";
 import {record,step,type Draft,type History} from "@/lib/aiClips/studio";
 
 // Only keep this tab's latest edits. Undo history stays in memory.
@@ -25,6 +25,8 @@ export function useClipDrafts(project:string, user:string) {
     setHistories(initial); setReady(key);
   },[key,user]);
 
+  const flush=useRef<()=>void>();
+  useEffect(()=>()=>flush.current?.(),[key]);
   useEffect(()=>{
     if(key!==ready) return;
     function save(){
@@ -33,6 +35,7 @@ export function useClipDrafts(project:string, user:string) {
         sessionStorage.setItem(key,JSON.stringify(drafts));
       }catch {setSaved(false);}
     }
+    flush.current=save;
     const timer=setTimeout(save,250);
     window.addEventListener("pagehide",save);
     return ()=>{clearTimeout(timer);window.removeEventListener("pagehide",save);};
