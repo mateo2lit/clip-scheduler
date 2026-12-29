@@ -132,3 +132,10 @@ export function rememberSignupSource(): void {
     // Blocked or full storage: the sign-up is saved without a source.
   }
 }
+
+/** An explicit false prevents email confirmation from restoring old campaign data. */
+export function signupAttribution() {
+  let allowed=false;
+  try { allowed=window.localStorage.getItem("clipdash:analytics")==="yes"; } catch {}
+  return { analytics_consent:allowed, signup_source:allowed?readSignupSource():null };
+}

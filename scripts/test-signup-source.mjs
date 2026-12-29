@@ -329,3 +329,15 @@ test("a table that isn't there yet is said plainly; other errors stay private", 
   assert.equal(status, 500);
   assert.doesNotMatch(JSON.stringify(body), /secret detail/);
 });
+
+test("withdrawal before confirmation skips old campaign metadata and any browser attribution",async()=>{
+  for(const analytics_consent of [false,"yes",null]){
+    const s=setup({user:{user_metadata:{signup_source:{source:"earlier"}}}});
+    const res=await s.afterSignup({analytics_consent,signup_source:{source:"later"}});
+    assert.equal(res.body.is_new,true);
+    assert.deepEqual(s.saved(),[]);
+  }
+  const allowed=setup({user:{user_metadata:{signup_source:{source:"earlier"}}}});
+  await allowed.afterSignup({analytics_consent:true,signup_source:{source:"later"}});
+  assert.equal(allowed.saved()[0].source,"later");
+});

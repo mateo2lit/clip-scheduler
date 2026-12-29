@@ -26,11 +26,22 @@ function saved(): Choice {
   return null;
 }
 
+// Keep the initialized tag available for a future opt-in without navigating
+// away from an upload or a draft in this tab.
+let pausedTag: ((...args:unknown[])=>void) | undefined;
+function enable() {
+  const browser=window as any;
+  browser["ga-disable-G-JMCPTQSXGB"]=false;
+  if(!browser.gtag && pausedTag)browser.gtag=pausedTag;
+  rememberSignupSource();
+}
+
 function disable() {
   const browser = window as any;
   browser["ga-disable-G-JMCPTQSXGB"] = true;
+  if(typeof browser.gtag==="function")pausedTag=browser.gtag;
   browser.gtag = undefined;
-  browser.dataLayer = [];
+  if(Array.isArray(browser.dataLayer))browser.dataLayer.length=0;
   try { localStorage.removeItem("clipdash:signup-source"); } catch {}
   const domains = ["", location.hostname, "clipdash.org"];
   for (const cookie of document.cookie.split(";")) {
@@ -59,15 +70,13 @@ export function Analytics({ imprint = false }: { imprint?: boolean }) {
       setReady(allowed);
       setOn(allowed && next === "yes");
       if (allowed && next === "yes") {
-        (window as any)["ga-disable-G-JMCPTQSXGB"] = false;
-        rememberSignupSource();
+        enable();
       } else if (next !== "yes") disable();
     };
     sync();
     const changed = (event: StorageEvent) => {
       if (event.key === preference || event.key === null) {
         sync();
-        if (saved() === "yes" && !(window as any).gtag && document.getElementById("gtag-init")) location.reload();
       }
     };
     window.addEventListener("storage", changed);
@@ -83,9 +92,7 @@ export function Analytics({ imprint = false }: { imprint?: boolean }) {
       setOn(false);
       return;
     }
-    (window as any)["ga-disable-G-JMCPTQSXGB"] = false;
-    if (!on && document.getElementById("gtag-init")) { location.reload(); return; }
-    rememberSignupSource();
+    enable();
     setOn(true);
   }
 
