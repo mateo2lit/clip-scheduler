@@ -8,7 +8,7 @@ export const home = {
     titleAccent: "Post everywhere.",
     subtitle:
       "Stop logging into 8 apps to post the same video. Upload once or use a Twitch/Kick clip link to auto-publish to YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, and Pinterest.",
-    tryFree: "Try For Free →",
+    tryFree: "Post 3 times free →",
     howItWorks: "How it works",
     platformsLabel: "Supported platforms",
     screenshotAlt: "Clip Dash scheduling interface — configure platforms, accounts, and preview in one view",
@@ -235,7 +235,7 @@ export const home = {
       },
       trialCard: {
         q: "Do I need a credit card for the free trial?",
-        a: "You can create an account without one. Starting the 7-day trial does ask for a card at checkout. You aren't charged until the trial ends, and you can cancel before then.",
+        a: "Get 3 free posts per workspace without a card. Sharing one video across platforms at once counts once. Failed posts don’t count. AI Clips and X posts with links require a plan. Starting the 7-day trial does ask for a card at checkout. You aren't charged until the trial ends, and you can cancel before then.",
       },
       cancel: {
         q: "Can I cancel anytime?",
@@ -254,8 +254,8 @@ export const home = {
   finalCta: {
     title: "Stop posting manually. Start growing.",
     subtitle:
-      "Try Clip Dash free for 7 days. A card is required to start the trial, and you aren't charged until it ends. Cancel anytime.",
-    startTrial: "Start your 7-day free trial →",
+      "Get 3 free posts per workspace without a card. A card is required to start the trial, and you aren't charged until it ends. Cancel anytime.",
+    startTrial: "Post 3 times free →",
   },
 };
 

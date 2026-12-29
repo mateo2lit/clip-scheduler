@@ -7,7 +7,7 @@ export const home: HomeMessages = {
     titleAccent: "Poste em todo lugar.",
     subtitle:
       "Chega de entrar em 8 apps para postar o mesmo vídeo. Suba uma vez, ou use o link de um clipe da Twitch/Kick, e publique automaticamente no YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X e Pinterest.",
-    tryFree: "Testar grátis →",
+    tryFree: "Publique 3 vezes grátis →",
     howItWorks: "Como funciona",
     platformsLabel: "Plataformas disponíveis",
     screenshotAlt: "Tela de agendamento do Clip Dash: plataformas, contas e prévia em um só lugar",
@@ -232,7 +232,7 @@ export const home: HomeMessages = {
       },
       trialCard: {
         q: "Preciso de cartão de crédito para o teste grátis?",
-        a: "Você pode criar uma conta sem cartão. Já para ativar o teste de 7 dias, pedimos um cartão na etapa de pagamento. Nada é cobrado até o teste terminar, e você pode cancelar antes disso.",
+        a: "Cada espaço de trabalho tem 3 publicações grátis sem cartão. Enviar um vídeo para várias plataformas de uma vez conta como uma publicação. Falhas não contam. AI Clips e links no X exigem um plano. Já para ativar o teste de 7 dias, pedimos um cartão na etapa de pagamento. Nada é cobrado até o teste terminar, e você pode cancelar antes disso.",
       },
       cancel: {
         q: "Posso cancelar quando quiser?",
@@ -251,7 +251,7 @@ export const home: HomeMessages = {
   finalCta: {
     title: "Pare de postar na mão. Comece a crescer.",
     subtitle:
-      "Teste o Clip Dash grátis por 7 dias. É preciso um cartão para ativar o teste, e nada é cobrado até ele terminar. Cancele quando quiser.",
-    startTrial: "Teste grátis por 7 dias →",
+      "Cada espaço de trabalho tem 3 publicações grátis sem cartão. É preciso um cartão para ativar o teste, e nada é cobrado até ele terminar. Cancele quando quiser.",
+    startTrial: "Publique 3 vezes grátis →",
   },
 };

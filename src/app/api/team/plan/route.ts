@@ -1,3 +1,4 @@
+import { freeRemaining } from "@/lib/freePosts";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
@@ -14,7 +15,7 @@ export async function GET(req: Request) {
     const [teamResult, postsResult] = await Promise.all([
       supabaseAdmin
         .from("teams")
-        .select("plan, plan_status, trial_ends_at, stripe_subscription_id")
+        .select("*")
         .eq("id", teamId)
         .single(),
       supabaseAdmin
@@ -52,6 +53,7 @@ export async function GET(req: Request) {
       billing_interval: billing?.billingInterval ?? null,
       price_amount: billing?.priceAmount ?? null,
       posted_count: postedCount,
+      free_remaining: await freeRemaining(supabaseAdmin, teamId, team),
     });
   } catch (err: any) {
     console.error("GET /api/team/plan error:", err);

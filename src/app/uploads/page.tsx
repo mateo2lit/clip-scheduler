@@ -504,6 +504,7 @@ export default function UploadsPage() {
   const [dragOver, setDragOver] = useState(false);
   /** Stored size of the video being posted, when known (also for drafts and imports, which have no local file). */
   const [uploadFileSize, setUploadFileSize] = useState<number | null>(null);
+  const [freeRemaining, setFreeRemaining] = useState(0);
   const [planActive, setPlanActive] = useState<boolean | null>(null);
   const [checkingPlan, setCheckingPlan] = useState(true);
   const [canStartTrial, setCanStartTrial] = useState(false);
@@ -938,7 +939,8 @@ export default function UploadsPage() {
       const res = await fetch("/api/team/plan", { headers: { Authorization: `Bearer ${token}` } });
       const json = await res.json();
       if (res.ok && json.ok) {
-        setPlanActive(json.plan_status === "trialing" || json.plan_status === "active");
+        setFreeRemaining(json.free_remaining || 0);
+        setPlanActive(json.free_remaining > 0 || json.plan_status === "trialing" || json.plan_status === "active");
         setPlanPastDue(json.plan_status === "past_due");
         setCanStartTrial(trialAvailable(json) === true);
       }
@@ -2984,6 +2986,12 @@ export default function UploadsPage() {
 
         </div>
 
+        {freeRemaining > 0 && (
+          <aside className="mb-4 rounded-xl border border-violet-400/30 bg-violet-400/10 p-4 text-sm text-white/85">
+            <strong>{freeRemaining} free {freeRemaining === 1 ? "post" : "posts"} left.</strong>{" "}
+            Send one video to several platforms together and it counts once. Scheduled posts hold a spot until they finish. Failed posts release it. AI Clips and links on X require a plan.
+          </aside>
+        )}
         {planActive === false && planPastDue && !teamLoading && (
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-amber-400/30 bg-amber-300/10 p-5 text-sm text-amber-100 sm:p-6">
             {role && role !== "owner" ? (

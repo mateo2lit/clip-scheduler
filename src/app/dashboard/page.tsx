@@ -128,7 +128,7 @@ export default function DashboardPage() {
         .then((json) => {
           if (cancelled) return;
           setPastDue(json.plan_status === "past_due");
-          if (json.ok && !["trialing", "active", "past_due"].includes(json.plan_status)) setPlanNeeded(trialAvailable(json) ? "trial" : "subscribe");
+          if (json.ok && !json.free_remaining && !["trialing", "active", "past_due"].includes(json.plan_status)) setPlanNeeded(trialAvailable(json) ? "trial" : "subscribe");
         })
         .catch(() => {});
 

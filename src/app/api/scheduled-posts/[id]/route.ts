@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { buildPostEdit } from "@/lib/scheduledPostEdit";
+import { freePostRefusal } from "@/lib/freePosts";
 
 export const runtime = "nodejs";
 
@@ -48,7 +49,11 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       .select()
       .maybeSingle();
 
-    if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    if (error) {
+      const refusal = freePostRefusal(error.message);
+      if (refusal) return NextResponse.json({ ok: false, error: refusal.error }, { status: refusal.status });
+      return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    }
     if (!updated) {
       return NextResponse.json({ ok: false, error: "This post is already being published, so it can't be changed." }, { status: 409 });
     }

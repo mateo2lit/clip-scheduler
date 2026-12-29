@@ -1,3 +1,4 @@
+import { FREE_X_LINK, freePostRefusal, freeSlots, paidLink } from "@/lib/freePosts";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
@@ -25,7 +26,7 @@ export async function POST(req: Request) {
     // Check plan status
     const { data: team } = await supabaseAdmin
       .from("teams")
-      .select("plan_status")
+      .select("*")
       .eq("id", teamId)
       .single();
 
@@ -38,7 +39,8 @@ export async function POST(req: Request) {
         code: "past_due",
       }, { status: 403 });
     }
-    if (status !== "trialing" && status !== "active") {
+    const free = await freeSlots(supabaseAdmin, teamId, team);
+    if (!free && status !== "trialing" && status !== "active") {
       return NextResponse.json(
         { error: "Subscribe to schedule posts" },
         { status: 403 }
@@ -299,6 +301,9 @@ export async function POST(req: Request) {
       insertRow[platformSettings.column] = platformSettings.value;
     }
 
+    if (free && paidLink(insertRow)) {
+      return NextResponse.json({ ok: false, error: FREE_X_LINK }, { status: 403 });
+    }
     const { data, error } = await supabaseAdmin
       .from("scheduled_posts")
       .insert([insertRow])
@@ -307,6 +312,9 @@ export async function POST(req: Request) {
 
     if (error) {
       if (deliveryId && error.code === "23505") return await replay();
+      // Earlier previews used the unique constraint directly for repeat destinations.
+      const refusal = freePostRefusal(free && error.code === "23505" ? "free_post_duplicate" : error.message);
+      if (refusal) return NextResponse.json({ ok: false, error: refusal.error }, { status: refusal.status });
       if (deliveryId) return NextResponse.json({error:"Could not save this post. Try again."}, {status:503});
       console.error("scheduled_posts insert error:", error);
       return NextResponse.json({ error: error.message }, { status: 500 });

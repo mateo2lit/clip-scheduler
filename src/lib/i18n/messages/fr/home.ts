@@ -7,7 +7,7 @@ export const home: HomeMessages = {
     titleAccent: "Publiez partout.",
     subtitle:
       "Arrêtez de vous connecter à 8 applis pour publier la même vidéo. Importez-la une fois, ou collez le lien d’un clip Twitch/Kick, et elle est publiée automatiquement sur YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X et Pinterest.",
-    tryFree: "Essayer gratuitement →",
+    tryFree: "Publiez 3 fois gratuitement →",
     howItWorks: "Comment ça marche",
     platformsLabel: "Plateformes prises en charge",
     screenshotAlt: "Écran de programmation de Clip Dash : plateformes, comptes et aperçu réunis sur une seule page",
@@ -232,7 +232,7 @@ export const home: HomeMessages = {
       },
       trialCard: {
         q: "Faut-il une carte bancaire pour l’essai gratuit ?",
-        a: "Vous pouvez créer un compte sans carte. Pour activer l’essai de 7 jours, en revanche, une carte vous est demandée à l’étape du paiement. Rien n’est débité avant la fin de l’essai, et vous pouvez annuler avant.",
+        a: "Vous avez droit à 3 publications gratuites par espace de travail, sans carte. Une même vidéo publiée sur plusieurs plateformes à la fois compte pour une publication. Les échecs ne comptent pas. AI Clips et les liens sur X nécessitent un abonnement. Pour activer l’essai de 7 jours, en revanche, une carte vous est demandée à l’étape du paiement. Rien n’est débité avant la fin de l’essai, et vous pouvez annuler avant.",
       },
       cancel: {
         q: "Puis-je annuler à tout moment ?",
@@ -251,7 +251,7 @@ export const home: HomeMessages = {
   finalCta: {
     title: "Arrêtez de publier à la main. Développez votre audience.",
     subtitle:
-      "Essayez Clip Dash gratuitement pendant 7 jours. Une carte est demandée pour activer l’essai, et rien n’est débité avant la fin. Annulez quand vous voulez.",
-    startTrial: "Essai gratuit de 7 jours →",
+      "Vous avez droit à 3 publications gratuites par espace de travail, sans carte. Une carte est demandée pour activer l’essai, et rien n’est débité avant la fin. Annulez quand vous voulez.",
+    startTrial: "Publiez 3 fois gratuitement →",
   },
 };
