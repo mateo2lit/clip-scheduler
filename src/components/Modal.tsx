@@ -33,7 +33,7 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      aria-labelledby={labelledBy}
+      aria-labelledby={open ? labelledBy : undefined}
       onCancel={(e) => {
         if (e.target !== e.currentTarget) return; // a file picker inside was dismissed
         e.preventDefault();
