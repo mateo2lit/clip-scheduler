@@ -31,10 +31,18 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
       return NextResponse.json({ ok: false, error: "Job not found." }, { status: 404 });
     }
 
-    return NextResponse.json({ ok: true, job: { ...data, user_id: undefined, canCancel: data.user_id === result.ctx.userId } });
+    // The browser uses result_subtitles after each checkpoint. Keep the full
+    // per-moment transcript on the server for saving the remaining clips.
+    const moments = Array.isArray(data.result_moments_json) ? data.result_moments_json.map((m:any)=>({
+      index:m?.index, upload_id:m?.upload_id, media_start:m?.media_start, media_end:m?.media_end,
+      start_sec:m?.start_sec,end_sec:m?.end_sec, score:m?.score, title:m?.title, hook_title:m?.hook_title,reason:m?.reason,
+    })) : null;
+    return NextResponse.json({ ok: true, job: {
+      ...data, result_moments_json:moments, user_id:undefined, canCancel:data.user_id===result.ctx.userId,
+    }});
   } catch (e: any) {
     return NextResponse.json(
-      { ok: false, error: e?.message || "Unknown error" },
+      { ok: false, error: "Could not load this project. Please try again." },
       { status: 500 }
     );
   }

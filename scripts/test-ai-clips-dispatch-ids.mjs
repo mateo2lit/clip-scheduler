@@ -281,3 +281,16 @@ test("older projects use a precise time and stable id cursor, and do not recheck
   assert.equal((await page(first.next+",other")).status,400);
   assert.equal((await page("bad")).status,400);
 });
+
+test("project refresh sends one transcript without losing timing or ownership",async()=>{
+  const words=[{start:1,end:1.5,word:"sample"}];
+  const moment={index:0,media_start:50,media_end:66,start_sec:53,end_sec:62,upload_id:"x",score:81,reason:"Turnaround"};
+  const db=fakeDb({ai_clip_jobs:()=>({data:{id:"j",team_id:"team-1",user_id:"user-1",status:"done",
+    result_subtitles:[words],result_moments_json:[{...moment,subtitles_json:words}]}})});
+  const res=await load("src/app/api/ai-clips/[id]/route.ts",db).exports.GET(new Request("https://clipdash.test/api/ai-clips/j"),{params:{id:"j"}});
+  const {job}=await res.json();
+  assert.equal(job.user_id,undefined);
+  assert.equal(job.canCancel,true);
+  assert.deepEqual(job.result_subtitles,[words]);
+  assert.deepEqual(job.result_moments_json,[moment]);
+});

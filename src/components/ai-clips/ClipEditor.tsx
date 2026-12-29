@@ -50,7 +50,7 @@ export function ClipEditor({edit,duration,onChange,seek,wordsPerGroup,number}:{
 export function FacecamControls({split,change,source}:{split:Split;change:(value:Split)=>void;source?:HTMLVideoElement|null}){
   const [part,setPart]=useState<"camera"|"gameplay">("camera");
   const frame=useRef<HTMLCanvasElement>(null);
-  const origin=useRef<{x:number;y:number}|undefined>(undefined);
+  const origin=useRef<{x:number;y:number;box:Split["camera"];resize:boolean}|undefined>(undefined);
   const box=split[part];
   useEffect(()=>{
     const canvas=frame.current;
@@ -75,17 +75,26 @@ export function FacecamControls({split,change,source}:{split:Split;change:(value
         <canvas className="w-full" ref={frame}/>
         <div role="group" aria-label="Move crop" className="absolute border-2 border-violet-300 touch-none cursor-grab shadow-[0_0_0_600px_#0007]"
           style={{left:box.x+"%",top:box.y+"%",width:box.width+"%",height:box.height+"%"}}
-          onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);origin.current={x:e.clientX,y:e.clientY};}}
+          onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);origin.current={x:e.clientX,y:e.clientY,box,resize:!!(e.target as HTMLElement).closest("[data-resize]")};}}
           onLostPointerCapture={()=>{origin.current=undefined;}}
           onPointerMove={e=>{
             if(!origin.current || !frame.current) return;
             const r=frame.current.getBoundingClientRect();
-            const x=box.x+(e.clientX-origin.current.x)*100/r.width, y=box.y+(e.clientY-origin.current.y)*100/r.height;
-            origin.current={x:e.clientX,y:e.clientY};
-            change(boundedSplit({...split,[part]:{...box,x:Math.round(x),y:Math.round(y)}}));
-          }}/>
+            if(!r.width || !r.height)return;
+            const base=origin.current.box;
+            const x=Math.round((e.clientX-origin.current.x)*100/r.width);
+            const y=Math.round((e.clientY-origin.current.y)*100/r.height);
+            const next=origin.current.resize
+              ? {...base,width:Math.min(100-base.x,base.width+x),height:Math.min(100-base.y,base.height+y)}
+              : {...base,x:base.x+x,y:base.y+y};
+            change(boundedSplit({...split,[part]:next}));
+          }}>
+          <span data-resize="" aria-hidden="true" className="absolute bottom-0 right-0 cursor-nwse-resize w-8 h-8 grid items-end justify-end">
+            <span className="block rounded-tl-lg bg-violet-300 border border-violet-950 w-4 h-4"/>
+          </span>
+        </div>
       </div>
-      <p className="text-xs text-zinc-400">Drag the box to move the crop. Adjust its dimensions below.</p>
+      <p className="text-xs text-zinc-400">Drag the box to move it or drag the lower corner to resize.</p>
     </>}
     <label>Facecam height · {split.share}%<input className="block w-full accent-violet-400" type="range" min={15} max={65} value={split.share}
       onChange={e=>change({...split,share:Number(e.target.value)})}/></label>

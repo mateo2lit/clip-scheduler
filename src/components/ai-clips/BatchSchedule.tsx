@@ -2,7 +2,7 @@
 
 import {planDeliveries,postCopy,readReceipts,readAttempts,recoverReceipts,refreshReceipts,type Receipt,type Attempt,type BatchDraft} from "@/lib/aiClips/studio";
 import { X, CalendarCheck, ArrowUp, ArrowDown, CheckCircle } from "@phosphor-icons/react/dist/ssr";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { ConvertMode, SubtitleStyle } from "@/app/ai-clips/types";
 import { joinCaption, youtubeTextProblem, platformName } from "@/lib/postingRules";
@@ -35,13 +35,13 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
   // A provider retry reuses its prepared upload even if a different account failed.
   const groups=useRef(new Map<string,string>());
   const prepared=useRef(new Map<string,string>());
-  function persist(){
+  const persist=useCallback(()=>{
     try {
       sessionStorage.setItem(storageKey,JSON.stringify([...sent.values()]));
       sessionStorage.setItem(storageKey+".pending",JSON.stringify([...attempts.values()]));
     } catch {setRestoreFailed(true);}
-  }
-  async function post(url:string,data:unknown) {
+  },[storageKey,sent,attempts]);
+  const post=useCallback(async (url:string,data:unknown)=>{
     const controller=new AbortController();
     const timeout=setTimeout(()=>controller.abort(),45000);
     try {
@@ -54,8 +54,8 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
       if(controller.signal.aborted || e instanceof TypeError) throw new Error("We lost the reply. Retry to check what was saved.");
       throw e;
     } finally {clearTimeout(timeout);}
-  }
-  async function reconcile(stopped=()=>false){
+  },[token,getToken]);
+  const reconcile=useCallback(async (stopped:()=>boolean=()=>false)=>{
     const pending=[...attempts.values()];
     const confirmed=[...sent.values()].filter(r=>r.request);
     const requests=[...new Set([...pending,...confirmed].map(a=>a.request!))];
@@ -71,7 +71,7 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
       }
       persist();
     }
-  }
+  },[attempts,sent,persist,post]);
   useEffect(()=>{
     let stopped=false;
     setChecking(true);
@@ -87,7 +87,7 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
     reconcile(()=>stopped).catch(()=>{if(!stopped)setCheckFailed(true);})
       .finally(()=>{if(!stopped)setChecking(false);});
     return ()=>{stopped=true;};
-  },[storageKey,sent,attempts,checkRetry]);
+  },[storageKey,sent,attempts,checkRetry,reconcile]);
   useEffect(()=>{if(complete) confirmation.current?.scrollIntoView({block:"nearest"});},[complete]);
   const [queue,setQueue]=useState(()=>{
     const order=draft.order??[];

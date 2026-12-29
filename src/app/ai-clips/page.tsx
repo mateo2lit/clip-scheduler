@@ -296,6 +296,32 @@ export default function AiClipsPage() {
   const [uploadInsteadFor, setUploadInsteadFor] = useState<string | null>(null);
 
   const stopPollingRef = useRef<(() => void) | null>(null);
+  // ── Polling ─────────────────────────────────────────────────────────────
+
+  const startPolling = useCallback((jobId: string, token: string) => {
+    stopPollingRef.current?.();
+    stopPollingRef.current = pollJob<AiClipJob>(
+      async () => {
+        const res = await fetch(`/api/ai-clips/${jobId}`, { headers: { Authorization: `Bearer ${await freshToken(token)}` } });
+        const json = await res.json();
+        return json.ok && json.job ? json.job : null;
+      },
+      (job) => {
+        if (job.status === "done" || job.status === "failed") {
+          setPastJobs(prev => [job,...prev.filter(j => j.id !== job.id)]);
+          setActiveJob(null);
+          // The initial balance already includes active jobs. Refresh the total after
+          // completion, since the final duration can differ from the estimate.
+          void freshToken(token).then(t=>fetch("/api/ai-clips", { headers: { Authorization: "Bearer "+t } }))
+            .then(r=>r.json()).then(j=>{
+              if(!j.ok) throw new Error();
+              setCreditsUsed(j.creditsUsed);
+            }).catch(()=>setLoadError(true));
+        } else setActiveJob(job);
+      },
+    );
+  }, []);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -342,7 +368,7 @@ export default function AiClipsPage() {
 
     boot();
     return () => { cancelled = true; stopPollingRef.current?.(); };
-  }, []);
+  }, [startPolling]);
 
   // Keep the token current while the page stays open; an old one is refused after about an hour.
   useEffect(() => {
@@ -353,32 +379,6 @@ export default function AiClipsPage() {
   }, []);
 
   useEffect(() => { setSubtitleStyle(loadCaptionStyle(DEFAULT_SUBTITLE_STYLE)); }, []);
-
-  // ── Polling ─────────────────────────────────────────────────────────────
-
-  const startPolling = useCallback((jobId: string, token: string) => {
-    stopPollingRef.current?.();
-    stopPollingRef.current = pollJob<AiClipJob>(
-      async () => {
-        const res = await fetch(`/api/ai-clips/${jobId}`, { headers: { Authorization: `Bearer ${await freshToken(token)}` } });
-        const json = await res.json();
-        return json.ok && json.job ? json.job : null;
-      },
-      (job) => {
-        if (job.status === "done" || job.status === "failed") {
-          setPastJobs(prev => [job,...prev.filter(j => j.id !== job.id)]);
-          setActiveJob(null);
-          // The initial balance already includes active jobs. Refresh the total after
-          // completion, since the final duration can differ from the estimate.
-          void freshToken(token).then(t=>fetch("/api/ai-clips", { headers: { Authorization: "Bearer "+t } }))
-            .then(r=>r.json()).then(j=>{
-              if(!j.ok) throw new Error();
-              setCreditsUsed(j.creditsUsed);
-            }).catch(()=>setLoadError(true));
-        } else setActiveJob(job);
-      },
-    );
-  }, []);
 
   useEffect(() => {
     try {

@@ -128,3 +128,17 @@ test("a legacy all-at-once save can't duplicate a clip or replace a visible resu
   assert.equal((await check(["a","b"],["other"])).status,409);
   assert.equal((await check(["a","b"],["a","b"])).status,200);
 });
+
+test("layout storage is scoped by team and an unavailable shared layout reports an error",async()=>{
+  const body={teamId:"t",on:true,boxes:{share:90}};
+  const db=fakeDb({teams:()=>({data:team}),ai_clip_layouts:()=>({error:{message:"not available"}})});
+  const fail=await run("layout",db,{body});
+  assert.equal(fail.status,503);
+  assert.equal(fail.body.ok,false);
+  assert.equal((await run("layout",db,{body:{...body,teamId:"other"}})).status,403);
+  const fake=fakeDb({teams:()=>({data:team}),ai_clip_layouts:()=>({error:null})});
+  assert.equal((await run("layout",fake,{body})).body.ok,true);
+  const row=fake.queries.find(q=>q.table==="ai_clip_layouts" && q.ops.includes("upsert")).payload;
+  assert.equal(row.team_id,"t");
+  assert.equal(row.layout.boxes.share,65);
+});

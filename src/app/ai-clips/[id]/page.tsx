@@ -6,7 +6,8 @@ import { useClipDrafts } from "@/components/ai-clips/useClipDrafts";
 import { ArrowCounterClockwise, ArrowClockwise, SlidersHorizontal, EyeSlash, CaretDown, SpeakerHigh, SquaresFour, Scissors, TextAa, ArrowsOutSimple, Info } from "@phosphor-icons/react/dist/ssr";
 import { BatchSchedule } from "@/components/ai-clips/BatchSchedule";
 import { ClipEditor, FacecamControls } from "@/components/ai-clips/ClipEditor";
-import { boundedSplit, visibleWords, DEFAULT_SPLIT, type ClipEdit, type Split } from "@/lib/aiClips/postSlots";
+import { useTeamLayout } from "@/components/ai-clips/useTeamLayout";
+import { visibleWords, type ClipEdit } from "@/lib/aiClips/postSlots";
 import { CONVERT_MODE_OPTIONS } from "@/app/ai-clips/types";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useParams } from "next/navigation";
@@ -139,39 +140,22 @@ export default function AiClipProjectPage() {
     } catch {}
   },[user,job?.result_upload_ids,batchKey,jobId]);
   const [batchBusy,setBatchBusy] = useState(false);
-  const [split,setSplit] = useState<Split>(DEFAULT_SPLIT);
-  const [splitOn,setSplitOn] = useState(false);
-  const splitRevision = useRef(0);
-  const pendingSave = useRef<ReturnType<typeof setTimeout>>();
-  const prefKey = "ai-split-"+job?.team_id;
+  const {split,splitOn,saveSplit,state:layoutState}=useTeamLayout(job?.team_id,authToken,freshToken);
+  const layoutFeedback=layoutState==="idle"?null:(
+    <p role="status" className={"text-[13px] "+(layoutState==="saving" || layoutState==="saved"?"text-zinc-400":"text-amber-200")}>
+      {layoutState==="saved"?"Layout saved for your team.":layoutState==="saving"?"Saving layout…":
+        layoutState==="unavailable"?"Shared layout unavailable. Showing this browser’s settings.":
+        layoutState==="local"?"Layout saved in this browser only.":"Layout not saved. Keep this page open."}
+      {(layoutState==="local" || layoutState==="lost") &&
+        <button className="ml-2 underline" onClick={()=>saveSplit(split,splitOn)}>Retry sync</button>}
+    </p>
+  );
   useEffect(()=>{
-    if(!job?.team_id || !authToken) return;
-    let current = true;
-    const revision = splitRevision.current;
-    fetch("/api/ai-clips/layout",{headers:{Authorization:"Bearer "+authToken}})
-      .then(res=>res.json()).then(json=>{
-        if (current && json.layout && revision===splitRevision.current){
-          setSplit(boundedSplit(json.layout.boxes)); setSplitOn(json.layout.on===true);
-        }
-      }).catch(()=>{});
     try {
-      const saved = JSON.parse(localStorage.getItem(prefKey) || "{}");
-      setSplit(boundedSplit(saved.boxes)); setSplitOn(!!saved.on);
       const stored=JSON.parse(localStorage.getItem("ai-hidden-"+jobId) || "[]");
       if(Array.isArray(stored))setHidden(stored.filter(Number.isInteger));
     } catch {}
-    return ()=>{current=false;};
-  },[prefKey,jobId,job?.team_id,authToken]);
-  function saveSplit(boxes:Split,on:boolean) {
-    setSplit(boxes); setSplitOn(on);
-    splitRevision.current++;
-    clearTimeout(pendingSave.current);
-    pendingSave.current=setTimeout(()=>{
-      void fetch("/api/ai-clips/layout",{method:"POST",headers:{Authorization:"Bearer "+authToken,"Content-Type":"application/json"},
-        body:JSON.stringify({boxes,on,teamId:job?.team_id})}).catch(()=>{});
-    },450);
-    try {localStorage.setItem(prefKey,JSON.stringify({boxes,on}));} catch {}
-  }
+  },[jobId]);
   function hide(next:number[]){
     setHidden(next);
     setSelection(prev=>prev.filter(i=>!next.includes(i)));
@@ -234,6 +218,21 @@ export default function AiClipProjectPage() {
   useEffect(() => {
     let cancelled = false;
 
+    function startPolling(token: string) {
+      stopPollingRef.current?.();
+      stopPollingRef.current = pollJob<AiClipJob>(
+        async () => {
+          const res = await fetch(`/api/ai-clips/${jobId}`, { headers: { Authorization: `Bearer ${await freshToken(token)}` } })
+            .catch(()=>null);
+          if(!res?.ok){setOffline(true);return null;}
+          setOffline(false);
+          const json = await res.json();
+          return json.ok && json.job ? json.job : null;
+        },
+        setJob,
+      );
+    }
+
     async function boot() {
       const { data: auth } = await supabase.auth.getSession();
       if (!auth.session) { window.location.href = "/login?redirect="+encodeURIComponent("/ai-clips/"+jobId); return; }
@@ -278,24 +277,9 @@ export default function AiClipProjectPage() {
     setSeek(undefined);setCompare(false);
   }, [previewClipIndex]);
 
-  function startPolling(token: string) {
-    stopPollingRef.current?.();
-    stopPollingRef.current = pollJob<AiClipJob>(
-      async () => {
-        const res = await fetch(`/api/ai-clips/${jobId}`, { headers: { Authorization: `Bearer ${await freshToken(token)}` } })
-          .catch(()=>null);
-        if(!res?.ok){setOffline(true);return null;}
-        setOffline(false);
-        const json = await res.json();
-        return json.ok && json.job ? json.job : null;
-      },
-      setJob,
-    );
-  }
-
   const cutController = useRef<AbortController | null>(null);
   useEffect(()=>()=>cutController.current?.abort(),[jobId]);
-  async function finishWithFile(file: File) {
+  const finishWithFile=useCallback(async (file: File)=>{
     if (!job || !authToken || finishing || cutController.current) return;
     setFinishError(null);
     setFinishing({ phase: "cutting", clip: 1, total: job.result_moments_json?.length || 1 });
@@ -324,7 +308,7 @@ export default function AiClipProjectPage() {
       setFinishing(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
-  }
+  },[job,authToken,finishing,jobId]);
 
   const [resuming,setResuming]=useState(false);
   const [resumeError,setResumeError]=useState("");
@@ -362,7 +346,7 @@ export default function AiClipProjectPage() {
         void finishWithFile(transfer.file);
       }
     }
-  }, [job, authToken, jobId]);
+  }, [job, authToken, jobId, transfer, finishWithFile]);
   useEffect(() => {
     if (!localWork) return;
     const tick = setInterval(() => setNow(Date.now()), 500);
@@ -644,6 +628,7 @@ export default function AiClipProjectPage() {
                 <ClipStyleBox style={subtitleStyle} onChange={setSubtitleStyle} shape={convertMode} onShape={setConvertMode} />
                 {convertMode==="portrait_blur" && <>
                   <label className="flex gap-2 text-sm items-center min-h-11"><input type="checkbox" className="size-4 accent-violet-500" checked={splitOn} onChange={e=>saveSplit(split,e.target.checked)}/>Facecam above gameplay</label>
+                  {layoutFeedback}
                   {splitOn && <FacecamControls split={split} change={next=>saveSplit(next,true)}/>}
                 </>}
               </div>
@@ -784,10 +769,12 @@ export default function AiClipProjectPage() {
                       {CONVERT_MODE_OPTIONS.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}
                     </select>
                   </label>
+                  {modeFor(mi)==="portrait_auto" && <p className="text-[13px] text-zinc-300">The preview shows a center crop. Face tracking is applied when you download or post.</p>}
                   {modeFor(mi)==="portrait_blur" && <>
                     <label className="flex items-center gap-2 min-h-11 text-sm"><input type="checkbox" className="accent-violet-500 size-4" checked={splitOn}
                       onChange={e=>saveSplit(split,e.target.checked)}/>Facecam above gameplay</label>
                     <p className="text-[13px] text-zinc-400">Facecam placement is shared by your team’s 9:16 Blur clips.</p>
+                    {layoutFeedback}
                     {splitOn && <FacecamControls source={source} split={split} change={next=>saveSplit(next,true)}/>}
                   </>}
                   <p className="text-[13px] text-zinc-400">The dashed guide estimates where app controls may cover a vertical video. Guides never appear in exports.</p>

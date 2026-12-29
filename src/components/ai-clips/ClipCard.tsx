@@ -338,7 +338,7 @@ export function ClipCard({
     };
     rafRef.current = requestAnimationFrame(tick);
     return () => { if (rafRef.current !== null) { cancelAnimationFrame(rafRef.current); rafRef.current = null; } };
-  }, [playing,from,until]);
+  }, [playing,from,until,editor]);
 
   useEffect(() => {
     if (!videoRef.current) return;

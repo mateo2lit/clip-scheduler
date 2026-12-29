@@ -6,8 +6,9 @@ import { boundedSplit } from "@/lib/aiClips/postSlots";
 export async function GET(req: Request) {
   const auth = await getTeamContext(req);
   if (!auth.ok) return auth.error;
-  const {data} = await supabaseAdmin.from("ai_clip_layouts").select("*").eq("team_id",auth.ctx.teamId).maybeSingle();
-  return NextResponse.json({layout:data?.layout ?? null});
+  const {data,error} = await supabaseAdmin.from("ai_clip_layouts").select("*").eq("team_id",auth.ctx.teamId).maybeSingle();
+  if(error) return NextResponse.json({ok:false,layout:null},{status:503});
+  return NextResponse.json({ok:true,layout:data?.layout ?? null});
 }
 
 export async function POST(req: Request) {
@@ -20,5 +21,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ok:false},{status:403});
   const layout={boxes:boundedSplit(body.boxes ?? {}),on:body.on===true};
   const {error} = await supabaseAdmin.from("ai_clip_layouts").upsert({team_id:auth.ctx.teamId,layout});
-  return NextResponse.json({ok:!error});
+  return NextResponse.json({ok:!error},{status:error?503:200});
 }
