@@ -12,12 +12,14 @@
 import { createFile, MP4BoxBuffer, type Movie } from "mp4box";
 import type { AudioChunkMeta } from "@/types/aiClipsLarge";
 import { aacChunksFromSamples, parseAudioSpecificConfig, type AacSample } from "@/lib/aiClips/aacChunks";
-import { MAX_CHUNK_BYTES } from "@/lib/aiClips/chunkPlan";
+import { MAX_CHUNK_BYTES, type AudioCheckpoint } from "@/lib/aiClips/chunkPlan";
 import type { VideoTracks } from "@/lib/aiClips/largeFileSupport";
 
 export type ExtractedChunk = AudioChunkMeta & { blob: Blob };
 
 export type ExtractOptions = {
+  signal?: AbortSignal;
+  checkpoint?: AudioCheckpoint;
   chunkSeconds?: number;       // default 30
   onProgress?: (sec: number, totalSec: number) => void;
 };
@@ -38,8 +40,7 @@ export async function* extractAudioChunks(
   const chunkSeconds = opts.chunkSeconds ?? DEFAULT_CHUNK_SECONDS;
 
   const mp4 = createFile();
-  // Head + tail is enough to parse moov for faststart and non-faststart files alike.
-  const info = await primeMp4WithMoov(file, mp4);
+  const info = await primeMp4WithMoov(file, mp4, opts.signal);
 
   const audioTrack = info.tracks.find((t) => t.type === "audio");
   if (!audioTrack) throw new Error("No audio track in source file.");
@@ -56,17 +57,34 @@ export async function* extractAudioChunks(
   }
 
   const totalDurationSec = (info.duration / info.timescale) || 0;
-  const readRange = async (start: number, end: number) =>
-    new Uint8Array(await file.slice(start, end).arrayBuffer());
+  const readRange = async (start: number, end: number) => {
+    opts.signal?.throwIfAborted();
+    if (start < 0 || end > file.size) throw new Error("The recording is incomplete. Pick the full video.");
+    const data = new Uint8Array(await file.slice(start, end).arrayBuffer());
+    opts.signal?.throwIfAborted();
+    return data;
+  };
 
-  for await (const chunk of aacChunksFromSamples(samples, adts, readRange, chunkSeconds, MAX_CHUNK_BYTES)) {
+  const { count = 0, endSec = 0 } = opts.checkpoint ?? {};
+  // The last saved ADTS chunk ends on an AAC frame boundary. Skip its
+  // samples before scheduling disk reads, even on multi-hour recordings.
+  let first = 0;
+  if (count) {
+    first = samples.findIndex(s => s.dts / s.timescale >= endSec - 0.000001);
+    const last = samples[samples.length - 1];
+    const boundary = first < 0 ? (last.dts + last.duration) / last.timescale : samples[first].dts / samples[first].timescale;
+    if (Math.abs(boundary - endSec) > 0.000001) throw new Error("The audio doesn't match this project. Pick the original recording.");
+    if (first < 0) return;
+  }
+  const remaining = first ? samples.slice(first) : samples;
+  for await (const chunk of aacChunksFromSamples(remaining, adts, readRange, chunkSeconds, MAX_CHUNK_BYTES)) {
     opts.onProgress?.(chunk.endSec, totalDurationSec);
-    yield { index: chunk.index, startSec: chunk.startSec, endSec: chunk.endSec, blob: new Blob(chunk.parts, { type: "audio/aac" }) };
+    yield { index: count + chunk.index, startSec: chunk.startSec, endSec: chunk.endSec, blob: new Blob(chunk.parts, { type: "audio/aac" }) };
   }
 }
 
 /** The DecoderSpecificInfo (tag 5) inside the sample entry's esds is the AudioSpecificConfig. */
-function findAudioSpecificConfig(trak: any): Uint8Array | null {
+export function findAudioSpecificConfig(trak: any): Uint8Array | null {
   const entry = trak?.mdia?.minf?.stbl?.stsd?.entries?.[0];
   const find = (d: any): Uint8Array | null => {
     if (!d) return null;
@@ -80,135 +98,76 @@ function findAudioSpecificConfig(trak: any): Uint8Array | null {
   return find(entry?.esds?.esd);
 }
 
-const PROBE_HEAD_SIZE = 5 * 1024 * 1024;   // 5 MB
-const PROBE_TAIL_SIZE = 10 * 1024 * 1024;  // 10 MB
-const PROBE_TIMEOUT_MS = 15_000;
+const INVALID_INDEX = "Couldn't read the video index. Pick a complete MP4 or MOV recording.";
 
 /**
- * Probe a video's duration and tracks by parsing only the moov atom, which sits in the
- * first few MB (faststart) or the last few MB (OBS, screen recorders, YouTube
- * Studio and Twitch downloads).
- *
- * Hard 15s timeout prevents hangs on broken / unparseable files.
+ * Find the index by following the top-level box headers. Both front and rear
+ * indexes can be tens of MB on long recordings. Fixed head/tail windows miss
+ * these, and reading the intervening video would exhaust browser memory.
+ * Offset tables in non-fragmented MP4s point into the original file, so only
+ * ftyp and moov need to be passed to the parser.
  */
-export async function probeMp4(file: File): Promise<{ durationSec: number; hasAudio: boolean; tracks: VideoTracks }> {
-  // Head and tail in one pass. Trying the head alone first cost a full timeout
-  // (15 s of "Reading duration…") on every file with moov at the end, which is
-  // most exports (YouTube Studio, OBS); reading 15 MB up front costs nothing.
-  if (file.size <= PROBE_HEAD_SIZE) {
-    return probeFromRanges(file, [{ start: 0, end: file.size }]);
+async function readIndex(file: Blob, signal?: AbortSignal): Promise<ArrayBuffer> {
+  let offset = 0;
+  let brand: Blob | undefined;
+  while (offset + 8 <= file.size) {
+    signal?.throwIfAborted();
+    const head = new DataView(await file.slice(offset, offset + 16).arrayBuffer());
+    if (head.byteLength < 8) break;
+    const kind = head.getUint32(4);
+    const shortSize = head.getUint32(0);
+    if (shortSize === 1 && head.byteLength < 16) break;
+    const bytes = shortSize === 1 ? Number(head.getBigUint64(8)) : shortSize || file.size - offset;
+    if (bytes < (shortSize === 1 ? 16 : 8) || bytes > file.size - offset) break;
+    if (kind === 0x66747970 && bytes <= 65536) brand = file.slice(offset, offset + bytes); // ftyp
+    if (kind === 0x6d6f6f76) { // moov
+      if (bytes > 128 * 1024 * 1024) break;
+      const index = file.slice(offset, offset + bytes);
+      return (brand ? new Blob([brand, index]) : index).arrayBuffer();
+    }
+    offset += bytes;
   }
-  const tailStart = Math.max(PROBE_HEAD_SIZE, file.size - PROBE_TAIL_SIZE);
-  return probeFromRanges(file, [
-    { start: 0, end: PROBE_HEAD_SIZE },
-    { start: tailStart, end: file.size },
-  ]);
+  throw new Error(INVALID_INDEX);
 }
 
-async function probeFromRanges(
-  file: File,
-  ranges: { start: number; end: number }[],
-): Promise<{ durationSec: number; hasAudio: boolean; tracks: VideoTracks }> {
-  return new Promise((resolve, reject) => {
-    const mp4 = createFile();
-    let settled = false;
-
-    const finish = (action: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      action();
-    };
-
-    const timer = setTimeout(
-      () => finish(() => reject(new Error("mp4box probe timeout"))),
-      PROBE_TIMEOUT_MS,
-    );
-
-    mp4.onError = (e: unknown) => finish(() => reject(new Error(`mp4box error: ${e}`)));
-    mp4.onReady = (info: Movie) => finish(() => resolve({
-      durationSec: info.duration / info.timescale,
-      // AI Clips finds moments from speech, so a silent video can't be clipped
-      hasAudio: info.tracks.some((t) => t.type === "audio"),
-      tracks: {
-        videoCodec: info.tracks.find((t) => t.type === "video")?.codec ?? null,
-        audioCodec: info.tracks.find((t) => t.type === "audio")?.codec ?? null,
-        isFragmented: !!info.isFragmented,
-      },
-    }));
-
-    void (async () => {
-      try {
-        for (const { start, end } of ranges) {
-          if (settled) return;
-          const ab = await file.slice(start, end).arrayBuffer();
-          if (settled) return;
-          const buf = MP4BoxBuffer.fromArrayBuffer(ab, start);
-          mp4.appendBuffer(buf);
-        }
-        if (!settled) mp4.flush();
-      } catch (e) {
-        finish(() => reject(e));
-      }
-    })();
-  });
-}
-
-/**
- * Prime an mp4box instance with the head + tail of a file so it has moov parsed
- * before we start streaming the body. Required for non-faststart MP4s (moov at end).
- * Returns the parsed Movie info.
- */
 export async function primeMp4WithMoov(
   file: Blob,
   mp4: ReturnType<typeof createFile>,
+  signal?: AbortSignal,
 ): Promise<Movie> {
-  return new Promise<Movie>((resolve, reject) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      reject(new Error("Could not find moov atom in head or tail of file"));
-    }, 30_000);
+  const controller = new AbortController();
+  const cancel = () => controller.abort(signal?.reason);
+  signal?.throwIfAborted();
+  signal?.addEventListener("abort", cancel, { once: true });
+  const timer = setTimeout(() => controller.abort(new Error(INVALID_INDEX)), 15_000);
+  try {
+    const index = await Promise.race([
+      readIndex(file, controller.signal),
+      new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(controller.signal.reason))),
+    ]);
+    signal?.throwIfAborted();
+    // appendBuffer fires onReady synchronously for a complete moov.
+    let ready: Movie | undefined;
+    mp4.onReady = (info) => { ready = info; };
+    mp4.onError = () => { throw new Error(INVALID_INDEX); };
+    mp4.appendBuffer(MP4BoxBuffer.fromArrayBuffer(index, 0));
+    if (!ready) throw new Error(INVALID_INDEX);
+    return ready;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
+  }
+}
 
-    mp4.onReady = (info: Movie) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(info);
-    };
-    mp4.onError = (e: unknown) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(new Error(`mp4box error: ${e}`));
-    };
-
-    void (async () => {
-      try {
-        // Always feed head first
-        const headEnd = Math.min(file.size, PROBE_HEAD_SIZE);
-        const headBuf = await file.slice(0, headEnd).arrayBuffer();
-        if (settled) return;
-        mp4.appendBuffer(MP4BoxBuffer.fromArrayBuffer(headBuf, 0));
-
-        // If onReady didn't fire from head alone (faststart case), give it a tick
-        // then also feed the tail (non-faststart case).
-        await new Promise((r) => setTimeout(r, 50));
-        if (settled) return;
-
-        if (file.size > PROBE_HEAD_SIZE) {
-          const tailStart = Math.max(PROBE_HEAD_SIZE, file.size - PROBE_TAIL_SIZE);
-          const tailBuf = await file.slice(tailStart, file.size).arrayBuffer();
-          if (settled) return;
-          mp4.appendBuffer(MP4BoxBuffer.fromArrayBuffer(tailBuf, tailStart));
-        }
-      } catch (e) {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        reject(e);
-      }
-    })();
-  });
+export async function probeMp4(file: File): Promise<{ durationSec: number; hasAudio: boolean; tracks: VideoTracks }> {
+  const info = await primeMp4WithMoov(file, createFile());
+  return {
+    durationSec: info.duration / info.timescale,
+    hasAudio: info.tracks.some((t) => t.type === "audio"),
+    tracks: {
+      videoCodec: info.tracks.find((t) => t.type === "video")?.codec ?? null,
+      audioCodec: info.tracks.find((t) => t.type === "audio")?.codec ?? null,
+      isFragmented: !!info.isFragmented,
+    },
+  };
 }

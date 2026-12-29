@@ -28,6 +28,12 @@ test("ADTS header matches the spec layout", () => {
   assert.deepEqual([...adtsHeader(LC_44100_STEREO, 477)], [0xff, 0xf1, 0x50, 0x80, 0x3c, 0x9f, 0xfc]);
 });
 
+test("a truncated read or frame that cannot fit an ADTS header never yields corrupt audio", async () => {
+  assert.throws(() => adtsHeader(LC_44100_STEREO, 8185), /frame size/);
+  const gen = aacChunksFromSamples([sample(0, 50, 0)], LC_44100_STEREO, async () => new Uint8Array(49), 30);
+  await assert.rejects(gen.next(), /incomplete/);
+});
+
 const sample = (offset, size, i) => ({ offset, size, dts: i * 1024, duration: 1024, timescale: 44100 });
 
 test("reads: nearby audio runs are merged, distant ones and oversized reads are split", () => {

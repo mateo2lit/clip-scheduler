@@ -38,6 +38,7 @@ export function parseAudioSpecificConfig(asc: Uint8Array): AdtsConfig | null {
 /** 7-byte ADTS header (no CRC) for one raw AAC frame of `frameSize` bytes. */
 export function adtsHeader(cfg: AdtsConfig, frameSize: number): Uint8Array<ArrayBuffer> {
   const len = frameSize + 7;
+  if (frameSize <= 0 || len > 0x1fff) throw new Error("Invalid AAC frame size. Export the recording as MP4 with AAC audio.");
   const h = new Uint8Array(7);
   h[0] = 0xff;
   h[1] = 0xf1;
@@ -84,6 +85,7 @@ export async function* aacChunksFromSamples(
 
   for (const read of planReads(samples)) {
     const bytes = await readRange(read.start, read.end);
+    if (bytes.length !== read.end - read.start) throw new Error("The audio is incomplete. Pick the full recording.");
     for (let i = read.first; i <= read.last; i++) {
       const s = samples[i];
       const sampleStart = s.dts / s.timescale;

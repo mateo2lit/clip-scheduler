@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
+import { audioCheckpoint } from "@/lib/aiClips/chunkPlan";
 import { MONTHLY_MINUTES, TOLERANCE_MINUTES, minutesUsedThisMonth, tooLongMessage } from "@/lib/aiClipMinutes";
 
 export const runtime = "nodejs";
@@ -36,33 +37,34 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     }
 
     // Count actual chunks present
-    const { data: chunks } = await supabaseAdmin
+    const { data: chunks, error: readError } = await supabaseAdmin
       .from("ai_clip_audio_chunks")
-      .select("chunk_index, end_sec")
+      .select("chunk_index, start_sec, end_sec")
       .eq("job_id", jobId);
 
+    if (readError) return NextResponse.json({ ok: false, error: "Couldn't check your audio." }, { status: 503 });
     if (!chunks || chunks.length === 0) {
       return NextResponse.json({ ok: false, error: "no chunks uploaded" }, { status: 400 });
     }
 
-    // Verify contiguous from 0..N-1
-    const indices = chunks.map((c) => c.chunk_index).sort((a, b) => a - b);
-    for (let i = 0; i < indices.length; i++) {
-      if (indices[i] !== i) {
-        return NextResponse.json({ ok: false, error: `missing chunk at index ${i}` }, { status: 400 });
-      }
+    // Older clients omit the count. New ones can also detect a missing final chunk.
+    const expected = (await req.json().catch(() => null))?.chunksTotal;
+    const checkpoint = audioCheckpoint(chunks);
+    if (!checkpoint || (expected != null && checkpoint.count !== expected)) {
+      return NextResponse.json({ ok: false, error: "The audio is incomplete. Pick the same recording to resume." }, { status: 409 });
     }
-    const chunksTotal = indices.length;
+    const chunksTotal = checkpoint.count;
 
     // The length was stated before the audio was read. Audio that turns out longer is checked against
     // the month's allowance again, before any transcription, and counted at its own length.
     const declaredMinutes = Number(job.source_duration_minutes) || 0;
-    const audioMinutes = Math.max(...chunks.map((c) => Number(c.end_sec) || 0)) / 60;
+    const audioMinutes = checkpoint.endSec / 60;
     const isLonger = audioMinutes > declaredMinutes + TOLERANCE_MINUTES;
     if (isLonger) {
       const used = await minutesUsedThisMonth(supabaseAdmin, teamId, jobId);
-      const left = MONTHLY_MINUTES - (used ?? 0);
-      if (used !== null && audioMinutes > left + TOLERANCE_MINUTES) {
+      if (used === null) return NextResponse.json({ ok: false, error: "Couldn't check your remaining minutes." }, { status: 503 });
+      const left = MONTHLY_MINUTES - used;
+      if (audioMinutes > left + TOLERANCE_MINUTES) {
         const message = tooLongMessage(audioMinutes, left);
         await supabaseAdmin
           .from("ai_clip_jobs")

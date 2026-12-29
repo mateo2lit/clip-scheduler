@@ -40,7 +40,8 @@ export async function* extractAudioChunksFfmpeg(
   if (!totalSec) throw new Error("Could not determine audio duration via FFmpeg.wasm.");
 
   const numChunks = Math.ceil(totalSec / chunkSeconds);
-  for (let i = 0; i < numChunks; i++) {
+  for (let i = opts.checkpoint?.count ?? 0; i < numChunks; i++) {
+    opts.signal?.throwIfAborted();
     const startSec = i * chunkSeconds;
     const endSec = Math.min(startSec + chunkSeconds, totalSec);
     const outName = `chunk_${i}.opus`;

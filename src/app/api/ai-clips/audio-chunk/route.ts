@@ -29,14 +29,14 @@ export async function POST(req: Request) {
     const index = Number(indexRaw);
     const startSec = Number(startSecRaw);
     const endSec = Number(endSecRaw);
-    if (!Number.isInteger(index) || index < 0 || index > MAX_CHUNK_INDEX) {
+    if (!indexRaw.trim() || !Number.isInteger(index) || index < 0 || index > MAX_CHUNK_INDEX) {
       return NextResponse.json({ ok: false, error: "invalid index" }, { status: 400 });
     }
-    if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec) {
+    if (!startSecRaw.trim() || !Number.isFinite(startSec) || startSec < 0 || !Number.isFinite(endSec) || endSec <= startSec) {
       return NextResponse.json({ ok: false, error: "invalid timestamps" }, { status: 400 });
     }
 
-    if (!(blob instanceof Blob)) {
+    if (!(blob instanceof Blob) || !blob.size) {
       return NextResponse.json({ ok: false, error: "missing chunk blob" }, { status: 400 });
     }
     if (blob.size > MAX_CHUNK_BYTES) {
@@ -44,12 +44,13 @@ export async function POST(req: Request) {
     }
 
     // Verify job belongs to this user (token already checked but defense in depth)
-    const { data: job } = await supabaseAdmin
+    const { data: job, error: lookupError } = await supabaseAdmin
       .from("ai_clip_jobs")
       .select("id, user_id, processing_path, status")
       .eq("id", jobId)
-      .single();
+      .maybeSingle();
 
+    if (lookupError) return NextResponse.json({ ok: false, error: "Couldn't check the project." }, { status: 503 });
     if (!job || job.user_id !== userId) {
       return NextResponse.json({ ok: false, error: "job not found" }, { status: 404 });
     }
@@ -61,18 +62,19 @@ export async function POST(req: Request) {
     }
 
     const padded = String(index).padStart(3, "0");
+    // Both deployed workers use this suffix and detect the codec from the bytes.
     const storagePath = `ai_audio_chunks/${jobId}/chunk_${padded}.opus`;
 
     const arrayBuffer = await blob.arrayBuffer();
     const { error: uploadErr } = await supabaseAdmin.storage
       .from("clips")
       .upload(storagePath, new Uint8Array(arrayBuffer), {
-        contentType: "audio/ogg; codecs=opus",
+        contentType: blob.type === "audio/aac" ? "audio/aac" : "audio/ogg; codecs=opus",
         upsert: true,
       });
 
     if (uploadErr) {
-      return NextResponse.json({ ok: false, error: `storage upload failed: ${uploadErr.message}` }, { status: 500 });
+      return NextResponse.json({ ok: false, error: "Couldn't save this audio segment." }, { status: 500 });
     }
 
     // Idempotent insert/upsert. UNIQUE(job_id, chunk_index) handles dupes.
@@ -89,22 +91,24 @@ export async function POST(req: Request) {
       }, { onConflict: "job_id,chunk_index" });
 
     if (dbErr) {
-      return NextResponse.json({ ok: false, error: `db upsert failed: ${dbErr.message}` }, { status: 500 });
+      return NextResponse.json({ ok: false, error: "Couldn't confirm this audio segment." }, { status: 500 });
     }
 
     // Touch the job on every chunk, not just the first. `updated_at` is the only
     // liveness signal the stale-job reaper has, and a large upload can run for a
     // long time without any other write to this row.
-    await supabaseAdmin
+    const { data: touched, error: touchError } = await supabaseAdmin
       .from("ai_clip_jobs")
       .update({
         ...(job.status === "pending" ? { status: "uploading" } : {}),
         updated_at: new Date().toISOString(),
       })
-      .eq("id", jobId).in("status", ["pending","uploading"]);
+      .eq("id", jobId).in("status", ["pending","uploading"]).select("id").maybeSingle();
+    if (touchError) return NextResponse.json({ ok: false, error: "Couldn't confirm the upload." }, { status: 503 });
+    if (!touched) return NextResponse.json({ ok: false, error: "This upload is no longer active." }, { status: 409 });
 
     return NextResponse.json({ ok: true });
-  } catch (e: any) {
-    return NextResponse.json({ ok: false, error: e?.message || "Unknown error" }, { status: 500 });
+  } catch {
+    return NextResponse.json({ ok: false, error: "Couldn't receive this audio segment." }, { status: 500 });
   }
 }

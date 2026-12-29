@@ -9,9 +9,9 @@ import { mergeChunkTranscripts } from "../src/lib/aiClipsTranscriptMerge.ts";
 
 const AAC = { profile: 1, freqIndex: 4, channelConfig: 2 };
 
-/** One-second frames of `bytes` each, back to back. */
-const frames = (seconds, bytes) =>
-  Array.from({ length: seconds }, (_, i) => ({ offset: i * bytes, size: bytes, dts: i, duration: 1, timescale: 1 }));
+/** Synthetic constant-rate frames. Each AAC frame must fit a 13-bit ADTS length. */
+const frames = (seconds, bytes, fps = 1) =>
+  Array.from({ length: seconds * fps }, (_, i) => ({ offset: i * bytes, size: bytes, dts: i, duration: 1, timescale: fps }));
 
 async function chunk(samples, seconds, maxBytes) {
   const out = [];
@@ -39,7 +39,8 @@ test("the longest video a month's minutes allow stays well under 256 chunks", ()
 });
 
 test("a chunk ends early rather than pass the upload size limit, with no audio lost", async () => {
-  const out = await chunk(frames(300, 80_000), 100, MAX_CHUNK_BYTES);
+  const out = await chunk(frames(300, 2_000, 40), 100, MAX_CHUNK_BYTES);
+  assert.ok(out.length > 3, "80 kB/s forces size-based splits before the 100-second boundary");
   assert.ok(out.every((c) => c.bytes <= MAX_CHUNK_BYTES), JSON.stringify(out));
   assert.equal(out[0].startSec, 0);
   assert.equal(out.at(-1).endSec, 300);

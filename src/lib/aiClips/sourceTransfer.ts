@@ -1,8 +1,12 @@
 import { supabase } from "@/app/login/supabaseClient";
-import { chunkSecondsFor } from "@/lib/aiClips/chunkPlan";
+import { chunkSecondsFor, type AudioCheckpoint } from "@/lib/aiClips/chunkPlan";
 import type { ChunkUploadToken } from "@/types/aiClipsLarge";
 
+import { checkSource, forgetSource, hasSource, rememberSource } from "@/lib/aiClips/sourceIdentity";
+import { postTransfer, putFile, TransferError } from "@/lib/aiClips/transferHttp";
+
 type Transfer = {
+  checkpoint?: AudioCheckpoint;
   file: File; uploadUrl?: string; chunkUploadToken?: ChunkUploadToken; minutes: number;
   controller: AbortController; progress: number; started?: number; sent?: boolean; error?: string;
 };
@@ -14,23 +18,32 @@ export function stageFile(id: string, transfer: Pick<Transfer,"file"|"uploadUrl"
 export function releaseFile(id: string) {
   transfers.get(id)?.controller.abort();
   transfers.delete(id);
+  forgetSource(id);
 }
 export function transferFor(id: string) { return transfers.get(id); }
 
-function uploadFileWithProgress(file: File, signedUrl: string, signal: AbortSignal, onProgress: (pct: number) => void): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); };
-    xhr.onload = () => { if (xhr.status >= 200 && xhr.status < 300) resolve(); else reject(new Error(`Upload failed: ${xhr.status}`)); };
-    xhr.onerror = () => reject(new Error("Upload network error"));
-    xhr.open("PUT", signedUrl);
-    xhr.setRequestHeader("Content-Type", file.type || "video/mp4");
-    xhr.onabort = () => reject(new Error("Upload stopped."));
-    signal.addEventListener("abort", () => xhr.abort(), {once:true});
-    xhr.send(file);
-  });
+export function canResumeFile(id: string) {
+  return hasSource(id) && (!transfers.has(id) || !!transfers.get(id)?.error);
 }
 
+export async function resumeFile(id: string, file: File, token: string) {
+  if (!canResumeFile(id)) throw new Error("This upload can't be resumed in this tab. Refresh the project.");
+  await checkSource(id, file);
+  const result = await postTransfer("/api/ai-clips/large/" + id + "/resume", {}, undefined, token);
+  if (!canResumeFile(id)) return; // cancelled or already restarted during the request
+  transfers.get(id)?.controller.abort();
+  transfers.set(id, {
+    file, minutes: result.minutes, chunkUploadToken: result.chunkUploadToken,
+    controller: new AbortController(), checkpoint: result.checkpoint,
+    progress: audioPercent(result.checkpoint.endSec, result.minutes),
+  });
+  void sendFile(id, token);
+}
+
+// Show only acknowledged audio. Reserve the last percent for dispatch.
+function audioPercent(endSec: number, minutes: number) {
+  return minutes > 0 ? Math.min(99, Math.floor(100 * endSec / (60 * minutes))) : 0;
+}
 /** The current sign-in token. Supabase renews it about hourly, so long jobs ask again each time. */
 async function freshToken(fallback: string): Promise<string> {
   const { data } = await supabase.auth.getSession();
@@ -70,29 +83,36 @@ export async function sendFile(id: string, token: string) {
     } catch {}
   }, 60000);
   try {
+    let chunksTotal: number | undefined;
     if (chunkUploadToken) {
+      if (!t.checkpoint) await rememberSource(id, file);
+      if (signal.aborted) { forgetSource(id); return; }
       const { extractAudioChunks } = await import("@/lib/aiClips/audioExtractor");
       const { uploadChunkStream } = await import("@/lib/aiClips/chunkedUploader");
       const stream = extractAudioChunks(file, {
-        chunkSeconds: chunkSecondsFor(t.minutes * 60),
-        onProgress: (sec, total) => { signal.throwIfAborted(); if(total) t.progress = Math.round(100*sec/total); },
+        signal, checkpoint: t.checkpoint, chunkSeconds: chunkSecondsFor(t.minutes * 60),
       });
-      await uploadChunkStream(stream, chunkUploadToken, {signal});
+      const result = await uploadChunkStream(stream, chunkUploadToken, {
+        signal, onChunkUploaded: (_, __, endSec) => { t.progress = audioPercent(endSec, t.minutes); },
+      });
+      chunksTotal = (t.checkpoint?.count ?? 0) + result.chunksUploaded;
     } else {
-      await uploadFileWithProgress(file, t.uploadUrl!, signal, pct => { t.progress = pct; });
+      await putFile(t.uploadUrl!, file, signal, fraction => { t.progress = Math.min(99, Math.round(fraction * 100)); });
     }
     signal.throwIfAborted();
-    const res = await fetch('/api/ai-clips/'+(chunkUploadToken ? 'large/' : '')+id+'/start', {
-      method:'POST', signal, headers:{Authorization:'Bearer '+await freshToken(token)},
-    });
-    const json = await res.json();
-    if (!json.ok) throw new Error(json.error || "Could not start your video.");
+    await postTransfer("/api/ai-clips/" + (chunkUploadToken ? "large/" : "") + id + "/start",
+      { chunksTotal }, signal, await freshToken(token));
     t.sent = true;
+    t.progress = 100;
     if (!chunkUploadToken) transfers.delete(id);
   } catch (e) {
     if (!signal.aborted) {
       t.error = describeSubmitError(e);
-      await abandonJob(id, await freshToken(token), t.error);
+      // Preserve a recoverable audio upload until the stale-job cutoff. A failed
+      // or cancelled project is still closed immediately by its owning route.
+      if (chunkUploadToken && hasSource(id) && (e instanceof TransferError ||
+          (e instanceof Error && ["NotReadableError", "NotFoundError"].includes(e.name)))) return;
+      await abandonJob(id, await freshToken(token).catch(() => token), t.error);
     }
   } finally { clearInterval(beat); }
 }

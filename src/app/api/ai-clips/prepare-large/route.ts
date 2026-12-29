@@ -4,6 +4,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
 import { reapStaleAiClipJobs } from "@/lib/aiClipJobs";
 import { signChunkUploadToken } from "@/lib/aiClipsTokens";
+import { minutesUsedThisMonth } from "@/lib/aiClipMinutes";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -16,12 +17,13 @@ export async function POST(req: Request) {
     if (!result.ok) return result.error;
     const { userId, teamId } = result.ctx;
 
-    const { data: team } = await supabaseAdmin
+    const { data: team, error: teamError } = await supabaseAdmin
       .from("teams")
       .select("plan, plan_status")
       .eq("id", teamId)
       .single();
 
+    if (teamError) return NextResponse.json({ ok: false, error: "Couldn't check your plan. Please try again." }, { status: 503 });
     if (
       !team ||
       team.plan !== "team" ||
@@ -33,8 +35,8 @@ export async function POST(req: Request) {
       );
     }
 
-    const body = await req.json().catch(() => ({}));
-    const clip_count = Math.min(10, Math.max(3, Number(body.clip_count) || 5));
+    const body = (await req.json().catch(() => null)) ?? {};
+    const clip_count = Math.min(10, Math.max(3, Math.round(Number(body.clip_count) || 5)));
     const source_duration_minutes = Number(body.source_duration_minutes) || 0;
     const genre = body.genre || "auto";
     const clip_length = body.clip_length || "auto";
@@ -42,7 +44,7 @@ export async function POST(req: Request) {
     const moment_prompt = String(body.moment_prompt || "").slice(0, 500);
     const notify_email = body.notify_email !== false;
 
-    if (source_duration_minutes <= 0) {
+    if (!Number.isFinite(source_duration_minutes) || source_duration_minutes <= 0) {
       return NextResponse.json({ ok: false, error: "Invalid video duration." }, { status: 400 });
     }
     if (source_duration_minutes > 600) {
@@ -57,14 +59,17 @@ export async function POST(req: Request) {
     await reapStaleAiClipJobs(teamId);
 
     // One active job per team
-    const { data: activeJobs } = await supabaseAdmin
+    const { data: activeJobs, error: activeError } = await supabaseAdmin
       .from("ai_clip_jobs")
       .select("id")
       .eq("team_id", teamId)
       .in("status", ["pending", "uploading", "transcribing", "detecting", "cutting"])
       .limit(1);
 
-    if (activeJobs && activeJobs.length > 0) {
+    if (activeError || !activeJobs) {
+      return NextResponse.json({ ok: false, error: "Couldn't check your projects. Please try again." }, { status: 503 });
+    }
+    if (activeJobs.length > 0) {
       return NextResponse.json(
         { ok: false, error: "A job is already running. Please wait for it to finish before starting another." },
         { status: 409 }
@@ -72,21 +77,10 @@ export async function POST(req: Request) {
     }
 
     // Monthly credit check (same logic as prepare/route.ts)
-    const startOfMonth = new Date();
-    startOfMonth.setDate(1);
-    startOfMonth.setHours(0, 0, 0, 0);
-
-    const { data: usageRows } = await supabaseAdmin
-      .from("ai_clip_jobs")
-      .select("source_duration_minutes")
-      .eq("team_id", teamId)
-      .neq("status", "failed")
-      .gte("created_at", startOfMonth.toISOString());
-
-    const creditsUsed = (usageRows ?? []).reduce(
-      (sum, row) => sum + (row.source_duration_minutes ?? 0),
-      0
-    );
+    const creditsUsed = await minutesUsedThisMonth(supabaseAdmin, teamId);
+    if (creditsUsed === null) {
+      return NextResponse.json({ ok: false, error: "Couldn't check your remaining minutes. Please try again." }, { status: 503 });
+    }
 
     if (creditsUsed + source_duration_minutes > MONTHLY_CREDIT_LIMIT) {
       const remaining = Math.max(0, MONTHLY_CREDIT_LIMIT - creditsUsed);
@@ -100,6 +94,8 @@ export async function POST(req: Request) {
     }
 
     const jobId = crypto.randomUUID();
+    // Never leave a pending job blocking the team if the token can't be issued.
+    const chunkUploadToken = signChunkUploadToken(jobId, userId);
 
     const { error: insertErr } = await supabaseAdmin
       .from("ai_clip_jobs")
@@ -125,12 +121,10 @@ export async function POST(req: Request) {
 
     if (insertErr) {
       return NextResponse.json(
-        { ok: false, error: `Failed to create job: ${insertErr.message}` },
+        { ok: false, error: "Couldn't create the project. Please try again." },
         { status: 500 }
       );
     }
-
-    const chunkUploadToken = signChunkUploadToken(jobId, userId);
 
     return NextResponse.json({
       ok: true,
@@ -139,7 +133,7 @@ export async function POST(req: Request) {
       chunkBucket: "clips",
       chunkPathPrefix: `ai_audio_chunks/${jobId}/`,
     });
-  } catch (e: any) {
-    return NextResponse.json({ ok: false, error: e?.message || "Unknown error" }, { status: 500 });
+  } catch {
+    return NextResponse.json({ ok: false, error: "Couldn't prepare your video. Please try again." }, { status: 500 });
   }
 }
