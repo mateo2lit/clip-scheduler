@@ -2,7 +2,6 @@
 import io
 import json
 import math
-import os
 import urllib.request
 import uuid
 import wave
@@ -14,7 +13,10 @@ def transcribe(path, key, send=urllib.request.urlopen):
         rate = source.getframerate()
         while source.tell() < source.getnframes():
             offset = source.tell()/rate
-            raw = source.readframes(rate * 600)
+            frames = min(rate * 600, source.getnframes() - source.tell())
+            raw = source.readframes(frames)
+            if len(raw) != frames * source.getnchannels() * source.getsampwidth():
+                raise ValueError("Incomplete audio chunk")
             audio = io.BytesIO()
             with wave.open(audio,"wb") as target:
                 target.setparams(source.getparams())
@@ -38,10 +40,25 @@ def transcribe(path, key, send=urllib.request.urlopen):
                 answer = json.load(response)
             if "words" not in answer or "segments" not in answer:
                 raise ValueError("Missing timestamps")
+            def bounds(item):
+                start, end = float(item["start"]), float(item["end"])
+                if not math.isfinite(start) or not math.isfinite(end):
+                    raise ValueError("Invalid speech timestamp")
+                return offset + max(0, start), offset + min(end, frames/rate)
+
+            before = len(words), len(lines)
             for w in answer["words"]:
-                start, end = offset+float(w["start"]), offset+float(w["end"])
-                if math.isfinite(start) and math.isfinite(end) and start<end:
-                    words.append({"word":w["word"].strip(),"start":start,"end":end})
+                start, end = bounds(w)
+                word = w["word"].strip()
+                if start < end and word:
+                    words.append({"word": word, "start": start, "end": end})
             for seg in answer["segments"]:
-                lines.append(f'[{offset+seg["start"]:.1f}s-{offset+seg["end"]:.1f}s] {seg["text"].strip()}')
+                start, end = bounds(seg)
+                text = seg["text"].strip()
+                if start < end and text:
+                    lines.append(f'[{start:.1f}s-{end:.1f}s] {text}')
+            if answer.get("text", "").strip() or answer["segments"] or answer["words"]:
+                if len(words) == before[0] or len(lines) == before[1]:
+                    # The caller falls back to the local model for this recording.
+                    raise ValueError("Missing usable speech timestamps")
     return words,lines

@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 import json
+import math
 import os
 import subprocess
 import time
@@ -30,6 +31,7 @@ def encode(source, path, start, end):
     subprocess.run([
         "ffmpeg", "-nostdin", "-loglevel", "error", "-ss", str(start), "-i", str(source),
         "-t", str(end - start), "-map", "0:v:0", "-map", "0:a:0?",
+        "-abort_on", "empty_output_stream", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart",
         str(path), "-y"], check=True, timeout=600, capture_output=True)
@@ -92,32 +94,47 @@ def run(folder, storage, cut=encode):
             return
         finally:
             path.unlink(missing_ok=True)
-        meta = {"index": len(results["result_upload_ids"]), "start_sec": start, "end_sec": end,
-                "title": m["title"], "hook_title": m.get("hook_title", ""),
-                "score": m.get("score", 50), "reason": m.get("reason", "")}
-        meta.update(media_start=start, media_end=end, start_sec=m["start"], end_sec=m["end"])
+        meta = {"index": len(results["result_upload_ids"]), "media_start": start, "media_end": end,
+                "start_sec": m["start"], "end_sec": m["end"], "title": m["title"],
+                "hook_title": m.get("hook_title", ""), "score": m.get("score", 50),
+                "reason": m.get("reason", "")}
         results["result_moments_json"].append(meta)
         results["result_subtitles"].append([
             {"start": round(w["start"] - start, 3), "end": round(w["end"] - start, 3), "word": w["word"]}
             for w in words if start <= w["start"] and w["end"] <= end])
         results["result_titles"].append(m["title"])
         results["result_upload_ids"].append(uid)
-        retry(lambda: storage.publish(results))
+        try:
+            retry(lambda: storage.publish(results))
+        except OSError:
+            # Preview updates are cumulative. The next one, or the final
+            # completion write, still includes the successfully saved clip.
+            print("Preview update delayed", flush=True)
 
     try:
         duration = float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration",
-            "-of","csv=p=0",str(folder/"source.mp4")], stderr=subprocess.DEVNULL))
-    except (ValueError, OSError, subprocess.CalledProcessError):
-        duration = max(m["end"] for m in moments)
+            "-of","csv=p=0",str(folder/"source.mp4")], stderr=subprocess.DEVNULL, timeout=30))
+        if not math.isfinite(duration) or duration <= 0:
+            raise ValueError("Unknown source duration")
+    except (ValueError, OSError, subprocess.SubprocessError):
+        duration = max((m["end"] for m in moments), default=0)
     pending = None
     with ThreadPoolExecutor(max_workers=1) as pool:
         for i, m in enumerate(moments):
+            if not (math.isfinite(m["start"]) and math.isfinite(m["end"])):
+                continue
+            m = {**m, "start": max(0, m["start"]), "end": min(duration, m["end"])}
+            if m["end"] <= m["start"]:
+                continue
             retry(storage.active)
             path = folder / f"clip_{i}.mp4"
             start, end = max(0, m["start"]-4), min(duration,m["end"]+4)
             try:
                 retry(lambda: cut(folder/"source.mp4", path, start, end))
+            except Closed:
+                raise
             except Exception:
+                path.unlink(missing_ok=True)
                 continue
             if pending:
                 pending.result()

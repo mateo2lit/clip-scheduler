@@ -13,6 +13,7 @@ Nothing here logs the transcript or the prompt: run logs are public.
 Tests: scripts/test_ai_clips_moments.py
 """
 
+from bisect import bisect_left
 import json
 import math
 import re
@@ -122,7 +123,7 @@ def build_prompt(transcript, settings, duration):
         f"{sampled_note}"
         f"Transcript (format: [start-end] text):\n"
         f"{text}\n\n"
-        f"Find exactly {count} distinct, engaging moments. Each clip must be {min_secs}-{max_secs} seconds long.\n\n"
+        f"Find up to {count} distinct, engaging moments. Each clip must be {min_secs}-{max_secs} seconds long.\n\n"
         "Rules:\n"
         "- Clips must not overlap\n"
         f"- Start/end times must be within 0 to {duration:.0f} seconds, taken from the transcript timestamps\n"
@@ -130,7 +131,7 @@ def build_prompt(transcript, settings, duration):
         "- Prefer: high energy moments, key insights, funny/surprising moments, strong hooks\n"
         f"{hook_rule}"
         f"{moment_rule}"
-        "- If transcript is sparse/silent, space clips evenly across the video\n"
+        "- Only select moments supported by the transcript or timing cues. Return fewer if needed. Never invent dialogue or events\n"
         "- A clip should be self-contained: it must make sense to someone who has not seen the rest of the video\n"
         "- Start the clip at the beginning of a thought, not mid-sentence\n\n"
         "For each moment return these fields:\n"
@@ -138,7 +139,7 @@ def build_prompt(transcript, settings, duration):
         '- "title": 5-10 words, descriptive, suitable as a social media post title\n'
         '- "hook_title": a punchy on-screen hook of AT MOST 8 words, written to stop a scroll. '
         "Curiosity, conflict, a number, or a bold claim. This is overlay text, not a sentence — no trailing period.\n"
-        '- "score": an integer 0-100 estimating how well this clip would perform as a standalone short.\n'
+        '- "score": an integer 0-100 rating the opening, payoff and clarity of the clip on its own. Do not predict views.\n'
         '- "reason": ONE short sentence explaining the score.\n\n'
         "Score honestly and use the whole range — a flat list of 80s is useless. Calibrate roughly like this:\n"
         "- 85-100: a genuinely strong hook in the first 3 seconds, a clear payoff, and it stands alone with no missing context\n"
@@ -151,7 +152,7 @@ def build_prompt(transcript, settings, duration):
         '[{"start": 45.2, "end": 98.7, "title": "Compelling title here", '
         '"hook_title": "He lost $40k in one trade", "score": 87, '
         '"reason": "Opens on a concrete number and pays off within ten seconds."}, ...]\n\n'
-        f"Return exactly {count} items."
+        f"Return at most {count} items, or [] if there is no usable evidence."
     )
     return prompt, {"transcript_chars": len(transcript), "sent_chars": len(text), "sampled": sampled}
 
@@ -171,7 +172,7 @@ def clamp_score(raw):
     return 50 if n is None else max(0, min(100, int(round(n))))
 
 
-def parse_moments(reply, settings, duration):
+def parse_moments(reply, settings, duration, words=(), gaps=()):
     """
     Claude's answer as clean moments, best first, at most clip_count of them. Only moments that are
     really in the video come back: an unusable answer gives [], and a short answer is not padded.
@@ -192,13 +193,13 @@ def parse_moments(reply, settings, duration):
         start, end = _number(item.get("start")), _number(item.get("end"))
         if start is None or end is None:
             continue
-        start = max(0.0, start)
-        end = min(video_end, end, start + longest)
+        start = round(max(0.0, start), 1)
+        end = min(video_end, round(end, 1), start + longest)
         if end - start < MIN_CLIP_SECS:
             continue
         moments.append({
-            "start": round(start, 1),
-            "end": round(end, 1),
+            "start": start,
+            "end": end,
             "title": str(item.get("title") or f"Clip {len(moments) + 1}")[:200],
             "hook_title": str(item.get("hook_title") or "").strip()[:100],
             "score": clamp_score(item.get("score")),
@@ -207,34 +208,52 @@ def parse_moments(reply, settings, duration):
 
     # Claude is asked to answer best first; sorting guarantees it. Index 0 is the top clip everywhere.
     moments.sort(key=lambda x: x["score"], reverse=True)
-    return moments[: s["clip_count"]]
+    return refine(moments, words, longest, video_end, gaps, s["clip_count"])
 
 
-def refine(moments, words, longest):
-    """Prefer a pause or sentence boundary within 2.5 seconds, then keep distinct picks."""
-    words = [w for w in words if _number(w.get("start")) is not None and _number(w.get("end")) is not None]
+def refine(moments, words, longest, video_end=math.inf, gaps=(), limit=None):
+    """Choose natural boundaries before applying the clip count and resolving duplicates."""
+    timed = []
+    for w in words:
+        if not isinstance(w, dict):
+            continue
+        a, b = _number(w.get("start")), _number(w.get("end"))
+        if a is None or b is None or not 0 <= a < min(b, video_end):
+            continue
+        timed.append((a, min(b, video_end), str(w.get("word", "")).rstrip(' ”’"\')]}')))
+    timed.sort()
     starts, ends = [], []
-    for i, word in enumerate(words):
-        if i == 0 or float(word["start"]) - float(words[i-1]["end"]) >= .35 or \
-                str(words[i-1].get("word", "")).endswith((".", "!", "?")):
-            starts.append(float(word["start"]))
+    for i, (start, _, _) in enumerate(timed):
+        previous = timed[i-1]
+        if i == 0 or start - previous[1] >= .35 or previous[2].endswith((".", "!", "?", "。", "！", "？")):
+            starts.append(start)
             if i:
-                ends.append(float(words[i-1]["end"]))
-    if words:
-        ends.append(float(words[-1]["end"]))
+                ends.append(previous[1])
+    if timed:
+        ends.append(timed[-1][1])
+        ends.sort()
 
     def snap(t, options):
-        near = min(options, key=lambda v: abs(t-v), default=t)
+        pos = bisect_left(options, t)
+        near = min(options[max(0, pos-1):pos+1], key=lambda v: abs(t-v), default=t)
         return near if abs(t-near) <= 2.5 else t
+
+    def usable(a, b):
+        return (MIN_CLIP_SECS <= b-a <= longest and
+                not any(a < gap["end"] and b > gap["start"] for gap in gaps))
 
     chosen = []
     for m in moments:
         a, b = snap(m["start"], starts), snap(m["end"], ends)
-        if not MIN_CLIP_SECS <= b-a <= longest:
+        if not usable(a, b):
             a, b = m["start"], m["end"]
+            if not usable(a, b):
+                continue
         if any((min(b,p["end"])-max(a,p["start"])) >= .55 * min(b-a,p["end"]-p["start"]) for p in chosen):
             continue
         chosen.append({**m, "start":a, "end":b})
+        if limit is not None and len(chosen) >= limit:
+            break
     return chosen
 
 
@@ -264,13 +283,13 @@ def signal_notes(wav, scenes):
     try:
         with wave.open(wav, "rb") as audio:
             peaks = energy_peaks(audio,audio.getframerate())
-    except (OSError, wave.Error, EOFError):
+    except (OSError, wave.Error, EOFError, ValueError, TypeError):
         peaks = []
     try:
-        with open(scenes) as log:
+        with open(scenes, errors="replace") as log:
             cuts = [round(float(t),1) for t in re.findall(r"pts_time:([0-9.]+)",log.read())]
             cuts = cuts[::max(1,math.ceil(len(cuts)/50))]
-    except OSError:
+    except (OSError, ValueError):
         cuts = []
     if not cuts and not peaks:
         return ""
@@ -288,8 +307,9 @@ def main():
         prompt, stats = build_prompt(req.get("transcript") or "", req.get("settings"), duration)
         json.dump({"prompt": prompt, "stats": stats}, sys.stdout)
     elif req["op"] == "moments":
-        picks = parse_moments(req.get("reply"), req.get("settings"), duration)
-        json.dump({"moments": refine(picks, req.get("words") or [], longest_clip(_settings(req.get("settings"))["clip_length"]))}, sys.stdout)
+        picks = parse_moments(req.get("reply"), req.get("settings"), duration,
+                              req.get("words") or [], req.get("gaps") or [])
+        json.dump({"moments": picks}, sys.stdout)
     else:
         sys.exit("unknown op")
 

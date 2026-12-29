@@ -97,6 +97,26 @@ class Moments(unittest.TestCase):
         got = m.parse_moments(reply, {"clip_count": 3}, 3600)
         self.assertEqual([g["score"] for g in got], [8, 7, 6])
 
+    def test_duplicates_and_audio_gaps_do_not_consume_the_limit(self):
+        candidates = [dict(start=10, end=30, score=99), dict(start=12, end=32, score=92),
+                      dict(start=40, end=60, score=89), dict(start=80, end=100, score=85)]
+        picks = m.parse_moments(json.dumps(candidates), {"clip_count": 2}, 120,
+                                gaps=[dict(start=50, end=52)])
+        self.assertEqual([pick["score"] for pick in picks], [99, 85])
+
+    def test_imprecise_words_and_rounded_picks_cannot_extend_past_the_video(self):
+        words = [None, {"start":"bad", "end":7}, {"start":-1, "end":1},
+                 {"start":8, "end":11, "word":"done"}]
+        out = m.parse_moments('[{"start":0, "end":10.9}]', {}, 9.97, words)
+        self.assertEqual([(p["start"], p["end"]) for p in out], [(0, 9.97)])
+
+    def test_quoted_sentences_snap_and_missing_audio_is_avoided(self):
+        words = [{"start":12, "end":14, "word":"Next"},
+                 {"start":10, "end":11.9, "word":"done!”"}]
+        picks = [{"start":0,"end":11}, {"start":13,"end":25}]
+        self.assertEqual(m.refine(picks, words, 30), [{"start":0,"end":11.9},{"start":12,"end":25}])
+        self.assertEqual(m.refine(picks, words, 30, gaps=[{"start":11.2,"end":12.2}]), picks)
+
     def test_unknown_duration_keeps_the_moments(self):
         self.assertEqual(len(self.pick([{"start": 10, "end": 50}], duration=0)), 1)
 

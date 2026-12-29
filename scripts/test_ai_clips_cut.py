@@ -63,3 +63,40 @@ class Pipeline(unittest.TestCase):
         with self.assertRaises(Closed):
             run(self.folder, self.store)
         self.assertFalse(self.store.ids)
+
+    @patch("scripts.ai_clips_cut.time.sleep")
+    @patch("scripts.ai_clips_cut.subprocess.check_output", return_value=b"27.25")
+    def test_progress_outage_keeps_saved_clips_and_clamps_metadata(self, *_):
+        self.store.encoding.set()
+        def publish(_):
+            raise OSError("offline")
+        self.store.publish = publish
+        results = run(self.folder, self.store, lambda _, path, a, b: path.write_bytes(b"ok"))
+        self.assertEqual(results["result_titles"], ["2", "0"])
+        first = results["result_moments_json"][0]
+        self.assertEqual((first["end_sec"], first["media_end"]), (27.25, 27.25))
+        self.assertEqual(json.loads((self.folder/"ai_clips_results.json").read_text()), results)
+
+    @patch("scripts.ai_clips_cut.time.sleep")
+    def test_closed_while_publishing_propagates(self, _):
+        self.store.encoding.set()
+        def publish(_):
+            raise Closed()
+        self.store.publish = publish
+        with self.assertRaises(Closed):
+            run(self.folder, self.store, lambda _, path, a, b: path.write_bytes(b"ok"))
+        self.assertFalse((self.folder/"ai_clips_results.json").exists())
+
+    @patch("scripts.ai_clips_cut.time.sleep")
+    @patch("scripts.ai_clips_cut.subprocess.check_output", return_value=b"15")
+    def test_incomplete_encodes_are_removed_and_out_of_range_picks_skipped(self, *_):
+        starts = []
+        def cut(source, path, start, end):
+            starts.append(start)
+            path.write_bytes(b"partial")
+            raise OSError("encode interrupted")
+        with self.assertRaisesRegex(ValueError, "No playable clips"):
+            run(self.folder, self.store, cut)
+        self.assertEqual(starts, [6]*3 + [0]*3)
+        self.assertFalse(list(self.folder.glob("clip_*.mp4")))
+        self.assertFalse(self.store.ids)
