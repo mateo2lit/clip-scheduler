@@ -28,5 +28,15 @@ export function visibleWords(edit:ClipEdit) {
 export function postSlots(start:string, minutes:number, count:number) {
   const date = Date.parse(start);
   if (!Number.isFinite(date) || !Number.isInteger(minutes) || minutes < 1 || minutes>525600) return [];
+  // A local time in the spring-forward gap is silently moved an hour by Date.parse.
+  if (/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(start) && localStart(new Date(date)) !== start) return [];
+  if (!Number.isInteger(count) || count < 1 || count > 10 ||
+      !Number.isFinite(new Date(date + (count-1)*minutes*60000).getTime())) return [];
   return Array.from({length:count},(_,i)=>new Date(date + i * minutes * 60000).toISOString());
+}
+
+export function localStart(date:Date) {
+  const pad=(v:number)=>String(v).padStart(2,"0");
+  return [date.getFullYear(),pad(date.getMonth()+1),pad(date.getDate())].join("-")
+    +"T"+pad(date.getHours())+":"+pad(date.getMinutes());
 }

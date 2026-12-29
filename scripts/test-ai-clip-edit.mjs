@@ -25,3 +25,15 @@ test("Matroska headers give duration without HEVC decoding",()=>{
  assert.equal(mkvDuration(bytes),12.5);
  assert.equal(mkvDuration(bytes.subarray(0,20)),0);
 });
+
+test("skip impossible local times and dates instead of silently changing them",()=>{
+  const zone=process.env.TZ;
+  try {
+    process.env.TZ="America/New_York";
+    assert.deepEqual(postSlots("2026-03-08T02:30",60,2),[]);
+    assert.deepEqual(postSlots("2026-02-30T11:30",60,2),[]);
+    assert.deepEqual(postSlots("2026-03-08T01:30",60,2),["2026-03-08T06:30:00.000Z","2026-03-08T07:30:00.000Z"]);
+    assert.deepEqual(postSlots("2026-04-10T09:00",.5,2),[]);
+    assert.deepEqual(postSlots("2026-04-10T09:00",60,1e10),[]);
+  } finally {if(zone===undefined)delete process.env.TZ;else process.env.TZ=zone;}
+});
