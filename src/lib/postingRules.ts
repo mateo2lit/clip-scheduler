@@ -101,6 +101,11 @@ export function processingTimedOut(
   return nowMs - started > limit * 60_000;
 }
 
+export const YOUTUBE_UNCONFIRMED = "YouTube hasn’t confirmed this upload yet. We’ll keep checking.";
+
+export const youtubeConfirmationCutoff = (nowMs: number) =>
+  new Date(nowMs - PROCESSING_LIMIT_MINUTES.youtube * 60_000).toISOString();
+
 export const stillProcessingMessage = (provider: string) =>
   `Still processing at ${platformName(provider)}. Retry checks again and won't post twice.`;
 
@@ -160,6 +165,11 @@ export const SLOW_PROCESSING_MS = 15 * 60 * 1000;
 /** Slow rows are checked every fifth minute: each check costs a call from the platform's allowance. */
 const SLOW_CHECK_EVERY_MINUTES = 5;
 
+export function slowCheckTurn(nowMs: number): number | null {
+  const minute = Math.floor(nowMs / 60_000);
+  return minute % SLOW_CHECK_EVERY_MINUTES === 0 ? minute / SLOW_CHECK_EVERY_MINUTES : null;
+}
+
 /**
  * Which processing rows one run checks: the first `freshMax` recent ones in the order given
  * (oldest first), and every fifth minute, before those, `slowMax` slow ones in turns. Slow rows
@@ -175,10 +185,10 @@ export function pickProcessingRows<T extends { ig_container_created_at?: string 
   const isSlow = (r: T) => !!r.ig_container_created_at && nowMs - Date.parse(r.ig_container_created_at) > SLOW_PROCESSING_MS;
   const fresh = rows.filter((r) => !isSlow(r)).slice(0, freshMax);
   const slow = rows.filter(isSlow);
-  const minute = Math.floor(nowMs / 60_000);
-  if (minute % SLOW_CHECK_EVERY_MINUTES !== 0) return fresh;
+  const turn = slowCheckTurn(nowMs);
+  if (turn === null) return fresh;
   if (slow.length <= slowMax) return [...slow, ...fresh];
-  const start = ((minute / SLOW_CHECK_EVERY_MINUTES) * slowMax) % slow.length;
+  const start = (turn * slowMax) % slow.length;
   return [...Array.from({ length: slowMax }, (_, i) => slow[(start + i) % slow.length]), ...fresh];
 }
 

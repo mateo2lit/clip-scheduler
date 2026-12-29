@@ -155,12 +155,19 @@ test("YouTube: an error while checking changes nothing; the next run asks again"
   }
 });
 
-test("YouTube: a Short still processing after 20 minutes is not failed; after two hours it counts as posted", async () => {
+test("YouTube: a Short still processing after 20 minutes is not failed; after two hours it remains unconfirmed until accepted", async () => {
   const fifth = NOW + 4 * 60_000;
   assert.equal((await run({ posts: [processing({ ig_container_created_at: ago(20) })], mocks: youtube(busy), now: fifth })).row().status, "ig_processing");
   const r = await run({ posts: [processing({ ig_container_created_at: ago(130) })], mocks: youtube(busy), now: fifth });
-  assert.equal(r.row().status, "posted");
-  assert.equal(r.row().platform_post_id, "c1");
+  assert.equal(r.row().status, "ig_processing");
+  assert.match(r.row().last_error, /keep checking/);
+  assert.equal(r.row().ig_container_id, "c1");
+  assert.equal(r.emails.length, 0);
+  const later = await run({ posts: [r.row()], mocks: youtube({status:{uploadStatus:"processed"}}), now: fifth + 5 * 60_000 });
+  assert.equal(later.row().status, "posted");
+  assert.equal(later.row().platform_post_id, "c1");
+  assert.equal(later.row().last_error, null);
+  assert.equal(later.calls.youtube.length,0);
 });
 
 test("YouTube: a rejected video fails with the reason, and Retry may send it again", async () => {

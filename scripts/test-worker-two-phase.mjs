@@ -448,6 +448,56 @@ test("a debug video override needs a named post", async () => {
 
 const youtube = (answer) => ({ "@/lib/youtube": { getYouTubeOAuthClient: async () => ({}), getYouTubeApi: () => ({ videos: { list: async () => { if (answer instanceof Error) throw answer; return { data: { items: [answer] } }; } } }) } });
 
+test("a backlog of unconfirmed YouTube uploads cannot hide recent uploads or other platforms", async () => {
+  const backlog = Array.from({ length: 517 }, (_, i) => processing({
+    id: `old-${String(i).padStart(3, "0")}`, provider: "youtube", ig_container_id: `yt-${i}`,
+    ig_container_created_at: ago(200), last_error: rules.YOUTUBE_UNCONFIRMED,
+  }));
+  const check = async (now, otherCount = 1) => {
+    const asked = [];
+    const recent = processing({ id: "recent", provider: "youtube", ig_container_id: "new-video",
+      ig_container_created_at: new Date(now - 60_000).toISOString() });
+    const bluesky = Array.from({ length: otherCount }, (_, i) => processing({
+      id: `other-${i}`, provider: "bluesky", platform_account_id: "a2", ig_container_id: `blue-${i}`,
+      ig_container_created_at: new Date(now - 20 * 60_000).toISOString(),
+    }));
+    const r = await run({ posts: [...backlog, recent, ...bluesky], now, mocks: {
+      "@/lib/youtube": {
+        getYouTubeOAuthClient: async () => ({}),
+        getYouTubeApi: () => ({ videos: { list: async ({ id }) => {
+          asked.push(id[0]);
+          return { data: { items: id[0] === "new-video" ? [{ status: { uploadStatus: "processed" } }] : [] } };
+        } } }),
+      },
+      "@/lib/blueskyUpload": {
+        checkBlueskyVideoJob: async id => { asked.push(id); return { status: "processing" }; },
+      },
+    } });
+    assert.equal(r.row("recent").status, "posted");
+    assert.equal(r.row("recent").platform_post_id, "new-video");
+    assert.ok(backlog.every(({ id, ig_container_id }) => r.row(id).status === "ig_processing" && r.row(id).ig_container_id === ig_container_id));
+    assert.equal(new Set(asked).size, asked.length, "each original is checked at most once");
+    return asked;
+  };
+  assert.deepEqual(await check(NOW), ["new-video"], "regular minutes skip slow checks");
+  const first = await check(FIFTH);
+  const next = await check(FIFTH + 5 * 60_000);
+  for (const asked of [first, next]) {
+    assert.ok(asked.includes("blue-0"), "another platform's slow check still runs");
+    assert.equal(asked.length, 16, "one recent plus the usual 15 slow checks");
+  }
+  assert.equal(new Set([...first, ...next].filter(id => id.startsWith("yt-"))).size, 28, "successive turns rotate");
+  // At this fixed clock the 14-slot page starts at 504 of 517, wrapping by one.
+  const wrapped = await check(FIFTH + 61 * 5 * 60_000);
+  assert.ok(wrapped.includes("yt-516"), "the final upload beyond the old 500-row limit gets checked");
+  assert.ok(wrapped.includes("yt-0"), "the rest of the page wraps around");
+  assert.equal(wrapped.length, 16);
+  const busy = await check(FIFTH, 20);
+  assert.equal(busy.filter(id => id.startsWith("yt-")).length, 5, "a busy queue still rechecks overdue uploads");
+  assert.equal(busy.filter(id => id.startsWith("blue-")).length, 10);
+  assert.equal(busy.length, 16);
+});
+
 test("a regular YouTube video is posted only once YouTube accepts it", async () => {
   const first = await run({ posts: [post({ provider: "youtube" })] });
   assert.equal(first.row().status, "ig_processing");
@@ -463,11 +513,11 @@ test("a regular YouTube video is posted only once YouTube accepts it", async () 
   assert.equal(rejected.row().last_error, "YouTube processing failed: length");
 });
 
-test("while YouTube's daily allowance is used up, its uploads wait for the reset, and no longer than that", async () => {
+test("while YouTube's daily allowance is used up, uploads keep their original id while confirmation is unavailable", async () => {
   const limit = youtube(new Error("The request cannot be completed because you have exceeded your quota."));
   const at = (min) => run({ posts: [processing({ provider: "youtube", ig_container_created_at: ago(min) })], mocks: limit, now: FIFTH });
   assert.equal((await at(5 * 60)).row().status, "ig_processing");
   const over = await at(27 * 60);
-  assert.equal(over.row().status, "failed");
-  assert.equal(over.row().last_error, rules.couldNotConfirmMessage("youtube"));
+  assert.equal(over.row().status, "ig_processing");
+  assert.equal(over.row().last_error, rules.YOUTUBE_UNCONFIRMED);
 });
