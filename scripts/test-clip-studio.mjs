@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { orderClips, postCopy, record, step, trim, timecode } from "../src/lib/aiClips/studio.ts";
+import { orderClips, planDeliveries, readReceipts, postCopy, record, step, trim, timecode } from "../src/lib/aiClips/studio.ts";
 
 test("sorting keeps each upload with its edit index, skips hidden clips and puts missing data last",()=>{
   const list=[{i:0},{i:1,start:33,score:65,length:17},{i:2,start:8,score:93,length:27},{i:3,start:0,score:99,length:8}];
@@ -41,4 +41,14 @@ test("trim handles preserve half a second and never exceed available media",()=>
 test("posting joins the title and optional body only once",()=>{
   assert.deepEqual(postCopy("That save"," That save "),{title:"That save",description:""});
   assert.deepEqual(postCopy(" That save "," Watch the replay! "),{title:"That save",description:"Watch the replay!"});
+});
+
+test("a partial schedule skips only confirmed destinations after reopening or reloading",()=>{
+  const sent={target:"clip1/one",group:"batch1",time:"2029-01-01T10:00:00Z"};
+  const receipts=new Map(readReceipts(JSON.stringify([sent,{},null])).map(r=>[r.target,r]));
+  const plan=planDeliveries(["clip1","clip2"],["one","two"],receipts);
+  assert.deepEqual(plan.previous,[sent]);
+  assert.deepEqual(plan.pending,["clip1/two","clip2/one","clip2/two"]);
+  assert.deepEqual(planDeliveries(["clip1"],["one"],receipts).pending,[]);
+  assert.deepEqual(readReceipts("bad"),[]);
 });

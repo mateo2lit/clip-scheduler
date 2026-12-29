@@ -44,3 +44,25 @@ export function postCopy(title:string,description:string) {
   const body=description.trim();
   return {title:title.trim(),description:body===title.trim()?"":body};
 }
+
+// A receipt lives only in this tab. Never cache a signed URL, token or video.
+export type Receipt = { target:string; group:string; time:string };
+export function readReceipts(value:string|null):Receipt[] {
+  try {
+    const rows=JSON.parse(value||"[]");
+    return Array.isArray(rows)?rows.filter(r=>typeof r?.target==="string" &&
+      typeof r.group==="string" && typeof r.time==="string" && Number.isFinite(Date.parse(r.time))):[];
+  } catch { return []; }
+}
+
+export function planDeliveries(ids:string[],accounts:string[],receipts:Map<string,Receipt>) {
+  const pending:string[]=[];
+  const previous:Receipt[]=[];
+  for(const id of ids) for(const account of accounts){
+    const key=id+"/"+account;
+    const receipt=receipts.get(key);
+    if(receipt) previous.push(receipt);
+    else pending.push(key);
+  }
+  return {pending,previous};
+}

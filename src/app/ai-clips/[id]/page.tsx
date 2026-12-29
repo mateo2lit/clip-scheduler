@@ -1,6 +1,6 @@
 "use client";
 
-import { orderClips, timecode, type Order } from "@/lib/aiClips/studio";
+import { orderClips, timecode, type Order, type Receipt } from "@/lib/aiClips/studio";
 import { useClipDrafts } from "@/components/ai-clips/useClipDrafts";
 import { ArrowCounterClockwise, ArrowClockwise, SlidersHorizontal, EyeSlash, CaretDown, SpeakerHigh, SquaresFour, Scissors, TextAa, ArrowsOutSimple, Info } from "@phosphor-icons/react/dist/ssr";
 import { BatchSchedule } from "@/components/ai-clips/BatchSchedule";
@@ -121,7 +121,7 @@ export default function AiClipProjectPage() {
   const draft=(i:number)=>histories[job?.result_upload_ids?.[i] ?? ""]?.current;
   const [hidden,setHidden] = useState<number[]>([]);
   const [selection,setSelection] = useState<number[]>([]);
-  const scheduled=useRef(new Set<string>());
+  const scheduled=useRef(new Map<string,Receipt>());
   const groups=useRef(new Map<string,string>());
   const [batchBusy,setBatchBusy] = useState(false);
   const [split,setSplit] = useState<Split>(DEFAULT_SPLIT);
@@ -449,7 +449,7 @@ export default function AiClipProjectPage() {
                 {new Date(job.created_at).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})}
               </p>
             </div>
-            {!!job.result_upload_ids?.length && <button className="quiet !px-3" aria-expanded={options} onClick={()=>setOptions(!options)}>
+            {!!job.result_upload_ids?.length && <button className="quiet project-style !px-3" aria-expanded={options} onClick={()=>setOptions(!options)}>
               <SlidersHorizontal size={18} className="text-violet-300"/>Clip style
               <span className="hidden sm:inline text-zinc-400">{convertMode==="portrait_blur" ? splitOn?"Facecam":"9:16 Blur" : CONVERT_MODE_OPTIONS.find(o=>o.value===convertMode)?.label}
                 {" · "}{subtitleStyle.animation==="none"?"No captions":"Captions on"}</span>
@@ -643,7 +643,7 @@ export default function AiClipProjectPage() {
             </div>}
             {batchOpen && <Modal labelledBy="batch-title" className="sheet tray max-w-[620px] max-h-[calc(100dvh-32px)] overflow-y-auto rail"
               onClose={()=>{if(!batchBusy)setBatchOpen(false);}}>
-              <BatchSchedule token={authToken} jobId={job.id} onBusy={setBatchBusy} sent={scheduled.current} groups={groups.current} close={()=>setBatchOpen(false)}
+              <BatchSchedule token={authToken} jobId={job.id} storageKey={`clipdash.scheduled.${user}.${job.id}`} onBusy={setBatchBusy} sent={scheduled.current} groups={groups.current} close={()=>setBatchOpen(false)}
                 items={selection.map(i=>({index:i,id:job.result_upload_ids![i],title:titleFor(i),mode:modeFor(i),style:clipStyle(i)}))}/>
             </Modal>}
           </>
