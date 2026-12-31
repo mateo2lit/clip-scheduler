@@ -1,4 +1,4 @@
-import { FREE_X_LINK, freePostRefusal, freeSlots, paidLink } from "@/lib/freePosts";
+import { FREE_X_LINK, freePostRefusal, paidLink, readFreeSlots } from "@/lib/freePosts";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
@@ -24,11 +24,18 @@ export async function POST(req: Request) {
     const { userId, teamId, role } = result.ctx;
 
     // Check plan status
-    const { data: team } = await supabaseAdmin
+    const { data: team, error: teamError } = await supabaseAdmin
       .from("teams")
       .select("*")
       .eq("id", teamId)
       .single();
+
+    // Not knowing the plan is not the same as having none: never answer "Subscribe" for it.
+    const planUnknown = (message: string) => {
+      console.error("[scheduled-posts/create] plan lookup failed:", message);
+      return NextResponse.json({ ok: false, error: "Couldn't check your plan. Please try again." }, { status: 503 });
+    };
+    if (teamError) return planUnknown(teamError.message);
 
     const status = team?.plan_status;
     if (status === "past_due") {
@@ -39,7 +46,12 @@ export async function POST(req: Request) {
         code: "past_due",
       }, { status: 403 });
     }
-    const free = await freeSlots(supabaseAdmin, teamId, team);
+    let free: Awaited<ReturnType<typeof readFreeSlots>>;
+    try {
+      free = await readFreeSlots(supabaseAdmin, teamId, team);
+    } catch (e: any) {
+      return planUnknown(e?.message);
+    }
     if (!free && status !== "trialing" && status !== "active") {
       return NextResponse.json(
         { error: "Subscribe to schedule posts" },

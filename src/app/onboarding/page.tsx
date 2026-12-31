@@ -68,6 +68,7 @@ export default function OnboardingPage() {
       });
       const json = await res.json().catch(() => ({}));
       if (json.completed) { router.replace("/dashboard"); return; }
+      if (json.code === "team_paused") { router.replace("/dashboard/paused"); return; }
 
       const params = new URLSearchParams(window.location.search);
       if (params.get("step") === "plan") {

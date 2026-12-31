@@ -15,7 +15,7 @@ const expired = { id: "b", provider: "youtube", label: "Old channel", needs_reco
 const trial = { ok: true, plan: "creator", plan_status: "trialing", trial_ends_at: "2027-01-03T12:00:00" };
 
 // Run page effects and click the real controls with a fake browser and local API answers.
-function screen(file, { search = "", accounts = [], plan = { ok: true }, signup, resend, platform, cookie = "", tabStrip } = {}) {
+function screen(file, { search = "", accounts = [], plan = { ok: true }, signup, resend, platform, cookie = "", tabStrip, onboarding = { completed: false } } = {}) {
   const location = { search, origin: "https://clipdash.test" };
   location.replace = (url) => { location.href = url; };
   let now = Date.now();
@@ -99,7 +99,7 @@ function screen(file, { search = "", accounts = [], plan = { ok: true }, signup,
       if (url === "/api/auth/youtube/start") return Response.json({ url: "https://connect.test" });
       if (url === "/api/notifications/preferences" || url === "/api/platform-defaults") return Response.json({ ok: true });
       if (url === "/api/stripe/checkout") return Response.json({ url: "https://checkout.test" });
-      if (url === "/api/onboarding") return Response.json({ completed: false });
+      if (url === "/api/onboarding") return Response.json(onboarding);
       throw new Error("Unexpected request " + url);
     },
   }, { filename: file });
@@ -196,6 +196,16 @@ test("a sign-up error keeps the form and an immediate session continues through 
   signedIn.render();
   await signedIn.find("form").onSubmit({ preventDefault() {} });
   assert.equal(signedIn.location.href, "/auth/callback?next=%2Finvites");
+});
+
+test("a paused teammate is sent to the explanation instead of setting up a workspace", async () => {
+  const page = setup({ onboarding: { ok: false, code: "team_paused" } });
+  await page.settle();
+  assert.equal(page.location.href, "/dashboard/paused");
+  assert.equal(page.calls.length, 1);
+  // The dashboard asks the same route first and must not send them to setup.
+  assert.match(fs.readFileSync(path.join(root, "src/app/dashboard/page.tsx"), "utf8"),
+    /if \(!onbJson\.completed && onbJson\.code !== "team_paused"\) \{\s*window\.location\.href = "\/onboarding"/);
 });
 
 test("a stale account or callback alone never earns a check, even after skipping Connect", async () => {
