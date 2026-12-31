@@ -235,7 +235,7 @@ export function BatchSchedule({token,getToken,attempts,draft, jobId, items, onBu
       {!historical.length && <p className="text-sm text-zinc-300 mt-1">{queue.length} {queue.length===1?"clip":"clips"} across {selected.length} {selected.length===1?"account":"accounts"}</p>}
       <Link className="inline-flex items-center text-sm mt-3 font-medium text-emerald-200 underline underline-offset-4" href="/scheduled">View scheduled posts →</Link>
     </div>}
-    <fieldset disabled={busy || !!complete} className="grid gap-2 text-sm">
+    <fieldset disabled={busy || !!complete} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2 text-sm">
       <legend className="mb-2 font-medium">Accounts</legend>
       {loading && <p role="status">Loading accounts…</p>}
       {accounts.map(a=>{

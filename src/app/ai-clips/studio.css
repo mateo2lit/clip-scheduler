@@ -96,7 +96,8 @@ body:has(main.studio) { background-color:#09090b; }
 @media(max-height:660px) {
   .studio .stage-card {width:130px}
   .studio .edit-body {overflow-y:auto;display:block}
-  .studio .rail {overflow-y:visible}
+  /* Only the editor panel: the schedule form and the word list keep their own scrolling. */
+  .studio .edit-body > div > .rail {overflow-y:visible}
   .studio .stage {padding:12px 0}
 }
 @media(prefers-reduced-motion: reduce) {

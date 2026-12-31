@@ -25,6 +25,7 @@ import { ClipCard, type DownloadInfo } from "@/components/ai-clips/ClipCard";
 import { CaretLeft, CaretRight, X as XIcon } from "@phosphor-icons/react/dist/ssr";
 import type { FinishProgress } from "@/lib/aiClips/finishLargeJob";
 import { pollJob } from "@/lib/aiClips/pollJob";
+import { leaveWhenPaused } from "@/lib/teamMe";
 import { VolumeControl } from "@/components/ai-clips/VolumeControl";
 import { DEFAULT_PREVIEW_VOLUME, loadPreviewVolume, playerVolume, savePreviewVolume, type PreviewVolume } from "@/app/ai-clips/previewVolume";
 import { loadCaptionStyle, saveCaptionStyle } from "@/app/ai-clips/captionStylePref";
@@ -236,9 +237,9 @@ function Project({authToken,initialToken,freshToken,user}:ClipAccess) {
       const token = initialToken;
 
       try {
-        const res = await fetch(`/api/ai-clips/${jobId}`, {
+        const res = await leaveWhenPaused(await fetch(`/api/ai-clips/${jobId}`, {
           headers: { Authorization: `Bearer ${token}` },
-        });
+        }));
         const json = await res.json();
         if (!json.ok) { setError(json.error || "Job not found."); setLoading(false); return; }
         if (cancelled) return;

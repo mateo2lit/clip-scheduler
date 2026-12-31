@@ -34,6 +34,8 @@ const nextConfig = {
   poweredByHeader: false,
   // Otherwise `next dev` writes an AGENTS.md into the repo on every run.
   agentRules: false,
+  // The same for the upgrade reminders it adds there.
+  experimental: { agentUpgrade: false },
   outputFileTracingIncludes: {
     "/api/worker/run-scheduled": ["./node_modules/ffmpeg-static/{ffmpeg,ffmpeg.exe,index.js,package.json}"],
   },

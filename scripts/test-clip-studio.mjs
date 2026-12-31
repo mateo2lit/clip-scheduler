@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 import { orderClips, planDeliveries, readReceipts, readAttempts, recoverReceipts, refreshReceipts, readBatchDraft, postCopy, record, step, trim, timecode } from "../src/lib/aiClips/studio.ts";
 
@@ -79,4 +80,10 @@ test("batch draft restores editable fields and omits unrelated data",()=>{
   assert.deepEqual(readBatchDraft(JSON.stringify({...draft,privacy:"public",token:"example"})),draft);
   assert.deepEqual(readBatchDraft("broken"),{});
   assert.deepEqual(readBatchDraft('{"order":[null,"ok"],"gap":"foo"}').order,["ok"]);
+});
+
+test("short screens stretch only the editor panel, so the schedule form can still scroll to its last clip",()=>{
+  const css=fs.readFileSync(new URL("../src/app/ai-clips/studio.css",import.meta.url),"utf8");
+  const rules=[...css.matchAll(/([^{}]+)\{[^{}]*overflow-y:visible[^{}]*\}/g)].map(m=>m[1].replace(/\/\*[^]*?\*\//g,"").trim());
+  assert.deepEqual(rules,[".studio .edit-body > div > .rail"]);
 });
