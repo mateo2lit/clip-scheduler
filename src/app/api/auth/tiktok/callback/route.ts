@@ -88,7 +88,8 @@ async function handler(req: Request): Promise<NextResponse> {
       ? await existingQ.eq("platform_user_id", openId).maybeSingle()
       : await existingQ.maybeSingle();
 
-    if (existing.error) return redirectError(req, "save_failed");
+    // Reconnecting must work when the old login can't be read, as long as there is a new one.
+    if (existing.error && !refreshToken) return redirectError(req, "save_failed");
 
     const refreshTokenToStore = refreshToken || existing.data?.refresh_token;
     if (!refreshTokenToStore) return redirectError(req, "token_exchange");

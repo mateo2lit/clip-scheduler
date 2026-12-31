@@ -3,7 +3,7 @@ import { supabaseAdmin, maintainSavedLogins } from "@/lib/supabaseAdmin";
 import { refreshFacebookToken } from "@/lib/facebook";
 import { refreshInstagramToken } from "@/lib/instagram";
 import { getXAccessToken } from "@/lib/x";
-import { freshAccountToken } from "@/lib/freshAccountToken";
+import { freshAccountToken, type TokenRefresher } from "@/lib/freshAccountToken";
 import { refreshLinkedInToken } from "@/lib/linkedin";
 import {
   refreshBlueskySession,
@@ -299,7 +299,7 @@ async function runRefresh() {
   const { data: accounts, error } = await supabaseAdmin
     .from("platform_accounts")
     .select(
-      "id, provider, access_token, refresh_token, expiry, team_id, platform_user_id, page_id, last_reconnect_email_at"
+      "id, provider, expiry, team_id, platform_user_id, page_id, last_reconnect_email_at"
     )
     .in("provider", ["facebook", "instagram", "x", "linkedin", "bluesky", "pinterest"])
     .order("expiry", { ascending: true, nullsFirst: true });
@@ -322,10 +322,25 @@ async function runRefresh() {
     if (a.provider === "bluesky") return true;
     if (!a.expiry) return true;
     return new Date(a.expiry).getTime() < sevenDaysFromNow;
-  });
+  }).map((a) => ({ ...a, access_token: null as string | null, refresh_token: null as string | null }));
 
+  let unreadable = 0;
   for (const acct of due) {
     try {
+      // Each login is read just before its renewal: a post may have replaced it since the list was
+      // read, and one that can't be opened must not stop the others.
+      const { data: login, error: loginError } = await supabaseAdmin
+        .from("platform_accounts")
+        .select("access_token, refresh_token")
+        .eq("id", acct.id)
+        .maybeSingle();
+      if (loginError) {
+        if (loginError.code === "saved_login") unreadable += 1;
+        throw new Error("Could not read the saved login");
+      }
+      if (!login) continue; // disconnected in the meantime
+      Object.assign(acct, login);
+
       let newToken: string;
       let newExpiry: string;
 
@@ -374,18 +389,25 @@ async function runRefresh() {
           expiry: newExpiry,
           updated_at: new Date().toISOString(),
         });
-      } else if (acct.provider === "x") {
+      } else if (acct.provider === "x" || acct.provider === "bluesky") {
         if (!acct.refresh_token) throw new Error("No refresh_token to refresh");
 
-        // X's refresh tokens work once, and a post may have renewed this login since the list was
-        // read, so this starts from the row as it is now. It saves the renewed pair itself.
-        const token = await freshAccountToken(supabaseAdmin, acct, getXAccessToken);
+        const renewBluesky: TokenRefresher = async ({ refreshToken }) => {
+          const did = acct.platform_user_id || "";
+          const serviceUrl = did ? await resolveBlueskyPdsServiceUrl(did) : "https://bsky.social";
+          const session = await refreshBlueskySession(serviceUrl, refreshToken);
+          return { accessToken: session.accessJwt, refreshToken: session.refreshJwt };
+        };
+        // Their refresh tokens are replaced by each renewal, and a post may renew this login at the
+        // same moment, so this never saves over a newer pair. It saves the renewed pair itself.
+        const token = await freshAccountToken(supabaseAdmin, acct, acct.provider === "x" ? getXAccessToken : renewBluesky);
         const { data: savedRow, error: readError } = await supabaseAdmin
           .from("platform_accounts")
-          .select("access_token")
+          .select("access_token, refresh_token")
           .eq("id", acct.id)
           .maybeSingle();
-        if (!readError && savedRow && savedRow.access_token !== token) throw new Error("Refreshed but could not save the new token");
+        // Still the old pair: not saved. Another pair is a newer login, saved by somebody else.
+        if (!readError && savedRow && savedRow.access_token !== token && savedRow.refresh_token === acct.refresh_token) throw new Error("Refreshed but could not save the new token");
       } else if (acct.provider === "linkedin") {
         const refreshTokenStored = acct.refresh_token;
         if (!refreshTokenStored || refreshTokenStored === acct.access_token) {
@@ -405,23 +427,6 @@ async function runRefresh() {
           // LinkedIn rotates refresh tokens; keep old one if a new one wasn't issued.
           refresh_token: refreshed.refresh_token || refreshTokenStored,
           expiry: newExpiry,
-          updated_at: new Date().toISOString(),
-        });
-      } else if (acct.provider === "bluesky") {
-        const refreshJwt = acct.refresh_token;
-        if (!refreshJwt) throw new Error("No Bluesky refreshJwt on file");
-
-        const did = (acct as any).platform_user_id || "";
-        const serviceUrl = did
-          ? await resolveBlueskyPdsServiceUrl(did)
-          : "https://bsky.social";
-
-        const refreshed = await refreshBlueskySession(serviceUrl, refreshJwt);
-
-        await saveAccount(acct.id, {
-          access_token: refreshed.accessJwt,
-          refresh_token: refreshed.refreshJwt,
-          // Bluesky doesn't expose a stable expiry; clear it so the next run picks this up again.
           updated_at: new Date().toISOString(),
         });
       } else if (acct.provider === "pinterest") {
@@ -481,7 +486,12 @@ async function runRefresh() {
   if (jobBroken || storageCleanup.errors > 0) {
     console.error(`[nightly-job-problem] refresh-tokens: ${failed} of ${results.length} refreshes failed, ${storageCleanup.errors} cleanup errors`);
   }
-  if (jobBroken) {
+  if (unreadable > 0) {
+    await alertNightlyJob({
+      job: "refresh-tokens",
+      problem: `${unreadable} saved ${unreadable === 1 ? "login" : "logins"} could not be opened with the current SOCIAL_LOGIN_KEY, so posts to those accounts fail. The key was probably changed.`,
+    });
+  } else if (jobBroken) {
     const platforms = [...new Set(results.map((r) => r.provider as string))].map((provider) => {
       const tried = results.filter((r) => r.provider === provider);
       return { provider, tried: tried.length, failed: tried.filter((r) => !r.ok).length };
@@ -511,7 +521,9 @@ async function handle(req: Request) {
   }
   try {
     const response = await runRefresh();
-    if (response.ok && process.env.SOCIAL_LOGIN_BATCH === "on" && process.env.VERCEL_ENV === "production") {
+    // Going back to plain logins must work above all on a night when most renewals fail.
+    const mayRun = response.ok || process.env.SOCIAL_LOGIN_MODE === "restore";
+    if (mayRun && process.env.SOCIAL_LOGIN_BATCH === "on" && process.env.VERCEL_ENV === "production") {
       try {
         const counts = await maintainSavedLogins();
         if (counts) console.info("[login maintenance]", counts.changed, counts.skipped);

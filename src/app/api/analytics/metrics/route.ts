@@ -67,11 +67,14 @@ export async function GET(req: Request) {
     const { teamId } = result.ctx;
 
     // Load all platform accounts for this team, grouped by provider
-    const { data: accounts } = await supabaseAdmin
+    const { data: accounts, error: accountsError } = await supabaseAdmin
       .from("platform_accounts")
       .select("id, provider, refresh_token, access_token, expiry, page_id, page_access_token, ig_user_id, platform_user_id, profile_name, label")
       .eq("team_id", teamId)
       .in("provider", ["youtube", "facebook", "instagram", "bluesky", "tiktok", "x", "pinterest"]);
+
+    // Not an empty page: that would read as "you have none".
+    if (accountsError) throw new Error("Couldn't load your connected accounts. Please try again.");
 
     const acctsByProvider = new Map<string, any[]>();
     for (const a of accounts ?? []) {
