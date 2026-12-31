@@ -72,11 +72,11 @@ async function start(platform, { ctx = { userId: "user-1", teamId: "team-1", rol
 }
 
 /** Comes back from the platform with `state`, in a browser holding `cookie`. */
-async function callback(platform, { state, cookie = "", role = "owner", offsetMs = 0 }) {
+async function callback(platform, { state, cookie = "", role = "owner", offsetMs = 0, readError = null }) {
   const calls = [];
   const db = fakeDb({
     team_members: () => ({ data: role ? { role } : null, error: null }),
-    platform_accounts: () => ({ data: null, error: null }),
+    platform_accounts: (q) => ({ data: null, error: q.ops.includes("upsert") ? null : readError }),
   });
   const token = { access_token: "a", refresh_token: "r", expires_in: 60, open_id: "tt" };
   const inspect = (_url, options) => calls.push(options?.body ? new URLSearchParams(options.body).get("code_verifier") ?? "exchange" : "exchange");
@@ -223,4 +223,12 @@ test("apex and www share the cookie; the same host or unrelated hosts don't wide
   const out = await callback("x", flow);
   assert.match(out.location, /connected=x/);
   assert.match(out.setCookie[0], /; Domain=clipdash\.test/i, "dropped on the same domain it was set on");
+});
+
+test("an account whose saved login can't be opened can still be connected again", async () => {
+  for (const platform of PLATFORMS) {
+    const out = await callback(platform, { ...(await start(platform)), readError: { code: "saved_login", message: "Saved login unavailable" } });
+    assert.equal(out.location, `${SITE}/settings?connected=${platform}`);
+    assert.equal([out.saved].flat()[0].access_token, "a", platform);
+  }
 });
