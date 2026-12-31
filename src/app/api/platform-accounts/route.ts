@@ -20,10 +20,12 @@ export async function GET(req: Request) {
 
     const { teamId, userId } = result.ctx;
 
-    const { data, error: dbError } = await supabaseAdmin
-      .from("platform_accounts")
-      .select("*")
-      .eq("team_id", teamId);
+    // Without the tokens, so an account whose saved login can't be opened still shows here and can be
+    // reconnected or disconnected. No migration in this repo creates created_at, so it may be missing.
+    const columns = "id, provider, user_id, page_id, updated_at, expiry, profile_name, avatar_url, label, last_reconnect_email_at";
+    const read = (list: string) => supabaseAdmin.from("platform_accounts").select(list).eq("team_id", teamId);
+    let { data, error: dbError } = await read(`${columns}, created_at`);
+    if (dbError?.code === "42703") ({ data, error: dbError } = await read(columns));
 
     if (dbError) return jsonError(dbError.message, 500);
 

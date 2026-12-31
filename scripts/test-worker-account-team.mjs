@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadWorker, workerDb, workerReq, duePost, teamAccount, eqArg } from "./harness.mjs";
+import { protectLogins } from "../src/lib/socialLogins.ts";
 import { ACCOUNT_NOT_IN_TEAM_MESSAGE } from "../src/lib/ownership.ts";
 import { ACCOUNT_REMOVED_MESSAGE } from "../src/lib/postingRules.ts";
 
@@ -68,4 +69,13 @@ test("posts already processing: a foreign account stops them before any platform
     assert.equal(calls.youtubeApi.length + calls.tiktokToken.length + calls.instagram.length + calls.bluesky.length, 0, provider);
     assert.ok(!db.queries.some((q) => q.table === "platform_accounts" && q.payload), `${provider}: no token write-back`);
   }
+});
+
+test("a login that can't be opened puts the post back to be tried again, without blaming the customer's account", async () => {
+  const db = workerDb({ due: [duePost({})], account: teamAccount({ refresh_token: "cdlogin:v1:other-key" }) });
+  const w = await loadWorker(protectLogins(db, {}));
+  await w.exports.GET(workerReq());
+  assert.equal(w.calls.youtube.length, 0);
+  assert.equal(failedWith(db, "p1"), undefined);
+  assert.ok(db.queries.some((q) => q.payload?.status === "scheduled" && /Trying again \(1 of/.test(q.payload.last_error)));
 });

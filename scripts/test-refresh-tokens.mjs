@@ -5,13 +5,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadModule, loadTs, nextServer, UPLOAD_COLUMNS } from "./harness.mjs";
 import { fakeSupabase } from "./fakeSupabase.mjs";
+import { randomBytes } from "node:crypto";
+import { protectLogins } from "../src/lib/socialLogins.ts";
 
 const acct = (id, over = {}) => ({ id, provider: "x", team_id: "t", user_id: "u", access_token: "a", refresh_token: `r-${id}`, expiry: null,
   platform_user_id: id, page_id: null, last_reconnect_email_at: null, ...over });
 
-async function nightly(accounts, { refresh = async () => ({ access_token: "new", refresh_token: "r2", expires_in: 7200 }), failSaves = 0, removeError = null, extra = {}, token = "s", breakRead = null } = {}) {
+async function nightly(accounts, { refresh = async () => ({ access_token: "new", refresh_token: "r2", expires_in: 7200 }), failSaves = 0, removeError = null, extra = {}, token = "s", breakRead = null, bluesky = {}, login = {}, expose = () => {} } = {}) {
   const d = fakeSupabase({ platform_accounts: accounts, uploads: [], scheduled_posts: [], ai_clip_audio_chunks: [], notification_preferences: [],
     teams: [{ id: "t", owner_id: "u", plan_status: "active" }], ...extra }, { users: { u: { id: "u", email: "owner@example.test" } }, columns: { uploads: UPLOAD_COLUMNS } });
+  expose(d.tables);
   let left = failSaves;
   const client = { ...d.client, from: (table) => {
     const q = d.client.from(table);
@@ -26,8 +29,8 @@ async function nightly(accounts, { refresh = async () => ({ access_token: "new",
   const alerts = [];
   const email = { sendReconnectEmail: async (...a) => { emails.push(a); return true; } };
   const route = loadModule("src/app/api/worker/refresh-tokens/route.ts", {
-    "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: client },
-    "@/lib/facebook": {}, "@/lib/instagram": {}, "@/lib/x": { getXAccessToken: async (a) => { const r = await refresh(a); return { accessToken: r.access_token, refreshToken: r.refresh_token, expiresAt: new Date(Date.now() + 7_200_000) }; } }, "@/lib/linkedin": {}, "@/lib/blueskyUpload": {},
+    "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: protectLogins(client, login) },
+    "@/lib/facebook": {}, "@/lib/instagram": {}, "@/lib/x": { getXAccessToken: async (a) => { const r = await refresh(a); return { accessToken: r.access_token, refreshToken: r.refresh_token, expiresAt: new Date(Date.now() + 7_200_000) }; } }, "@/lib/linkedin": {}, "@/lib/blueskyUpload": bluesky,
     "@/lib/pinterest": { refreshPinterestToken: refresh }, "@/lib/reconnectNotice": loadTs("src/lib/reconnectNotice.ts", { mocks: { "./supabaseAdmin": { supabaseAdmin: client }, "./email": email } }),
     "@/lib/nightlyJobAlert": { alertNightlyJob: async (report) => (alerts.push(report), true) },
   }, { env: { WORKER_SECRET: "s", NIGHTLY_FILE_CLEANUP: "on" } });
@@ -94,4 +97,35 @@ test("files Storage refused to delete are kept on record for the next night", as
   assert.equal(d.tables.uploads[0].storage_deleted, false);
   assert.equal(body.storage_cleanup.files_deleted, 0);
   assert.equal(body.storage_cleanup.errors, 1);
+});
+
+test("Bluesky: a post that renews the login at the same moment is not overwritten by the nightly run", async () => {
+  const row = acct("b1", { provider: "bluesky" });
+  let fake;
+  const bluesky = { resolveBlueskyPdsServiceUrl: async () => "https://pds.test", refreshBlueskySession: async (_url, used) => {
+    assert.equal(used, "r-b1");
+    // Two posts went out while this renewal was under way.
+    Object.assign(fake.platform_accounts[0], { access_token: "post-a", refresh_token: "post-r" });
+    return { accessJwt: "night-a", refreshJwt: "night-r" };
+  } };
+  const { d, body } = await nightly([row], { bluesky, expose: (tables) => { fake = tables; } });
+  assert.equal(d.tables.platform_accounts[0].refresh_token, "post-r");
+  assert.equal(body.failed, 0);
+});
+
+test("Bluesky: the renewed pair is saved, starting from the login saved now", async () => {
+  const bluesky = { resolveBlueskyPdsServiceUrl: async () => "https://pds.test", refreshBlueskySession: async () => ({ accessJwt: "night-a", refreshJwt: "night-r" }) };
+  const { d, body } = await nightly([acct("b1", { provider: "bluesky" })], { bluesky });
+  assert.deepEqual([d.tables.platform_accounts[0].access_token, d.tables.platform_accounts[0].refresh_token], ["night-a", "night-r"]);
+  assert.equal(body.refreshed, 1);
+});
+
+test("a login the key can't open is reported and doesn't stop the others", async () => {
+  const login = { SOCIAL_LOGIN_KEY: randomBytes(32).toString("base64") };
+  const { d, body, alerts, emails } = await nightly([acct("a1", { refresh_token: "cdlogin:v1:other-key" }), acct("a2")], { login });
+  assert.equal(d.tables.platform_accounts[1].refresh_token, "r2");
+  assert.equal(d.tables.platform_accounts[0].refresh_token, "cdlogin:v1:other-key");
+  assert.deepEqual([body.refreshed, body.failed], [1, 1]);
+  assert.deepEqual(emails, [], "the customer can't fix this");
+  assert.match(alerts[0].problem, /1 saved login could not be opened/);
 });

@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadTs, callRoute, nextServer, teamAuthAs } from "./harness.mjs";
 import { fakeSupabase } from "./fakeSupabase.mjs";
+import { protectLogins } from "../src/lib/socialLogins.ts";
 
 const HOUR = 3600_000;
 const account = (over) => ({ id: "a1", provider: "tiktok", team_id: "t", user_id: "u", platform_user_id: "open-1",
@@ -120,4 +121,19 @@ test("platforms without a call for one connection are left alone", async () => {
     assert.equal(r.sent.length, 0, provider);
     assert.deepEqual(r.left, []);
   }
+});
+
+test("an account whose saved login can't be opened still shows in Settings and can be disconnected", async () => {
+  const sealed = account({ refresh_token: "cdlogin:v1:other-key", access_token: "cdlogin:v1:other-key" });
+  const fake = fakeSupabase({ platform_accounts: [sealed], scheduled_posts: [] });
+  const supabaseAdmin = protectLogins(fake.client, {});
+  const route = loadTs("src/app/api/platform-accounts/route.ts", {
+    env, mocks: { "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin }, "./supabaseAdmin": { supabaseAdmin },
+      "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "u", role: "owner" }) },
+  });
+  const url = "https://clipdash.test/api/platform-accounts";
+  const list = await callRoute(route.GET, { url });
+  assert.deepEqual(list.body.data.map((a) => a.id), ["a1"]);
+  assert.equal((await callRoute(route.DELETE, { method: "DELETE", url: `${url}?id=a1` })).status, 200);
+  assert.deepEqual(fake.tables.platform_accounts, []);
 });

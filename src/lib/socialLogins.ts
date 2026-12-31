@@ -4,6 +4,8 @@ const FIELDS = ["access_token", "refresh_token", "page_access_token"] as const;
 const PREFIX = "cdlogin:v1:";
 const REFRESH_MATCH = Symbol.for("clipdash.refreshMatch");
 const ACCESS_MATCH = Symbol.for("clipdash.accessMatch");
+/** `error.code` of a read whose saved login can't be opened with this deployment's key. */
+export const UNREADABLE_LOGIN = "saved_login";
 type Row = Record<string, any>;
 type Config = { SOCIAL_LOGIN_MODE?: string; SOCIAL_LOGIN_KEY?: string };
 type Field = typeof FIELDS[number];
@@ -18,6 +20,21 @@ function key(config: Config) {
   const value = Buffer.from(encoded, "base64");
   if (value.length !== 32 || value.toString("base64") !== encoded) return unavailable();
   return value;
+}
+
+/**
+ * Stops a wrongly configured deployment before it goes live: the build loads every route. Without
+ * this, a platform would hand out a new one-time login that then could not be saved.
+ */
+export function checkLoginConfig(config: Config) {
+  const mode = config.SOCIAL_LOGIN_MODE;
+  if (mode && mode !== "encrypt" && mode !== "restore") {
+    throw new Error("SOCIAL_LOGIN_MODE must be encrypt, restore or not set");
+  }
+  if (!mode && !config.SOCIAL_LOGIN_KEY) return;
+  try { key(config); } catch {
+    throw new Error("SOCIAL_LOGIN_KEY must be 32 random bytes in base64");
+  }
 }
 
 function seal(field: Field, value: string, config: Config) {
@@ -80,7 +97,12 @@ export function protectLogins<T extends object>(db: T, config: Config): T {
         if (name === "then") {
           return (resolve: any, reject: any) => Promise.resolve(target).then((res: any) => {
             if (res.error || !res.data) return res;
-            return {...res, data:convert(res.data,false)};
+            // As a failed read, not a rejection: callers handle `error`, and a post is tried again.
+            try { return {...res, data:convert(res.data,false)}; }
+            catch (e: any) {
+              return {...res, data:null, count:null, status:500, statusText:"",
+                error:{name:"SavedLoginError", code:UNREADABLE_LOGIN, message:e.message, details:"", hint:""}};
+            }
           }).then(resolve,reject);
         }
         return (...args: any[]) => {
@@ -110,7 +132,7 @@ export async function convertLoginBatch(raw: any, config: Config, limit = 100) {
   if (mode !== "encrypt" && mode !== "restore") return unavailable();
   key(config);
   let cursor: string | undefined;
-  let changed = 0, skipped = 0;
+  let changed = 0, skipped = 0, unreadable = 0;
   while (changed + skipped < limit) {
     let read = raw.from("platform_accounts").select("id,access_token,refresh_token,page_access_token")
       .order("id",{ascending:true}).limit(250);
@@ -120,7 +142,9 @@ export async function convertLoginBatch(raw: any, config: Config, limit = 100) {
     for (const row of data) {
       cursor = row.id;
       const before = Object.fromEntries(FIELDS.map(field=>[field,row[field] ?? null]));
-      const after = transform(before,config,true);
+      let after: Row;
+      // One login this key can't open must not hold back the others, above all when restoring.
+      try { after = transform(before,config,true); } catch { unreadable++; continue; }
       if (!FIELDS.some(field => after[field] !== before[field])) continue;
       const saved = await raw.rpc("convert_saved_login", { account: row.id, previous: before, replacement: after });
       if (saved.error) return unavailable();
@@ -130,5 +154,6 @@ export async function convertLoginBatch(raw: any, config: Config, limit = 100) {
     }
     if (data.length < 250) break;
   }
+  if (unreadable) return unavailable();
   return {changed,skipped};
 }

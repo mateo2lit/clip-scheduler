@@ -2,12 +2,20 @@ import { randomBytes } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { protectLogins, convertLoginBatch } from "../src/lib/socialLogins.ts";
+import { protectLogins, convertLoginBatch, checkLoginConfig } from "../src/lib/socialLogins.ts";
 import { freshAccountToken } from "../src/lib/freshAccountToken.ts";
 
 const key = randomBytes(32).toString("base64");
 const config = {SOCIAL_LOGIN_MODE:"encrypt", SOCIAL_LOGIN_KEY:key};
 const original = {id:"one",access_token:"grant",refresh_token:"renew",page_access_token:"page"};
+
+/** A login that can't be opened is a failed read, like any other database error: never a rejection. */
+async function unreadable(read) {
+  const {data,error} = await read;
+  assert.equal(data,null);
+  assert.equal(error.code,"saved_login");
+  assert.match(error.message,/Saved login unavailable/);
+}
 
 function fixture(options=config, beforeSave = () => {}, failRead = 0) {
   let rows = [], last;
@@ -63,7 +71,7 @@ test("server account reads support legacy and encrypted tokens, preserving the r
   assert.notEqual(a.refresh_token,"next");
   assert.equal((await account().select("*").maybeSingle()).data.refresh_token,"next");
   a.refresh_token=a.access_token;
-  await assert.rejects(async()=>await account().select("*"),/Saved login unavailable/);
+  await unreadable(account().select("*"));
 });
 
 test("keys never silently degrade a write, and other tables use the ordinary client", async()=>{
@@ -76,7 +84,7 @@ test("keys never silently degrade a write, and other tables use the ordinary cli
   await f.db.from("platform_accounts").insert(original);
   assert.deepEqual(f.rows()[0],original);
   f.rows()[0].refresh_token="cdlogin:v1:invalid";
-  await assert.rejects(async()=>await f.db.from("platform_accounts").select("*"),/Saved login unavailable/);
+  await unreadable(f.db.from("platform_accounts").select("*"));
   const other=fixture();
   await other.db.from("something_else").insert(original);
   assert.deepEqual(other.rows()[0],original);
@@ -192,4 +200,27 @@ test("a failed conflict reread retries the lookup without spending the login twi
   assert.equal(calls,1);
   assert.equal(f.saves.length,2);
   assert.equal((await f.db.from("platform_accounts").select("*").maybeSingle()).data.refresh_token,"next");
+});
+
+test("a wrong setting stops the deployment instead of losing the next renewed login", () => {
+  for (const good of [{}, {SOCIAL_LOGIN_KEY:key}, config, {...config,SOCIAL_LOGIN_MODE:"restore"}]) checkLoginConfig(good);
+  for (const bad of [{SOCIAL_LOGIN_MODE:"encrypt"}, {...config,SOCIAL_LOGIN_KEY:key+"\n"}, {SOCIAL_LOGIN_KEY:"short"},
+                     {...config,SOCIAL_LOGIN_MODE:"on"}, {...config,SOCIAL_LOGIN_MODE:"encrypt "}]) {
+    assert.throws(()=>checkLoginConfig(bad), e=>/SOCIAL_LOGIN_(MODE|KEY) must/.test(e.message) && !e.message.includes(key));
+  }
+});
+
+test("one login this key can't open doesn't hold back restoring the others", async () => {
+  const good = await protectedCopy();
+  const other = fixture({...config,SOCIAL_LOGIN_KEY:randomBytes(32).toString("base64")});
+  await other.db.from("platform_accounts").insert(original);
+  const foreign = {...other.rows()[0]};
+  const rows = [{...foreign,id:"a"},{...good,id:"b"}];
+  const raw = {
+    from:()=>({select:()=>({order:()=>({limit:()=>({data:rows})})})}),
+    rpc:async(_,args)=>{ Object.assign(rows.find(r=>r.id===args.account),args.replacement); return {data:true}; },
+  };
+  await assert.rejects(convertLoginBatch(raw,{...config,SOCIAL_LOGIN_MODE:"restore"}),/Saved login unavailable/);
+  assert.equal(rows[1].refresh_token,"renew");
+  assert.equal(rows[0].refresh_token,foreign.refresh_token);
 });

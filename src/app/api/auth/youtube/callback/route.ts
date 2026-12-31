@@ -106,7 +106,8 @@ async function handler(req: Request): Promise<NextResponse> {
       .eq("platform_user_id", channelId)
       .maybeSingle();
 
-    if (existing.error) return redirectError(req, "save_failed");
+    // Reconnecting must work when the old login can't be read, as long as there is a new one.
+    if (existing.error && !newRefreshToken) return redirectError(req, "save_failed");
 
     const preservedRefreshToken = existing.data?.refresh_token ?? null;
     const refreshTokenToStore = newRefreshToken || preservedRefreshToken;
