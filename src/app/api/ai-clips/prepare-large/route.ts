@@ -119,6 +119,9 @@ export async function POST(req: Request) {
         notify_email,
       });
 
+    if (insertErr?.code === "23505") return NextResponse.json(
+      { ok: false, error: "Another project just started. Open it from AI Clips." }, { status: 409 }
+    );
     if (insertErr) {
       return NextResponse.json(
         { ok: false, error: "Couldn't create the project. Please try again." },

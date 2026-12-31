@@ -163,6 +163,11 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           mkdir -p /tmp/chunks /tmp/results
+          # A cancelled project keeps no runners busy: batches that haven't started do nothing.
+          STATUS=$(curl -fsS --retry 2 --max-time 20 "${SUPABASE_URL}/rest/v1/ai_clip_jobs?id=eq.${JOB_ID}&select=status" \
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" | jq -r '.[0].status') || STATUS=""
+          if [ "$STATUS" = failed ] || [ "$STATUS" = done ]; then echo "Project closed"; exit 1; fi
           curl -sS -X PATCH \
             "${SUPABASE_URL}/rest/v1/ai_clip_audio_chunks?job_id=eq.${JOB_ID}&chunk_index=gte.${BATCH_FIRST}&chunk_index=lte.${BATCH_LAST}" \
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \

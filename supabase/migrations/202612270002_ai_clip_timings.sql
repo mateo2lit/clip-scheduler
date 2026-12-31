@@ -7,6 +7,7 @@ create table if not exists public.ai_clip_timings (
 );
 alter table public.ai_clip_timings enable row level security;
 revoke all on public.ai_clip_timings from anon, authenticated;
+grant select on public.ai_clip_timings to service_role;
 create or replace function public.record_clip_progress() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin

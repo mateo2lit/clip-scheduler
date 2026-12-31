@@ -32,6 +32,8 @@ def encode(source, path, start, end):
         "ffmpeg", "-nostdin", "-loglevel", "error", "-ss", str(start), "-i", str(source),
         "-t", str(end - start), "-map", "0:v:0", "-map", "0:a:0?",
         "-abort_on", "empty_output_stream", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+        # TikTok and Instagram refuse more than 60 frames per second
+        "-fpsmax", "60",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart",
         str(path), "-y"], check=True, timeout=600, capture_output=True)

@@ -47,10 +47,10 @@ function browser(over = {}) {
 
 // A real MP4 container with synthetic sample payloads. The transfer code
 // remuxes them without invoking a browser decoder or a native video tool.
-function recording(fastStart = false, reorder = false) {
+function recording(fastStart = false, reorder = false, rotation = 0) {
   const target = new mux.ArrayBufferTarget();
   const m = new mux.Muxer({target, fastStart: fastStart ? "in-memory" : false,
-    video: { codec:"avc", width:320, height:240 },
+    video: { codec:"avc", width:320, height:240, rotation },
     audio: { codec:"aac", numberOfChannels:2, sampleRate:48000 },
   });
   for (let i=0; i<12; i++) {
@@ -80,6 +80,21 @@ test("reordered H.264 frames retain presentation order and both remuxed tracks s
       const times = samples.map(s=>s.cts/s.timescale);
       assert.deepEqual(times, track.type==="video" ? [0,0.75,0.25,0.5] : [0,0.25,0.5,0.75]);
     }
+  }
+});
+
+test("a clip from an upright phone recording keeps the turn, so it doesn't play sideways", async () => {
+  const {load} = browser();
+  const matrix = async blob => {
+    const mp4 = mp4box.createFile();
+    const info = await load("audioExtractor").primeMp4WithMoov(blob, mp4);
+    return Array.from(mp4.getTrackById(info.tracks.find(t => t.type === "video").id).tkhd.matrix);
+  };
+  for (const rotation of [0, 90, 180, 270]) {
+    const file = recording(false, false, rotation);
+    const source = await load("clipEncoder").openClipSource(file);
+    const {blob} = await source.encode({startSec:1, endSec:2});
+    assert.deepEqual(await matrix(blob), await matrix(file), rotation + " degrees");
   }
 });
 

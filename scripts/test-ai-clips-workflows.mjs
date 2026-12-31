@@ -318,6 +318,21 @@ subprocess.run = lambda *a, **k: N(stdout="7200.0")
 
 const bash = spawnSync("bash", ["-c", "echo 1"], { encoding: "utf8" }).stdout?.trim() === "1";
 
+test("audio batches of a closed project end before any download", { skip: !bash && "no bash here" }, () => {
+  const run = steps("ai-clips-transcribe-chunk.yml", "transcribe").find((s) => s.name === "Download chunks").run;
+  for (const [answer, goesOn] of [['[{"status":"failed"}]', false], ['[{"status":"transcribing"}]', true], ["", true]]) {
+    const dir = tmp();
+    const stubs = `
+curl() { case "$*" in *select=status*) printf '%s' '${answer}'; [ -n '${answer}' ];; *PATCH*) echo patched >> "${dir}/calls";; *) echo download >> "${dir}/calls";; esac; }
+jq() { sed -n 's/.*"status":"\\([a-z]*\\)".*/\\1/p'; }
+SUPABASE_URL=https://db.test SUPABASE_SERVICE_ROLE_KEY=k JOB_ID=job-1 BATCH_FIRST=0 BATCH_LAST=1
+`;
+    const out = spawnSync("bash", ["-e"], { input: stubs + run.replaceAll("\r\n", "\n").replaceAll("/tmp/", `${dir}/`), encoding: "utf8" });
+    assert.equal(out.status, goesOn ? 0 : 1, answer + out.stderr);
+    assert.equal(fs.existsSync(`${dir}/calls`), goesOn, answer);
+  }
+});
+
 /**
  * Runs the link step with the link guard and yt-dlp replaced by stubs that exit with these codes.
  * `length` is what yt-dlp says the video lasts in seconds, `left` the team's minutes.

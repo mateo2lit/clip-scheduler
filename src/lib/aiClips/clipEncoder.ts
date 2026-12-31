@@ -11,6 +11,7 @@
 // only cut on keyframes; for typical exports that is at most a couple of seconds early.
 
 import { createFile, DataStream, Endianness } from "mp4box";
+import type { TransformationMatrix } from "mp4-muxer";
 import { findAudioSpecificConfig, primeMp4WithMoov } from "@/lib/aiClips/audioExtractor";
 import { planReads, type AacSample } from "@/lib/aiClips/aacChunks";
 
@@ -30,6 +31,14 @@ function trackOrigin(track: any, movieTimescale: number, timescale: number): num
     delay += edit.segment_duration / movieTimescale;
   }
   return 0;
+}
+
+/** The turn a phone stores for an upright recording. A copied clip needs it too, or it plays sideways. */
+function displayMatrix(track: any): TransformationMatrix | undefined {
+  const matrix = track?.tkhd?.matrix;
+  if (matrix?.length !== 9) return undefined;
+  // Stored as whole numbers: 2.30 fixed point in the last column, 16.16 in the others.
+  return Array.from(matrix as number[], (v, i) => (v | 0) / (i % 3 === 2 ? 2 ** 30 : 2 ** 16)) as TransformationMatrix;
 }
 
 /** Build the potentially large sample tables just once for a whole batch. */
@@ -55,11 +64,12 @@ export async function openClipSource(file: Blob, signal?: AbortSignal) {
   // that clock, accounting for H.264 reordering and AAC encoder priming.
   const videoOffset = trackOrigin(aTrak, info.timescale, audioTrack.timescale)
     - trackOrigin(vTrak, info.timescale, videoTrack.timescale);
-  const index = { videoTrack, vEntry, vSamples, audioTrack, asc, aSamples, videoOffset };
+  const index = { rotation: displayMatrix(vTrak), videoTrack, vEntry, vSamples, audioTrack, asc, aSamples, videoOffset };
   return { durationSec: info.duration / info.timescale, encode: (opts: EncodeClipOptions) => cutClip(file, index, opts, signal) };
 }
 
 type ClipIndex = {
+  rotation?: TransformationMatrix;
   videoOffset: number;
   videoTrack: import("mp4box").Track;
   vEntry: any;
@@ -73,7 +83,7 @@ type ClipIndex = {
 /** A single unusable segment should not prevent other moments from being saved. */
 export class MomentCutError extends Error {}
 
-async function cutClip(file: Blob, { videoTrack, vEntry, vSamples, audioTrack, asc, aSamples, videoOffset }: ClipIndex,
+async function cutClip(file: Blob, { rotation, videoTrack, vEntry, vSamples, audioTrack, asc, aSamples, videoOffset }: ClipIndex,
   opts: EncodeClipOptions, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const cut = selectClipSamples(vSamples, aSamples, opts.startSec, opts.endSec, videoOffset);
@@ -83,7 +93,7 @@ async function cutClip(file: Blob, { videoTrack, vEntry, vSamples, audioTrack, a
   const { Muxer, ArrayBufferTarget } = await import("mp4-muxer");
   const muxer = new Muxer({
     target: new ArrayBufferTarget(),
-    video: { codec: "avc", width: videoTrack.video?.width ?? 1920, height: videoTrack.video?.height ?? 1080 },
+    video: { codec: "avc", width: videoTrack.video?.width ?? 1920, height: videoTrack.video?.height ?? 1080, rotation },
     audio: { codec: "aac", numberOfChannels: audioTrack.audio?.channel_count ?? 2, sampleRate: audioTrack.audio?.sample_rate ?? 48000 },
     // Reserve moov space up front: same fast-start file as "in-memory" without holding
     // every chunk a second time until finalize.
