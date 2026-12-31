@@ -23,17 +23,30 @@ export function introductory(team: Team | null) {
   return !!team && (team.plan_status === "inactive" || (team.plan_status == null && "stripe_subscription_id" in team)) && !team.trial_ends_at && !team.stripe_subscription_id;
 }
 
-export async function freeSlots(db: Db, teamId: string, team: Team | null) {
+// Null when there are no free posts: the team has or had a plan, or the
+// migration hasn't run. Any other failed read throws, because not knowing must
+// never fail a post or remove an uploaded video.
+export async function readFreeSlots(db: Db, teamId: string, team: Team | null) {
   if (!introductory(team)) return null;
-  try {
-    const { data, error } = await db.from("free_post_slots").select("batch,post_id").eq("team_id", teamId);
-    return error || !Array.isArray(data) ? null : data as {batch:string; post_id:string}[];
-  } catch { return null; }
+  const { data, error } = await db.from("free_post_slots").select("batch,post_id").eq("team_id", teamId);
+  if (!error && Array.isArray(data)) return data as {batch:string; post_id:string}[];
+  if (error && ["42P01", "PGRST205"].includes(error.code)) return null;
+  throw new Error("Couldn't check your free posts. Please try again.");
+}
+
+export async function freeSlots(db: Db, teamId: string, team: Team | null) {
+  try { return await readFreeSlots(db, teamId, team); } catch { return null; }
+}
+
+const remainingOf = (slots: {batch:string}[] | null) =>
+  slots ? Math.max(0, 3 - new Set(slots.map(row => row.batch)).size) : 0;
+
+export async function readFreeRemaining(db: Db, teamId: string, team: Team | null) {
+  return remainingOf(await readFreeSlots(db, teamId, team));
 }
 
 export async function freeRemaining(db: Db, teamId: string, team: Team | null) {
-  const slots = await freeSlots(db, teamId, team);
-  return slots ? Math.max(0, 3 - new Set(slots.map(row => row.batch)).size) : 0;
+  return remainingOf(await freeSlots(db, teamId, team));
 }
 
 export function paidLink(post: any) {

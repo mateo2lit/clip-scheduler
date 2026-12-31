@@ -1,4 +1,4 @@
-import { freeRemaining } from "@/lib/freePosts";
+import { readFreeRemaining } from "@/lib/freePosts";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
@@ -33,7 +33,7 @@ export async function POST(req: Request) {
     }
 
     // Space that can't be read is no reason to stop an upload; create checks it again.
-    const refusal = ((await freeRemaining(supabaseAdmin, teamId, team)) > 0 ? null : planRefusal(team)) ?? spaceRefusal(size, (await activeStorageBytes(supabaseAdmin, teamId)) ?? 0, team?.plan);
+    const refusal = ((await readFreeRemaining(supabaseAdmin, teamId, team)) > 0 ? null : planRefusal(team)) ?? spaceRefusal(size, (await activeStorageBytes(supabaseAdmin, teamId)) ?? 0, team?.plan);
     if (refusal) return NextResponse.json({ ok: false, error: refusal.error }, { status: refusal.status });
     return NextResponse.json({ ok: true });
   } catch (e: any) {
