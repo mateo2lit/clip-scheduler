@@ -93,6 +93,14 @@ test("a failed allowance, active-project or plan lookup cannot reserve a project
   }
 });
 
+test("a large project that loses a race for the team's one place is told so",async()=>{
+  const db=fakeDb({teams:()=>({data:team}),
+    ai_clip_jobs:q=>q.ops.includes("insert")?{error:{code:"23505"}}:{data:[]}});
+  const result=await run("prepare-large",db,{body:{source_duration_minutes:35}});
+  assert.equal(result.status,409);
+  assert.match(result.body.error,/Another project just started/);
+});
+
 test("a recheck of a longer recording waits for the monthly usage query",async()=>{
   const db=fakeDb({
     ai_clip_jobs:q=>q.ops.includes("gte")?{data:null,error:{}}:{data:{...original,source_duration_minutes:1}},
