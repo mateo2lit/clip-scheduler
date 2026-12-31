@@ -1,5 +1,5 @@
 // src/lib/supabaseAdmin.ts
-import { protectLogins, convertLoginBatch } from "./socialLogins";
+import { protectLogins, convertLoginBatch, checkLoginConfig } from "./socialLogins";
 import { createClient } from "@supabase/supabase-js";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -24,6 +24,7 @@ const loginConfig = {
   SOCIAL_LOGIN_MODE: process.env.SOCIAL_LOGIN_MODE,
   SOCIAL_LOGIN_KEY: process.env.SOCIAL_LOGIN_KEY,
 };
+checkLoginConfig(loginConfig);
 export const supabaseAdmin = protectLogins(raw, loginConfig);
 
 export async function maintainSavedLogins() {
