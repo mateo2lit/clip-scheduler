@@ -1,4 +1,4 @@
-import { introductory, reserved } from "@/lib/freePosts";
+import { freePostRefusal, introductory, paidLink, readFreeSlots } from "@/lib/freePosts";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { uploadSupabaseVideoToYouTube, setYouTubeThumbnail, CATEGORY_IDS } from "@/lib/youtubeUpload";
@@ -101,6 +101,8 @@ const CLAIM_DEADLINE_MS = 110_000;
 const CHECK_PHASE_MS = 45_000;
 /** Longest wait for YouTube's answer about an upload. The other platforms' libraries have their own. */
 const YOUTUBE_STATUS_TIMEOUT_MS = 15_000;
+/** A video YouTube still doesn't know this long after taking it was removed: nothing is left to wait for. */
+const YOUTUBE_MISSING_MS = 24 * 60 * 60 * 1000;
 /** After this many checks without an answer, a platform isn't asked again in the same run. */
 const SILENT_AFTER = 2;
 /** A run can't live past maxDuration, so a post another run claimed longer ago isn't being sent any more. */
@@ -515,7 +517,10 @@ async function checkYouTube(post: any, defaultBucket: string): Promise<Processin
     id: [post.ig_container_id],
   }));
   const video = resp.data.items?.[0];
-  if (!video) return { status: "processing" };
+  if (!video) {
+    if (Date.now() - Date.parse(post.ig_container_created_at ?? "") < YOUTUBE_MISSING_MS) return { status: "processing" };
+    return { status: "failed", rejected: true, error: "YouTube video not found after upload. It may have been removed." };
+  }
   const processing = video.processingDetails;
   const uploadStatus = video.status?.uploadStatus;
   if (processing?.processingStatus === "failed" || ["failed", "rejected", "deleted"].includes(uploadStatus ?? "")) {
@@ -607,7 +612,7 @@ function publishFailure(provider: string, e: any, sent: boolean): ProcessingOutc
 }
 
 async function checkX(post: any, claim: ProcessingClaim): Promise<ProcessingOutcome> {
-  if (await planEndedFor(post)) throw new Error(PLAN_ENDED_MESSAGE);
+  if (await planEndedFor(post)) return { status: "failed", error: PLAN_ENDED_MESSAGE };
   const { acct, failure } = await loadProcessingAccount(post, "access_token, refresh_token, expiry");
   if (failure) return failure;
   if (!acct.refresh_token) return { status: "failed", error: reconnectToConfirmMessage("x") };
@@ -743,17 +748,26 @@ async function fillTikTokPostIds(): Promise<void> {
   }
 }
 
-/** True when the plan of the post's team ended. When that can't be read, the post goes out. */
+/**
+ * True when the plan of the post's team ended. When that can't be read, the post goes out. A team on
+ * its free posts needs this one reserved; when that can't be read it throws, to try again next run.
+ */
 async function planEndedFor(post: any): Promise<boolean> {
   if (!post.team_id) return false;
+  let team: any;
   try {
-    const { data: team, error } = await supabaseAdmin.from("teams").select("*").eq("id", post.team_id).maybeSingle();
-    if (error) console.error("[worker] plan not read:", error.message);
-    return !error && (introductory(team) || planEnded(team?.plan_status)) && !(await reserved(supabaseAdmin, post, team));
+    const { data, error } = await supabaseAdmin.from("teams").select("*").eq("id", post.team_id).maybeSingle();
+    if (error) throw error;
+    team = data;
   } catch (e: any) {
     console.error("[worker] plan not read:", e?.message);
     return false;
   }
+  if (!introductory(team)) return planEnded(team?.plan_status);
+  if (paidLink(post)) return true;
+  const slots = await readFreeSlots(supabaseAdmin, post.team_id, team)
+    .catch((e: any) => { throw readFailed("this workspace's free posts", e?.message); });
+  return !slots?.some((slot) => slot.post_id === post.id);
 }
 
 /** True when another run is sending a post on this account right now. */
@@ -1187,6 +1201,13 @@ async function runWorker(req: Request) {
       if (!postId) claimQuery = claimQuery.lte("scheduled_for", nowIso);
       const { data: claimedRows, error: claimErr } = await claimQuery.select("*");
 
+      // The free posts rule refuses this post, and would on every run: say why instead of asking again.
+      const refusal = claimErr ? freePostRefusal(claimErr.message) : null;
+      if (refusal) {
+        await markFailed(post, refusal.error, { from: claimStatuses });
+        results.push({ id: post.id, ok: false, error: refusal.error });
+        return;
+      }
       if (claimErr) {
         // Nothing was sent and the post is still scheduled, so the next run picks it up.
         console.error(`[worker] could not claim post ${post.id}:`, claimErr.message);
@@ -1234,7 +1255,19 @@ async function runWorker(req: Request) {
           .select("render_status, render_started_at")
           .eq("id", post.upload_id)
           .maybeSingle();
-        if (renderGate(up, Date.now()) === "fail") throw new Error(RENDER_FAILED_MESSAGE);
+        const gate = renderGate(up, Date.now());
+        if (gate === "fail") throw new Error(RENDER_FAILED_MESSAGE);
+        // Somebody retried the render since the check before the claim: back to waiting for it.
+        if (gate === "wait") {
+          const { error } = await supabaseAdmin
+            .from("scheduled_posts")
+            .update({ status: "scheduled", last_error: beforeClaim.status === "scheduled" ? beforeClaim.last_error : null })
+            .eq("id", post.id)
+            .eq("status", "posting");
+          if (error) throw readFailed("this post's video", error.message);
+          results.push({ id: post.id, ok: true, skipped: true, reason: "waiting_for_render" });
+          return;
+        }
       }
 
       const isTextPost = (post as any).post_type === "text";
