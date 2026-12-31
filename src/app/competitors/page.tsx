@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/app/login/supabaseClient";
+import { leaveWhenPaused } from "@/lib/teamMe";
 import { Question, Warning, Users, X as XIcon } from "@phosphor-icons/react/dist/ssr";
 import {
   LineChart,
@@ -92,9 +93,9 @@ export default function CompetitorsPage() {
   async function loadCompetitors(token: string) {
     setLoading(true);
     try {
-      const res = await fetch("/api/competitors", {
+      const res = await leaveWhenPaused(await fetch("/api/competitors", {
         headers: { Authorization: `Bearer ${token}` },
-      });
+      }));
       const json = await res.json();
       if (json.ok) {
         setCompetitors(json.competitors || []);

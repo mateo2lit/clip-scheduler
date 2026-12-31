@@ -13,6 +13,7 @@ import { SourceMark } from "@/components/ai-clips/SourceMark";
 import { mkvDuration } from "@/lib/aiClips/mkvDuration";
 import { stageFile } from "@/lib/aiClips/sourceTransfer";
 import { pollJob } from "@/lib/aiClips/pollJob";
+import { leaveWhenPaused } from "@/lib/teamMe";
 import type { VideoTracks } from "@/lib/aiClips/largeFileSupport";
 import { loadCaptionStyle, saveCaptionStyle } from "@/app/ai-clips/captionStylePref";
 
@@ -330,7 +331,7 @@ function Projects({authToken,initialToken,freshToken}:ClipAccess) {
 
       const jobsRequest = fetch("/api/ai-clips", { headers: { Authorization: `Bearer ${token}` } }).catch(()=>null);
       try {
-        const planRes = await fetch("/api/team/plan", { headers: { Authorization: `Bearer ${token}` } });
+        const planRes = await leaveWhenPaused(await fetch("/api/team/plan", { headers: { Authorization: `Bearer ${token}` } }));
         const planJson = await planRes.json();
         if (!planRes.ok || !planJson.plan) throw new Error();
         setPlanOk(planJson.plan === "team" && (planJson.plan_status === "active" || planJson.plan_status === "trialing"));

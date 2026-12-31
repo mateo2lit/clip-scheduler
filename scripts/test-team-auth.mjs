@@ -99,3 +99,18 @@ test("a downgrade pauses both extra roles, keeps the owner and automatically res
   role="owner";plan.plan="creator";
   assert.equal((await getTeamContext(req)).ok,true);
 });
+
+test("only a paused workspace opens the paused page, and callers can still read the reply",async()=>{
+  const {leaveWhenPaused}=await import("../src/lib/teamMe.ts");
+  const opened=[];
+  globalThis.window={location:{replace:(url)=>opened.push(url)}};
+  try {
+    for(const [body,status] of [[{ok:true},200],[{ok:false,error:"Team plan only"},403],["busy",403]]){
+      assert.deepEqual(await (await leaveWhenPaused(Response.json(body,{status}))).json(),body);
+    }
+    assert.deepEqual(opened,[]);
+    const reply=await leaveWhenPaused(Response.json({code:"team_paused"},{status:403}));
+    assert.deepEqual(opened,["/dashboard/paused"]);
+    assert.equal((await reply.json()).code,"team_paused");
+  } finally {delete globalThis.window;}
+});

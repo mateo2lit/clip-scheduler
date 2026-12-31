@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/app/login/supabaseClient";
+import { leaveWhenPaused } from "@/lib/teamMe";
 import { ArrowDown, ArrowUp, Camera, Plus, X as XIcon } from "@phosphor-icons/react/dist/ssr";
 import { AppNav } from "@/components/AppNav";
 
@@ -46,6 +47,7 @@ export default function LinkInBioSettingsPage() {
       const json = await fetch("/api/bio", {
         headers: { Authorization: `Bearer ${auth.session.access_token}` },
       })
+        .then(leaveWhenPaused)
         .then((res) => res.json())
         .catch(() => null);
 
