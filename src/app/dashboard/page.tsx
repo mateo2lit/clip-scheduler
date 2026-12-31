@@ -99,7 +99,8 @@ export default function DashboardPage() {
           headers: { Authorization: `Bearer ${token}` },
         });
         const onbJson = await onbRes.json().catch(() => ({}));
-        if (!onbJson.completed) {
+        // A paused teammate is refused here too. They have nothing to set up: teamMe explains it.
+        if (!onbJson.completed && onbJson.code !== "team_paused") {
           window.location.href = "/onboarding";
           return;
         }

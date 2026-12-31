@@ -1,5 +1,7 @@
 -- One reservation per destination. Keep successes even after a post is removed.
 begin;
+-- Give up rather than hold up live traffic behind a long query. Safe to run again.
+set local lock_timeout = '5s';
 create table if not exists public.free_post_slots (
   team_id uuid not null references public.teams(id) on delete cascade,
   post_id uuid primary key,
@@ -36,9 +38,15 @@ begin
   end if;
   -- Rechecking an existing upload goes straight from failed to ig_processing.
   if new.status not in ('scheduled','posting','processing','ig_processing') or new.team_id is null then return new; end if;
+  -- Disconnecting an account clears this column on posts still being processed.
+  -- The slot stays with the account it was reserved for, so another account
+  -- can't take it over, and a post without an account can't be published.
+  if tg_op = 'UPDATE' and new.platform_account_id is null then return new; end if;
   -- Hold the workspace row until the entire write commits, including on retry.
+  -- Not "for update": every insert already holds a key share on this row through
+  -- its foreign key, so two inserts at once would each wait for the other.
   perform 1 from public.teams t where t.id = new.team_id and coalesce(t.plan_status,'inactive') = 'inactive'
-    and t.stripe_subscription_id is null and t.trial_ends_at is null for update;
+    and t.stripe_subscription_id is null and t.trial_ends_at is null for no key update;
   if not found then return new; end if;
 
   -- A failed destination releases its reservation. A retry of that same post

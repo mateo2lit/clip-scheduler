@@ -210,6 +210,31 @@ test("free post refusals explain how to recover on create, edit, retry and reche
   }
 });
 
+test("create: a plan or free posts that can't be read ask to try again, never to subscribe", async () => {
+  const down = { data: null, error: { code: "57014", message: "statement timeout" } };
+  const missing = { data: null, error: { code: "PGRST205", message: "no such table" } };
+  const free = { data: { id: "t", plan_status: "inactive" } };
+  for (const [teams, slots, status, reason] of [
+    [down, { data: [] }, 503, /try again/],
+    [free, down, 503, /try again/],
+    [free, missing, 403, /Subscribe/], // the code is live before the migration: as it was without free posts
+  ]) {
+    const db = fakeDb({ teams: () => teams, free_post_slots: () => slots });
+    const mocks = { "next/server": nextServer, "@/lib/supabaseAdmin": { supabaseAdmin: db }, "@/lib/teamAuth": teamAuthAs({ teamId: "t", userId: "u", role: "owner" }) };
+    const { POST } = loadTs("src/app/api/scheduled-posts/create/route.ts", { now: NOW, mocks });
+    const result = await callRoute(POST, { method: "POST", body: {} });
+    assert.equal(result.status, status);
+    assert.match(result.body.error, reason);
+    assert.equal(db.queries.some((q) => q.table === "scheduled_posts"), false);
+
+    if (teams === down) continue;
+    const plan = loadTs("src/app/api/team/plan/route.ts", { mocks: { ...mocks, "@/lib/stripe": {} } });
+    const answer = await callRoute(plan.GET, { method: "GET" });
+    assert.equal(answer.status, slots === missing ? 200 : 500, "the pages keep their controls open when they don't know");
+    if (slots === missing) assert.equal(answer.body.free_remaining, 0);
+  }
+});
+
 test("retry: a post that may be live needs a yes; without it nothing changes", async () => {
   for (const over of [{ provider: "facebook" }, { provider: "x", ig_container_id: "m1" }]) {
     const unasked = await retry({ ...over, last_error: MAYBE_POSTED_MESSAGE });

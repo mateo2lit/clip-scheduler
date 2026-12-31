@@ -1,4 +1,4 @@
-import { freeRemaining } from "@/lib/freePosts";
+import { readFreeRemaining } from "@/lib/freePosts";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getTeamContext } from "@/lib/teamAuth";
@@ -53,7 +53,7 @@ export async function GET(req: Request) {
       billing_interval: billing?.billingInterval ?? null,
       price_amount: billing?.priceAmount ?? null,
       posted_count: postedCount,
-      free_remaining: await freeRemaining(supabaseAdmin, teamId, team),
+      free_remaining: await readFreeRemaining(supabaseAdmin, teamId, team),
     });
   } catch (err: any) {
     console.error("GET /api/team/plan error:", err);

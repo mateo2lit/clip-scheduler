@@ -1,5 +1,7 @@
 -- Only narrows existing browser policies. Membership and content remain in place.
 begin;
+-- Give up rather than hold up live traffic behind a long query. Safe to run again.
+set local lock_timeout = '5s';
 create or replace function public.workspace_seat_paused(workspace text)
 returns boolean language sql stable security definer set search_path = '' as $$
   select exists (
