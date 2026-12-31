@@ -163,84 +163,86 @@ export default function ThumbnailBackfillPage() {
   const processed = (counts.done ?? 0) + (counts.failed ?? 0);
 
   return (
-    <main className="min-h-screen bg-[#050505] text-white px-8 py-12 max-w-2xl mx-auto">
-      <h1 className="text-2xl font-semibold mb-2">Thumbnail Backfill</h1>
-      <p className="text-white/40 text-sm mb-8">
-        Generates thumbnails for existing uploads that don&apos;t have one. Processes videos in your browser — keep this tab open while it runs.
-      </p>
+    <main className="min-h-screen bg-[#050505] text-white px-4 py-8 sm:py-12">
+      <div className="mx-auto max-w-2xl">
+        <h1 className="text-2xl font-semibold mb-2">Thumbnail Backfill</h1>
+        <p className="text-white/40 text-sm mb-8">
+          Generates thumbnails for existing uploads that don&apos;t have one. Processes videos in your browser — keep this tab open while it runs.
+        </p>
 
-      <div className="flex items-center gap-4 mb-8">
-        <label className="text-sm text-white/60">
-          Last{" "}
-          <select
-            value={days}
-            onChange={e => setDays(Number(e.target.value))}
-            className="bg-white/10 border border-white/10 rounded px-2 py-0.5 text-white text-sm mx-1"
-            disabled={running}
-          >
-            {[7, 14, 30, 60, 90].map(d => <option key={d} value={d}>{d} days</option>)}
-          </select>
-          of uploads
-        </label>
-        {!running && (
-          <button
-            onClick={run}
-            className="rounded-full bg-white text-black text-sm font-semibold px-5 py-2 hover:bg-white/90 transition-colors"
-          >
-            {done && results.length > 0 ? "Run again" : "Generate thumbnails"}
-          </button>
+        <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+          <label className="text-sm text-white/60">
+            Last{" "}
+            <select
+              value={days}
+              onChange={e => setDays(Number(e.target.value))}
+              className="bg-white/10 border border-white/10 rounded-lg min-h-11 px-2 text-white text-sm mx-1"
+              disabled={running}
+            >
+              {[7, 14, 30, 60, 90].map(d => <option key={d} value={d}>{d} days</option>)}
+            </select>
+            of uploads
+          </label>
+          {!running && (
+            <button
+              onClick={run}
+              className="rounded-full bg-white text-black text-sm font-semibold px-5 min-h-11 hover:bg-white/90 transition-colors"
+            >
+              {done && results.length > 0 ? "Run again" : "Generate thumbnails"}
+            </button>
+          )}
+          {running && (
+            <button
+              onClick={() => { abortRef.current = true; }}
+              className="rounded-full border border-white/20 text-white/60 text-sm px-5 py-2 hover:border-white/40 transition-colors"
+            >
+              Stop
+            </button>
+          )}
+        </div>
+
+        {results.length > 0 && (
+          <>
+            {running && (
+              <div className="mb-4">
+                <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-blue-500 transition-all duration-300"
+                    style={{ width: `${results.length > 0 ? (processed / results.length) * 100 : 0}%` }}
+                  />
+                </div>
+                <p className="text-xs text-white/40 mt-1">{processed} / {results.length}</p>
+              </div>
+            )}
+            {done && (
+              <p className="text-sm text-white/60 mb-4">
+                Done — {counts.done ?? 0} succeeded, {counts.failed ?? 0} failed
+              </p>
+            )}
+            <div className="space-y-1">
+              {results.map(r => (
+                <div key={r.uploadId} className="flex items-center gap-3 py-1.5 border-b border-white/[0.04]">
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${
+                    r.status === "done" ? "bg-green-400" :
+                    r.status === "failed" ? "bg-red-400" :
+                    r.status === "processing" ? "bg-amber-400 animate-pulse" :
+                    "bg-white/20"
+                  }`} />
+                  <span className="text-sm text-white/70 flex-1 truncate">{r.title}</span>
+                  {r.status === "failed" && r.error && (
+                    <span className="text-[10px] text-red-400/70 truncate max-w-[200px]">{r.error}</span>
+                  )}
+                  <span className="text-[10px] text-white/30 shrink-0 capitalize">{r.status}</span>
+                </div>
+              ))}
+            </div>
+          </>
         )}
-        {running && (
-          <button
-            onClick={() => { abortRef.current = true; }}
-            className="rounded-full border border-white/20 text-white/60 text-sm px-5 py-2 hover:border-white/40 transition-colors"
-          >
-            Stop
-          </button>
+
+        {done && results.length === 0 && (
+          <p className="text-white/40 text-sm">No uploads found without thumbnails in the last {days} days.</p>
         )}
       </div>
-
-      {results.length > 0 && (
-        <>
-          {running && (
-            <div className="mb-4">
-              <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-blue-500 transition-all duration-300"
-                  style={{ width: `${results.length > 0 ? (processed / results.length) * 100 : 0}%` }}
-                />
-              </div>
-              <p className="text-xs text-white/40 mt-1">{processed} / {results.length}</p>
-            </div>
-          )}
-          {done && (
-            <p className="text-sm text-white/60 mb-4">
-              Done — {counts.done ?? 0} succeeded, {counts.failed ?? 0} failed
-            </p>
-          )}
-          <div className="space-y-1">
-            {results.map(r => (
-              <div key={r.uploadId} className="flex items-center gap-3 py-1.5 border-b border-white/[0.04]">
-                <span className={`w-2 h-2 rounded-full shrink-0 ${
-                  r.status === "done" ? "bg-green-400" :
-                  r.status === "failed" ? "bg-red-400" :
-                  r.status === "processing" ? "bg-amber-400 animate-pulse" :
-                  "bg-white/20"
-                }`} />
-                <span className="text-sm text-white/70 flex-1 truncate">{r.title}</span>
-                {r.status === "failed" && r.error && (
-                  <span className="text-[10px] text-red-400/70 truncate max-w-[200px]">{r.error}</span>
-                )}
-                <span className="text-[10px] text-white/30 shrink-0 capitalize">{r.status}</span>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-
-      {done && results.length === 0 && (
-        <p className="text-white/40 text-sm">No uploads found without thumbnails in the last {days} days.</p>
-      )}
     </main>
   );
 }

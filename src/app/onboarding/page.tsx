@@ -316,7 +316,7 @@ export default function OnboardingPage() {
                   <button
                     type="button"
                     onClick={() => goTo(2, "forward")}
-                    className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-blue-400 to-purple-400 font-semibold text-black hover:brightness-110"
+                    className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-white font-semibold text-black hover:bg-white/90"
                   >
                     Choose a plan <ArrowRight aria-hidden="true" size={18} weight="bold" />
                   </button>
@@ -340,7 +340,7 @@ export default function OnboardingPage() {
               )}
 
               <div id="platform-choices" hidden={hasAccount && !showMore}>
-                <div className="mt-6 grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-2.5">
+                <div className="mt-5 grid grid-cols-1 gap-1.5 sm:grid-cols-2 sm:gap-2.5">
                   {connectError && (
                     <p id="connect-error" role="alert" className="col-span-full rounded-xl border border-red-400/30 bg-red-400/10 px-4 py-3 text-pretty text-sm text-red-200 [overflow-wrap:anywhere]">
                       {connectError.message}

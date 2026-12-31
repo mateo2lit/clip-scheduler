@@ -132,7 +132,7 @@ export default function PostDonePage() {
             </p>
             <div className="mt-6 flex flex-wrap gap-3">
               {problem === "failed" && (
-                <button type="button" onClick={checkAgain} className="min-h-12 rounded-full bg-gradient-to-r from-blue-400 to-purple-400 px-6 text-sm font-semibold text-black focus-visible:outline-2 focus-visible:outline-offset-4">
+                <button type="button" onClick={checkAgain} className="min-h-12 rounded-full bg-white px-6 text-sm font-semibold text-black focus-visible:outline-2 focus-visible:outline-offset-4">
                   Try again
                 </button>
               )}

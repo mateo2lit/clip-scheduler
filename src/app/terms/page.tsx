@@ -13,16 +13,16 @@ export default function TermsOfServicePage() {
       <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
       </div>
 
-      <div className="mx-auto max-w-4xl px-6 py-10">
+      <div className="mx-auto max-w-3xl px-5 py-5 sm:px-8 sm:py-10">
         <Link
           href="/"
-          className="mb-8 inline-flex items-center gap-1 text-sm text-white/60 transition-colors hover:text-white/90"
+          className="mb-4 inline-flex min-h-11 items-center gap-1 text-sm text-white/60 transition-colors hover:text-white/90"
         >
           <CaretLeft className="w-4 h-4" weight="bold" />
           Back to Home
         </Link>
 
-        <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-8">
+        <div className="pb-5">
           <h1 className="text-3xl font-semibold tracking-tight">Terms of Service</h1>
           <p className="mt-2 text-sm text-white/60">Last updated: December 2026</p>
           <p className="mt-5 text-sm text-white/70 max-w-3xl">
@@ -30,11 +30,38 @@ export default function TermsOfServicePage() {
           </p>
         </div>
 
-        <div className="mt-8 rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_20px_70px_rgba(2,6,23,0.45)] sm:p-8">
-          <div className="space-y-8 text-sm text-white/70 leading-relaxed">
+        <details className="rounded-2xl border border-white/10 bg-white/[0.03] px-4">
+          <summary className="cursor-pointer py-4 text-sm font-medium text-blue-200">Jump to a section</summary>
+          <ol className="border-t border-white/10 py-3 text-sm sm:columns-2">
+              <li><a href="#section-1" className="block py-2 text-white/80 hover:text-white hover:underline">1. Acceptance of Terms</a></li>
+              <li><a href="#section-2" className="block py-2 text-white/80 hover:text-white hover:underline">2. Description of Service</a></li>
+              <li><a href="#section-3" className="block py-2 text-white/80 hover:text-white hover:underline">3. Accounts and Authorization</a></li>
+              <li><a href="#section-4" className="block py-2 text-white/80 hover:text-white hover:underline">4. Team Plans and Multi-User Access</a></li>
+              <li><a href="#section-5" className="block py-2 text-white/80 hover:text-white hover:underline">5. User Content</a></li>
+              <li><a href="#section-6" className="block py-2 text-white/80 hover:text-white hover:underline">6. Acceptable Use</a></li>
+              <li><a href="#section-7" className="block py-2 text-white/80 hover:text-white hover:underline">7. Third-Party Platforms</a></li>
+              <li><a href="#section-8" className="block py-2 text-white/80 hover:text-white hover:underline">8. Automated Publishing Disclosure</a></li>
+              <li><a href="#section-9" className="block py-2 text-white/80 hover:text-white hover:underline">9. Subscriptions, Billing, and Trials</a></li>
+              <li><a href="#section-10" className="block py-2 text-white/80 hover:text-white hover:underline">10. Cancellation and Refunds</a></li>
+              <li><a href="#section-11" className="block py-2 text-white/80 hover:text-white hover:underline">11. Service Availability and No Warranty for Publishing</a></li>
+              <li><a href="#section-12" className="block py-2 text-white/80 hover:text-white hover:underline">12. Intellectual Property</a></li>
+              <li><a href="#section-13" className="block py-2 text-white/80 hover:text-white hover:underline">13. Disclaimer of Warranties</a></li>
+              <li><a href="#section-14" className="block py-2 text-white/80 hover:text-white hover:underline">14. Limitation of Liability</a></li>
+              <li><a href="#section-15" className="block py-2 text-white/80 hover:text-white hover:underline">15. Indemnification</a></li>
+              <li><a href="#section-16" className="block py-2 text-white/80 hover:text-white hover:underline">16. Termination</a></li>
+              <li><a href="#section-17" className="block py-2 text-white/80 hover:text-white hover:underline">17. Dispute Resolution</a></li>
+              <li><a href="#section-18" className="block py-2 text-white/80 hover:text-white hover:underline">18. Governing Law</a></li>
+              <li><a href="#section-19" className="block py-2 text-white/80 hover:text-white hover:underline">19. Force Majeure</a></li>
+              <li><a href="#section-20" className="block py-2 text-white/80 hover:text-white hover:underline">20. Changes to Terms</a></li>
+              <li><a href="#section-21" className="block py-2 text-white/80 hover:text-white hover:underline">21. General</a></li>
+              <li><a href="#section-22" className="block py-2 text-white/80 hover:text-white hover:underline">22. Contact</a></li>
+          </ol>
+        </details>
+        <div className="pt-7">
+          <div className="space-y-9 text-base text-white/75 leading-7">
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">1. Acceptance of Terms</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-1">1. Acceptance of Terms</h2>
               <p>
                 By creating an account, accessing, or using Clip Dash ("the Service"), a service operated by Shaky Ventures LLC, a Florida limited liability company ("Shaky Ventures", "we", "our", "us"), you agree to be bound by these Terms of Service and our Privacy Policy. If you are using the Service on behalf of a business or organization, you represent that you have authority to bind that entity, and "you" refers to that entity. If you do not agree to all terms, do not use the Service.
               </p>
@@ -44,7 +71,7 @@ export default function TermsOfServicePage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">2. Description of Service</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-2">2. Description of Service</h2>
               <p>
                 Clip Dash is a video scheduling and publishing platform that allows content creators and teams to upload video content and schedule it for automatic publication across connected social media platforms, including YouTube, TikTok, Instagram (Business/Creator accounts only), Facebook, LinkedIn, Bluesky, X, and Pinterest. The Service acts as an authorized intermediary, publishing content on your behalf using the access credentials you explicitly grant.
               </p>
@@ -54,7 +81,7 @@ export default function TermsOfServicePage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">3. Accounts and Authorization</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-3">3. Accounts and Authorization</h2>
               <p className="mb-2">
                 To use the Service, you must create an account using a valid email address and connect at least one social media platform. You are responsible for:
               </p>
@@ -70,7 +97,7 @@ export default function TermsOfServicePage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">4. Team Plans and Multi-User Access</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-4">4. Team Plans and Multi-User Access</h2>
               <p className="mb-2">
                 Team plans allow multiple users to access a shared workspace. The account owner is responsible for all activity within the team, including the actions of invited members.
               </p>
@@ -85,7 +112,7 @@ export default function TermsOfServicePage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">5. User Content</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-5">5. User Content</h2>
               <p>
                 You retain full ownership of all video content, captions, and metadata you upload to the Service. By using Clip Dash, you grant us a limited, non-exclusive, royalty-free license to store, process, and transmit your content solely for the purpose of delivering the Service — specifically, to publish your content to your connected platforms at your scheduled times.
               </p>
@@ -98,7 +125,7 @@ export default function TermsOfServicePage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">6. Acceptable Use</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-6">6. Acceptable Use</h2>
               <p className="mb-2">You agree not to use the Service to:</p>
               <ul className="list-disc list-inside space-y-1 text-white/60">
                 <li>Upload or publish content that violates any applicable law, regulation, or platform policy</li>
@@ -118,7 +145,7 @@ export default function TermsOfServicePage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">7. Third-Party Platforms</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-7">7. Third-Party Platforms</h2>
               <p>
                 Clip Dash integrates with YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, Pinterest, and other platforms. Your use of these platforms is independently subject to their own terms of service, community guidelines, and privacy policies. Clip Dash is not affiliated with, endorsed by, or responsible for any third-party platform.
               </p>
@@ -135,7 +162,7 @@ export default function TermsOfServicePage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">8. Automated Publishing Disclosure</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-8">8. Automated Publishing Disclosure</h2>
               <p>
                 Clip Dash automatically publishes content to your connected platforms at your scheduled times without requiring you to be present or take manual action. By scheduling a post, you acknowledge and authorize this automated publication.
               </p>
@@ -148,7 +175,7 @@ export default function TermsOfServicePage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">9. Subscriptions, Billing, and Trials</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-9">9. Subscriptions, Billing, and Trials</h2>
               <p className="mb-2">
                 Access to certain features requires a paid subscription, processed through Stripe. By subscribing, you authorize us to charge your payment method on a recurring basis until you cancel.
               </p>
@@ -163,7 +190,7 @@ export default function TermsOfServicePage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">10. Cancellation and Refunds</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-10">10. Cancellation and Refunds</h2>
               <p className="mb-2">
                 You may cancel your subscription at any time through Settings → Subscription. Cancellation takes effect at the end of your current billing period; you retain access to paid features until then.
               </p>
@@ -176,7 +203,7 @@ export default function TermsOfServicePage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">11. Service Availability and No Warranty for Publishing</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-11">11. Service Availability and No Warranty for Publishing</h2>
               <p>
                 We strive to maintain high availability but do not guarantee uninterrupted, error-free access to the Service. Scheduled posts may fail or be delayed due to:
               </p>
@@ -193,7 +220,7 @@ export default function TermsOfServicePage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">12. Intellectual Property</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-12">12. Intellectual Property</h2>
               <p>
                 The Service, including its design, code, features, logos, and branding, is owned by Clip Dash and protected by intellectual property laws. You are granted a limited, non-exclusive, non-transferable license to use the Service as intended. You may not copy, modify, distribute, sell, or create derivative works from any part of the Service without our written permission.
               </p>
@@ -203,14 +230,14 @@ export default function TermsOfServicePage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">13. Disclaimer of Warranties</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-13">13. Disclaimer of Warranties</h2>
               <p>
                 THE SERVICE IS PROVIDED "AS IS" AND "AS AVAILABLE" WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT. WE DO NOT WARRANT THAT THE SERVICE WILL BE UNINTERRUPTED, ERROR-FREE, SECURE, OR FREE OF VIRUSES OR OTHER HARMFUL COMPONENTS. NO ADVICE OR INFORMATION OBTAINED FROM US CREATES ANY WARRANTY NOT EXPRESSLY STATED IN THESE TERMS.
               </p>
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">14. Limitation of Liability</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-14">14. Limitation of Liability</h2>
               <p>
                 TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, CLIP DASH AND ITS OFFICERS, DIRECTORS, EMPLOYEES, AND AGENTS SHALL NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, PUNITIVE, OR EXEMPLARY DAMAGES, INCLUDING BUT NOT LIMITED TO LOSS OF PROFITS, REVENUE, DATA, GOODWILL, OR BUSINESS OPPORTUNITIES, ARISING FROM OR RELATED TO YOUR USE OF THE SERVICE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
               </p>
@@ -223,14 +250,14 @@ export default function TermsOfServicePage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">15. Indemnification</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-15">15. Indemnification</h2>
               <p>
                 You agree to defend, indemnify, and hold harmless Clip Dash and its officers, directors, employees, and agents from and against any claims, damages, losses, liabilities, costs, and expenses (including reasonable attorneys&apos; fees) arising from: (a) your use of the Service; (b) your violation of these Terms; (c) your content or the content you publish through the Service; (d) your violation of any platform&apos;s terms of service; or (e) your infringement of any third party&apos;s rights.
               </p>
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">16. Termination</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-16">16. Termination</h2>
               <p className="mb-2">
                 Either party may terminate the relationship at any time:
               </p>
@@ -244,7 +271,7 @@ export default function TermsOfServicePage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">17. Dispute Resolution</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-17">17. Dispute Resolution</h2>
               <p>
                 Before filing any formal dispute, you agree to contact us at <a href="mailto:support@clipdash.org" className="text-white/80 underline">support@clipdash.org</a> and give us 30 days to attempt to resolve the issue informally.
               </p>
@@ -257,28 +284,28 @@ export default function TermsOfServicePage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">18. Governing Law</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-18">18. Governing Law</h2>
               <p>
                 These Terms are governed by and construed in accordance with applicable law, without regard to conflict-of-law principles. Users in the European Union retain the benefit of any mandatory consumer protection provisions of their local law that cannot be contractually excluded.
               </p>
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">19. Force Majeure</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-19">19. Force Majeure</h2>
               <p>
                 Neither party shall be liable for delays or failures in performance resulting from events beyond their reasonable control, including natural disasters, power outages, internet disruptions, government actions, strikes, platform API changes, or other circumstances outside a party&apos;s reasonable control.
               </p>
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">20. Changes to Terms</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-20">20. Changes to Terms</h2>
               <p>
                 We may update these Terms at any time. If we make material changes, we will notify you by email or prominent in-app notice at least 30 days before the new terms take effect. Continued use of the Service after the effective date constitutes acceptance of the updated Terms. If you disagree with the changes, you may cancel your account before the effective date.
               </p>
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">21. General</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-21">21. General</h2>
               <ul className="space-y-2 text-white/60">
                 <li><strong className="text-white/80">Entire Agreement:</strong> These Terms and our Privacy Policy constitute the entire agreement between you and Clip Dash regarding the Service and supersede any prior agreements.</li>
                 <li><strong className="text-white/80">Severability:</strong> If any provision of these Terms is found to be unenforceable, the remaining provisions remain in full force and effect.</li>
@@ -289,7 +316,7 @@ export default function TermsOfServicePage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">22. Contact</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-22">22. Contact</h2>
               <p>
                 For questions about these Terms of Service, contact us at{" "}
                 <a href="mailto:support@clipdash.org" className="text-white/80 underline">support@clipdash.org</a>.

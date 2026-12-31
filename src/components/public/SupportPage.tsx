@@ -178,10 +178,10 @@ export function SupportPage({ locale, common, t }: { locale: Locale; common: Com
       ) : (
         <nav aria-label={common.mainNavLabel} className="relative z-10 border-b border-white/[0.06]">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-            <LogoLink className="flex items-center" homeHref={localePath(locale, "/")} />
+            <LogoLink className="flex min-w-0 items-center [&_img]:max-h-8 [&_img]:object-contain sm:[&_img]:max-h-10" homeHref={localePath(locale, "/")} />
             <Link
               href={localePath(locale, "/login")}
-              className={`flex h-11 items-center rounded-full border border-white/10 bg-white/5 px-5 text-sm font-medium text-white/80 transition-colors hover:bg-white/10 ${signedOut ? "" : "invisible"}`}
+              className={`flex h-11 shrink-0 items-center rounded-full border border-white/10 bg-white/5 px-3 sm:px-5 text-sm font-medium text-white/80 transition-colors hover:bg-white/10 ${signedOut ? "" : "invisible"}`}
             >
               {t.signIn}
             </Link>
@@ -189,14 +189,10 @@ export function SupportPage({ locale, common, t }: { locale: Locale; common: Com
         </nav>
       )}
 
-      <div className="relative z-10 mx-auto max-w-5xl px-6 pb-20 pt-10">
+      <div className="relative z-10 mx-auto max-w-4xl px-4 pb-16 pt-6 sm:px-6 sm:pt-10">
 
         {/* Page header */}
-        <section className="mb-8 rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-8">
-          <div className="mb-5 flex flex-wrap items-center gap-2 text-xs">
-            <span className="rounded-full border border-blue-400/30 bg-blue-400/10 px-3 py-1 font-medium text-blue-300">{t.supportBadge}</span>
-            <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 font-medium text-white/60">{t.helpCenterBadge}</span>
-          </div>
+        <section className="mb-5">
           <div className="flex items-start gap-3">
             <div>
               <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">{t.title}</h1>
@@ -213,15 +209,15 @@ export function SupportPage({ locale, common, t }: { locale: Locale; common: Com
         </section>
 
         {/* Tab selector */}
-        <div className="mb-6 flex flex-wrap gap-1.5 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-1.5">
+        <div className={`mb-5 grid gap-1 rounded-2xl border border-white/10 bg-white/[0.03] p-1 sm:flex sm:flex-wrap ${signedOut ? "grid-cols-3" : "grid-cols-2"}`}>
           {tabs.map((item) => (
             <button
               key={item.id}
               onClick={() => setTab(item.id)}
               aria-current={tab === item.id ? "page" : undefined}
-              className={`rounded-xl px-4 py-2 text-sm font-medium transition-all ${
+              className={`min-h-11 rounded-xl px-1 py-2 text-sm [overflow-wrap:anywhere] font-medium transition-colors sm:px-4 ${
                 tab === item.id
-                  ? "bg-white text-black shadow-sm"
+                  ? "bg-blue-400/15 text-blue-200"
                   : "text-white/60 hover:text-white/90"
               }`}
             >

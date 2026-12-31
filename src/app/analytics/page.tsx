@@ -42,6 +42,7 @@ type Totals = { views: number; likes: number; comments: number; shares: number }
 type PlatformFilter = "all" | "youtube" | "facebook" | "instagram" | "bluesky" | "tiktok" | "x" | "pinterest";
 type RangeFilter = "24h" | "1w" | "1m" | "1y";
 
+const platformFilters: PlatformFilter[] = ["all", "youtube", "tiktok", "instagram", "facebook", "bluesky", "x", "pinterest"];
 const platformLabels: Record<string, string> = {
   youtube: "YouTube",
   facebook: "Facebook",
@@ -89,7 +90,7 @@ function KpiCard({
     : null;
 
   return (
-    <div className="rounded-2xl border border-white/[0.07] bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-5 py-4 relative overflow-hidden group hover:border-white/[0.12] transition-colors">
+    <div className="rounded-2xl border border-white/[0.07] bg-white/[0.03] px-3 py-3 sm:px-5 sm:py-4 relative overflow-hidden group hover:border-white/[0.12] transition-colors">
       <div className="flex items-start justify-between">
         <div>
           <p className="text-[11px] text-white/60 uppercase tracking-wider font-medium">{label}</p>
@@ -151,6 +152,7 @@ function PlatformPill({
   return (
     <button
       onClick={onClick}
+      aria-pressed={active}
       className={`px-4 py-1.5 rounded-full text-sm font-medium transition-all border ${
         active
           ? platform === "all"
@@ -303,10 +305,10 @@ export default function AnalyticsPage() {
     <main className="min-h-screen bg-[#050505] text-white relative overflow-hidden">
       <AppNav />
 
-      <div className="relative z-10 mx-auto max-w-7xl px-6 pt-8 pb-16">
+      <div className="relative z-10 mx-auto max-w-7xl px-4 pt-6 sm:px-6 sm:pt-8 pb-16">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
-          <h1 className="text-2xl font-bold">Analytics</h1>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Analytics</h1>
 
           <div className="flex flex-wrap items-center gap-3">
           {/* Export buttons */}
@@ -346,15 +348,15 @@ export default function AnalyticsPage() {
           </div>
         </div>
 
-        {/* Filters */}
-        <div className="flex flex-wrap items-center gap-4 mb-6">
+        {/* A single native picker keeps all networks reachable on narrow screens. */}
+        <div className="flex flex-wrap items-center gap-2 mb-4 lg:gap-4">
           {/* Time range */}
           <div className="flex rounded-xl border border-white/[0.07] bg-white/[0.02] p-0.5">
             {(["24h", "1w", "1m", "1y"] as RangeFilter[]).map((r) => (
               <button
                 key={r}
                 onClick={() => setRange(r)}
-                className={`px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all ${
+                className={`min-h-11 px-2.5 sm:px-3.5 rounded-lg text-sm font-medium transition-all ${
                   range === r
                     ? "bg-blue-500/20 text-blue-200"
                     : "text-white/60 hover:text-white/90"
@@ -368,8 +370,16 @@ export default function AnalyticsPage() {
           <div className="hidden h-6 w-px bg-white/[0.06] xl:block" />
 
           {/* Platform filters */}
-          <div className="flex flex-wrap gap-1.5">
-            {(["all", "youtube", "tiktok", "instagram", "facebook", "bluesky", "x", "pinterest"] as PlatformFilter[]).map((p) => (
+          <select
+            aria-label="Filter by platform"
+            className="min-h-12 min-w-0 flex-1 rounded-xl border border-white/10 bg-neutral-900 px-2 text-sm text-white lg:hidden"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value as PlatformFilter)}
+          >
+            {platformFilters.map((key) => <option key={key} value={key}>{key === "all" ? "All platforms" : platformLabels[key]}</option>)}
+          </select>
+          <div className="hidden flex-wrap gap-1.5 lg:flex">
+            {platformFilters.map((p) => (
               <PlatformPill
                 key={p}
                 platform={p}

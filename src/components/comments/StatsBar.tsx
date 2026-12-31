@@ -61,19 +61,19 @@ export default function StatsBar({
   }
 
   return (
-    <div className="mt-6 space-y-3">
+    <div className="mt-4 space-y-3">
       {/* Main stats row */}
-      <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-        <div className="flex items-center justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-6 flex-wrap">
+      <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="grid w-full grid-cols-4 gap-1 sm:flex sm:w-auto sm:flex-wrap sm:gap-5">
             {/* Total */}
             <div className="flex items-center gap-3">
-              <div className="h-9 w-9 rounded-xl bg-white/[0.06] flex items-center justify-center">
+              <div className="hidden h-9 w-9 rounded-xl bg-white/[0.06] sm:flex items-center justify-center">
                 <ChatCircle className="w-4 h-4 text-white/50" weight="duotone" />
               </div>
               <div>
                 <p className="text-xl font-bold tabular-nums text-white/90">{comments.length}</p>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-white/60">Total</p>
+                <p className="text-[11px] font-medium sm:text-xs text-white/60">Total</p>
               </div>
             </div>
 
@@ -81,12 +81,12 @@ export default function StatsBar({
 
             {/* Unread */}
             <div className="flex items-center gap-3">
-              <div className="h-9 w-9 rounded-xl bg-blue-500/10 flex items-center justify-center">
+              <div className="hidden h-9 w-9 rounded-xl bg-blue-500/10 sm:flex items-center justify-center">
                 <Envelope className="w-4 h-4 text-blue-400" weight="duotone" />
               </div>
               <div>
                 <p className="text-xl font-bold tabular-nums text-blue-400">{unreadCount}</p>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-white/60">Unread</p>
+                <p className="text-[11px] font-medium sm:text-xs text-white/60">Unread</p>
               </div>
             </div>
 
@@ -94,12 +94,12 @@ export default function StatsBar({
 
             {/* Questions */}
             <div className="flex items-center gap-3">
-              <div className="h-9 w-9 rounded-xl bg-amber-500/10 flex items-center justify-center">
+              <div className="hidden h-9 w-9 rounded-xl bg-amber-500/10 sm:flex items-center justify-center">
                 <Question className="w-4 h-4 text-amber-400" weight="duotone" />
               </div>
               <div>
                 <p className="text-xl font-bold tabular-nums text-amber-400">{questionCount}</p>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-white/60">Questions</p>
+                <p className="text-[11px] font-medium sm:text-xs text-white/60">Questions</p>
               </div>
             </div>
 
@@ -107,12 +107,12 @@ export default function StatsBar({
 
             {/* Avg Likes */}
             <div className="flex items-center gap-3">
-              <div className="h-9 w-9 rounded-xl bg-red-500/10 flex items-center justify-center">
+              <div className="hidden h-9 w-9 rounded-xl bg-red-500/10 sm:flex items-center justify-center">
                 <Heart className="w-4 h-4 text-red-400" weight="duotone" />
               </div>
               <div>
                 <p className="text-xl font-bold tabular-nums text-red-400">{avgLikes}</p>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-white/60">Avg Likes</p>
+                <p className="text-[11px] font-medium sm:text-xs text-white/60">Avg Likes</p>
               </div>
             </div>
           </div>
@@ -133,7 +133,7 @@ export default function StatsBar({
               }`}
               title={autoRefresh ? "Auto-refresh on" : "Auto-refresh off"}
             >
-              <span className={`h-1.5 w-1.5 rounded-full ${autoRefresh ? "bg-emerald-400 animate-pulse" : "bg-white/20"}`} />
+              <span className={`h-1.5 w-1.5 rounded-full ${autoRefresh ? "bg-emerald-400" : "bg-white/20"}`} />
               {autoRefresh ? secondsUntilRefresh > 60 ? `${Math.ceil(secondsUntilRefresh / 60)}m` : `${secondsUntilRefresh}s` : "Auto"}
             </button>
 
@@ -155,7 +155,7 @@ export default function StatsBar({
       {/* Analytics row */}
       <div className={`${showDetails ? "grid" : "hidden"} grid-cols-1 sm:grid sm:grid-cols-3 gap-3`}>
         {/* Sentiment distribution */}
-        <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+        <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:p-4">
           <p className="text-[10px] font-semibold tracking-widest text-white/60 uppercase">Sentiment</p>
           <div className="mt-3 space-y-2">
             <div className="flex items-center gap-2">
@@ -189,7 +189,7 @@ export default function StatsBar({
         </div>
 
         {/* Platform breakdown */}
-        <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+        <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:p-4">
           <p className="text-[10px] font-semibold tracking-widest text-white/60 uppercase">Platforms</p>
           <div className="mt-3 space-y-1.5">
             {platforms.slice(0, 4).map(([platform, count]) => {
@@ -216,7 +216,7 @@ export default function StatsBar({
         </div>
 
         {/* Top commenters */}
-        <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+        <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:p-4">
           <p className="text-[10px] font-semibold tracking-widest text-white/60 uppercase">Top Commenters</p>
           <div className="mt-3 space-y-2">
             {topCommenters.length === 0 ? (

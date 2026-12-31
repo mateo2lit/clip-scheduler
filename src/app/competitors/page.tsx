@@ -145,19 +145,19 @@ export default function CompetitorsPage() {
     <main className="min-h-screen bg-[#050505] text-white relative overflow-hidden">
       <AppNav />
 
-      <div className="relative z-10 mx-auto max-w-6xl px-6 pt-10 pb-16">
-        <div className="flex items-start justify-between mb-6">
+      <div className="relative z-10 mx-auto max-w-6xl px-4 pt-6 sm:px-6 sm:pt-8 pb-16">
+        <div className="mb-5 flex flex-wrap items-start justify-between gap-2">
           <div className="flex items-center gap-3">
             <div>
-              <h1 className="text-2xl font-bold">Competitors</h1>
+              <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Competitors</h1>
               <p className="text-sm text-white/60 mt-0.5">
-                Track who&apos;s growing faster than you and learn why
+                Compare follower growth over time.
               </p>
             </div>
           </div>
           <button
             onClick={() => setShowHelp(!showHelp)}
-            className="text-xs text-white/60 hover:text-white/90 flex items-center gap-1.5 mt-2"
+            className="flex min-h-11 items-center gap-1.5 text-sm text-white/75 hover:text-white"
           >
             <Question className="w-4 h-4" weight="bold" />
             <span className="whitespace-nowrap">{showHelp ? "Hide help" : "How this works"}</span>
@@ -192,14 +192,14 @@ export default function CompetitorsPage() {
         )}
 
         {/* Add competitor */}
-        <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 mb-8">
+        <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 mb-5">
           <h3 className="text-sm font-semibold text-white/70 mb-3">Add a competitor</h3>
-          <div className="flex flex-col gap-3 sm:flex-row">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:flex sm:gap-3">
             <select
               value={addPlatform}
               onChange={(e) => setAddPlatform(e.target.value)}
               aria-label="Platform"
-              className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40"
+              className="col-span-full min-h-11 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-blue-300/40"
             >
               {Object.entries(PLATFORM_LABELS).map(([key, label]) => (
                 <option key={key} value={key} className="bg-neutral-900">
@@ -220,7 +220,7 @@ export default function CompetitorsPage() {
             <button
               onClick={handleAdd}
               disabled={adding || !addHandle.trim()}
-              className="rounded-xl bg-blue-500/20 px-5 py-2 text-sm font-medium text-blue-300 transition-colors hover:bg-blue-500/30 disabled:opacity-50"
+              className="min-h-11 rounded-full bg-white px-5 text-sm font-semibold text-black hover:bg-white/90 disabled:opacity-60"
             >
               {adding ? "Adding..." : "Add"}
             </button>

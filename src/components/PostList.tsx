@@ -14,7 +14,7 @@ export function PostsHeader({ title, children }: { title: string; children?: Rea
             className="flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full border border-white/15 bg-white/5 text-sm text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-4 sm:px-4">
             <CalendarBlank className="h-5 w-5" /><span className="hidden sm:inline">Calendar</span>
           </Link>
-          <Link href="/uploads" className="flex min-h-12 items-center gap-1 rounded-full bg-gradient-to-r from-blue-400 to-purple-400 px-3 text-sm font-semibold text-black hover:from-blue-300 hover:to-purple-300 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-300 sm:px-5">
+          <Link href="/uploads" className="flex min-h-12 items-center gap-1 rounded-full bg-white px-3 text-sm font-semibold text-black hover:bg-white/90 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-300 sm:px-5">
             <Plus className="h-4 w-4" weight="bold" /> New post
           </Link>
         </div>

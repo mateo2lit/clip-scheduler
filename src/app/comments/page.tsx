@@ -597,11 +597,11 @@ export default function CommentsPage() {
 
       <AppNav />
 
-      <div className="relative z-10 mx-auto max-w-6xl px-6 pt-10 pb-16">
+      <div className="relative z-10 mx-auto max-w-6xl px-4 pt-6 sm:px-6 sm:pt-8 pb-16">
         {/* Header */}
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div>
-            <h1 className="text-lg font-semibold tracking-tight">Comments</h1>
+            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Comments</h1>
             <p className="text-sm text-white/60">
               {loading ? "Loading..." : `${filtered.length} comment${filtered.length === 1 ? "" : "s"}`}
             </p>
@@ -690,7 +690,7 @@ export default function CommentsPage() {
         ))}
 
 
-        <div className="mt-6 grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)] gap-4">
+        <div className="mt-3 grid grid-cols-1 gap-3 lg:mt-5 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-4">
           {/* Sidebar filters */}
           <div>
             <button
@@ -723,8 +723,8 @@ export default function CommentsPage() {
           <section className="space-y-4">
             {/* Toolbar */}
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:p-4">
-              <div className="flex items-center gap-3 flex-wrap">
-                <div className="flex-1 min-w-[180px]">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="min-w-0 flex-[1_1_50%] sm:flex-1 sm:min-w-[180px]">
                   <SearchBar value={searchQuery} onChange={setSearchQuery} />
                 </div>
 
@@ -732,7 +732,7 @@ export default function CommentsPage() {
                 <select
                   value={dateRange}
                   onChange={(e) => handleDateRangeChange(e.target.value as DateRange)}
-                  className="rounded-lg px-3 py-1.5 text-sm font-medium border border-white/10 bg-[#0b0b0b] text-white/90 focus:outline-none focus:border-white/20"
+                  className="min-h-11 rounded-lg px-2 py-1.5 text-sm font-medium border border-white/10 bg-[#0b0b0b] sm:px-3 sm:min-h-0 text-white/90 focus:outline-none focus:border-white/20"
                   aria-label="Date range"
                 >
                   <option value="3d">3 days</option>
@@ -742,11 +742,11 @@ export default function CommentsPage() {
                 </select>
 
                 <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-semibold tracking-widest text-white/60 uppercase">Sort</span>
+                  <span className="hidden text-[10px] font-semibold tracking-widest text-white/60 uppercase sm:inline">Sort</span>
                   <select
                     value={sortMode}
                     onChange={(e) => setSortMode(e.target.value as SortMode)}
-                    className="rounded-lg px-3 py-1.5 text-sm font-medium border border-white/10 bg-[#0b0b0b] text-white/90 focus:outline-none focus:border-white/20"
+                    className="min-h-11 rounded-lg px-2 py-1.5 text-sm font-medium border border-white/10 bg-[#0b0b0b] sm:px-3 sm:min-h-0 text-white/90 focus:outline-none focus:border-white/20"
                     aria-label="Sort comments"
                   >
                     <option value="recent">Newest first</option>
@@ -757,7 +757,7 @@ export default function CommentsPage() {
 
                 <button
                   onClick={() => { setBulkMode(!bulkMode); setSelectedIds(new Set()); }}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-all ${
+                  className={`min-h-11 rounded-lg border px-2 py-1.5 text-xs font-medium transition-all sm:min-h-0 sm:px-3 ${
                     bulkMode
                       ? "border-blue-500/30 bg-blue-500/10 text-blue-300"
                       : "border-white/[0.06] bg-white/[0.02] text-white/60 hover:text-white/90 hover:bg-white/[0.05]"
@@ -770,7 +770,7 @@ export default function CommentsPage() {
                 {!loading && filtered.length > 0 && (
                   <button
                     onClick={() => exportCSV(filtered, readCommentIds)}
-                    className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-1.5 text-xs font-medium text-white/60 hover:text-white/90 hover:bg-white/[0.05] transition-all flex items-center gap-1.5"
+                    className="min-h-11 rounded-lg border border-white/[0.06] bg-white/[0.02] px-2 py-1.5 text-xs font-medium text-white/60 hover:text-white/90 hover:bg-white/[0.05] transition-all flex items-center gap-1.5 sm:min-h-0 sm:px-3"
                     title="Export filtered comments as CSV"
                   >
                     <DownloadSimple className="w-3 h-3" weight="bold" />

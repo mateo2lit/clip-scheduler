@@ -42,7 +42,8 @@ test("the privacy policy names every service the code sends data to", () => {
 });
 
 test("homepage screenshots exist and are small", () => {
-  const images = [...homePage.matchAll(/src="\/(product-[^"?]+)"/g)].map((m) => m[1]);
-  assert.equal(images.length, 2);
+  const images = [...homePage.matchAll(/(?:src|srcSet)="\/(product-[^"?]+)"/g)].map((m) => m[1]);
+  assert.equal(images.length, 3);
+  assert.ok(images.includes("product-composer-phone.webp"));
   for (const name of images) assert.ok(fs.statSync(path.join(root, "public", name)).size < 150_000, name);
 });

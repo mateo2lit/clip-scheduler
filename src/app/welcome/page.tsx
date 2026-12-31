@@ -107,7 +107,7 @@ export default function WelcomePage() {
             {confirmed.noAccounts && <p className="mb-4 text-[15px] sm:text-base">Where do you want to post?</p>}
             <Link
               href={confirmed.noAccounts ? "/settings?tab=connected" : "/uploads"}
-              className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-blue-400 to-purple-400 font-semibold text-black hover:brightness-110"
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-white font-semibold text-black hover:bg-white/90"
             >
               {confirmed.noAccounts ? "Connect an account" : "Upload your first video"}
               <ArrowRight aria-hidden="true" size={18} weight="bold" />

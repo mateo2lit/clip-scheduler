@@ -13,16 +13,16 @@ export default function PrivacyPolicyPage() {
       <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
       </div>
 
-      <div className="mx-auto max-w-4xl px-6 py-10">
+      <div className="mx-auto max-w-3xl px-5 py-5 sm:px-8 sm:py-10">
         <Link
           href="/"
-          className="mb-8 inline-flex items-center gap-1 text-sm text-white/40 transition-colors hover:text-white/70"
+          className="mb-4 inline-flex min-h-11 items-center gap-1 text-sm text-white/65 transition-colors hover:text-white/70"
         >
           <CaretLeft className="w-4 h-4" weight="bold" />
           Back to Home
         </Link>
 
-        <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl sm:p-8">
+        <div className="pb-5">
           <h1 className="text-3xl font-semibold tracking-tight">Privacy Policy</h1>
           <p className="mt-2 text-sm text-white/50">Last updated: December 2026</p>
           <p className="mt-5 text-sm text-white/70 max-w-3xl">
@@ -30,11 +30,32 @@ export default function PrivacyPolicyPage() {
           </p>
         </div>
 
-        <div className="mt-8 rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-[0_20px_70px_rgba(2,6,23,0.45)] sm:p-8">
-          <div className="space-y-8 text-sm text-white/70 leading-relaxed">
+        <details className="rounded-2xl border border-white/10 bg-white/[0.03] px-4">
+          <summary className="cursor-pointer py-4 text-sm font-medium text-blue-200">Jump to a section</summary>
+          <ol className="border-t border-white/10 py-3 text-sm sm:columns-2">
+              <li><a href="#section-1" className="block py-2 text-white/80 hover:text-white hover:underline">1. Who We Are</a></li>
+              <li><a href="#section-2" className="block py-2 text-white/80 hover:text-white hover:underline">2. Information We Collect</a></li>
+              <li><a href="#section-3" className="block py-2 text-white/80 hover:text-white hover:underline">3. How We Use Your Information</a></li>
+              <li><a href="#section-4" className="block py-2 text-white/80 hover:text-white hover:underline">4. Legal Basis for Processing (GDPR)</a></li>
+              <li><a href="#section-5" className="block py-2 text-white/80 hover:text-white hover:underline">5. Google API Services and YouTube Data</a></li>
+              <li><a href="#section-6" className="block py-2 text-white/80 hover:text-white hover:underline">6. Third-Party Services and Subprocessors</a></li>
+              <li><a href="#section-7" className="block py-2 text-white/80 hover:text-white hover:underline">7. Data Storage, Security, and International Transfers</a></li>
+              <li><a href="#section-8" className="block py-2 text-white/80 hover:text-white hover:underline">8. Data Retention</a></li>
+              <li><a href="#section-9" className="block py-2 text-white/80 hover:text-white hover:underline">9. Data Deletion and Facebook/Instagram Callback</a></li>
+              <li><a href="#section-10" className="block py-2 text-white/80 hover:text-white hover:underline">10. Cookies and Tracking Technologies</a></li>
+              <li><a href="#section-11" className="block py-2 text-white/80 hover:text-white hover:underline">11. Your Rights</a></li>
+              <li><a href="#section-12" className="block py-2 text-white/80 hover:text-white hover:underline">12. California Residents (CCPA/CPRA)</a></li>
+              <li><a href="#section-13" className="block py-2 text-white/80 hover:text-white hover:underline">13. Children&apos;s Privacy</a></li>
+              <li><a href="#section-14" className="block py-2 text-white/80 hover:text-white hover:underline">14. Automated Decision-Making</a></li>
+              <li><a href="#section-15" className="block py-2 text-white/80 hover:text-white hover:underline">15. Changes to This Policy</a></li>
+              <li><a href="#section-16" className="block py-2 text-white/80 hover:text-white hover:underline">16. Contact</a></li>
+          </ol>
+        </details>
+        <div className="pt-7">
+          <div className="space-y-9 text-base text-white/75 leading-7">
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">1. Who We Are</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-1">1. Who We Are</h2>
               <p>
                 Clip Dash is operated by Shaky Ventures LLC, a Florida limited liability company ("Shaky Ventures", "Clip Dash", "we", "our", "us"). We operate the video scheduling and publishing service available at clipdash.org and act as the data controller for personal data collected through this Service. For questions about this policy, contact us at{" "}
                 <a href="mailto:privacy@clipdash.org" className="text-white/80 underline">privacy@clipdash.org</a>.
@@ -42,7 +63,7 @@ export default function PrivacyPolicyPage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">2. Information We Collect</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-2">2. Information We Collect</h2>
               <p className="mb-3">We collect the following categories of information:</p>
               <ul className="space-y-3 text-white/60">
                 <li>
@@ -82,7 +103,7 @@ export default function PrivacyPolicyPage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">3. How We Use Your Information</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-3">3. How We Use Your Information</h2>
               <p className="mb-2">We use your information for the following purposes:</p>
               <ul className="list-disc list-inside space-y-1 text-white/60">
                 <li>Providing the Service: storing, processing, and publishing your video content to connected platforms on your behalf</li>
@@ -101,7 +122,7 @@ export default function PrivacyPolicyPage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">4. Legal Basis for Processing (GDPR)</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-4">4. Legal Basis for Processing (GDPR)</h2>
               <p className="mb-2">For users in the European Economic Area (EEA) and United Kingdom, we process your personal data on the following legal bases:</p>
               <ul className="space-y-2 text-white/60">
                 <li><strong className="text-white/80">Performance of a contract:</strong> Processing necessary to provide the Service you signed up for (account management, video publishing, scheduling).</li>
@@ -112,7 +133,7 @@ export default function PrivacyPolicyPage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">5. Google API Services and YouTube Data</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-5">5. Google API Services and YouTube Data</h2>
               <p className="mb-2">
                 Clip Dash uses Google APIs (including the YouTube Data API v3) to publish content to YouTube on your behalf. Our use of information received from Google APIs, including YouTube, adheres to the{" "}
                 <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer" className="text-white/80 underline">Google API Services User Data Policy</a>, including the Limited Use requirements.
@@ -136,7 +157,7 @@ export default function PrivacyPolicyPage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">6. Third-Party Services and Subprocessors</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-6">6. Third-Party Services and Subprocessors</h2>
               <p className="mb-2">Clip Dash integrates with and relies on the following third-party services. Each processes your data only to the extent necessary for their stated function:</p>
               <ul className="space-y-3 text-white/60">
                 <li><strong className="text-white/80">YouTube (Google LLC):</strong> Video publishing via YouTube Data API v3. Governed by <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" className="text-white/80 underline">Google Privacy Policy</a>.</li>
@@ -162,7 +183,7 @@ export default function PrivacyPolicyPage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">7. Data Storage, Security, and International Transfers</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-7">7. Data Storage, Security, and International Transfers</h2>
               <p className="mb-2">
                 Your data is stored on servers operated by Supabase and Vercel, which may be located in the United States or other countries. By using the Service, you consent to the transfer and processing of your data in these locations.
               </p>
@@ -185,7 +206,7 @@ export default function PrivacyPolicyPage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">8. Data Retention</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-8">8. Data Retention</h2>
               <p className="mb-2">We retain your data as follows:</p>
               <ul className="space-y-2 text-white/60">
                 <li><strong className="text-white/80">Account data:</strong> Retained while your account is active. Deleted within 30 days of account deletion.</li>
@@ -199,7 +220,7 @@ export default function PrivacyPolicyPage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">9. Data Deletion and Facebook/Instagram Callback</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-9">9. Data Deletion and Facebook/Instagram Callback</h2>
               <p className="mb-2">You can request deletion of your data at any time:</p>
               <ul className="space-y-2 text-white/60">
                 <li>
@@ -220,7 +241,7 @@ export default function PrivacyPolicyPage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">10. Cookies and Tracking Technologies</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-10">10. Cookies and Tracking Technologies</h2>
               <p className="mb-2">
                 We use cookies and similar technologies for:
               </p>
@@ -237,7 +258,7 @@ export default function PrivacyPolicyPage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">11. Your Rights</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-11">11. Your Rights</h2>
               <p className="mb-2">Depending on your location, you may have the following rights regarding your personal data:</p>
               <ul className="space-y-2 text-white/60">
                 <li><strong className="text-white/80">Access:</strong> Request a copy of the personal data we hold about you.</li>
@@ -255,7 +276,7 @@ export default function PrivacyPolicyPage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">12. California Residents (CCPA/CPRA)</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-12">12. California Residents (CCPA/CPRA)</h2>
               <p className="mb-2">
                 If you are a California resident, you have additional rights under the California Consumer Privacy Act (CCPA) and California Privacy Rights Act (CPRA):
               </p>
@@ -272,28 +293,28 @@ export default function PrivacyPolicyPage() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">13. Children&apos;s Privacy</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-13">13. Children&apos;s Privacy</h2>
               <p>
                 The Service is intended for users aged 13 and older. If you are in the EEA, you must be at least 16 (or the minimum age required by your country) to use the Service without parental consent. We do not knowingly collect personal information from children under 13. If we become aware that we have collected data from a child under 13, we will delete it promptly. If you believe a minor has provided us with personal data, contact us at <a href="mailto:privacy@clipdash.org" className="text-white/80 underline">privacy@clipdash.org</a>.
               </p>
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">14. Automated Decision-Making</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-14">14. Automated Decision-Making</h2>
               <p>
                 We do not make any decisions about you based solely on automated processing that produce legal or similarly significant effects. The AI features (hashtag and caption suggestions, post scoring, AI Insights, and AI Clips) produce suggestions, scores, and draft clips. They do not make decisions about your account.
               </p>
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">15. Changes to This Policy</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-15">15. Changes to This Policy</h2>
               <p>
                 We may update this Privacy Policy from time to time. If we make material changes, we will notify you by email or by displaying a prominent notice in the Service at least 30 days before the changes take effect. The "Last updated" date at the top of this policy reflects the most recent revision. Continued use of the Service after changes take effect constitutes acceptance of the updated policy.
               </p>
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-white mb-3">16. Contact</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-white mb-3" id="section-16">16. Contact</h2>
               <p>
                 For questions, concerns, or requests regarding this Privacy Policy or your personal data, contact us at:{" "}
                 <a href="mailto:privacy@clipdash.org" className="text-white/80 underline">privacy@clipdash.org</a>

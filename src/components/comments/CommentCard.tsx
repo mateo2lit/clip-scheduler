@@ -275,25 +275,25 @@ export default function CommentCard({
 
         {/* Post thumbnail */}
         {!compact && (
-          <div className="shrink-0 w-36 justify-self-start sm:justify-self-end">
+          <div className="min-w-0 sm:w-36 sm:justify-self-end">
             <a
               href={comment.commentUrl || comment.postUrl || "#"}
               target="_blank"
               rel="noreferrer"
               onClick={(e) => e.stopPropagation()}
-              className="block rounded-xl border border-white/[0.06] bg-white/[0.02] p-2.5 hover:bg-white/[0.04] transition-colors"
+              className="flex min-h-11 items-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-2 py-1.5 transition-colors hover:bg-white/[0.04] sm:block sm:p-2.5"
               title="Open comment"
             >
-              {comment.postThumbnailUrl ? (
+              {comment.postThumbnailUrl && (
                 <img
                   src={comment.postThumbnailUrl}
-                  alt={comment.postTitle || "Post thumbnail"}
-                  className="h-20 w-full rounded-lg object-cover border border-white/[0.06]"
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  className="h-8 w-12 shrink-0 rounded-md border border-white/[0.06] object-cover sm:h-20 sm:w-full sm:rounded-lg"
                 />
-              ) : (
-                <div className="h-20 w-full rounded-lg border border-white/[0.06] bg-white/[0.03]" />
               )}
-              <p className="mt-2 text-[11px] leading-tight text-white/60 line-clamp-2">
+              <p className="line-clamp-2 text-xs leading-snug text-white/70 sm:text-[11px] sm:[img+&]:mt-2">
                 {comment.postTitle || "Untitled"}
               </p>
             </a>

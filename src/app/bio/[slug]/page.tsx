@@ -54,7 +54,7 @@ function RecentPostTile({ post, isDark }: { post: RecentPost; isDark: boolean })
     <Wrapper
       {...wrapperProps}
       title={post.title}
-      className={`block aspect-square rounded-xl overflow-hidden relative group ${
+      className={`block aspect-[5/4] sm:aspect-square rounded-xl overflow-hidden relative group ${
         isDark ? "bg-white/[0.04]" : "bg-gray-100"
       }`}
     >
@@ -63,7 +63,7 @@ function RecentPostTile({ post, isDark }: { post: RecentPost; isDark: boolean })
           src={post.thumbnail_url!}
           alt={post.title || ""}
           loading="lazy"
-          className="w-full h-full object-cover transition-transform group-hover:scale-105"
+          className="w-full h-full object-cover motion-safe:transition-transform motion-safe:group-hover:scale-105"
           onError={() => setImgFailed(true)}
         />
       ) : (
@@ -77,30 +77,21 @@ function RecentPostTile({ post, isDark }: { post: RecentPost; isDark: boolean })
         />
       )}
 
-      {/* Title: always visible without an image, on hover with one */}
-      <div
-        className={`absolute inset-0 flex items-center justify-center p-2 ${
-          hasImage ? "opacity-0 group-hover:opacity-100 bg-black/60 transition-opacity" : ""
-        }`}
-      >
-        <p
-          className={`text-[10px] text-center line-clamp-3 font-medium ${
-            hasImage ? "text-white" : isDark ? "text-white/70" : "text-gray-600"
-          }`}
-        >
-          {post.title}
-        </p>
+      <div className={hasImage
+        ? "absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/65 to-transparent pb-2 pl-2 pr-8 pt-6 text-white"
+        : `absolute inset-0 flex items-center justify-center p-3 text-center ${isDark ? "text-white/85" : "text-gray-700"}`}>
+        <p className="line-clamp-2 text-xs font-medium leading-tight">{post.title}</p>
       </div>
 
       {/* Platform badge */}
       {PLATFORM_LABELS[post.provider] && (
         <div
-          className="absolute bottom-1.5 right-1.5 h-5 w-5 rounded-full bg-black/55 backdrop-blur-sm ring-1 ring-white/15 flex items-center justify-center"
+          className="absolute bottom-1.5 right-1.5 h-5 w-5 rounded-full bg-black/85 ring-1 ring-white/15 flex items-center justify-center"
           aria-label={label}
         >
           <PlatformIcon
             provider={post.provider}
-            className="h-2.5 w-2.5"
+            className="h-3 w-3"
             style={{ color: accent }}
           />
         </div>
@@ -244,7 +235,7 @@ export default function PublicBioPage() {
             >
               Recent Content
             </h2>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               {posts.map((post) => (
                 <RecentPostTile key={post.id} post={post} isDark={isDark} />
               ))}

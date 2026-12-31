@@ -63,21 +63,21 @@ export function PlatformDetailPage({ locale, common, t, platform }: {
       </div>
 
       <nav aria-label={common.mainNavLabel} className="border-b border-white/5">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-4 flex items-center justify-between gap-3">
-          <LogoLink className="flex items-center" homeHref={to("/")} />
-          <div className="flex items-center gap-2 sm:gap-3">
-            <Link href={to("/login")} className="whitespace-nowrap rounded-full px-3 py-2 text-sm text-white/70 hover:text-white transition-colors sm:px-4">
+        <div className="mx-auto max-w-6xl px-4 py-3 sm:px-6 sm:py-4 flex items-center justify-between gap-1 sm:gap-3">
+          <LogoLink className="min-w-0 [&_img]:max-h-8 [&_img]:object-contain sm:[&_img]:max-h-10 flex items-center" homeHref={to("/")} />
+          <div className="flex items-center gap-1 sm:gap-3">
+            <Link href={to("/login")} className="inline-flex min-h-11 items-center whitespace-nowrap rounded-full px-2 py-3 text-xs min-[380px]:text-sm text-white/70 hover:text-white transition-colors sm:px-4">
               {common.signIn}
             </Link>
-            <Link href={to("/login?mode=signup")} className="whitespace-nowrap rounded-full bg-white px-4 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors sm:px-5">
+            <Link href={to("/login?mode=signup")} className="inline-flex min-h-11 items-center whitespace-nowrap rounded-full bg-white px-2.5 py-3 text-xs min-[380px]:text-sm font-semibold text-black hover:bg-white/90 transition-colors sm:px-5">
               {common.getStarted}
             </Link>
           </div>
         </div>
       </nav>
 
-      <div className="mx-auto max-w-3xl px-6 py-20">
-        <Link href={to("/platforms")} className="inline-flex items-center gap-1 text-sm text-white/60 hover:text-white/90 transition-colors mb-10">
+      <div className="mx-auto max-w-3xl px-5 pt-4 pb-14 sm:px-6 sm:pt-8">
+        <Link href={to("/platforms")} className="inline-flex items-center gap-1 text-sm text-white/60 hover:text-white/90 transition-colors mb-5 min-h-11">
           <CaretLeft className="w-4 h-4" weight="bold" />
           {t.detail.allPlatforms}
         </Link>
@@ -91,16 +91,16 @@ export function PlatformDetailPage({ locale, common, t, platform }: {
         </p>
         <ComingSoonNote provider={platform} className="mt-5 max-w-2xl" />
 
-        <div className="mt-7 flex flex-wrap items-center gap-3">
+        <div className="mt-5 flex flex-wrap items-center gap-2">
           <Link
             href={to("/login?mode=signup")}
-            className="rounded-full bg-white px-6 py-3 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
+            className="rounded-full bg-white px-4 py-3 text-sm sm:px-6 font-semibold text-black hover:bg-white/90 transition-colors"
           >
             {common.startTrial}
           </Link>
           <Link
             href={to("/#pricing")}
-            className="rounded-full border border-white/15 bg-white/5 px-6 py-3 text-sm font-medium text-white/80 hover:bg-white/10 transition-colors"
+            className="rounded-full border border-white/15 bg-white/5 px-4 py-3 text-sm sm:px-6 font-medium text-white/80 hover:bg-white/10 transition-colors"
           >
             {t.detail.seePricing}
           </Link>
@@ -112,12 +112,12 @@ export function PlatformDetailPage({ locale, common, t, platform }: {
         </p>
 
         {/* How it works */}
-        <div className="mt-14">
+        <div className="mt-9">
           <h2 className="text-xl font-semibold mb-5">{t.detail.howItWorks.title}</h2>
-          <ol className="space-y-3">
+          <ol className="divide-y divide-white/10 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03]">
             {Object.entries(t.detail.howItWorks.steps).map(([key, step], i) => (
-              <li key={key} className="flex gap-3 rounded-2xl border border-white/10 bg-white/[0.02] px-5 py-4">
-                <span aria-hidden="true" className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/10 text-xs font-semibold text-white/70">
+              <li key={key} className="flex gap-3 px-4 py-4">
+                <span aria-hidden="true" className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-400/15 text-xs font-semibold text-blue-200">
                   {i + 1}
                 </span>
                 <span className="text-sm leading-relaxed text-white/70">{named(step)}</span>
@@ -127,7 +127,7 @@ export function PlatformDetailPage({ locale, common, t, platform }: {
         </div>
 
         {/* Features */}
-        <div className="mt-14">
+        <div className="mt-9">
           <h2 className="text-xl font-semibold mb-5">{named(t.detail.optionsTitle)}</h2>
 
           {content.note && (
@@ -146,7 +146,7 @@ export function PlatformDetailPage({ locale, common, t, platform }: {
           </div>
         </div>
 
-        <div className="mt-14 rounded-2xl border border-blue-500/20 bg-blue-500/[0.04] p-6 text-center">
+        <div className="mt-9 rounded-2xl border border-blue-500/20 bg-blue-500/[0.04] p-6 text-center">
           <p className="text-base font-semibold">{t.detail.ready.title}</p>
           <p className="mt-2 text-sm text-white/60">{named(t.detail.ready.text)}</p>
           <Link

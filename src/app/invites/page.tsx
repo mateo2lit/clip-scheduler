@@ -94,12 +94,12 @@ export default function InvitesPage() {
 
   return (
     <main className="min-h-screen bg-[#050505] text-white flex items-center justify-center py-12">
-      <div className="w-full max-w-md px-6">
+      <div className="w-full max-w-md px-4">
         <div className="text-center mb-8">
           <LogoLink className="inline-flex items-center justify-center" />
         </div>
 
-        <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-8">
+        <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5 sm:p-6">
           <h1 className="text-2xl font-bold tracking-tight text-center">Team invites</h1>
           {data && (
             <p className="mt-2 text-sm text-white/60 text-center break-words">Signed in as {data.email}</p>
@@ -120,7 +120,7 @@ export default function InvitesPage() {
           )}
 
           {invites.map((invite) => (
-            <div key={invite.id} className="mt-6 rounded-xl border border-white/10 bg-white/[0.03] p-4">
+            <div key={invite.id} className="mt-5 border-t border-white/10 pt-5">
               <p className="text-sm text-white/80 break-words">
                 <span className="font-semibold text-white">{invite.invitedBy ?? "A ClipDash user"}</span> invited you to join{" "}
                 {teamLabel(invite.teamName)
@@ -144,14 +144,14 @@ export default function InvitesPage() {
                 <button
                   onClick={() => decline(invite)}
                   disabled={busy !== null}
-                  className="flex-1 rounded-full border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white/80 hover:bg-white/10 transition-colors disabled:opacity-60"
+                  className="min-h-12 flex-1 rounded-full border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white/80 hover:bg-white/10 transition-colors disabled:opacity-60"
                 >
                   Decline
                 </button>
                 <button
                   onClick={() => accept(invite)}
                   disabled={busy !== null}
-                  className="flex-1 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-black hover:bg-white/90 transition-colors disabled:opacity-60"
+                  className="min-h-12 flex-1 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-black hover:bg-white/90 transition-colors disabled:opacity-60"
                 >
                   {busy === invite.id ? "Working…" : "Join team"}
                 </button>

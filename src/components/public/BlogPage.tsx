@@ -18,11 +18,11 @@ export function BlogPage({ locale, common, t, posts }: {
     <main className="min-h-screen bg-[#050505] text-white">
       {/* Nav */}
       <nav className="relative z-10 border-b border-white/5">
-        <div className="mx-auto max-w-4xl px-6 py-4 flex items-center justify-between">
-          <LogoLink className="" homeHref={to("/")} />
+        <div className="mx-auto max-w-4xl px-4 py-3 sm:px-6 sm:py-4 flex items-center justify-between">
+          <LogoLink className="min-w-0 [&_img]:max-h-8 [&_img]:object-contain sm:[&_img]:max-h-10 " homeHref={to("/")} />
           <Link
             href={to("/login?mode=signup")}
-            className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
+            className="inline-flex min-h-11 items-center rounded-full bg-white px-4 py-3 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
           >
             {common.getStarted}
           </Link>
@@ -30,37 +30,37 @@ export function BlogPage({ locale, common, t, posts }: {
       </nav>
 
       {/* Header */}
-      <section className="relative z-10 mx-auto max-w-4xl px-6 pt-16 pb-10">
+      <section className="relative z-10 mx-auto max-w-4xl px-5 pt-9 pb-6 sm:px-6 sm:pt-12 sm:pb-8">
         <h1 className="text-4xl sm:text-5xl font-bold tracking-tight">{t.title}</h1>
-        <p className="mt-4 text-white/60 text-lg max-w-xl">
+        <p className="mt-3 text-base leading-relaxed text-white/70 sm:text-lg max-w-2xl">
           {t.subtitle}
         </p>
       </section>
 
       {/* Post list */}
-      <section className="relative z-10 mx-auto max-w-4xl px-6 pb-24">
-        <div className="space-y-4">
+      <section className="relative z-10 mx-auto max-w-4xl px-5 pb-16 sm:px-6">
+        <div className="divide-y divide-white/10 border-y border-white/10">
           {posts.map((post) => (
             <Link
               key={post.slug}
               href={postPath(post.slug, locale)}
-              className="group block rounded-2xl border border-white/10 bg-white/[0.02] p-6 hover:bg-white/[0.04] hover:border-white/20 transition-all"
+              className="group block py-5 sm:py-6"
             >
-              <div className="flex flex-wrap gap-2 mb-3">
-                {post.tags.slice(0, 3).map((tag) => (
+              <div className="flex flex-wrap gap-2 mb-2">
+                {post.tags.slice(0, 1).map((tag) => (
                   <span
                     key={tag}
-                    className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-xs text-white/60"
+                    className="text-xs font-semibold tracking-wide text-blue-200"
                   >
                     {tag}
                   </span>
                 ))}
               </div>
-              <h2 className="text-lg sm:text-xl font-semibold group-hover:text-white transition-colors">
+              <h2 className="text-lg sm:text-xl font-semibold tracking-tight group-hover:text-blue-200 transition-colors">
                 {post.title}
               </h2>
               <p className="mt-2 text-sm text-white/60 leading-relaxed line-clamp-2">{post.description}</p>
-              <div className="mt-4 flex items-center gap-4 text-xs text-white/60">
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-white/60">
                 <time dateTime={post.date}>{formatPostDate(post.date, locale)}</time>
                 <span>·</span>
                 <span>{post.readTime}</span>

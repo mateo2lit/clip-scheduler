@@ -15,7 +15,7 @@ const expired = { id: "b", provider: "youtube", label: "Old channel", needs_reco
 const trial = { ok: true, plan: "creator", plan_status: "trialing", trial_ends_at: "2027-01-03T12:00:00" };
 
 // Run page effects and click the real controls with a fake browser and local API answers.
-function screen(file, { search = "", accounts = [], plan = { ok: true }, signup, resend, platform, cookie = "", tabStrip } = {}) {
+function screen(file, { search = "", accounts = [], plan = { ok: true }, signup, resend, platform, cookie = "" } = {}) {
   const location = { search, origin: "https://clipdash.test" };
   location.replace = (url) => { location.href = url; };
   let now = Date.now();
@@ -52,16 +52,7 @@ function screen(file, { search = "", accounts = [], plan = { ok: true }, signup,
     NEXT_PUBLIC_STRIPE_TEAM_PRICE_ID: "team-monthly", NEXT_PUBLIC_STRIPE_TEAM_ANNUAL_PRICE_ID: "team-annual",
   };
   const mocks = {
-    react: hooks, "react/jsx-runtime": {
-      ...jsx,
-      jsxs(type, props, key) {
-        if (tabStrip && type === "aside") {
-          props.ref.current = tabStrip;
-          tabStrip.onScroll = props.onScroll;
-        }
-        return jsx.jsxs(type, props, key);
-      },
-    },
+    react: hooks, "react/jsx-runtime": jsx,
     "next/navigation": { useRouter: () => router, useSearchParams: () => params },
     "next/link": { __esModule: true, default: "a" },
     "@phosphor-icons/react/dist/ssr": new Proxy({}, { get: (_, name) => () => jsx.jsx("i", { "data-icon": name }) }),
@@ -79,10 +70,10 @@ function screen(file, { search = "", accounts = [], plan = { ok: true }, signup,
   }).outputText;
   const exports = {};
   vm.runInNewContext(code, {
-    exports, URLSearchParams, AbortController, process: { env },
+    exports, URL, URLSearchParams, AbortController, process: { env },
     document: { cookie }, sessionStorage: { getItem: () => platform, setItem() {} },
     Date: class extends Date { static now() { return now; } },
-    window: { location, history: { replaceState() {} }, addEventListener() {}, scrollTo() {}, matchMedia: () => ({ matches: true }) },
+    window: { location, history: { replaceState(_state, _title, href) { location.href = href; } }, addEventListener() {}, scrollTo() {}, matchMedia: () => ({ matches: true }) },
     setTimeout: (fn) => { timers.push(fn); return fn; },
     clearTimeout(fn) { if (timers.includes(fn)) timers.splice(timers.indexOf(fn), 1); },
     require(id) {
@@ -113,7 +104,7 @@ function screen(file, { search = "", accounts = [], plan = { ok: true }, signup,
   }
   function find(type, label, node = tree) {
     if (!React.isValidElement(node)) return;
-    if (node.type.name === "PlanCards") return find(type, label, node.type(node.props));
+    if (node.type.name === "PlanCards" || node.type.name === "SettingsTabs") return find(type, label, node.type(node.props));
     const { children } = node.props;
     if (node.type === type && (!label || node.props["aria-label"] === label || React.Children.toArray(children).some((v) => typeof v === "string" && v.trim() === label))) return node.props;
     return React.Children.toArray(children).map((child) => find(type, label, child)).find(Boolean);
@@ -296,24 +287,18 @@ test("Settings waits for mount, then keeps the callback message and opens the ma
   assert.match(await fb.settle(), /Facebook connected, but My Page wasn&#x27;t selected/);
 });
 
-test("the selected Settings tab scrolls into view, and only edges with hidden tabs fade", async () => {
-  const tabStrip = {
-    scrollLeft: 0, clientWidth: 340, scrollWidth: 1100,
-    getBoundingClientRect: () => ({ left: 16 }),
-    querySelector: (selector) => selector === "[aria-current=page]" && {
-      offsetWidth: 100, getBoundingClientRect: () => ({ left: 516 - tabStrip.scrollLeft }),
-    },
-  };
-  const page = settings({ search: "?tab=notifications", tabStrip });
+test("Settings picker follows deep links, lists all sections and keeps the sidebar and URL in sync", async () => {
+  const page = settings({ search: "?tab=notifications" });
+  page.location.href = "https://clipdash.test/settings?tab=notifications&source=menu";
   await page.settle();
-  assert.equal(tabStrip.scrollLeft, 380);
-  assert.match(page.render(), /to_right,transparent,black_24px,black_calc/, "tabs hidden on both sides");
-  tabStrip.scrollLeft = tabStrip.scrollWidth - tabStrip.clientWidth;
-  tabStrip.onScroll({ currentTarget: tabStrip });
-  assert.match(page.render(), /to_right,transparent,black_24px\)/, "only on the left at the end");
-  tabStrip.scrollLeft = 0;
-  tabStrip.onScroll({ currentTarget: tabStrip });
-  assert.match(page.render(), /to_left,transparent,black_24px\)/, "only on the right at the start");
+  const picker = () => page.find("select", "Settings section");
+  assert.equal(picker().value, "notifications");
+  assert.deepEqual(React.Children.toArray(picker().children).map((option) => option.props.value),
+    ["account", "subscription", "connected", "team", "notifications", "defaults", "queue", "danger"]);
+  picker().onChange({ target: { value: "account" } });
+  assert.match(page.render(), /aria-current="page"[^>]*><div[^>]*>Account</);
+  assert.equal(picker().value, "account");
+  assert.equal(page.location.href, "https://clipdash.test/settings?tab=account&source=menu");
 });
 
 test("Settings shares the plan cards but keeps checkout in Settings", async () => {

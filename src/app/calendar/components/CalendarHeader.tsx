@@ -1,5 +1,7 @@
 "use client";
 
+import { PlatformIcon } from "@/components/PlatformIcon";
+
 import Link from "next/link";
 import { PROVIDER_META } from "../types";
 import { CaretLeft, CaretRight } from "@phosphor-icons/react/dist/ssr";
@@ -34,7 +36,7 @@ export function CalendarHeader({ view, onViewChange, viewDate, onPrev, onNext, o
 
   // Finger-sized below md, compact on larger screens.
   const round = "h-10 w-10 md:h-7 md:w-7 rounded-full border border-white/10 bg-white/5 flex items-center justify-center text-white/60 hover:text-white/80 hover:bg-white/10 transition-all shrink-0";
-  const pill = "flex h-10 md:h-auto items-center gap-1 shrink-0 rounded-full border px-3.5 md:px-2 md:py-0.5 text-xs font-medium transition-colors";
+  const pill = "flex h-11 md:h-auto items-center gap-1 shrink-0 rounded-full border px-3.5 md:px-2 md:py-0.5 text-xs font-medium transition-colors";
   const on = "border-white/20 bg-white/10 text-white";
   const off = "border-white/[0.08] text-white/60 hover:border-white/15 hover:text-white/80";
 
@@ -43,7 +45,7 @@ export function CalendarHeader({ view, onViewChange, viewDate, onPrev, onNext, o
   return (
     <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 px-3 py-2 border-b border-white/[0.06] shrink-0">
       <div className="flex items-center gap-1.5 shrink-0">
-        <h1 className="text-base md:text-sm font-semibold">Calendar</h1>
+        <h1 className="text-lg font-semibold tracking-tight">Calendar</h1>
         <span className="text-xs text-white/60">{postCount} scheduled</span>
       </div>
 
@@ -61,11 +63,11 @@ export function CalendarHeader({ view, onViewChange, viewDate, onPrev, onNext, o
         <button onClick={onPrev} aria-label={view === "month" ? "Previous month" : "Previous week"} className={round}>
           <CaretLeft className="w-3.5 h-3.5 md:w-3 md:h-3" weight="bold" />
         </button>
-        <button onClick={onToday} className="h-10 md:h-auto rounded-full border border-white/10 bg-white/5 px-4 md:px-2.5 md:py-1 text-xs text-white/60 hover:bg-white/10 transition-colors">Today</button>
+        <button onClick={onToday} className="h-11 md:h-auto rounded-full border border-white/10 bg-white/5 px-4 md:px-2.5 md:py-1 text-xs text-white/60 hover:bg-white/10 transition-colors">Today</button>
         <button onClick={onNext} aria-label={view === "month" ? "Next month" : "Next week"} className={round}>
           <CaretRight className="w-3.5 h-3.5 md:w-3 md:h-3" weight="bold" />
         </button>
-        <span aria-live="polite" className="flex-1 md:flex-none text-right md:text-center text-base md:text-sm font-semibold md:min-w-[120px] tabular-nums">{label}</span>
+        <span aria-live="polite" className="flex-1 md:flex-none text-right md:text-center text-lg font-semibold tracking-tight md:min-w-[120px] tabular-nums">{label}</span>
       </div>
 
       <div className="hidden xl:block w-px h-4 bg-white/[0.08] shrink-0" />
@@ -82,15 +84,15 @@ export function CalendarHeader({ view, onViewChange, viewDate, onPrev, onNext, o
             aria-pressed={platformFilter === key}
             className={`${pill} ${platformFilter === key ? on : off}`}
           >
-            <span className={`w-1.5 h-1.5 rounded-full ${PROVIDER_META[key]?.dotClass ?? "bg-white/30"}`} />
+            <PlatformIcon provider={key} className="h-4 w-4 shrink-0" />
             {PROVIDER_META[key]?.label ?? key}
           </button>
         ))}
       </div>
 
       {/* New upload */}
-      <Link href="/uploads" className="order-1 md:order-none ml-auto xl:ml-0 flex h-10 md:h-auto items-center rounded-full bg-white px-4 md:py-1.5 text-xs font-semibold text-black hover:bg-white/90 transition-colors shrink-0">
-        + New upload
+      <Link href="/uploads" className="order-1 md:order-none ml-auto xl:ml-0 flex h-11 md:h-auto items-center rounded-full bg-white px-4 md:py-1.5 text-xs font-semibold text-black hover:bg-white/90 transition-colors shrink-0">
+        + New post
       </Link>
     </div>
   );

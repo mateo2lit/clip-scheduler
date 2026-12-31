@@ -52,11 +52,11 @@ export function BlogPostPage({ locale, common, t, post, children }: {
       />
       {/* Nav */}
       <nav className="relative z-10 border-b border-white/5">
-        <div className="mx-auto max-w-3xl px-6 py-4 flex items-center justify-between">
-          <LogoLink className="" homeHref={to("/")} />
+        <div className="mx-auto max-w-3xl px-4 py-3 sm:px-6 sm:py-4 flex items-center justify-between">
+          <LogoLink className="min-w-0 [&_img]:max-h-8 [&_img]:object-contain sm:[&_img]:max-h-10 " homeHref={to("/")} />
           <Link
             href={to("/login?mode=signup")}
-            className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
+            className="inline-flex min-h-11 items-center rounded-full bg-white px-4 py-3 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
           >
             {common.getStarted}
           </Link>
@@ -64,15 +64,15 @@ export function BlogPostPage({ locale, common, t, post, children }: {
       </nav>
 
       {/* Article */}
-      <article className="relative z-10 mx-auto max-w-3xl px-6 pt-12 pb-24">
+      <article className="relative z-10 mx-auto max-w-3xl px-5 pt-4 pb-16 sm:px-6 sm:pt-8">
         {/* Back */}
-        <Link href={to("/blog")} className="inline-flex items-center gap-1.5 text-sm text-white/60 hover:text-white/90 transition-colors mb-10">
+        <Link href={to("/blog")} className="inline-flex items-center gap-1.5 text-sm text-white/60 hover:text-white/90 transition-colors mb-4 min-h-11">
           <ArrowLeft className="w-4 h-4" weight="bold" />
           {t.allArticles}
         </Link>
 
         {/* Tags */}
-        <div className="flex flex-wrap gap-2 mb-5">
+        <div className="flex flex-wrap gap-2 mb-3">
           {post.tags.map((tag) => (
             <span
               key={tag}
@@ -84,12 +84,12 @@ export function BlogPostPage({ locale, common, t, post, children }: {
         </div>
 
         {/* Title */}
-        <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-tight text-white">
+        <h1 className="text-balance text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-tight text-white">
           {post.title}
         </h1>
 
         {/* Meta */}
-        <div className="mt-5 flex items-center gap-4 text-sm text-white/60 border-b border-white/10 pb-8 mb-8">
+        <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-white/10 pb-5 mb-6 text-xs text-white/70 sm:text-sm">
           <time dateTime={post.date}>{formatPostDate(post.date, locale)}</time>
           {post.updated && post.updated !== post.date && (
             <>

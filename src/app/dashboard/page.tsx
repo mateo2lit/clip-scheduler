@@ -9,12 +9,11 @@ import {
   Plus,
   CaretRight,
   CalendarBlank,
+  CheckCircle,
   ChatCircleDots,
   ChartBar,
   Sparkle,
   LinkSimple,
-  Clock,
-  Check,
   PencilSimple,
   Question,
   Warning,
@@ -262,7 +261,7 @@ export default function DashboardPage() {
     <main className="min-h-screen bg-[#050505] text-white relative overflow-hidden">
       <AppNav />
 
-      <div className="relative z-10 mx-auto max-w-6xl px-4 pt-10 pb-16 sm:px-6">
+      <div className="relative z-10 mx-auto max-w-6xl px-4 pt-6 pb-12 sm:pt-8 sm:px-6">
         {pastDue && <PastDueBanner isOwner={isOwner} className="mb-4" />}
 
         {failedCount > 0 && (
@@ -313,10 +312,19 @@ export default function DashboardPage() {
           />
         )}
 
+        {!checklist && (
+          <div className="mb-5 flex items-center justify-between gap-3">
+            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Dashboard</h1>
+            <Link href="/uploads" className="flex min-h-12 items-center gap-1.5 rounded-full bg-white px-4 text-sm font-semibold text-black hover:bg-white/90">
+              <Plus className="h-4 w-4" weight="bold" /> New post
+            </Link>
+          </div>
+        )}
+
         {/* Stats row */}
         {!checklist && (
-          <div className="grid grid-cols-3 gap-2 sm:gap-4">
-            <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
+          <div className="grid grid-cols-3 divide-x divide-white/10 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03]">
+            <Link href="/analytics" className="px-3 py-3 hover:bg-white/5 focus-visible:outline-offset-[-3px] sm:px-5 sm:py-4">
               <p className="text-[10px] sm:text-xs text-white/60 uppercase tracking-normal sm:tracking-wider">Views <span className="normal-case tracking-normal text-white/60">· 30d</span></p>
               <div className="flex flex-wrap items-end gap-x-2 mt-1.5">
                 <p className="text-xl sm:text-3xl font-bold tabular-nums text-white">
@@ -339,8 +347,8 @@ export default function DashboardPage() {
                   </span>
                 )}
               </div>
-            </div>
-            <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
+            </Link>
+            <Link href="/posted" className="px-3 py-3 hover:bg-white/5 focus-visible:outline-offset-[-3px] sm:px-5 sm:py-4">
               <p className="text-[10px] sm:text-xs text-white/60 uppercase tracking-normal sm:tracking-wider">Posted</p>
               <p className="text-xl sm:text-3xl font-bold mt-1.5 tabular-nums text-emerald-400">
                 {loading ? (
@@ -349,8 +357,8 @@ export default function DashboardPage() {
                   counts.posted ?? <span className="text-white/60 text-2xl">—</span>
                 )}
               </p>
-            </div>
-            <div className="rounded-2xl sm:rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] px-3 py-3 sm:px-5 sm:py-4">
+            </Link>
+            <Link href="/scheduled" className="px-3 py-3 hover:bg-white/5 focus-visible:outline-offset-[-3px] sm:px-5 sm:py-4">
               <p className="text-[10px] sm:text-xs text-white/60 uppercase tracking-normal sm:tracking-wider">Scheduled</p>
               <p className="text-xl sm:text-3xl font-bold mt-1.5 tabular-nums text-blue-400">
                 {loading ? (
@@ -359,27 +367,6 @@ export default function DashboardPage() {
                   counts.scheduled ?? <span className="text-white/60 text-2xl">—</span>
                 )}
               </p>
-            </div>
-          </div>
-        )}
-
-        {/* Upload CTA */}
-        {!checklist && (
-          <div className="mt-6">
-            <Link
-              href="/uploads"
-              className="group flex items-center justify-between gap-4 rounded-3xl border border-violet-500/20 bg-gradient-to-r from-violet-500/[0.06] to-fuchsia-500/[0.03] shadow-[0_0_50px_rgba(139,92,246,0.07)] p-6 hover:border-violet-400/30 hover:from-violet-500/[0.09] hover:to-fuchsia-500/[0.06] transition-all"
-            >
-              <div className="flex items-center gap-4">
-                <div className="h-11 w-11 shrink-0 rounded-xl bg-gradient-to-br from-violet-500/20 to-fuchsia-500/20 flex items-center justify-center group-hover:from-violet-500/30 group-hover:to-fuchsia-500/30 transition-all">
-                  <Plus className="w-5 h-5 text-violet-400" weight="bold" />
-                </div>
-                <div>
-                  <p className="font-semibold text-white/90">Upload a new video</p>
-                  <p className="text-sm text-white/60 mt-0.5">Schedule across all your platforms in one go</p>
-                </div>
-              </div>
-              <CaretRight className="w-5 h-5 shrink-0 text-white/20 group-hover:text-violet-400/60 group-hover:translate-x-0.5 transition-all" weight="bold" />
             </Link>
           </div>
         )}
@@ -388,7 +375,7 @@ export default function DashboardPage() {
         {upcoming.length > 0 ? (
           <section
             aria-labelledby="upcoming-title"
-            className="mt-4 rounded-3xl border border-white/10 bg-white/[0.03] p-4 shadow-[0_20px_70px_rgba(2,6,23,0.45)] sm:p-5"
+            className="mt-4 rounded-3xl border border-white/10 bg-white/[0.03] p-3 sm:p-5"
           >
             <div className="flex items-center justify-between gap-3 px-1">
               <h2 id="upcoming-title" className="font-semibold text-white/90">Coming up</h2>
@@ -403,11 +390,11 @@ export default function DashboardPage() {
                   {post.thumbnailPath ? (
                     <img
                       src={thumbnailUrl(post.thumbnailPath, process.env.NEXT_PUBLIC_SUPABASE_URL!) ?? undefined}
-                      alt=""
-                      className="h-10 w-[71px] shrink-0 rounded-lg border border-white/[0.08] object-cover"
+                      alt="" loading="lazy" decoding="async"
+                      className="h-12 w-16 sm:h-14 sm:w-24 shrink-0 rounded-lg border border-white/[0.08] object-cover"
                     />
                   ) : (
-                    <div className="flex h-10 w-[71px] shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03]">
+                    <div className="flex h-12 w-16 sm:h-14 sm:w-24 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03]">
                       <CalendarBlank className="h-4 w-4 text-white/40" weight="duotone" />
                     </div>
                   )}
@@ -445,158 +432,28 @@ export default function DashboardPage() {
         </div>
         )}
 
-        {/* Quick access row */}
-        <div className="mt-4 grid grid-cols-2 md:grid-cols-4 gap-4">
-          <Link
-            href="/comments"
-            className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 hover:bg-white/[0.04] hover:border-white/20 transition-all"
-          >
-            <div className="h-8 w-8 shrink-0 rounded-lg bg-cyan-500/10 flex items-center justify-center group-hover:bg-cyan-500/15 transition-colors">
-              <ChatCircleDots className="w-4 h-4 text-cyan-400" weight="duotone" />
-            </div>
-            <span className="text-sm font-medium text-white/70 group-hover:text-white/90 transition-colors">Comments</span>
-          </Link>
-          <Link
-            href="/analytics"
-            className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 hover:bg-white/[0.04] hover:border-white/20 transition-all"
-          >
-            <div className="h-8 w-8 shrink-0 rounded-lg bg-sky-500/10 flex items-center justify-center group-hover:bg-sky-500/15 transition-colors">
-              <ChartBar className="w-4 h-4 text-sky-400" weight="duotone" />
-            </div>
-            <span className="text-sm font-medium text-white/70 group-hover:text-white/90 transition-colors">Analytics</span>
-          </Link>
-          <Link
-            href="/link-in-bio"
-            className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 hover:bg-white/[0.04] hover:border-white/20 transition-all"
-          >
-            <div className="h-8 w-8 shrink-0 rounded-lg bg-pink-500/10 flex items-center justify-center group-hover:bg-pink-500/15 transition-colors">
-              <LinkSimple className="w-4 h-4 text-pink-400" weight="bold" />
-            </div>
-            <span className="text-sm font-medium text-white/70 group-hover:text-white/90 transition-colors">Link in Bio</span>
-          </Link>
-          <Link
-            href="/ai-clips"
-            className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 hover:bg-white/[0.04] hover:border-white/20 transition-all"
-          >
-            <div className="h-8 w-8 shrink-0 rounded-lg bg-violet-500/10 flex items-center justify-center group-hover:bg-violet-500/15 transition-colors">
-              <Sparkle className="w-4 h-4 text-violet-400" weight="duotone" />
-            </div>
-            <span>
-              <span className="block text-sm font-medium text-white/70 group-hover:text-white/90 transition-colors">AI Clips</span>
-              <span className="block text-xs text-white/60">Team plan</span>
-            </span>
-          </Link>
-        </div>
-
-        {/* Section label */}
-        <div className="mt-10 mb-4">
-          <h2 className="text-xs font-semibold text-white/60 uppercase tracking-widest">Overview</h2>
-        </div>
-
-        {/* Navigation Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <nav aria-label="Quick links" className={`mt-5 grid grid-cols-2 gap-2 ${checklist ? "sm:grid-cols-4" : "sm:grid-cols-3 lg:grid-cols-6"}`}>
           {[
-            {
-              href: "/scheduled",
-              label: "Scheduled",
-              desc: "Queued for publishing",
-              count: counts.scheduled,
-              color: "blue",
-              icon: <Clock className="w-5 h-5" weight="duotone" />,
-            },
-            {
-              href: "/posted",
-              label: "Posted",
-              desc: "Successfully published",
-              count: counts.posted,
-              color: "emerald",
-              icon: <Check className="w-5 h-5" weight="bold" />,
-            },
-            {
-              href: "/drafts",
-              label: "Drafts",
-              desc: "Saved for later",
-              count: counts.drafts,
-              color: "amber",
-              icon: <PencilSimple className="w-5 h-5" weight="bold" />,
-            },
-          ].map((card) => {
-            const compact = checklist && card.count === 0;
-            return (
-              <Link
-                key={card.href}
-                href={card.href}
-                className={`group rounded-3xl border motion-safe:transition-colors focus-visible:outline-2 focus-visible:outline-blue-300 ${compact ? "flex items-center gap-4 p-4" : "p-5 sm:p-6"} ${
-                  card.color === "blue"
-                    ? "border-blue-500/[0.12] bg-blue-500/[0.02] shadow-[0_0_40px_rgba(59,130,246,0.04)] hover:bg-blue-500/[0.04] hover:border-blue-400/20"
-                    : card.color === "emerald"
-                    ? "border-emerald-500/[0.12] bg-emerald-500/[0.02] shadow-[0_0_40px_rgba(16,185,129,0.04)] hover:bg-emerald-500/[0.04] hover:border-emerald-400/20"
-                    : "border-amber-500/[0.12] bg-amber-500/[0.02] shadow-[0_0_40px_rgba(245,158,11,0.04)] hover:bg-amber-500/[0.04] hover:border-amber-400/20"
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <div
-                    className={`inline-flex rounded-xl p-3 ${
-                      card.color === "blue"
-                        ? "bg-blue-500/10 text-blue-400"
-                        : card.color === "emerald"
-                        ? "bg-emerald-500/10 text-emerald-400"
-                        : "bg-amber-500/10 text-amber-400"
-                    }`}
-                  >
-                    {card.icon}
-                  </div>
-                  <span
-                    className={`text-3xl font-bold tabular-nums ${
-                      card.color === "blue"
-                        ? "text-blue-300/80"
-                        : card.color === "emerald"
-                        ? "text-emerald-300/80"
-                        : "text-amber-300/80"
-                    }`}
-                  >
-                    {compact ? null : loading ? (
-                      <span className="inline-block w-8 h-8 rounded bg-white/[0.06] animate-pulse" />
-                    ) : (
-                      card.count ?? "—"
-                    )}
-                  </span>
-                </div>
-                <div className={compact ? "" : "mt-5"}>
-                  <h3 className="font-semibold text-white/90">{card.label}</h3>
-                  <p className="text-sm text-white/60 mt-0.5">{card.desc}</p>
-                </div>
-                {compact ? (
-                  <CaretRight aria-hidden="true" className="ml-auto size-4 shrink-0 text-white/60 group-hover:text-white" weight="bold" />
-                ) : (
-                  <div
-                    className={`mt-5 pt-4 border-t border-white/5 flex items-center text-sm text-white/60 transition-colors ${
-                      card.color === "blue"
-                        ? "group-hover:text-blue-400/70"
-                        : card.color === "emerald"
-                        ? "group-hover:text-emerald-400/70"
-                        : "group-hover:text-amber-400/70"
-                    }`}
-                  >
-                    View all
-                    <CaretRight className="w-4 h-4 ml-1 motion-safe:group-hover:translate-x-0.5 motion-safe:transition-transform" weight="bold" />
-                  </div>
-                )}
-              </Link>
-            );
-          })}
-        </div>
+            ...(checklist ? [
+              { href: "/scheduled", label: "Scheduled", Icon: CalendarBlank },
+              { href: "/posted", label: "Posted", Icon: CheckCircle },
+            ] : []),
+            { href: "/drafts", label: "Drafts", Icon: PencilSimple },
+            { href: "/comments", label: "Comments", Icon: ChatCircleDots },
+            { href: "/analytics", label: "Analytics", Icon: ChartBar },
+            { href: "/link-in-bio", label: "Link in Bio", Icon: LinkSimple },
+            { href: "/ai-clips", label: "AI Clips", Icon: Sparkle },
+            { href: "/support", label: "Support", Icon: Question },
+          ].map(({ href, label, Icon }) => (
+            <Link key={href} href={href} className="flex min-h-14 items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 text-sm font-medium text-white/85 hover:bg-white/[0.07]">
+              <Icon className="h-5 w-5 shrink-0 text-white/65" />
+              <span>{label}{href === "/ai-clips" && <span className="block text-xs text-white/60">Team plan</span>}</span>
+              {href === "/drafts" && !loading && <span className="ml-auto tabular-nums text-white/70">{counts.drafts ?? "—"}</span>}
+            </Link>
+          ))}
+        </nav>
       </div>
 
-      {/* Floating help button */}
-      <a
-        href="/support"
-        className="fixed bottom-6 right-6 z-30 flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/[0.06] text-white/60 shadow-lg backdrop-blur-sm transition-all hover:border-white/20 hover:bg-white/[0.12] hover:text-white/90"
-        title="Help & Support"
-        aria-label="Help and support"
-      >
-        <Question className="h-4 w-4" weight="bold" />
-      </a>
     </main>
   );
 }

@@ -190,17 +190,18 @@ export default function LinkInBioSettingsPage() {
     <main className="min-h-screen bg-[#050505] text-white relative overflow-x-clip">
       <AppNav />
 
-      <div className="relative z-10 mx-auto max-w-4xl px-6 pt-10 pb-16">
-        <div className="flex items-center gap-3 mb-8">
-          <h1 className="text-2xl font-bold">Link in Bio</h1>
+      <div className="relative z-10 mx-auto max-w-5xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
+        <div className="mb-5 flex items-center justify-between gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Link in Bio</h1>
+          <a href="#bio-preview" className="flex min-h-11 items-center rounded-full border border-white/10 bg-white/5 px-4 text-sm font-medium lg:hidden">Preview</a>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.2fr_1fr] lg:gap-7">
           {/* Settings */}
-          <div className="space-y-6">
+          <div id="bio-editor" className="scroll-mt-4 space-y-4">
             {/* URL */}
-            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-              <label htmlFor="bio-slug" className="block text-xs text-white/60 mb-2">Your Bio URL</label>
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
+              <label htmlFor="bio-slug" className="block text-sm font-medium text-white/80 mb-2">Your Bio URL</label>
               <div className="flex items-center gap-0 rounded-xl border border-white/10 bg-white/5 overflow-hidden">
                 <span className="px-3 text-sm text-white/60 shrink-0">{siteUrl}/bio/</span>
                 <input
@@ -220,7 +221,7 @@ export default function LinkInBioSettingsPage() {
             </div>
 
             {/* Profile */}
-            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 space-y-4">
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5 space-y-4">
               {/* Avatar */}
               <div className="flex items-center gap-4">
                 <label className="relative cursor-pointer group shrink-0">
@@ -263,7 +264,7 @@ export default function LinkInBioSettingsPage() {
               </div>
               <div className="border-t border-white/[0.06]" />
               <div>
-                <label htmlFor="bio-name" className="block text-xs text-white/60 mb-1.5">Display Name</label>
+                <label htmlFor="bio-name" className="block text-sm font-medium text-white/80 mb-1.5">Display Name</label>
                 <input
                   id="bio-name"
                   type="text"
@@ -274,7 +275,7 @@ export default function LinkInBioSettingsPage() {
                 />
               </div>
               <div>
-                <label htmlFor="bio-text" className="block text-xs text-white/60 mb-1.5">Bio</label>
+                <label htmlFor="bio-text" className="block text-sm font-medium text-white/80 mb-1.5">Bio</label>
                 <textarea
                   id="bio-text"
                   value={bio}
@@ -287,7 +288,7 @@ export default function LinkInBioSettingsPage() {
             </div>
 
             {/* Theme */}
-            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
               <p className="text-xs text-white/60 mb-3">Theme</p>
               <div className="flex gap-3">
                 <button
@@ -314,7 +315,7 @@ export default function LinkInBioSettingsPage() {
                 </button>
               </div>
               <div className="mt-4">
-                <label htmlFor="bio-accent" className="block text-xs text-white/60 mb-1.5">Accent Color</label>
+                <label htmlFor="bio-accent" className="block text-sm font-medium text-white/80 mb-1.5">Accent Color</label>
                 <div className="flex items-center gap-3">
                   <input
                     id="bio-accent"
@@ -343,7 +344,7 @@ export default function LinkInBioSettingsPage() {
             </div>
 
             {/* Options */}
-            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
               <label className="flex items-center gap-3 cursor-pointer">
                 <input
                   type="checkbox"
@@ -356,7 +357,7 @@ export default function LinkInBioSettingsPage() {
             </div>
 
             {/* Links */}
-            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
               <div className="flex items-center justify-between mb-4">
                 <label className="text-xs text-white/60">Custom Links</label>
                 <button
@@ -431,23 +432,22 @@ export default function LinkInBioSettingsPage() {
             <button
               onClick={handleSave}
               disabled={saving || !slug}
-              className="w-full rounded-2xl bg-gradient-to-r from-purple-500 to-pink-500 py-3 text-sm font-semibold text-white transition-all hover:opacity-90 disabled:opacity-50"
+              className="min-h-12 w-full rounded-full bg-white py-3 text-sm font-semibold text-black hover:bg-white/90 disabled:opacity-60"
             >
               {saving ? "Saving..." : saved ? "Saved!" : existingSlug ? "Update Bio Page" : "Create Bio Page"}
             </button>
           </div>
 
           {/* Preview */}
-          <div className="lg:sticky lg:top-8 lg:self-start">
+          <div id="bio-preview" className="scroll-mt-4 lg:sticky lg:top-8 lg:self-start">
+            <div className="mb-2 flex items-center justify-between">
+              <h2 className="font-semibold">Preview</h2>
+              <a className="flex min-h-11 items-center px-2 text-sm text-blue-300 lg:hidden" href="#bio-editor">Back to editor</a>
+            </div>
             <div className="rounded-2xl border border-white/10 overflow-hidden">
               <div className="px-4 py-2.5 border-b border-white/10 bg-white/[0.02]">
                 <div className="flex items-center gap-2">
-                  <div className="flex gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-red-500/60" />
-                    <span className="w-2.5 h-2.5 rounded-full bg-yellow-500/60" />
-                    <span className="w-2.5 h-2.5 rounded-full bg-green-500/60" />
-                  </div>
-                  <span className="flex-1 text-center text-[10px] text-white/60">
+                  <span className="flex-1 break-all text-center text-xs text-white/70">
                     {siteUrl}/bio/{slug || "username"}
                   </span>
                 </div>
@@ -505,8 +505,8 @@ export default function LinkInBioSettingsPage() {
                     <p className={`text-[10px] uppercase tracking-wider font-semibold mb-2 ${theme === "dark" ? "text-white/60" : "text-gray-600"}`}>
                       Recent Content
                     </p>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {[1, 2, 3].map((i) => (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {[1, 2, 3, 4].map((i) => (
                         <div
                           key={i}
                           className={`aspect-square rounded-lg ${theme === "dark" ? "bg-white/[0.04]" : "bg-gray-100"}`}

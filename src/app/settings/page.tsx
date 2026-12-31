@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { supabase } from "@/app/login/supabaseClient";
 import Link from "next/link";
 import { ComingSoonBadge, ComingSoonNote } from "@/components/ComingSoonBadge";
@@ -178,71 +178,51 @@ function SettingsTabs({ activeTab, setActiveTab }: {
   activeTab: SettingsTab;
   setActiveTab: (tab: SettingsTab) => void;
 }) {
-  const tabsRef = useRef<HTMLElement>(null);
-  const [fadeLeft, setFadeLeft] = useState(false);
-  const [fadeRight, setFadeRight] = useState(false);
-
-  function updateFade(row: HTMLElement) {
-    setFadeLeft(row.scrollLeft > 1);
-    setFadeRight(row.scrollWidth - row.clientWidth - row.scrollLeft > 1);
+  function selectTab(tab: SettingsTab) {
+    setActiveTab(tab);
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", tab);
+    window.history.replaceState({}, "", url.toString());
   }
 
-  useLayoutEffect(() => {
-    const row = tabsRef.current;
-    const tab = row?.querySelector<HTMLElement>("[aria-current=page]");
-    if (!row || !tab) return;
-    const centerTab = () => {
-      if (row.scrollWidth > row.clientWidth) {
-        const offset = tab.getBoundingClientRect().left - row.getBoundingClientRect().left;
-        row.scrollLeft += offset - (row.clientWidth - tab.offsetWidth) / 2;
-      }
-      updateFade(row);
-    };
-    centerTab();
-    window.addEventListener("resize", centerTab);
-    return () => window.removeEventListener("resize", centerTab);
-  }, [activeTab]);
-
   return (
-    <aside
-      ref={tabsRef}
-      onScroll={(event) => updateFade(event.currentTarget)}
-      className={`flex h-fit gap-1 overflow-x-auto rounded-3xl border border-white/10 bg-white/[0.03] p-2 shadow-[0_20px_70px_rgba(2,6,23,0.45)] lg:sticky lg:top-8 lg:block ${
-        fadeLeft && fadeRight ? "max-lg:[mask-image:linear-gradient(to_right,transparent,black_24px,black_calc(100%_-_24px),transparent)]"
-          : fadeLeft ? "max-lg:[mask-image:linear-gradient(to_right,transparent,black_24px)]"
-          : fadeRight ? "max-lg:[mask-image:linear-gradient(to_left,transparent,black_24px)]" : ""
-      }`}
-    >
-      {SETTINGS_TABS.map((tab) => (
-        <button
-          key={tab.id}
-          type="button"
-          onClick={() => {
-            setActiveTab(tab.id);
-            if (typeof window !== "undefined") {
-              const url = new URL(window.location.href);
-              url.searchParams.set("tab", tab.id);
-              window.history.replaceState({}, "", url.toString());
-            }
-          }}
-          aria-current={activeTab === tab.id ? "page" : undefined}
-          className={`shrink-0 whitespace-nowrap rounded-xl px-4 py-3 text-left motion-safe:transition-colors focus-visible:outline-2 focus-visible:outline-blue-300 lg:w-full lg:whitespace-normal ${
-            activeTab === tab.id
-              ? "bg-white/10 text-white"
-              : "text-white/75 hover:bg-white/5 hover:text-white/90"
-          }`}
+    <aside className="h-fit lg:sticky lg:top-8">
+      <div className="flex items-center gap-2 lg:hidden">
+        <select
+          aria-label="Settings section"
+          className="h-12 min-w-0 flex-1 rounded-xl border border-white/15 bg-neutral-900 px-3 text-base text-white"
+          value={activeTab}
+          onChange={(event) => selectTab(event.target.value as SettingsTab)}
         >
-          <div className="text-sm font-medium">{tab.label}</div>
-          <div className="hidden text-xs text-white/60 lg:block">{tab.subtitle}</div>
-        </button>
-      ))}
-      <a
-        href="/support"
-        className="block shrink-0 whitespace-nowrap rounded-xl px-4 py-3 text-left motion-safe:transition-colors focus-visible:outline-2 focus-visible:outline-blue-300 text-white/75 hover:bg-white/5 hover:text-white/90 lg:w-full lg:whitespace-normal"
-      >
-        <div className="text-sm font-medium">Support</div>
-        <div className="hidden text-xs text-white/60 lg:block">Help & tickets</div>
-      </a>
+          {SETTINGS_TABS.map((tab) => <option key={tab.id} value={tab.id}>{tab.label}</option>)}
+        </select>
+        <a href="/support" className="flex h-12 items-center rounded-xl border border-white/10 px-3 text-sm text-white/80">Support</a>
+      </div>
+      <div className="hidden rounded-2xl border border-white/10 bg-white/[0.03] p-2 lg:block">
+        {SETTINGS_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => selectTab(tab.id)}
+            aria-current={activeTab === tab.id ? "page" : undefined}
+            className={`shrink-0 whitespace-nowrap rounded-xl px-4 py-3 text-left motion-safe:transition-colors focus-visible:outline-2 focus-visible:outline-blue-300 lg:w-full lg:whitespace-normal ${
+              activeTab === tab.id
+                ? "bg-blue-400/15 text-blue-100"
+                : "text-white/75 hover:bg-white/5 hover:text-white/90"
+            }`}
+          >
+            <div className="text-sm font-medium">{tab.label}</div>
+            <div className="hidden text-xs text-white/60 lg:block">{tab.subtitle}</div>
+          </button>
+        ))}
+        <a
+          href="/support"
+          className="block shrink-0 whitespace-nowrap rounded-xl px-4 py-3 text-left motion-safe:transition-colors focus-visible:outline-2 focus-visible:outline-blue-300 text-white/75 hover:bg-white/5 hover:text-white/90 lg:w-full lg:whitespace-normal"
+        >
+          <div className="text-sm font-medium">Support</div>
+          <div className="hidden text-xs text-white/60 lg:block">Help & tickets</div>
+        </a>
+      </div>
     </aside>
   );
 }
@@ -1119,11 +1099,11 @@ export default function SettingsPage() {
     <main className="min-h-screen bg-[#050505] text-white relative overflow-x-clip">
       <AppNav />
 
-      <div className="relative z-10 mx-auto max-w-6xl px-4 pt-10 pb-16 sm:px-6">
+      <div className="relative z-10 mx-auto max-w-6xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
         {/* Header */}
         <div className="flex items-center gap-3 mb-2">
           <div>
-            <h1 className="text-[28px] font-semibold leading-tight tracking-tight sm:text-4xl">Settings</h1>
+            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Settings</h1>
             <p className="mt-2 text-[15px] text-white/60 sm:text-base">Manage your account and preferences</p>
           </div>
         </div>
@@ -1140,15 +1120,15 @@ export default function SettingsPage() {
           <PastDueBanner isOwner={teamRole === "owner"} className="mt-6" />
         )}
 
-        <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
+        <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
           {query && <SettingsTabs activeTab={activeTab} setActiveTab={setActiveTab} />}
 
           <div>
 
         {query && activeTab === "account" && (
         <section className="mt-0">
-          <h2 className="text-sm font-medium text-white/60 uppercase tracking-wider mb-4">Account</h2>
-          <div className="rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] divide-y divide-white/5">
+          <h2 className="sr-only">Account</h2>
+          <div className="rounded-2xl border border-white/10 bg-white/[0.03] divide-y divide-white/5">
             <div className="p-5">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -1607,7 +1587,7 @@ export default function SettingsPage() {
         {activeTab === "notifications" && (
         <section className="mt-0">
           <h2 className="text-sm font-medium text-white/60 uppercase tracking-wider mb-4">Notifications</h2>
-          <div className="rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] divide-y divide-white/5">
+          <div className="rounded-2xl border border-white/10 bg-white/[0.03] divide-y divide-white/5">
             <div className="p-5">
               <div className="flex items-center justify-between">
                 <div>
@@ -1999,7 +1979,7 @@ export default function SettingsPage() {
         {activeTab === "danger" && (
         <section className="mt-0">
           <h2 className="text-sm font-medium text-red-400 uppercase tracking-wider mb-4">Danger Zone</h2>
-          <div className="rounded-3xl border border-white/10 bg-white/[0.03] shadow-[0_20px_70px_rgba(2,6,23,0.45)] divide-y divide-white/5">
+          <div className="rounded-2xl border border-white/10 bg-white/[0.03] divide-y divide-white/5">
             <div className="p-5">
               <div className="flex items-center justify-between gap-4">
                 <div>

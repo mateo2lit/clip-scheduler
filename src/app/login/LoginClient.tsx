@@ -235,7 +235,7 @@ export default function LoginClient() {
                     type="button"
                     onClick={handleGoogleSignIn}
                     disabled={loading}
-                    className="mt-6 flex min-h-11 w-full items-center justify-center gap-3 rounded-full border border-white/15 px-5 text-sm font-medium hover:bg-white/5 disabled:opacity-60"
+                    className="mt-5 flex min-h-12 w-full items-center justify-center gap-3 rounded-full border border-white/15 px-5 text-sm font-medium hover:bg-white/5 disabled:opacity-60"
                   >
                     <svg aria-hidden="true" className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
                       <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
@@ -285,7 +285,7 @@ export default function LoginClient() {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="mt-6 h-12 w-full rounded-full bg-gradient-to-r from-blue-400 to-purple-400 px-5 font-semibold text-black hover:brightness-110 disabled:opacity-60"
+                  className="mt-6 h-12 w-full rounded-full bg-white px-5 font-semibold text-black hover:bg-white/90 disabled:opacity-60"
                 >
                   {buttonLabel}
                 </button>

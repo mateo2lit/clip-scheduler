@@ -33,7 +33,8 @@ export default function SearchBar({
         aria-label="Search comments"
         value={local}
         onChange={(e) => handleChange(e.target.value)}
-        placeholder="Search comments... (press /)"
+        placeholder="Search comments"
+        aria-keyshortcuts="/"
         className="w-full rounded-xl border border-white/[0.06] bg-white/[0.02] pl-10 pr-9 py-2.5 text-sm text-white placeholder:text-white/50 focus:outline-none focus:border-white/15 focus:bg-white/[0.03] transition-colors"
       />
       {local && (

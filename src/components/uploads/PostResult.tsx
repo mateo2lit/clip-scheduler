@@ -9,7 +9,7 @@ import { canCelebrate, resultHeading, resultLine, type ResultRow } from "@/lib/p
 
 const focus = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-300";
 const button = `inline-flex items-center justify-center gap-2 rounded-full px-5 text-sm font-semibold disabled:opacity-60 ${focus}`;
-const primary = `${button} min-h-12 bg-gradient-to-r from-blue-400 to-purple-400 text-black hover:from-blue-300 hover:to-purple-300`;
+const primary = `${button} min-h-12 bg-white text-black hover:bg-white/90`;
 const secondary = `${button} min-h-11 border border-white/15 text-white hover:bg-white/5`;
 const plain = `inline-flex min-h-11 items-center justify-center gap-1.5 text-sm text-white/75 hover:text-white hover:underline ${focus}`;
 
