@@ -1,10 +1,12 @@
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 from threading import Event
 import unittest
 from unittest.mock import patch
-from scripts.ai_clips_cut import run, Closed
+from scripts.ai_clips_cut import encode, run, Closed
 
 
 class Store:
@@ -28,6 +30,21 @@ class Store:
 
     def publish(self, r):
         self.published.append(list(r["result_titles"]))
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "no ffmpeg here")
+class Encoding(unittest.TestCase):
+    def test_clip_stays_within_the_frame_rates_platforms_accept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, clip = Path(folder)/"source.mp4", Path(folder)/"clip.mp4"
+            for rate, expected in ((120, "60/1"), (60, "60/1"), (25, "25/1")):
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc=s=160x91:r={rate}:d=3",
+                                "-f", "lavfi", "-i", "sine=d=3", "-c:v", "libx264", "-preset", "ultrafast",
+                                "-c:a", "aac", str(source), "-y"], check=True)
+                encode(source, clip, .5, 2.5)
+                found = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+                                                 "stream=avg_frame_rate", "-of", "csv=p=0", str(clip)], text=True)
+                self.assertEqual(found.strip(), expected)
 
 
 class Pipeline(unittest.TestCase):
