@@ -212,7 +212,7 @@ export const home: HomeMessages = {
       },
       storage: {
         q: "De combien de stockage est-ce que je dispose ?",
-        a: "25 Go de stockage actif avec Creator et 50 Go avec Team. Les vidéos sont automatiquement supprimées de notre stockage une fois publiées sur toutes les plateformes choisies, ce qui libère de l’espace. Les vidéos dont la publication a échoué peuvent être supprimées environ 30 jours après l’heure prévue. Les brouillons restent, et comptent dans votre stockage, jusqu’à ce que vous les supprimiez.",
+        a: "25 Go de stockage actif avec Creator et 50 Go avec Team. Avec les 3 publications gratuites, vous avez 5 Go. Les vidéos sont automatiquement supprimées de notre stockage une fois publiées sur toutes les plateformes choisies, ce qui libère de l’espace. Les vidéos dont la publication a échoué peuvent être supprimées environ 30 jours après l’heure prévue. Les brouillons restent, et comptent dans votre stockage, jusqu’à ce que vous les supprimiez.",
       },
       reach: {
         q: "Mes publications auront-elles moins de portée si j’utilise cette appli ?",

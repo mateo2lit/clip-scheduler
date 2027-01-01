@@ -80,7 +80,7 @@ export const support: SupportMessages = {
         },
         formats: {
           q: "Welche Videoformate und Dateigrößen werden unterstützt?",
-          a: "Clip Dash akzeptiert MP4-, MOV- und WebM-Dateien. Wie viel Speicherplatz du hast, hängt vom Tarif ab: Creator bekommt 25 GB aktiven Speicherplatz, Team bekommt 50 GB. Grenzen pro Plattform: YouTube 256 GB, TikTok 4 GB, Instagram Reels 300 MB (Stories 100 MB), Facebook 10 GB, LinkedIn 5 GB, Bluesky 300 MB, X 512 MB, Pinterest 2 GB. Wir empfehlen MP4 mit H.264, das bietet die beste Kompatibilität.",
+          a: "Clip Dash akzeptiert MP4-, MOV- und WebM-Dateien. Wie viel Speicherplatz du hast, hängt vom Tarif ab: Creator bekommt 25 GB aktiven Speicherplatz, Team bekommt 50 GB. Mit den 3 Gratis-Posts hast du 5 GB. Grenzen pro Plattform: YouTube 256 GB, TikTok 4 GB, Instagram Reels 300 MB (Stories 100 MB), Facebook 10 GB, LinkedIn 5 GB, Bluesky 300 MB, X 512 MB, Pinterest 2 GB. Wir empfehlen MP4 mit H.264, das bietet die beste Kompatibilität.",
         },
         autoPublishing: {
           q: "Wie funktioniert das automatische Veröffentlichen?",

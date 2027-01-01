@@ -4,14 +4,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { root } from "./harness.mjs";
-import { STORAGE_LIMIT_BYTES } from "../src/lib/storageLimits.ts";
+import { loadTs, root } from "./harness.mjs";
 
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 const homeText = (locale) => read(`src/lib/i18n/messages/${locale}/home.ts`);
 const homePage = read("src/components/public/HomePage.tsx");
 const privacy = read("src/app/privacy/page.tsx");
 const GB = 1024 ** 3;
+const { STORAGE_LIMIT_BYTES } = loadTs("src/lib/storageLimits.ts");
 
 test("the homepage says a card is needed for the trial and starts on monthly prices", () => {
   for (const text of [homePage, homeText("en"), read("src/lib/i18n/messages/en/common.ts")]) assert.doesNotMatch(text, /no credit card|no payment needed/i);
@@ -26,6 +26,13 @@ test("storage numbers on the homepage are the ones enforced", () => {
   const [creator, team] = [STORAGE_LIMIT_BYTES.creator / GB, STORAGE_LIMIT_BYTES.team / GB];
   assert.ok(homeText("en").includes(`${creator} GB of active storage on Creator and ${team} GB on Team`));
   assert.ok(homeText("es").includes(`${creator} GB de almacenamiento activo en Creator y ${team} GB en Team`));
+  // The free workspace's amount is in every language, in both answers about storage.
+  const free = STORAGE_LIMIT_BYTES.free / GB;
+  for (const locale of ["en", "es", "pt", "fr", "de"]) for (const file of ["home", "support"]) {
+    const answer = read(`src/lib/i18n/messages/${locale}/${file}.ts`).split("\n").find((line) => /25.(GB|Go).*50.(GB|Go).*\b5.(GB|Go)/.test(line));
+    assert.match(answer ?? "", new RegExp(`\\D${free}[ \u00a0](GB|Go)\\.`), `${locale} ${file}`);
+  }
+  assert.ok(read("src/app/llms.txt/route.ts").includes(`${creator} GB of active video storage on Creator, ${team} GB on Team. Workspaces on the 3 free posts get ${free} GB.`));
 });
 
 test("only Sign In opens the plain login page from the homepage", () => {

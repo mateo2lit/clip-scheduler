@@ -212,7 +212,7 @@ export const home: HomeMessages = {
       },
       storage: {
         q: "Wie viel Speicherplatz bekomme ich?",
-        a: "25 GB aktiven Speicherplatz bei Creator und 50 GB bei Team. Sobald ein Video auf allen ausgewählten Plattformen gepostet ist, wird es automatisch aus unserem Speicher gelöscht, und der Platz ist wieder frei. Videos aus fehlgeschlagenen Posts können entfernt werden, wenn seit dem geplanten Zeitpunkt etwa 30 Tage vergangen sind. Entwürfe bleiben, bis du sie löschst, und zählen so lange zu deinem Speicherplatz.",
+        a: "25 GB aktiven Speicherplatz bei Creator und 50 GB bei Team. Mit den 3 Gratis-Posts hast du 5 GB. Sobald ein Video auf allen ausgewählten Plattformen gepostet ist, wird es automatisch aus unserem Speicher gelöscht, und der Platz ist wieder frei. Videos aus fehlgeschlagenen Posts können entfernt werden, wenn seit dem geplanten Zeitpunkt etwa 30 Tage vergangen sind. Entwürfe bleiben, bis du sie löschst, und zählen so lange zu deinem Speicherplatz.",
       },
       reach: {
         q: "Bekommen meine Posts über diese App weniger Reichweite?",

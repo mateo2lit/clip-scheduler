@@ -215,7 +215,7 @@ export const home = {
       },
       storage: {
         q: "How much storage do I get?",
-        a: "25 GB of active storage on Creator and 50 GB on Team. Videos are automatically deleted from our storage after they've posted to all your selected platforms, which frees the space again. Videos from failed posts may be removed once about 30 days have passed since their scheduled time. Drafts stay, and count toward your storage, until you delete them.",
+        a: "25 GB of active storage on Creator and 50 GB on Team. Workspaces on the 3 free posts get 5 GB. Videos are automatically deleted from our storage after they've posted to all your selected platforms, which frees the space again. Videos from failed posts may be removed once about 30 days have passed since their scheduled time. Drafts stay, and count toward your storage, until you delete them.",
       },
       reach: {
         q: "Will my posts get less reach using this app?",

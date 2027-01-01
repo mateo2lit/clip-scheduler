@@ -1,4 +1,4 @@
-import { storageLimitBytes } from "@/lib/storageLimits";
+import { storageLimitBytes, type StorageTeam } from "@/lib/storageLimits";
 import { isOwnStoragePath } from "@/lib/ownership";
 
 /** Whether a team may add a video: its plan runs and the file fits in the space it has left. */
@@ -43,8 +43,8 @@ export function planRefusal(team: { plan_status?: string | null } | null): Refus
 const inGB = (bytes: number) => `${Math.floor((Math.max(0, bytes) / GB) * 10) / 10} GB`;
 
 /** Why a file of `size` bytes doesn't fit, or null when it does. */
-export function spaceRefusal(size: number, usedBytes: number, plan: string | null | undefined): Refusal | null {
-  const limit = storageLimitBytes(plan);
+export function spaceRefusal(size: number, usedBytes: number, team: StorageTeam | null): Refusal | null {
+  const limit = storageLimitBytes(team);
   if (usedBytes + size <= limit) return null;
   return {
     status: 403,

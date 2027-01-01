@@ -33,7 +33,7 @@ export async function POST(req: Request) {
     }
 
     // Space that can't be read is no reason to stop an upload; create checks it again.
-    const refusal = ((await readFreeRemaining(supabaseAdmin, teamId, team)) > 0 ? null : planRefusal(team)) ?? spaceRefusal(size, (await activeStorageBytes(supabaseAdmin, teamId)) ?? 0, team?.plan);
+    const refusal = ((await readFreeRemaining(supabaseAdmin, teamId, team)) > 0 ? null : planRefusal(team)) ?? spaceRefusal(size, (await activeStorageBytes(supabaseAdmin, teamId)) ?? 0, team);
     if (refusal) return NextResponse.json({ ok: false, error: refusal.error }, { status: refusal.status });
     return NextResponse.json({ ok: true });
   } catch (e: any) {

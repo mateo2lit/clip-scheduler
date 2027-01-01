@@ -212,7 +212,7 @@ export const home: HomeMessages = {
       },
       storage: {
         q: "Quanto armazenamento eu tenho?",
-        a: "25 GB de armazenamento ativo no Creator e 50 GB no Team. Os vídeos são apagados automaticamente do nosso armazenamento depois de postados em todas as plataformas que você escolheu, e o espaço fica livre de novo. Vídeos de posts que falharam podem ser removidos quando passam cerca de 30 dias do horário agendado. Os rascunhos ficam guardados, e contam no seu armazenamento, até você apagar.",
+        a: "25 GB de armazenamento ativo no Creator e 50 GB no Team. Com as 3 publicações grátis, você tem 5 GB. Os vídeos são apagados automaticamente do nosso armazenamento depois de postados em todas as plataformas que você escolheu, e o espaço fica livre de novo. Vídeos de posts que falharam podem ser removidos quando passam cerca de 30 dias do horário agendado. Os rascunhos ficam guardados, e contam no seu armazenamento, até você apagar.",
       },
       reach: {
         q: "Meus posts vão ter menos alcance se eu usar este app?",

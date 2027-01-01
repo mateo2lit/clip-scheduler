@@ -212,7 +212,7 @@ export const home: HomeMessages = {
       },
       storage: {
         q: "¿Cuánto almacenamiento tengo?",
-        a: "25 GB de almacenamiento activo en Creator y 50 GB en Team. Los videos se borran automáticamente de nuestro almacenamiento cuando ya se publicaron en todas las plataformas que elegiste, y así se libera el espacio. Los videos de publicaciones fallidas pueden eliminarse cuando pasan unos 30 días de la hora programada. Los borradores se quedan, y cuentan para tu almacenamiento, hasta que los borres.",
+        a: "25 GB de almacenamiento activo en Creator y 50 GB en Team. Con las 3 publicaciones gratis tienes 5 GB. Los videos se borran automáticamente de nuestro almacenamiento cuando ya se publicaron en todas las plataformas que elegiste, y así se libera el espacio. Los videos de publicaciones fallidas pueden eliminarse cuando pasan unos 30 días de la hora programada. Los borradores se quedan, y cuentan para tu almacenamiento, hasta que los borres.",
       },
       reach: {
         q: "¿Mis publicaciones tendrán menos alcance si uso esta app?",

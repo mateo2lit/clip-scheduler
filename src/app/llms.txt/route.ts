@@ -33,7 +33,7 @@ ClipDash lets Twitch/Kick streamers and video creators cross-post clips to 8 soc
 - **Streamer-focused** — direct Twitch and Kick clip URL imports
 - **8 platforms supported** — YouTube, TikTok, Instagram, Facebook, LinkedIn, Bluesky, X, Pinterest
 - **AI tools** — virality scoring, caption generation, performance insights, hashtag suggestions
-- **Storage** — 25 GB of active video storage on Creator, 50 GB on Team. Files are deleted after they have posted everywhere, which frees the space. Each platform's own size and length limits also apply (for example, Instagram Reels up to 300 MB and 15 minutes)
+- **Storage** — 25 GB of active video storage on Creator, 50 GB on Team. Workspaces on the 3 free posts get 5 GB. Files are deleted after they have posted everywhere, which frees the space. Each platform's own size and length limits also apply (for example, Instagram Reels up to 300 MB and 15 minutes)
 - **Multiple accounts per platform** — unlimited connections per provider. X is limited to one account per post
 - **Creator pricing** — $9.99/month (Creator) or $19.99/month (Team), not enterprise pricing like Sprout Social
 

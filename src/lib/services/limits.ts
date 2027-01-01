@@ -43,7 +43,8 @@ async function liveUploadBytes(teamId: string): Promise<number> {
 /**
  * used = files still in storage; reserved = the declared sizes of tickets that can still get a
  * file (pending ones created in the last 4 hours) or already have one waiting to be checked
- * (uploaded); limit = the workspace's storage allowance.
+ * (uploaded); limit = the workspace's storage allowance. `plan` is enough for it: API keys and AI apps
+ * only work with a running plan or trial (checkKeyStanding), so this is never a free workspace.
  */
 export async function storageUsage(teamId: string, plan: string | null): Promise<{ used_bytes: number; reserved_bytes: number; limit_bytes: number }> {
   const since = new Date(Date.now() - PENDING_RESERVATION_MS).toISOString();
@@ -59,7 +60,7 @@ export async function storageUsage(teamId: string, plan: string | null): Promise
   return {
     used_bytes: used,
     reserved_bytes: sum(pending.data, "declared_size") + sum(uploaded.data, "declared_size"),
-    limit_bytes: storageLimitBytes(plan),
+    limit_bytes: storageLimitBytes({ plan }),
   };
 }
 

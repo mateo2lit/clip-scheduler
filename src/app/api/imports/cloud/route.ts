@@ -26,7 +26,7 @@ export async function POST(req: Request) {
 
     const { data: team } = await supabaseAdmin
       .from("teams")
-      .select("plan, plan_status")
+      .select("plan, plan_status, trial_ends_at, stripe_subscription_id")
       .eq("id", teamId)
       .single();
 
@@ -55,7 +55,7 @@ export async function POST(req: Request) {
       .eq("team_id", teamId)
       .eq("storage_deleted", false);
     const usedBytes = uploads?.reduce((s, r) => s + (r.file_size || 0), 0) ?? 0;
-    const sizeError = cloudImportSizeError(file.size, usedBytes, storageLimitBytes(team.plan));
+    const sizeError = cloudImportSizeError(file.size, usedBytes, storageLimitBytes(team));
     if (sizeError) return NextResponse.json({ ok: false, error: sizeError }, { status: 403 });
 
     const title = titleFromFileName(file.name);

@@ -20,7 +20,7 @@ export async function POST(req: Request) {
     // Check plan — must be active or trialing
     const { data: team } = await supabaseAdmin
       .from("teams")
-      .select("plan, plan_status")
+      .select("plan, plan_status, trial_ends_at, stripe_subscription_id")
       .eq("id", teamId)
       .single();
 
@@ -65,7 +65,7 @@ export async function POST(req: Request) {
       .eq("storage_deleted", false);
 
     const usedBytes = uploads?.reduce((sum, r) => sum + (r.file_size || 0), 0) ?? 0;
-    const limitBytes = storageLimitBytes(team.plan);
+    const limitBytes = storageLimitBytes(team);
     if (usedBytes > limitBytes * 0.85) {
       return NextResponse.json(
         { ok: false, error: "Storage nearly full. Some videos are removed from storage once every post using them is out. If you need space, email support@clipdash.org." },

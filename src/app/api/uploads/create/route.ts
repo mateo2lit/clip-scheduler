@@ -93,7 +93,7 @@ export async function POST(req: Request) {
     if (noPlan) return refuse(noPlan);
 
     // Space that can't be read is no reason to turn an upload away.
-    const noSpace = spaceRefusal(file_size, (await activeStorageBytes(supabaseAdmin, teamId)) ?? 0, team?.plan);
+    const noSpace = spaceRefusal(file_size, (await activeStorageBytes(supabaseAdmin, teamId)) ?? 0, team);
     if (noSpace) return refuse(noSpace);
 
     // Insert with service role (bypasses RLS)
