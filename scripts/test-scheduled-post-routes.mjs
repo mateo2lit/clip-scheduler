@@ -174,6 +174,17 @@ test("retry: sends the post again, or checks on it when the platform already has
   assert.equal((await retry({ ig_container_id: "pub", last_error: "TikTok publish failed: spam_risk" })).saved.status, "scheduled");
 });
 
+test("create: text posts keep the group they are sent with, so one text stays together", async () => {
+  const s = setup({ accounts: ["bluesky", "linkedin", "facebook"].map((provider) => account({ id: provider, provider })) });
+  const { POST } = s.route("scheduled-posts/create");
+  for (const [provider, group_id] of [["bluesky", "g1"], ["linkedin", "g1"], ["facebook", "g2"]]) {
+    const body = { provider, group_id, platform_account_id: provider, post_type: "text", text_post_content: { body: "Live at 8" }, scheduled_for: at(60) };
+    assert.equal((await callRoute(POST, { method: "POST", body })).status, 200, provider);
+  }
+  assert.deepEqual(s.d.tables.scheduled_posts.map((p) => [p.provider, p.upload_id, p.group_id]),
+    [["bluesky", null, "g1"], ["linkedin", null, "g1"], ["facebook", null, "g2"]]);
+});
+
 test("free post refusals explain how to recover on create, edit, retry and recheck", async () => {
   const cases = [
     ["create", {}, "free_post_duplicate", 409, /already scheduled or posted/],

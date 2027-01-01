@@ -232,7 +232,7 @@ export const home: HomeMessages = {
       },
       trialCard: {
         q: "Faut-il une carte bancaire pour l’essai gratuit ?",
-        a: "Vous avez droit à 3 publications gratuites par espace de travail, sans carte. Une même vidéo publiée sur plusieurs plateformes à la fois compte pour une publication. Les échecs ne comptent pas. AI Clips et les liens sur X nécessitent un abonnement. Pour activer l’essai de 7 jours, en revanche, une carte vous est demandée à l’étape du paiement. Rien n’est débité avant la fin de l’essai, et vous pouvez annuler avant.",
+        a: "Vous avez droit à 3 publications gratuites par espace de travail, sans carte. Une même vidéo ou un même texte publié sur plusieurs plateformes à la fois compte pour une publication. Les échecs ne comptent pas. AI Clips et les liens sur X nécessitent un abonnement. Pour activer l’essai de 7 jours, en revanche, une carte vous est demandée à l’étape du paiement. Rien n’est débité avant la fin de l’essai, et vous pouvez annuler avant.",
       },
       cancel: {
         q: "Puis-je annuler à tout moment ?",

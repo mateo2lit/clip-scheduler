@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import {DatabaseSync} from "node:sqlite";
 import {freeRemaining, paidLink, reserved} from "../src/lib/freePosts.ts";
 const team = {plan_status:"inactive"};
 const db = {from:()=>({select:()=>({eq:async()=>({data:[{post_id:"a",batch:"1"},{post_id:"b",batch:"1"},{post_id:"c",batch:"2"}]})})})};
@@ -34,4 +35,34 @@ test("an account can be disconnected while its free post is processing, without 
   assert.ok(skip>sql.indexOf("if new.status in ('failed'"),"failed posts still release their slot");
   assert.ok(skip<sql.indexOf("select * into slot"),"checked before the slot comparison that would refuse it");
   assert.match(sql,/slot\.account_id is distinct from new\.platform_account_id/,"another account set later is still refused");
+});
+
+// The rule that names a post's batch is plain SQL, so SQLite can work it out once the Postgres casts are
+// gone. That checks the rule, not that the migration runs.
+const batchRule=sql.match(/batch_key := ([^;]+);/)[1];
+const lite=new DatabaseSync(":memory:");
+const batchOf=({id,group_id=null,upload_id=null})=>
+  lite.prepare(`select ${batchRule.replaceAll("::text","")} as batch from (select ? as id, ? as group_id, ? as upload_id) as new`).get(id,group_id,upload_id).batch;
+const left=posts=>freeRemaining({from:()=>({select:()=>({eq:async()=>({data:posts.map(p=>({post_id:p.id,batch:batchOf(p)}))})})})},"t",team);
+test("one text sent to three accounts uses one free post, and a second text a second one",async()=>{
+  const first=["a","b","c"].map(id=>({id,group_id:"g1"}));
+  assert.equal(await left(first),2);
+  assert.equal(await left([...first,{id:"d",group_id:"g2"},{id:"e",group_id:"g2"}]),1);
+  // Posts made without a group are on their own.
+  assert.equal(await left([...first,{id:"f"},{id:"g"}]),0);
+});
+test("videos count as before, and a video and a text in one group stay apart",async()=>{
+  const video=["a","b"].map(id=>({id,group_id:"g1",upload_id:"v1"}));
+  assert.equal(await left(video),2);
+  assert.equal(await left([...video,{id:"c",group_id:"g1",upload_id:"v2"}]),1);
+  assert.equal(await left([...video,{id:"c",group_id:"g1"}]),1);
+  assert.equal(await left([{id:"a",upload_id:"v1"},{id:"b",upload_id:"v1"}]),1);
+});
+test("the composer gives every account of one post the same group, and the next post a new one",()=>{
+  const page=fs.readFileSync(new URL("../src/app/uploads/page.tsx",import.meta.url),"utf8");
+  assert.match(page,/groupId: crypto\.randomUUID\(\)/);
+  const body=page.split("const createPost = async")[1].split("if (isTextPost) {")[0];
+  assert.match(body,/group_id: groupId,/,"set before text and video posts go separate ways");
+  // Switching between video and text, and picking another video, start a new group.
+  assert.equal(page.match(/scheduleAttempt\.current = null;/g).length,3);
 });

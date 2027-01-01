@@ -3002,7 +3002,7 @@ export default function UploadsPage() {
         {freeRemaining > 0 && (
           <aside className="my-4 rounded-xl border border-violet-400/30 bg-violet-400/10 p-4 text-sm text-white/85">
             <strong>{freeRemaining} free {freeRemaining === 1 ? "post" : "posts"} left.</strong>{" "}
-            Send one video to several platforms together and it counts once. Scheduled posts hold a spot until they finish. Failed posts release it. AI Clips and links on X require a plan.
+            Send one video or text post to several platforms together and it counts once. Scheduled posts hold a spot until they finish. Failed posts release it. AI Clips and links on X require a plan.
           </aside>
         )}
         {planActive === false && planPastDue && !teamLoading && (

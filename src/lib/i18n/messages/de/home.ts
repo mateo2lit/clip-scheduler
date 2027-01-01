@@ -232,7 +232,7 @@ export const home: HomeMessages = {
       },
       trialCard: {
         q: "Brauche ich für die kostenlose Testphase eine Kreditkarte?",
-        a: "Pro Arbeitsbereich kannst du 3 Mal gratis posten, ohne Karte. Ein Video auf mehreren Plattformen gleichzeitig zählt einmal. Fehlgeschlagene Posts zählen nicht. Für AI Clips und Links auf X brauchst du ein Abo. Wenn du die Testphase von 7 Tagen startest, wirst du beim Checkout nach einer Karte gefragt. Abgebucht wird erst, wenn die Testphase endet, und bis dahin kannst du kündigen.",
+        a: "Pro Arbeitsbereich kannst du 3 Mal gratis posten, ohne Karte. Ein Video oder ein Text auf mehreren Plattformen gleichzeitig zählt einmal. Fehlgeschlagene Posts zählen nicht. Für AI Clips und Links auf X brauchst du ein Abo. Wenn du die Testphase von 7 Tagen startest, wirst du beim Checkout nach einer Karte gefragt. Abgebucht wird erst, wenn die Testphase endet, und bis dahin kannst du kündigen.",
       },
       cancel: {
         q: "Kann ich jederzeit kündigen?",

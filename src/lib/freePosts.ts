@@ -13,7 +13,7 @@ export function freePostRefusal(code: string) {
     case "free_post_changed":
       return { status: 409, error: "This account can’t join the original group. Schedule it as a separate post." };
     case "free_post_duplicate":
-      return { status: 409, error: "This video is already scheduled or posted to that account. Check Scheduled and Posted before trying again." };
+      return { status: 409, error: "This post is already scheduled or posted to that account. Check Scheduled and Posted before trying again." };
     default:
       return null;
   }

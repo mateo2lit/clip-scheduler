@@ -232,7 +232,7 @@ export const home: HomeMessages = {
       },
       trialCard: {
         q: "Preciso de cartão de crédito para o teste grátis?",
-        a: "Cada espaço de trabalho tem 3 publicações grátis sem cartão. Enviar um vídeo para várias plataformas de uma vez conta como uma publicação. Falhas não contam. AI Clips e links no X exigem um plano. Já para ativar o teste de 7 dias, pedimos um cartão na etapa de pagamento. Nada é cobrado até o teste terminar, e você pode cancelar antes disso.",
+        a: "Cada espaço de trabalho tem 3 publicações grátis sem cartão. Enviar um vídeo ou texto para várias plataformas de uma vez conta como uma publicação. Falhas não contam. AI Clips e links no X exigem um plano. Já para ativar o teste de 7 dias, pedimos um cartão na etapa de pagamento. Nada é cobrado até o teste terminar, e você pode cancelar antes disso.",
       },
       cancel: {
         q: "Posso cancelar quando quiser?",

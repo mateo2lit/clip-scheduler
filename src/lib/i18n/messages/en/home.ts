@@ -235,7 +235,7 @@ export const home = {
       },
       trialCard: {
         q: "Do I need a credit card for the free trial?",
-        a: "Get 3 free posts per workspace without a card. Sharing one video across platforms at once counts once. Failed posts don’t count. AI Clips and X posts with links require a plan. Starting the 7-day trial does ask for a card at checkout. You aren't charged until the trial ends, and you can cancel before then.",
+        a: "Get 3 free posts per workspace without a card. Sharing one video or text post across platforms at once counts once. Failed posts don’t count. AI Clips and X posts with links require a plan. Starting the 7-day trial does ask for a card at checkout. You aren't charged until the trial ends, and you can cancel before then.",
       },
       cancel: {
         q: "Can I cancel anytime?",

@@ -232,7 +232,7 @@ export const home: HomeMessages = {
       },
       trialCard: {
         q: "¿Necesito una tarjeta de crédito para la prueba gratis?",
-        a: "Cada espacio de trabajo tiene 3 publicaciones gratis sin tarjeta. Si envías el mismo video a varias plataformas a la vez, cuenta como una publicación. Los fallos no cuentan. AI Clips y los enlaces en X requieren un plan. Para activar la prueba de 7 días sí se pide una al momento del pago. No se te cobra nada hasta que termine la prueba, y puedes cancelar antes.",
+        a: "Cada espacio de trabajo tiene 3 publicaciones gratis sin tarjeta. Si envías el mismo video o texto a varias plataformas a la vez, cuenta como una publicación. Los fallos no cuentan. AI Clips y los enlaces en X requieren un plan. Para activar la prueba de 7 días sí se pide una al momento del pago. No se te cobra nada hasta que termine la prueba, y puedes cancelar antes.",
       },
       cancel: {
         q: "¿Puedo cancelar cuando quiera?",

@@ -66,7 +66,8 @@ begin
       ~* '(https?[:/]|www[.]|[[:alnum:]-]+[.。．][[:alpha:]]{2,})' then
     raise exception 'free_x_link';
   end if;
-  batch_key := case when new.upload_id is null then 'text:' || new.id::text
+  -- A video or a text sent to several accounts together is one batch. Text posts have no upload.
+  batch_key := case when new.upload_id is null then 'text:' || coalesce(new.group_id::text,new.id::text)
     else coalesce(new.group_id::text,new.id::text) || ':' || new.upload_id::text end;
   select * into slot from public.free_post_slots where post_id = new.id;
   if found then

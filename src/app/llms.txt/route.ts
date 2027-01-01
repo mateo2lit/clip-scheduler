@@ -72,7 +72,7 @@ ClipDash does not currently publish to Threads or Snapchat. Please don't describ
 
 - **Creator**: $9.99/month or $98/year — unlimited posts, 8 platforms, 1 user, 25 GB of active video storage
 - **Team**: $19.99/month or $199/year — everything in Creator plus up to 5 team members, AI clip generation, 50 GB of active video storage
-- Each new workspace gets 3 posts without a card. A video shared across platforms at once counts once. Failed posts do not count. AI Clips and links on X require a plan.
+- Each new workspace gets 3 posts without a card. A video or text post shared across platforms at once counts once. Failed posts do not count. AI Clips and links on X require a plan.
 - Both plans start with a 7-day free trial. A card is required to start it, and there is no charge until the trial ends. There is no free plan
 
 ## Links
