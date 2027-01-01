@@ -29,6 +29,7 @@ import { leaveWhenPaused } from "@/lib/teamMe";
 import { VolumeControl } from "@/components/ai-clips/VolumeControl";
 import { DEFAULT_PREVIEW_VOLUME, loadPreviewVolume, playerVolume, savePreviewVolume, type PreviewVolume } from "@/app/ai-clips/previewVolume";
 import { loadCaptionStyle, saveCaptionStyle } from "@/app/ai-clips/captionStylePref";
+import { CANCEL_KEEPS_CLIPS } from "@/lib/aiClips/cancelCopy";
 import { loadHasDragged, loadVideoShape, saveHasDragged, saveVideoShape } from "@/app/ai-clips/clipPrefs";
 
 type AiClipJobStatus =
@@ -344,12 +345,17 @@ function Project({authToken,initialToken,freshToken,user}:ClipAccess) {
     setCancelling(true);
     setCancelError("");
     try {
-      const res = await fetch("/api/ai-clips/"+jobId+"/cancel", { method:"POST",
-        headers: {Authorization: "Bearer "+await freshToken(authToken)} });
+      const headers = {Authorization: "Bearer "+await freshToken(authToken)};
+      const res = await fetch("/api/ai-clips/"+jobId+"/cancel", { method:"POST", headers });
       if (!res.ok) throw new Error();
+      const out = await res.json();
       releaseFile(jobId);
-      stopPollingRef.current?.();
-      setJob(prev => prev && {...prev, status:"failed", error:"Cancelled. No minutes used."});
+      // The last clip may have been saved after this page last looked. If it can't be read now,
+      // the page keeps following the project and gets it that way.
+      const latest = out.status === "done"
+        ? await fetch("/api/ai-clips/"+jobId, { headers }).then(r => r.json()).catch(() => null) : null;
+      if (out.status !== "done" || latest?.job) stopPollingRef.current?.();
+      setJob(prev => latest?.job ?? (prev && {...prev, status:out.status, error:out.error}));
     } catch { setCancelError("Could not cancel. Refresh to check the project and try again."); }
     finally { setCancelling(false); }
   }
@@ -460,6 +466,7 @@ function Project({authToken,initialToken,freshToken,user}:ClipAccess) {
                 {job.source_duration_minutes>0 && formatMinutes(job.source_duration_minutes)+" source · "}
                 {new Date(job.created_at).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})}
               </p>
+              {job.status==="done" && job.error?.startsWith("Cancelled") && <p role="status" className="text-sm text-zinc-300 mt-1">{job.error}</p>}
             </div>
             {!!job.result_upload_ids?.length && <button className="quiet project-style !px-3" aria-expanded={options} onClick={()=>setOptions(!options)}>
               <SlidersHorizontal size={18} className="text-violet-300"/>Clip style
@@ -477,8 +484,9 @@ function Project({authToken,initialToken,freshToken,user}:ClipAccess) {
                 {job.status === "cutting" && " · "+(job.result_upload_ids?.length ?? 0)+" saved"}
                 {sending && transfer && " · "+pct+"%"}
               </p>
-              {job.canCancel && <button disabled={cancelling || resuming} onClick={cancel} className="border border-white/20 rounded-xl px-4 py-2 text-sm hover:bg-white/10">{cancelling ? "Cancelling…" : "Cancel"}</button>}
+              {job.canCancel && <button disabled={cancelling || resuming} onClick={cancel} aria-describedby={job.result_upload_ids?.length ? "cancel-cost" : undefined} className="border border-white/20 rounded-xl px-4 py-2 text-sm hover:bg-white/10">{cancelling ? "Cancelling…" : "Cancel"}</button>}
             </div>
+            {job.canCancel && !!job.result_upload_ids?.length && <p id="cancel-cost" className="mt-2 text-sm text-zinc-400 sm:text-right">{CANCEL_KEEPS_CLIPS}</p>}
             {sending && transfer && <progress aria-label="File progress" value={pct} max={100} className="w-full accent-violet-400"/>}
             <ol className={"grid gap-2 mt-5 "+(large?"grid-cols-4":"grid-cols-5")}>
               {steps.map((key,i) => {

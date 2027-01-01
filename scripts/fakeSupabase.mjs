@@ -5,11 +5,14 @@
 const isNull = (v) => v === null || v === undefined;
 const norm = (v) => (v === undefined ? null : v);
 
+/** An array column compares with a Postgres array literal: [] is "{}", ["a", "b"] is "{a,b}". */
+const literal = (v) => (Array.isArray(v) ? `{${v.join(",")}}` : v);
+
 // SQL three-valued logic collapsed to "matches or not": a comparison involving NULL never matches.
 // Only `is` can match NULL.
 const CMP = {
-  eq: (v, x) => !isNull(v) && !isNull(x) && v === x,
-  neq: (v, x) => !isNull(v) && !isNull(x) && v !== x,
+  eq: (v, x) => !isNull(v) && !isNull(x) && literal(v) === literal(x),
+  neq: (v, x) => !isNull(v) && !isNull(x) && literal(v) !== literal(x),
   gt: (v, x) => !isNull(v) && !isNull(x) && v > x,
   gte: (v, x) => !isNull(v) && !isNull(x) && v >= x,
   lt: (v, x) => !isNull(v) && !isNull(x) && v < x,
